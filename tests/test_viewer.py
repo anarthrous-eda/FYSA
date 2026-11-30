@@ -1,0 +1,425 @@
+"""The viewer: model helpers (no Qt) and the window, headless.
+
+The window tests run with Qt's offscreen platform; OpenGL may be missing
+there, in which case the canvas reports it and everything else still works.
+They open a temporary copy of the Sandbox so no project file is written
+beside the shipped design.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from tysa.project_file import PIN_DRIVER, TAG_AGGRESSOR, TAG_VICTIM, ProjectFile  # noqa: E402
+from tysa.tags import resolve_tags  # noqa: E402
+from tysa.viewer import model  # noqa: E402
+from tysa.viewer.copper import build_copper  # noqa: E402
+from tysa.xnets import build_extended_nets  # noqa: E402
+
+from .conftest import SANDBOX  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def sandbox_copper(sandbox):
+    return build_copper(sandbox)
+
+
+def test_layer_colours_follow_fypa():
+    assert model.layer_colour(0, 4) == "#ff0000"
+    assert model.layer_colour(3, 4) == "#0000ff"
+    assert model.layer_colour(1, 4) == "#bc8e00"
+
+
+def test_copper_meshes(sandbox, sandbox_copper):
+    c = sandbox_copper
+    assert set(c.layers) == {1, 39, 40, 32}
+    top = c.layers[1]
+    assert len(top.vertices) % 3 == 0
+    assert int(top.counts.sum()) == len(top.vertices)
+    f, n = top.ranges({"P1V_TRACE"})
+    v = top.vertices[f[0]:f[0] + n[0]]
+    # The 1 mm x 30 mm trace (round caps) lies inside its own shape bounds.
+    x0, y0, x1, y1 = c.shapes[(1, "P1V_TRACE")].bounds
+    assert v[:, 0].min() >= x0 - 1e-4 and v[:, 0].max() <= x1 + 1e-4
+    assert c.net_at(1, (x0 + x1) / 2, (y0 + y1) / 2) == "P1V_TRACE"
+    assert c.fill[39] > 0.9            # a plane layer is a full sheet
+    assert c.fill[1] < 0.4
+
+
+def test_net_rows_and_pins(sandbox, sandbox_copper):
+    res = build_extended_nets(sandbox)
+    tags = resolve_tags({"P1V_TRACE": TAG_VICTIM}, res)
+    rows = {r.xnet: r for r in model.net_rows(sandbox, res, tags, [])}
+    row = rows["P1V_TRACE"]
+    assert row.tag == TAG_VICTIM and row.length_mm == pytest.approx(30.0)
+    assert row.layers == "Top Layer"
+    j12 = sandbox.component("J12")
+    pin1 = next(p for p in j12.pins if p.designator == "1")
+    hit = model.pin_at(sandbox, 1, pin1.center.x, pin1.center.y)
+    assert hit is not None and (hit.designator, hit.pin, hit.net) == ("J12", "1", "P1V_TRACE")
+    proj = ProjectFile()
+    proj.set_pin_role("J12", "1", PIN_DRIVER)
+    assert model.pin_markers(sandbox, proj) == [(pin1.center.x, pin1.center.y, PIN_DRIVER)]
+    b = model.xnet_bounds(sandbox_copper, res.of("P1V_TRACE"))
+    assert b is not None and b[0] < pin1.center.x < b[2]
+
+
+@pytest.fixture
+def window(tmp_path, qapp):
+    from tysa.viewer.window import TysaWindow
+    for f in SANDBOX.parent.iterdir():
+        if f.is_file():
+            shutil.copy(f, tmp_path / f.name)
+    w = TysaWindow()
+    w.show()
+    w.open_design(tmp_path / SANDBOX.name)
+    assert w.wait_loaded(300000)
+    assert w.board is not None, w.canvas.message
+    yield w
+    w.close()
+
+
+@pytest.fixture(scope="session")
+def qapp(tmp_path_factory):
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+
+    from tysa.viewer.canvas import install_default_surface_format
+    # Keep the tests' preferences (recent designs, theme) out of the user's
+    # real settings.
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+                      str(tmp_path_factory.mktemp("qsettings")))
+    install_default_surface_format()
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+def test_window_opens_and_lists(window):
+    assert window.windowTitle() == f"TYSA -- {SANDBOX.stem}"   # FYPA's "FYPA -- <name>"
+    assert len(window.layers_panel.eyes) == 4
+    assert window.signal_list.count() == len(window.xnets.xnets)
+    assert window.nets_table.rowCount() == len(window.xnets.xnets)
+    assert window.stack_table.rowCount() == len(window.board.stackup.plies)
+    # Plane layers, and the Bottom Layer (mostly pour on this board), are
+    # drawn faint; the Top Layer is not.
+    assert window.canvas.faint_layers == {39, 40, 32}
+
+
+def test_click_tag_and_save(window, tmp_path):
+    x0, y0, x1, y1 = window.copper.shapes[(1, "P1V_TRACE")].bounds
+    window._on_canvas_click((x0 + x1) / 2, (y0 + y1) / 2)
+    assert window.selected == "P1V_TRACE"
+    window.tag_selected(TAG_AGGRESSOR)
+    saved = ProjectFile.load(tmp_path / "Sandbox.tysa")
+    assert saved.net_tags == {"P1V_TRACE": TAG_AGGRESSOR}
+    assert any("P1V_TRACE" in nets for nets, _ in window.canvas.highlights)
+    window.clear_selection()
+    assert window.selected is None
+
+
+def test_pin_role_marker(window, tmp_path):
+    pin = next(p for p in window.board.component("J12").pins if p.designator == "1")
+    window._on_canvas_click(pin.center.x, pin.center.y)
+    assert window.selected_pin is not None
+    assert (window.selected_pin.designator, window.selected_pin.pin) == ("J12", "1")
+    window.set_selected_pin_role(PIN_DRIVER)
+    assert [(m.role) for m in window.canvas.markers] == [PIN_DRIVER]
+    assert ProjectFile.load(tmp_path / "Sandbox.tysa").pin_role("J12", "1") == PIN_DRIVER
+
+
+def test_stackup_edit_saved(window, tmp_path):
+    t = window.stack_table
+    row = next(r for r in range(t.rowCount()) if t.item(r, 0).text() == "Dielectric 1")
+    t.item(row, 4).setText("4.25")
+    assert window.board.stackup.copper[1].below.dk == pytest.approx(4.25)
+    saved = ProjectFile.load(tmp_path / "Sandbox.tysa")
+    assert saved.stackup_overrides == {"Dielectric 1": {"dk": 4.25}}
+    window._on_stack_reset()
+    assert window.board.stackup.copper[1].below.dk == pytest.approx(4.8)
+
+
+def test_rules_apply(window):
+    window.max_r_edit.setText("10k")
+    window.min_c_edit.setText("")
+    window._on_apply_rules()
+    assert window.project.xnet_rules == {"max_series_ohm": 10e3, "min_series_farad": None}
+
+
+def test_nets_table_filter(window):
+    window.select("P1V_TRACE")
+    window.tag_selected(TAG_VICTIM)
+    window.nets_tag_combo.setCurrentIndex(3)        # victims
+    shown = [window.nets_table.item(r, 0).text() for r in range(window.nets_table.rowCount())
+             if not window.nets_table.isRowHidden(r)]
+    assert shown == ["P1V_TRACE"]
+
+
+def test_impedance_tab(window):
+    tab = window.imp_tab
+    tab.compute()
+    assert tab.wait(300)
+    nets = {r.net for r in tab.rows}
+    assert "P1V_TRACE" in nets
+    assert tab.table.rowCount() == len(tab.rows)
+    tab.target_edit.setText("50")          # marks rows off target; must not fail
+    tab.calc_layer.setCurrentIndex(0)
+    tab.calc_width.setText("0.1")
+    tab.calc_gap.setText("0.1")
+    tab.calculate()
+    assert "Zdiff" in tab.calc_out.text() and "microstrip" in tab.calc_out.text()
+    tab.calc_width.setText("-1")
+    tab.calculate()
+    assert "positive" in tab.calc_out.text()
+
+
+def test_hover_text(window):
+    x0, y0, x1, y1 = window.copper.shapes[(1, "P1V_TRACE")].bounds
+    text = window.hover_text((x0 + x1) / 2, (y0 + y1) / 2)
+    assert text is not None
+    assert "P1V_TRACE" in text and "Layer Top Layer" in text and "Trace 1 mm" in text
+    window.imp_tab.compute()
+    assert window.imp_tab.wait(300)
+    assert "Z0" in window.hover_text((x0 + x1) / 2, (y0 + y1) / 2)
+    assert window.hover_text(-1000.0, -1000.0) is None
+
+
+def test_launcher_opens_design(qapp, tmp_path):
+    from tysa.viewer.launcher import LauncherWindow
+    for f in SANDBOX.parent.iterdir():
+        if f.is_file():
+            shutil.copy(f, tmp_path / f.name)
+    lw = LauncherWindow()
+    lw.show()
+    assert lw.tabs.count() == 2
+    lw.open_design(tmp_path / SANDBOX.name)
+    win = lw.main_window
+    assert win is not None and win.wait_loaded(300000)
+    assert win.board is not None
+    assert not lw.isVisible()
+    lw2 = LauncherWindow()               # the design is now in the recent list
+    paths = [Path(e["path"]).name for e in lw2._recent_panel.entries()]
+    assert paths and paths[0] == SANDBOX.name
+    assert win.windowTitle() == f"TYSA -- {SANDBOX.stem}"   # FYPA's title form
+    win.close()
+    lw2.close()
+
+
+def test_3d_view_and_picking(window):
+    c = window.canvas
+    c.resize(800, 600)
+    window.view3d_act.setChecked(True)
+    assert c.mode == "3d"
+    # Layers sit at their stackup depths: top highest, bottom lowest.
+    assert c.layer_z[1] > c.layer_z[39] > c.layer_z[40] > c.layer_z[32]
+    c.reset_3d_view()
+    c.cam_pitch, c.cam_yaw = 40.0, 25.0
+    x0, y0, x1, y1 = window.copper.shapes[(1, "P1V_TRACE")].bounds
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    sx, sy = c.world_to_screen(mx, my)
+    assert c.screen_to_world(sx, sy) == pytest.approx((mx, my), abs=1e-6)
+    window._on_canvas_click(*c.screen_to_world(sx, sy))
+    assert window.selected == "P1V_TRACE"
+    window.view3d_act.setChecked(False)
+    assert c.mode == "2d"
+
+
+def test_spacemouse_adapter(window):
+    from tysa.viewer.fypa_copies.navlib_camera import camera_matrix_3d
+    c = window.canvas
+    c.resize(800, 600)
+    # 2D: a sideways push pans; FYPA's sign convention (x moves the view left).
+    cx = c.cx
+    c.apply_spacemouse_motion(0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1)
+    assert c.cx < cx
+    # 3D: NavLib's camera matrix round-trips through the canvas camera.
+    window.view3d_act.setChecked(True)
+    c.cam_target = np.array([10.0, 20.0, -0.3])
+    m = camera_matrix_3d((10.0, 20.0, -0.3), 30.0, 50.0, 120.0)
+    c.apply_navlib_3d_pose(None, m)
+    assert (c.cam_yaw, c.cam_pitch, c.cam_dist) == pytest.approx((30.0, 50.0, 120.0), abs=1e-6)
+    assert np.allclose(c.navlib_camera_matrix(), m, atol=1e-9)
+    yaw = c.cam_yaw
+    c.apply_spacemouse_motion(0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.1)    # orbit
+    assert c.cam_yaw != yaw
+    lo, hi = c.navlib_model_extents()
+    assert lo[2] < hi[2]                    # the stack has height in 3D
+    window.view3d_act.setChecked(False)
+
+
+def test_whatif_tab(window, tmp_path):
+    tab = window.whatif_tab
+    s = tab.new_scenario("Thin prepreg")
+    t = tab.stack
+    row = next(r for r in range(t.rowCount()) if t.item(r, 0).text() == "Dielectric 2")
+    t.item(row, 2).setText("0.05")
+    tab.add_width_change("Top Layer", 1.0, 0.8)
+    assert s.stackup_overrides == {"Dielectric 2": {"thickness_mm": 0.05}}
+    saved = ProjectFile.load(tmp_path / "Sandbox.tysa")
+    assert saved.what_ifs[0]["name"] == "Thin prepreg"
+    tab.run()
+    assert tab.wait(300)
+    res = tab.results[s.id]
+    row = next(r for r in res.rows if r.net == "P1V_TRACE")
+    assert row.new_width_mm == 0.8
+    assert row.z0 < row.base_z0         # thinner prepreg wins over the narrower trace
+    assert tab.table.rowCount() == len(res.rows)
+
+
+def test_report_from_window(window, tmp_path):
+    from tysa.report import ReportSettings
+    out = tmp_path / "r.html"
+    thread = generate_report_for_test(window, out, ReportSettings(z0_target=30.0))
+    assert thread is not None
+    import time
+    end = time.monotonic() + 300
+    from PySide6.QtWidgets import QApplication
+    while window.last_report is None and time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert window.last_report == out
+    html = out.read_text(encoding="utf-8")
+    assert "Trace impedance" in html and "P1V_TRACE" in html
+    assert ProjectFile.load(tmp_path / "Sandbox.tysa").report_settings["z0_target"] == 30.0
+
+
+def generate_report_for_test(window, out, settings):
+    from tysa.viewer.report_dialog import generate_report
+    return generate_report(window, str(out), settings, open_after=False)
+
+
+def test_layers_panel(window, tmp_path):
+    lp = window.layers_panel
+    lp._isolate(39)                                   # Shift+click L2
+    assert window.canvas.visible_layers == {39}
+    lp._isolate(39)                                   # again: invert
+    assert window.canvas.visible_layers == {1, 40, 32}
+    lp._on_all_eye(True)
+    assert window.canvas.visible_layers == {1, 39, 40, 32}
+    lp._on_all_transp(4)
+    assert all(0 < a < 1 for a in window.canvas.layer_opacity.values())
+    lp._on_all_fill(False)
+    assert not any(window.canvas.layer_solid.values())
+    lp._on_item_clicked(lp.items[40])
+    assert window.canvas.active_layer == 40
+    window._save_project()
+    saved = ProjectFile.load(tmp_path / "Sandbox.tysa")
+    assert saved.viewer_settings["physical_layers"]["active"] == 40
+
+
+def test_features_panel(window):
+    from tysa.viewer.features import BOTTOM, TOP
+    fp = window.features_panel
+    keys = {d.key[0] for d in window.canvas.feature_draws}
+    assert {"vias", "pths", "board_outline"} <= keys      # FYPA's defaults
+    assert "pads" not in keys
+    fp.st["pads"]["both"]["vis"] = "all"
+    fp.changed.emit()
+    pads = [d for d in window.canvas.feature_draws if d.key[0] == "pads"]
+    assert {d.key[1] for d in pads} == {TOP, BOTTOM}
+    # Split: the two sides get their own state.
+    fp._on_split("pads", True)
+    fp.st["pads"][BOTTOM]["vis"] = None
+    fp.changed.emit()
+    assert {d.key[1] for d in window.canvas.feature_draws if d.key[0] == "pads"} == {TOP}
+    # The signals eye draws only the selected signal's pads.
+    fp.st["pads"][TOP]["vis"] = "signals"
+    window.select("P1V_TRACE")
+    (d,) = [d for d in window.canvas.feature_draws if d.key[0] == "pads"]
+    mesh = window.features.meshes[d.key]
+    assert d.items is not None and {mesh.nets[i] for i in d.items} == {"P1V_TRACE"}
+    fp.st["designators"]["both"]["vis"] = "all"
+    fp.changed.emit()
+    assert len(window.canvas.text_draws) == 26
+
+
+def test_coupling_tab_on_sandbox(window):
+    tab = window.coupling_tab
+    window.select("P1V_ARC")
+    window.tag_selected(TAG_AGGRESSOR)
+    tab.rise.setText("0.5")
+    tab.run()
+    assert tab.wait(600)
+    res = tab.result
+    assert res is not None and res.coupling.aggressors == ["P1V_ARC"]
+    assert res.coupling.settings.rise_time_ns == 0.5
+    assert tab.pairs.rowCount() == len(res.coupling.pairs)
+    assert tab.issues.rowCount() == len(res.returns)
+    assert window.canvas.violations == [(i.x, i.y) for i in res.returns]
+    if res.coupling.pairs:
+        tab.pairs.selectRow(0)
+        assert window.coupling_pair is not None
+        assert len(window.canvas.overlay_lines) > 0
+
+
+def test_coupling_tables_keep_useful_order(window):
+    from tysa.coupling import BROADSIDE, SAME, PairResult, ScanResult, ScanSettings, Stretch
+    from tysa.return_path import LAYER_CHANGE, VOID, ReturnIssue
+    from tysa.scan import Phase1Result
+
+    def pair(a, nxt):
+        s = Stretch(a, "V", a, "V", SAME, 1, 1, 1.0, 0.1, 0.1, 0.1, nxt, 0.0,
+                    (0, 0), (1, 0), (0, 0.2), (1, 0.2))
+        return PairResult(a, "V", [s])
+    sc = ScanResult([pair("A", 0.01), pair("B", 0.05), pair("C", 0.02)], ["A", "B", "C"],
+                    ["V"], "tags", "tags", ScanSettings())
+    issues = [ReturnIssue(VOID, "n", "x", 1, 0, 0, 1.0, "v"),
+              ReturnIssue(LAYER_CHANGE, "n", "x", 1, 0, 0, 0.0, "l")]
+    window.coupling_tab._on_done(Phase1Result(sc, issues, ["A"]))
+    t = window.coupling_tab.pairs
+    assert [t.item(r, 0).text() for r in range(3)] == ["B", "C", "A"]     # worst first
+    u = window.coupling_tab.issues
+    assert [u.item(r, 0).text() for r in range(2)] == [VOID, LAYER_CHANGE]
+    assert BROADSIDE   # imported for completeness of the scan kinds
+
+
+def test_recent_list_prefs_and_panel(qapp, tmp_path):
+    """FYPA's recent list: newest first, de-duplicated, a Type chip per row,
+    the panel refreshing when the list changes."""
+    from tysa.viewer import prefs
+    from tysa.viewer.launcher import LauncherWindow
+    prefs.clear_recent_projects()
+    a, b = tmp_path / "a.PrjPcb", tmp_path / "b.kicad_pcb"
+    a.write_text("")
+    b.write_text("")
+    prefs.add_recent_design(str(a))
+    prefs.add_recent_design(str(b))
+    prefs.add_recent_design(str(a))
+    assert prefs.load_recent_designs() == [str(a), str(b)]
+    lw = LauncherWindow()
+    panel = lw._recent_panel
+    assert [e["path"] for e in panel.entries()] == [str(a), str(b)]
+    from PySide6.QtWidgets import QLabel
+    chips = [panel._table.cellWidget(r, 0).findChild(QLabel) for r in range(2)]
+    assert [c.text() for c in chips] == ["Altium", "KiCad"]
+    prefs.remove_recent_project_entry({"path": str(b)})
+    assert [e["path"] for e in panel.entries()] == [str(a)]     # listener refresh
+    prefs.clear_recent_projects()
+    assert panel.entries() == []
+    lw.close()
+
+
+def test_launcher_tab_bar_is_neutral(qapp):
+    """Only setup tabs get the blue bar (FYPA's scheme); the launcher's is neutral."""
+    from tysa.viewer.fypa_copies.theme import _T
+    from tysa.viewer.launcher import LauncherWindow
+    lw = LauncherWindow()
+    assert _T()["tab_bar_neutral"] in lw.tabs.styleSheet()
+    assert _T()["accent"] not in lw.tabs.styleSheet()
+    lw.close()
+
+
+def test_sidebar_collapses(window):
+    """The Board sidebar collapses and expands like FYPA's (B / the toggle)."""
+    window.show()
+    assert window.sidebar.isVisible()
+    window._toggle_sidebar()
+    assert not window.sidebar.isVisible()
+    window._toggle_sidebar()
+    assert window.sidebar.isVisible()

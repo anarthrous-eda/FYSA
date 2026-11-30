@@ -1,0 +1,165 @@
+"""What a TYSA design report holds (as FYPA's :mod:`fypa.report.model`)."""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+PASS = "PASS"
+WARN = "WARN"
+FAIL = "FAIL"
+UNCHECKED = "UNCHECKED"
+INFO = "INFO"
+
+DETAIL_ALL = "all"
+DETAIL_FAILING = "failing"
+
+
+@dataclass
+class ReportSettings:
+    """What the report checks and shows. Saved in the project file."""
+    z0_target: float | None = None        # ohms; None: impedances unchecked
+    z0_tol_pct: float = 10.0
+    scope: str = "signals"                # "signals" | "tagged"
+    detail: str = DETAIL_ALL              # impedance rows: "all" | "failing"
+    include_whatifs: bool = True
+    include_coupling: bool = True
+    xtalk_limit_pct: float = 5.0           # pair estimate above this: a warning
+    author: str = ""
+    revision: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | None) -> ReportSettings:
+        s = cls()
+        for k, v in (d or {}).items():
+            if hasattr(s, k):
+                setattr(s, k, v)
+        return s
+
+
+@dataclass
+class Finding:
+    severity: str
+    title: str
+    detail: str = ""
+
+
+@dataclass
+class ImpedanceCheck:
+    net: str
+    xnet: str
+    tag: str
+    layer: str
+    width_mm: float
+    length_mm: float
+    kind: str
+    refs: str
+    z0: float
+    eps_eff: float
+    delay_ps: float
+    status: str
+
+
+@dataclass
+class SignalEntry:
+    name: str
+    tag: str
+    nets: str
+    series: str
+    shunts: str
+    length_mm: float
+
+
+@dataclass
+class PlyRow:
+    name: str
+    kind: str
+    z_top_mm: float
+    thickness_mm: float
+    dk: str
+    df: str
+    note: str
+
+
+@dataclass
+class WhatIfEntry:
+    name: str
+    changes: str
+    summary: str
+    rows: list[tuple[str, str, float, float, float, float]]   # net, layer, w, base, z, d%
+
+
+@dataclass
+class CouplingEntry:
+    aggressor: str
+    victim: str
+    same_mm: float
+    broadside_mm: float
+    min_spacing_mm: float
+    max_kc: float
+    next_pct: float
+    fext_pct: float
+    layers: str
+    status: str
+
+
+@dataclass
+class ReturnEntry:
+    kind: str
+    signal: str
+    layer: str
+    x: float
+    y: float
+    detail: str
+
+
+@dataclass
+class Report:
+    settings: ReportSettings
+    project_name: str
+    design_path: str
+    tool: str
+    generated: str
+    tysa_version: str
+    variant: str
+    layer_count: int
+    board_thickness_mm: float
+    net_counts: dict[str, int]
+    part_count: int
+    extended_count: int
+    plies: list[PlyRow]
+    impedance: list[ImpedanceCheck]
+    signals: list[SignalEntry]
+    whatifs: list[WhatIfEntry]
+    findings: list[Finding]
+    assumptions: list[str] = field(default_factory=list)
+    coupling: list[CouplingEntry] = field(default_factory=list)
+    coupling_note: str = ""
+    returns: list[ReturnEntry] = field(default_factory=list)
+
+    def count(self, severity: str) -> int:
+        return sum(1 for c in self.impedance if c.status == severity) + \
+            sum(1 for f in self.findings if f.severity == severity and severity != FAIL)
+
+    def verdict(self) -> tuple[str, str, str]:
+        fails = [c for c in self.impedance if c.status == FAIL]
+        warns = [f for f in self.findings if f.severity == WARN]
+        if fails:
+            return (FAIL, f"{len(fails)} trace segment{'s' if len(fails) != 1 else ''} "
+                    "outside the impedance target",
+                    f"Target {self.settings.z0_target:g} Ω ± {self.settings.z0_tol_pct:g} %.")
+        if self.settings.z0_target is None:
+            return (UNCHECKED, "Impedances not checked",
+                    "No target impedance was set; the values are listed for review.")
+        if warns:
+            return (WARN, "Within target, with warnings",
+                    f"{len(warns)} warning{'s' if len(warns) != 1 else ''} below.")
+        return (PASS, "All traces within the impedance target",
+                f"Target {self.settings.z0_target:g} Ω ± {self.settings.z0_tol_pct:g} %.")
+
+
+def report_to_json(report: Report) -> str:
+    return json.dumps(asdict(report), indent=2, default=str)

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- TYSA wordmark (draft). Heavy geometric lettering to sit beside FYPA.
+     The Y is a forked tongue; the T and A feet carry driver / receiver triangles.
+     T, S and A are strokes: use Inkscape Path > Stroke to Path before final use. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="950" height="260" viewBox="-10 -12 950 260">
+  <g fill="none" stroke="#000" stroke-width="46">
+    <!-- T -->
+    <path d="M0,23 H210"/>
+    <path d="M105,23 V184"/>
+    <!-- S -->
+    <path d="M680,23 H553 Q523,23 523,53 V85 Q523,115 553,115 H627 Q657,115 657,145 V177 Q657,207 627,207 H500"/>
+    <!-- A -->
+    <path d="M763,230 V53 Q763,23 793,23 H877 Q907,23 907,53 V184"/>
+    <path d="M763,140 H907"/>
+  </g>
+
+  <!-- Y: forked tongue -->
+  <path d="M322,230 L322,130 C318,95 280,55 248,0 C300,22 332,58 345,98 C358,58 390,22 442,0 C410,55 372,95 368,130 L368,230 Z" fill="#000"/>
+
+  <!-- Driver (purple) at the foot of the T, receiver (yellow) at the foot of the A -->
+  <path d="M84,194 L84,234 L126,214 Z" fill="#8f0da4" stroke="#000" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M886,194 L886,234 L928,214 Z" fill="#f0f921" stroke="#000" stroke-width="8" stroke-linejoin="round"/>
+</svg>

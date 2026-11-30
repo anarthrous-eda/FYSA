@@ -1,0 +1,1554 @@
+"""The TYSA main window: sidebar, board canvas and tabbed pages.
+
+Laid out like FYPA's viewer (:mod:`fypa.viewer.window`): a sidebar with the
+physical layers, the current selection and the extended-net list; tabs for
+the board, the nets table, the stackup, messages and settings. Opening a
+design runs the import, extended nets and copper triangulation in a worker
+thread; the window stays live and says what it is doing.
+
+Every change the user makes (tags, pin roles, stackup edits, rules, variant)
+is saved straight away to the project file beside the design
+(:func:`tysa.project_file.save_beside`).
+
+Hotkeys: Ctrl+O open, Home fit board, F zoom to the selected signal,
+B show / hide the sidebar, A / V tag the selected signal aggressor / victim,
+Esc clear the selection.
+"""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QKeySequence,
+    QPixmap,
+    QShortcut,
+)
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from tysa.board import Board, load_board
+from tysa.importers.altium.extract import STACK_PLY_COPPER
+from tysa.importers.design_source import is_design_path
+from tysa.importers.altium.variants import read_variants
+from tysa.project_file import (
+    PIN_DRIVER,
+    PIN_RECEIVER,
+    TAG_AGGRESSOR,
+    TAG_VICTIM,
+    ProjectFile,
+    load_beside,
+    save_beside,
+)
+from tysa.tags import ResolvedTags, Suggestion, resolve_tags, suggest_aggressors, tag_xnet
+from tysa.units import parse_si_value
+from tysa.viewer import model
+from tysa.viewer.canvas import BoardCanvas, Marker
+from tysa.viewer.copper import BoardCopper, load_or_build_copper
+from tysa.viewer.features import BoardFeatures, load_or_build_features
+from tysa.viewer.panels import FeaturesPanel, LayersPanel, style_list
+from tysa.viewer.fypa_copies.table_export import TableCsvExport
+from tysa.viewer.assets import apply_window_icon
+from tysa.viewer.coupling_tab import CouplingTab
+from tysa.viewer.fypa_copies.tab_strip import GroupedTabWidget, TabGroup, TabStrip
+from tysa.viewer.fypa_copies.widgets import HelpBadge, SidebarToggleButton
+from tysa.viewer.recent_panel import RecentDialog
+from tysa.viewer.impedance_tab import ImpedanceTab
+from tysa.viewer.report_dialog import generate_report
+from tysa.viewer.whatif_tab import WhatIfTab
+from tysa.viewer.fypa_copies.table_filter import TableColumnFilter
+from tysa.viewer.fypa_copies.theme import (
+    _T,
+    apply_app_theme,
+    current_theme_mode,
+    save_theme_mode,
+)
+from tysa.viewer.prefs import (
+    DEFAULT_SELECTION_COLOUR,
+    add_recent_design,
+    load_tag_colour,
+    save_tag_colour,
+)
+from tysa.xnets import (
+    DEFAULT_MAX_SERIES_OHM,
+    DEFAULT_MIN_SERIES_FARAD,
+    ExtendedNet,
+    XnetResult,
+    XnetRules,
+    build_extended_nets,
+)
+
+log = logging.getLogger(__name__)
+
+DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro);;"
+                 "Altium project or board (*.PrjPcb *.PcbDoc);;"
+                 "KiCad board or project (*.kicad_pcb *.kicad_pro)")
+TAG_LABEL = {TAG_AGGRESSOR: "Aggressor", TAG_VICTIM: "Victim", "": ""}
+#: A layer whose copper covers more of the board than this is drawn faint.
+POUR_FILL = 0.4
+TAG_MARK = {TAG_AGGRESSOR: "▲ ", TAG_VICTIM: "◆ ", "": ""}
+
+
+# --- loading in a worker thread ------------------------------------------------
+
+class _Loaded:
+    def __init__(self, board: Board, project: ProjectFile, copper: BoardCopper,
+                 features=None) -> None:
+        self.board = board
+        self.project = project
+        self.copper = copper
+        self.features = features
+
+
+class _LoadWorker(QObject):
+    progress = Signal(str)
+    done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, path: Path, clean: bool) -> None:
+        super().__init__()
+        self.path = path
+        self.clean = clean
+
+    def run(self) -> None:
+        try:
+            self.progress.emit(f"Reading {self.path.name}…")
+            project = load_beside(self.path)
+            board = load_board(self.path, read_cache=not self.clean,
+                               variant=project.variant)
+            board.set_stackup_overrides(project.stackup_overrides)
+            self.progress.emit("Finding traces…")
+            _ = board.traces
+            from tysa.board import project_cache_dir
+            copper = load_or_build_copper(board, project_cache_dir(self.path),
+                                          read_cache=not self.clean,
+                                          progress=self.progress.emit)
+            self.progress.emit("Board features…")
+            features = load_or_build_features(board, project_cache_dir(self.path),
+                                              read_cache=not self.clean)
+            self.done.emit(_Loaded(board, project, copper, features))
+        except Exception as e:  # noqa: BLE001 - reported to the user
+            log.exception("Loading %s failed", self.path)
+            self.failed.emit(f"{type(e).__name__}: {e}")
+
+
+class _LogBridge(QObject):
+    line = Signal(str)
+
+
+class _QtLogHandler(logging.Handler):
+    """Forwards log records to the Messages tab (thread-safe via a signal)."""
+
+    def __init__(self, bridge: _LogBridge) -> None:
+        super().__init__(logging.INFO)
+        self.bridge = bridge
+        self.setFormatter(logging.Formatter("%(asctime)s  %(levelname)-7s %(message)s",
+                                            "%H:%M:%S"))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self.bridge.line.emit(self.format(record))
+        except RuntimeError:     # window gone
+            pass
+
+
+def _swatch(colour: str, size: int = 12) -> QIcon:
+    pm = QPixmap(size, size)
+    pm.fill(QColor(colour))
+    return QIcon(pm)
+
+
+def _item(text: str, *, number: float | None = None, editable: bool = False) -> QTableWidgetItem:
+    it = QTableWidgetItem(text)
+    if number is not None:
+        it.setData(Qt.ItemDataRole.UserRole, float(number))
+    flags = it.flags()
+    if editable:
+        it.setFlags(flags | Qt.ItemFlag.ItemIsEditable)
+    else:
+        it.setFlags(flags & ~Qt.ItemFlag.ItemIsEditable)
+    return it
+
+
+class TysaWindow(QMainWindow):
+    """The main window. ``open_design`` loads a design in the background;
+    ``show_loaded`` puts a loaded design on screen (tests call it directly)."""
+
+    # FYPA's sidebar widths (fypa/viewer/ui_build.py): drag-resizable between
+    # MIN and MAX, with room kept for the always-on vertical scrollbar.
+    _SIDEBAR_DEFAULT_W = 260
+    _SIDEBAR_MIN_W = 180
+    _SIDEBAR_MAX_W = 520
+    _SIDEBAR_SCROLLBAR_W = 18
+
+    loaded = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("TYSA")
+        self.resize(1400, 900)
+        self.design: Path | None = None
+        self.board: Board | None = None
+        self.project: ProjectFile | None = None
+        self.copper: BoardCopper | None = None
+        self.xnets: XnetResult | None = None
+        self.tags: ResolvedTags | None = None
+        self.suggestions: list[Suggestion] = []
+        self.selected: str | None = None              # extended-net name
+        self.selected_net: str | None = None          # the clicked net itself
+        self.selected_pin: model.PinHit | None = None
+        self.coupling_pair: tuple[str, str] | None = None
+        self._thread: QThread | None = None
+        self._worker: _LoadWorker | None = None
+        self._last_rows: list[model.NetRow] = []
+        self.last_report: Path | None = None
+
+        self._log_bridge = _LogBridge()
+        self._log_handler = _QtLogHandler(self._log_bridge)
+        logging.getLogger().addHandler(self._log_handler)
+        if logging.getLogger().level > logging.INFO or logging.getLogger().level == 0:
+            logging.getLogger().setLevel(logging.INFO)
+
+        self._build_menus()
+        self._build_ui()
+        self._log_bridge.line.connect(self.messages.appendPlainText)
+        self._install_hotkeys()
+        self._show_empty_state()
+
+    # ======================================================================
+    # Construction
+    # ======================================================================
+
+    def _build_menus(self) -> None:
+        mb = self.menuBar()
+        m = mb.addMenu("&File")
+        act = QAction("&Open Design…", self)
+        act.setShortcut(QKeySequence.StandardKey.Open)
+        act.triggered.connect(self._on_open)
+        m.addAction(act)
+        act = QAction("Open &Recent…", self)
+        act.setToolTip("Recent designs (the launcher's Recent list)")
+        act.triggered.connect(self._on_open_recent)
+        m.addAction(act)
+        self.reload_act = QAction("Re&load Design", self)
+        self.reload_act.setToolTip("Read the design again, ignoring the extract cache")
+        self.reload_act.triggered.connect(lambda: self._reload(clean=True))
+        self.reload_act.setEnabled(False)
+        m.addAction(self.reload_act)
+        m.addSeparator()
+        act = QAction("E&xit", self)
+        act.setShortcut(QKeySequence.StandardKey.Quit)
+        act.triggered.connect(self.close)
+        m.addAction(act)
+
+        v = mb.addMenu("&View")
+        act = QAction("&Fit Board", self)
+        act.setShortcut("Home")
+        act.triggered.connect(lambda: self.canvas.fit())
+        v.addAction(act)
+        act = QAction("Zoom to &Selected Signal", self)
+        act.setShortcut("F")
+        act.triggered.connect(self._zoom_to_selected)
+        v.addAction(act)
+        self.view3d_act = QAction("&3D View", self)
+        self.view3d_act.setCheckable(True)
+        self.view3d_act.setToolTip("Show the layers stacked in 3D (keys 2 / 3; 0 resets)")
+        self.view3d_act.toggled.connect(
+            lambda on: self.canvas.set_view_mode("3d" if on else "2d"))
+        v.addAction(self.view3d_act)
+        act = QAction("&Reset 3D View", self)
+        act.setShortcut("0")
+        act.triggered.connect(lambda: self.canvas.reset_3d_view()
+                              if self.canvas.mode == "3d" else None)
+        v.addAction(act)
+        self.tooltip_act = QAction("Cursor &Tooltip", self)
+        self.tooltip_act.setCheckable(True)
+        self.tooltip_act.setChecked(True)
+        self.tooltip_act.setShortcut("T")
+        self.tooltip_act.setToolTip("Show what is under the cursor on the board")
+        v.addAction(self.tooltip_act)
+        act = QAction("Show / Hide &Sidebar", self)
+        act.setShortcut("B")
+        act.triggered.connect(self._toggle_sidebar)
+        v.addAction(act)
+
+        s = mb.addMenu("&Signals")
+        act = QAction("&Suggest Aggressors…", self)
+        act.triggered.connect(self._on_suggest)
+        s.addAction(act)
+        act = QAction("&Clear All Tags", self)
+        act.triggered.connect(self._on_clear_tags)
+        s.addAction(act)
+
+        r = mb.addMenu("&Reports")
+        self.report_act = QAction("&Generate Report…", self)
+        self.report_act.setToolTip("Write an HTML or PDF design report")
+        self.report_act.triggered.connect(lambda: generate_report(self))
+        self.report_act.setEnabled(False)
+        r.addAction(self.report_act)
+
+        h = mb.addMenu("&Help")
+        act = QAction("&About TYSA", self)
+        act.triggered.connect(self._on_about)
+        h.addAction(act)
+
+    def _on_open_recent(self) -> None:
+        RecentDialog(self).exec()
+
+    def _build_ui(self) -> None:
+        # FYPA's shell: the grouped tab strip across the window, the pages
+        # under it; the Board page holds the side panel, its collapse /
+        # resize handle and the canvas.
+        shell = QWidget(self)
+        shell_lay = QVBoxLayout(shell)
+        shell_lay.setContentsMargins(0, 0, 0, 0)
+        shell_lay.setSpacing(0)
+        self.tabs = GroupedTabWidget(shell)
+        self._tab_strip = TabStrip(self.tabs, shell)
+        self.tabs.strip = self._tab_strip
+        shell_lay.addWidget(self._tab_strip)
+        shell_lay.addWidget(self.tabs, 1)
+        self.setCentralWidget(shell)
+
+        self.canvas = BoardCanvas()
+        self.canvas.background = "#101010"
+        self.canvas.clicked.connect(self._on_canvas_click)
+        self.canvas.hovered.connect(self._on_canvas_hover)
+        # 3Dconnexion SpaceMouse (FYPA's controller): active while this window
+        # is; logs once and does nothing without 3DxWare / spacenavd.
+        try:
+            from tysa.viewer.fypa_copies.spacemouse_nav import SpaceMouseController
+            self.spacemouse = SpaceMouseController(self.canvas, on_fit=self.canvas.fit,
+                                                   parent=self)
+        except Exception as e:  # noqa: BLE001 - optional hardware
+            log.info("SpaceMouse: not started (%s)", e)
+            self.spacemouse = None
+
+        self.board_page = QWidget()
+        outer = QHBoxLayout(self.board_page)
+        outer.setContentsMargins(8, 8, 8, 8)
+        side_widget = self._build_sidebar()
+        side_widget.setFixedWidth(self._SIDEBAR_DEFAULT_W)
+        self._sidebar_widget = side_widget
+        self._sidebar_requested_w = self._SIDEBAR_DEFAULT_W
+        self.sidebar = QScrollArea()
+        self.sidebar.setWidget(side_widget)
+        self.sidebar.setWidgetResizable(True)
+        self.sidebar.setFrameShape(QFrame.Shape.NoFrame)
+        self.sidebar.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.sidebar.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.sidebar.setFixedWidth(self._SIDEBAR_DEFAULT_W + self._SIDEBAR_SCROLLBAR_W)
+        self.sidebar.setStyleSheet(f"QScrollArea {{ background-color: {_T()['bg']}; }}")
+        outer.addWidget(self.sidebar)
+        self._sidebar_toggle_btn = SidebarToggleButton()
+        self._sidebar_toggle_btn.setToolTip(
+            "Drag to resize the side panel · Click to collapse / expand (B)")
+        self._sidebar_toggle_btn.clicked.connect(self._toggle_sidebar)
+        self._sidebar_toggle_btn.pressed.connect(
+            lambda: setattr(self, "_sidebar_drag_start_w", self._sidebar_requested_w))
+        self._sidebar_toggle_btn.resizedBy.connect(self._on_sidebar_resized_by)
+        outer.addWidget(self._sidebar_toggle_btn)
+        outer.addWidget(self.canvas, 1)
+
+        self._tab_board = self.tabs.addTab(self.board_page, "Board")
+        self._tab_nets = self.tabs.addTab(self._build_nets_tab(), "Nets")
+        self._tab_stackup = self.tabs.addTab(self._build_stackup_tab(), "Stackup")
+        self.whatif_tab = WhatIfTab(
+            on_change=self._on_whatifs_changed,
+            notify=lambda m: self.statusBar().showMessage(m, 6000),
+            file_stem=lambda: self.design.stem if self.design else "design",
+            start_dir=lambda: str(self.design.parent) if self.design else "")
+        self._tab_whatif = self.tabs.addTab(self.whatif_tab, "What-If")
+        self.imp_tab = ImpedanceTab(
+            notify=lambda m: self.statusBar().showMessage(m, 6000),
+            file_stem=lambda: self.design.stem if self.design else "design",
+            start_dir=lambda: str(self.design.parent) if self.design else "")
+        self.imp_tab.netPicked.connect(self._on_impedance_pick)
+        self._tab_impedance = self.tabs.addTab(self.imp_tab, "Impedance")
+        self.coupling_tab = CouplingTab(
+            self, notify=lambda m: self.statusBar().showMessage(m, 6000),
+            file_stem=lambda: self.design.stem if self.design else "design",
+            start_dir=lambda: str(self.design.parent) if self.design else "")
+        self.coupling_tab.pairPicked.connect(self._on_coupling_pair)
+        self.coupling_tab.issuePicked.connect(self._on_return_issue)
+        self.coupling_tab.pairs.cellDoubleClicked.connect(
+            lambda _r, _c: self.tabs.setCurrentWidget(self.board_page))
+        self.coupling_tab.issues.cellDoubleClicked.connect(
+            lambda _r, _c: self.tabs.setCurrentWidget(self.board_page))
+        self._tab_coupling = self.tabs.addTab(self.coupling_tab, "Coupling")
+        self.messages = QPlainTextEdit()
+        self.messages.setReadOnly(True)
+        self._tab_messages = self.tabs.addTab(self.messages, "Messages")
+        self._tab_settings = self.tabs.addTab(self._build_settings_tab(), "Settings")
+        self._results_state: dict[int, str] = {}     # tab -> "" (current) | "stale"
+        self._tab_strip.rebuild([
+            # The Board is where signals are tagged (setup) and where results
+            # are drawn: its bracket shades from setup into the results tone.
+            TabGroup([self._tab_board], caption="VIEWS", key="views", tone="accent",
+                     tone_end="dim"),
+            TabGroup([self._tab_nets, self._tab_stackup], caption="SETUP", key="setup",
+                     tone="accent"),
+            TabGroup([self._tab_whatif, self._tab_impedance, self._tab_coupling],
+                     caption="RESULTS", key="results", tone="dim"),
+            TabGroup([self._tab_messages, self._tab_settings], caption="APP", key="app",
+                     tone="neutral"),
+        ])
+        self.imp_tab.computed.connect(lambda: self._mark_result(self._tab_impedance))
+        self.coupling_tab.computed.connect(lambda: self._mark_result(self._tab_coupling))
+        self.whatif_tab.computed.connect(lambda: self._mark_result(self._tab_whatif))
+        self._refresh_tab_strip_state()
+
+        self.pos_label = QLabel("")
+        self.statusBar().addPermanentWidget(self.pos_label)
+        self._view_save_timer = QTimer(self)
+        self._view_save_timer.setSingleShot(True)
+        self._view_save_timer.setInterval(800)
+        self._view_save_timer.timeout.connect(self._save_project)
+        self.features: BoardFeatures | None = None
+        # Cursor tooltip: shown once the cursor rests (as FYPA's T toggle).
+        self._hover_xy: tuple[float, float] | None = None
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(250)
+        self._hover_timer.timeout.connect(self._show_hover_tip)
+
+    @staticmethod
+    def _section_header(title: str, help_text: str) -> QHBoxLayout:
+        """Bold sidebar section title with an "ⓘ" help badge at the right
+        edge (FYPA's ``_section_header``)."""
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 6, 0)
+        head.setSpacing(3)
+        label = QLabel(f"<b>{title}</b>")
+        head.addWidget(label, 0, Qt.AlignmentFlag.AlignBottom)
+        head.addStretch(1)
+        badge = HelpBadge(help_text)
+        bold = QFont(label.font())
+        bold.setBold(True)
+        badge.set_baseline_lift(QFontMetrics(bold).descent() + 1)
+        head.addWidget(badge, 0, Qt.AlignmentFlag.AlignBottom)
+        return head
+
+    def _build_sidebar(self) -> QWidget:
+        """The Board tab's side panel, laid out and styled as FYPA's: bold
+        section titles, bordered lists with alternating rows."""
+        w = QWidget()
+        side = QVBoxLayout(w)
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(6)
+
+        side.addLayout(self._section_header(
+            "Physical layers",
+            "Copper per layer. The eye shows or hides the layer's copper "
+            "(Shift+click: only this layer; again: the rest). Click a row to make "
+            "that layer the active one - drawn on top and picked first. The "
+            "transparency and wire-mesh / solid buttons style the layer; the All "
+            "layers row sets every layer at once."))
+        self.layers_panel = LayersPanel()
+        self.layers_panel.changed.connect(self._on_layers_changed)
+        self.layers_panel.activeChanged.connect(self._on_active_layer)
+        side.addWidget(self.layers_panel)
+
+        side.addSpacing(8)
+        side.addLayout(self._section_header(
+            "Board Features",
+            "Non-copper overlays. Each row has two eyes - show on the selected and "
+            "tagged signals only (left) or show everywhere (right) - a colour swatch "
+            "that opens a picker, transparency, and a wire-mesh / solid fill toggle "
+            "on the right. Overlay, pads, components and designators can be split "
+            "into separate Top / Bottom rows with the split button."))
+        self.features_panel = FeaturesPanel()
+        self.features_panel.changed.connect(self._on_features_changed)
+        side.addWidget(self.features_panel)
+
+        side.addSpacing(8)
+        side.addLayout(self._section_header(
+            "Selection",
+            "Click copper on the board, or a signal in the list below. Tag the "
+            "signal as an aggressor (A) or a victim (V). Click a pad to mark its "
+            "pin as the signal's driver or receiver."))
+        self.sel_label = QLabel("Click copper on the board, or a signal in the list.")
+        self.sel_label.setWordWrap(True)
+        self.sel_label.setTextFormat(Qt.TextFormat.RichText)
+        side.addWidget(self.sel_label)
+        row = QHBoxLayout()
+        self.btn_aggr = QPushButton("Aggressor")
+        self.btn_aggr.setToolTip("Tag the selected signal as an aggressor (A)")
+        self.btn_aggr.clicked.connect(lambda: self.tag_selected(TAG_AGGRESSOR))
+        self.btn_vict = QPushButton("Victim")
+        self.btn_vict.setToolTip("Tag the selected signal as a victim (V)")
+        self.btn_vict.clicked.connect(lambda: self.tag_selected(TAG_VICTIM))
+        self.btn_untag = QPushButton("Clear")
+        self.btn_untag.setToolTip("Remove the selected signal's tag")
+        self.btn_untag.clicked.connect(lambda: self.tag_selected(None))
+        for b in (self.btn_aggr, self.btn_vict, self.btn_untag):
+            row.addWidget(b)
+        side.addLayout(row)
+        self.pin_label = QLabel("")
+        self.pin_label.setWordWrap(True)
+        side.addWidget(self.pin_label)
+        row = QHBoxLayout()
+        self.btn_drv = QPushButton("Driver")
+        self.btn_drv.setToolTip("Mark the selected pin as driving the signal "
+                                "(purple filled triangle)")
+        self.btn_drv.clicked.connect(lambda: self.set_selected_pin_role(PIN_DRIVER))
+        self.btn_rcv = QPushButton("Receiver")
+        self.btn_rcv.setToolTip("Mark the selected pin as receiving the signal "
+                                "(yellow hollow triangle)")
+        self.btn_rcv.clicked.connect(lambda: self.set_selected_pin_role(PIN_RECEIVER))
+        self.btn_pin_clear = QPushButton("Clear")
+        self.btn_pin_clear.clicked.connect(lambda: self.set_selected_pin_role(None))
+        for b in (self.btn_drv, self.btn_rcv, self.btn_pin_clear):
+            row.addWidget(b)
+        side.addLayout(row)
+
+        side.addSpacing(8)
+        side.addLayout(self._section_header(
+            "Signals",
+            "Every signal, as extended nets (nets joined through series parts). "
+            "▲ marks an aggressor, ◆ a victim; (+n) the extra nets a signal spans."))
+        self.net_filter = QLineEdit()
+        self.net_filter.setPlaceholderText("Filter by net name…")
+        self.net_filter.setClearButtonEnabled(True)
+        self.net_filter.textChanged.connect(self._fill_signal_list)
+        side.addWidget(self.net_filter)
+        self.only_tagged = QCheckBox("Tagged only")
+        self.only_tagged.toggled.connect(self._fill_signal_list)
+        side.addWidget(self.only_tagged)
+        self.signal_list = QListWidget()
+        style_list(self.signal_list)
+        self.signal_list.setMinimumHeight(220)
+        self.signal_list.currentItemChanged.connect(self._on_signal_list_pick)
+        side.addWidget(self.signal_list, 1)
+        self.show_tags_box = QCheckBox("Show tags on board")
+        self.show_tags_box.setChecked(True)
+        self.show_tags_box.toggled.connect(self._refresh_canvas)
+        side.addWidget(self.show_tags_box)
+        self._set_selection_enabled(False)
+        return w
+
+    # --- side panel collapse / resize (FYPA's) ------------------------------------
+
+    def _toggle_sidebar(self) -> None:
+        was_visible = self.sidebar.isVisible()
+        self.sidebar.setVisible(not was_visible)
+        self._sidebar_toggle_btn.setCollapsed(was_visible)
+
+    def _on_sidebar_resized_by(self, delta_px: int) -> None:
+        start = getattr(self, "_sidebar_drag_start_w", self._SIDEBAR_DEFAULT_W)
+        w = max(self._SIDEBAR_MIN_W, min(self._SIDEBAR_MAX_W, start + int(delta_px)))
+        self._sidebar_requested_w = w
+        self._sidebar_widget.setFixedWidth(w)
+        self.sidebar.setFixedWidth(w + self._SIDEBAR_SCROLLBAR_W)
+
+    # --- tab strip state (FYPA's RESULTS caption and marks) --------------------------
+
+    def _mark_result(self, tab: int) -> None:
+        """An analysis tab has just been computed for the current setup."""
+        self._results_state[tab] = ""
+        self._refresh_tab_strip_state()
+
+    def _mark_results_stale(self) -> None:
+        """The setup changed: results already shown pre-date it."""
+        for k in self._results_state:
+            self._results_state[k] = "stale"
+        self._refresh_tab_strip_state()
+
+    def _refresh_tab_strip_state(self) -> None:
+        strip = getattr(self, "_tab_strip", None)
+        if strip is None:
+            return
+        tabs = (self._tab_whatif, self._tab_impedance, self._tab_coupling)
+        has = bool(self._results_state)
+        stale = any(v == "stale" for v in self._results_state.values())
+        if not has:
+            caption = ("RESULTS - NOT RUN YET", "dim")
+        elif stale:
+            caption = ("RESULTS - OUT OF DATE", "warn")
+        else:
+            caption = ("RESULTS", "ok")
+        strip.set_group_caption("results", *caption)
+        strip.set_group_caption("views", "VIEWS", "accent", caption[1])
+        for t in tabs:
+            state = self._results_state.get(t)
+            strip.set_tab_pending(t, state is None)
+            if state is None:
+                strip.set_tab_state(t, "", "Not run yet for this design - open the tab "
+                                           "and run it.")
+            elif state == "stale":
+                strip.set_tab_state(t, "stale", "Shows results from before a setup change "
+                                                "(tags, stackup or rules) - run it again.")
+            else:
+                strip.set_tab_state(t, "")
+
+    def _build_nets_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        bar = QHBoxLayout()
+        self.nets_text = QLineEdit()
+        self.nets_text.setPlaceholderText("Filter by net name…")
+        self.nets_text.setClearButtonEnabled(True)
+        self.nets_text.textChanged.connect(self._apply_nets_filter)
+        bar.addWidget(self.nets_text, 1)
+        self.nets_tag_combo = QComboBox()
+        self.nets_tag_combo.addItems(["All signals", "Extended nets only", "Aggressors",
+                                      "Victims", "Untagged", "Suggested aggressors"])
+        self.nets_tag_combo.currentIndexChanged.connect(self._apply_nets_filter)
+        bar.addWidget(self.nets_tag_combo)
+        self.nets_table = QTableWidget(0, 8)
+        self.nets_table.setHorizontalHeaderLabels([
+            "Signal", "Tag", "Nets", "Series parts", "Shunts", "Routed (mm)",
+            "Layers", "Suggested as"])
+        self.nets_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.nets_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.nets_table.setSortingEnabled(True)
+        self.nets_table.verticalHeader().setVisible(False)
+        self.nets_table.itemSelectionChanged.connect(self._on_nets_table_pick)
+        self.nets_table.cellDoubleClicked.connect(self._on_nets_table_double)
+        self.nets_filter = TableColumnFilter(self.nets_table, numeric_cols=(5,))
+        self.nets_filter.changed.connect(self._apply_nets_filter)
+        self.nets_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Interactive)
+        bar.addWidget(self.nets_filter.make_clear_button())
+        self.nets_export = TableCsvExport(
+            self.nets_table, name="Nets", numeric_cols=(5,),
+            file_stem=lambda: self.design.stem if self.design else "design",
+            start_dir=lambda: str(self.design.parent) if self.design else "",
+            notify=lambda m: self.statusBar().showMessage(m, 6000))
+        bar.addWidget(self.nets_export.make_button())
+        lay.addLayout(bar)
+        lay.addWidget(self.nets_table)
+        return w
+
+    def _build_stackup_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        info = QLabel("Edit a thickness, Dk or Df to override the design's value. "
+                      "Overrides are saved in the project file beside the design; "
+                      "✎ marks an overridden value, * a Dk the design did not store.")
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        self.stack_table = QTableWidget(0, 7)
+        self.stack_table.setHorizontalHeaderLabels([
+            "Layer", "Kind", "Top z (mm)", "Thickness (mm)", "Dk", "Df", "Notes"])
+        self.stack_table.verticalHeader().setVisible(False)
+        self.stack_table.itemChanged.connect(self._on_stack_edit)
+        lay.addWidget(self.stack_table)
+        row = QHBoxLayout()
+        self.stack_summary = QLabel("")
+        row.addWidget(self.stack_summary, 1)
+        btn = QPushButton("Reset overrides")
+        btn.clicked.connect(self._on_stack_reset)
+        row.addWidget(btn)
+        self.stack_export = TableCsvExport(
+            self.stack_table, name="Stackup", numeric_cols=(2, 3, 4, 5),
+            file_stem=lambda: self.design.stem if self.design else "design",
+            start_dir=lambda: str(self.design.parent) if self.design else "",
+            notify=lambda m: self.statusBar().showMessage(m, 6000))
+        row.addWidget(self.stack_export.make_button())
+        lay.addLayout(row)
+        return w
+
+    def _build_settings_tab(self) -> QWidget:
+        w = QWidget()
+        outer = QVBoxLayout(w)
+
+        g = QGroupBox("Appearance")
+        f = QFormLayout(g)
+        self.theme_combo = QComboBox()
+        self.theme_combo.addItems(["Dark", "Light"])
+        self.theme_combo.setCurrentIndex(0 if current_theme_mode() == "dark" else 1)
+        self.theme_combo.currentIndexChanged.connect(self._on_theme)
+        f.addRow("Theme", self.theme_combo)
+        self.colour_btns: dict[str, QPushButton] = {}
+        for tag in (TAG_AGGRESSOR, TAG_VICTIM):
+            b = QPushButton()
+            b.clicked.connect(lambda _=False, t=tag: self._on_pick_colour(t))
+            self.colour_btns[tag] = b
+            f.addRow(f"{TAG_LABEL[tag]} colour", b)
+        self._update_colour_buttons()
+        outer.addWidget(g)
+
+        g = QGroupBox("Extended nets")
+        f = QFormLayout(g)
+        self.max_r_edit = QLineEdit()
+        self.max_r_edit.setToolTip("Largest resistor joined into a signal (blank: no limit)")
+        self.min_c_edit = QLineEdit()
+        self.min_c_edit.setToolTip("Smallest capacitor joined into a signal as AC coupling "
+                                   "(blank: no limit)")
+        f.addRow("Largest series R (Ω)", self.max_r_edit)
+        f.addRow("Smallest series C (F)", self.min_c_edit)
+        btn = QPushButton("Apply")
+        btn.clicked.connect(self._on_apply_rules)
+        f.addRow("", btn)
+        outer.addWidget(g)
+
+        g = QGroupBox("Assembly variant")
+        f = QFormLayout(g)
+        self.variant_combo = QComboBox()
+        self.variant_combo.activated.connect(self._on_variant)
+        f.addRow("Variant", self.variant_combo)
+        outer.addWidget(g)
+        outer.addStretch(1)
+        return w
+
+    def _install_hotkeys(self) -> None:
+        self._shortcuts = []
+        for key, slot in (("2", lambda: self.view3d_act.setChecked(False)),
+                          ("3", lambda: self.view3d_act.setChecked(True)),
+                          ("A", lambda: self.tag_selected(TAG_AGGRESSOR)),
+                          ("V", lambda: self.tag_selected(TAG_VICTIM)),
+                          ("Escape", self.clear_selection)):
+            sc = QShortcut(QKeySequence(key), self)
+            sc.activated.connect(slot)
+            self._shortcuts.append(sc)
+
+    # ======================================================================
+    # Opening a design
+    # ======================================================================
+
+    def _show_empty_state(self) -> None:
+        self.canvas.message = ("No design open.\n\nFile > Open Design… (Ctrl+O) opens an "
+                               "Altium .PrjPcb / .PcbDoc or a KiCad .kicad_pcb.")
+        self.canvas.update()
+
+    def _on_open(self) -> None:
+        start = str(self.design.parent) if self.design else ""
+        path, _ = QFileDialog.getOpenFileName(self, "Open Design", start, DESIGN_FILTER)
+        if path:
+            self.open_design(Path(path))
+
+    def _reload(self, clean: bool) -> None:
+        if self.design is not None:
+            self.open_design(self.design, clean=clean)
+
+    def open_design(self, path: Path, clean: bool = False) -> None:
+        if not is_design_path(path) or not path.exists():
+            QMessageBox.warning(self, "TYSA", f"Not a design TYSA can open:\n{path}")
+            return
+        if self._thread is not None:
+            self.statusBar().showMessage("Still loading the previous design…", 4000)
+            return
+        self.canvas.message = f"Loading {path.name}…"
+        self.canvas.update()
+        self.statusBar().showMessage(f"Loading {path.name}…")
+        thread = QThread(self)
+        worker = _LoadWorker(path, clean)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_progress)
+        worker.done.connect(self._on_worker_done)
+        worker.failed.connect(self._on_worker_failed)
+        worker.done.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        thread.finished.connect(self._on_thread_finished)
+        self._thread, self._worker = thread, worker
+        self._pending_path = path
+        thread.start()
+
+    def wait_loaded(self, timeout_ms: int = 300000) -> bool:
+        """Block (processing events) until a load started by
+        :meth:`open_design` finishes. For tests and scripts."""
+        import time
+        end = time.monotonic() + timeout_ms / 1000
+        while self._thread is not None and time.monotonic() < end:
+            QApplication.processEvents()
+            time.sleep(0.01)
+        return self._thread is None
+
+    def _on_progress(self, msg: str) -> None:
+        self.canvas.message = msg
+        self.canvas.update()
+        self.statusBar().showMessage(msg)
+
+    def _on_thread_finished(self) -> None:
+        if self._thread is not None:
+            self._thread.deleteLater()
+        if self._worker is not None:
+            self._worker.deleteLater()
+        self._thread = None
+        self._worker = None
+
+    def _on_worker_failed(self, msg: str) -> None:
+        self.canvas.message = f"Could not open the design.\n\n{msg}"
+        self.canvas.update()
+        self.statusBar().showMessage("Could not open the design.", 8000)
+        log.error("Could not open %s: %s", getattr(self, "_pending_path", "?"), msg)
+
+    def _on_worker_done(self, res: _Loaded) -> None:
+        self.show_loaded(self._pending_path, res.board, res.project, res.copper,
+                         res.features)
+
+    def show_loaded(self, path: Path, board: Board, project: ProjectFile,
+                    copper: BoardCopper, features: BoardFeatures | None = None) -> None:
+        self.design = path
+        self.board = board
+        self.project = project
+        self.copper = copper
+        self.features = features
+        self.selected = self.selected_net = None
+        self.selected_pin = None
+        # FYPA's title form: "FYPA -- <project name>".
+        self.setWindowTitle(f"TYSA -- {path.stem}")
+        self.reload_act.setEnabled(True)
+        self.report_act.setEnabled(True)
+        add_recent_design(str(path.resolve()))
+        self._recompute_xnets()
+        self._fill_layers()
+        self._fill_stackup()
+        self.imp_tab.set_board(board)
+        self.whatif_tab.set_board(board, project.what_ifs)
+        self.coupling_tab.clear()
+        self._results_state = {}
+        self._refresh_tab_strip_state()
+        self.coupling_pair = None
+        self.canvas.violations = []
+        self.canvas.focus_violation = None
+        self.canvas.overlay_lines = np.zeros((0, 2), np.float32)
+        self._fill_rules()
+        self._fill_variants()
+        self.canvas.message = ""
+        self.canvas.set_copper(copper, [(p.x, p.y) for p in board.extract.board_outline])
+        self.canvas.set_features(features)
+        self.features_panel.reset_state()
+        self.features_panel.set_features(features)
+        self.features_panel.set_state(project.viewer_settings.get("board_features") or {})
+        QTimer.singleShot(0, lambda: self.canvas.fit())
+        self._refresh_all()
+        n_x = sum(1 for x in self.xnets.xnets if x.is_extended) if self.xnets else 0
+        msg = (f"Opened {path.name}: {len(board.stackup.copper)} layers, "
+               f"{len(board.nets)} nets, {n_x} extended nets")
+        if board.variant is not None and board.variant.variant is not None:
+            msg += f", variant {board.variant.label}"
+        log.info(msg)
+        self.statusBar().showMessage(msg, 8000)
+        for note in board.stackup.notes:
+            log.warning("Stackup: %s", note)
+        self.loaded.emit()
+
+    # ======================================================================
+    # Model updates
+    # ======================================================================
+
+    def _rules(self) -> XnetRules:
+        r = self.project.xnet_rules if self.project else {}
+        return XnetRules(r.get("max_series_ohm", DEFAULT_MAX_SERIES_OHM),
+                         r.get("min_series_farad", DEFAULT_MIN_SERIES_FARAD))
+
+    def _recompute_xnets(self) -> None:
+        assert self.board is not None and self.project is not None
+        self.xnets = build_extended_nets(self.board, self._rules())
+        self._recompute_tags()
+
+    def _recompute_tags(self) -> None:
+        assert self.board is not None and self.project is not None and self.xnets is not None
+        self.tags = resolve_tags(self.project.net_tags, self.xnets)
+        self.suggestions = suggest_aggressors(self.board, self.xnets, self.tags.by_xnet)
+        for x in self.tags.conflicts:
+            log.warning("%s is tagged both aggressor and victim; the tag is not used.", x)
+
+    def _save_project(self) -> None:
+        if self.project is None or self.design is None:
+            return
+        try:
+            where = save_beside(self.project, self.design)
+            self.statusBar().showMessage(f"Saved {where.name}", 3000)
+        except OSError as e:
+            log.error("Could not save the project: %s", e)
+
+    def _xnet(self, name: str | None) -> ExtendedNet | None:
+        if name is None or self.xnets is None:
+            return None
+        return next((x for x in self.xnets.xnets if x.name == name), None)
+
+    # --- tags / pins -------------------------------------------------------------
+
+    def tag_selected(self, tag: str | None) -> None:
+        if self.selected is None or self.project is None or self.xnets is None:
+            return
+        self._mark_results_stale()
+        tag_xnet(self.project.net_tags, self.xnets, self.selected, tag)
+        self._recompute_tags()
+        self._save_project()
+        self._refresh_all()
+
+    def tag_many(self, xnets: list[str], tag: str | None) -> None:
+        if self.project is None or self.xnets is None:
+            return
+        for name in xnets:
+            tag_xnet(self.project.net_tags, self.xnets, name, tag)
+        self._recompute_tags()
+        self._save_project()
+        self._refresh_all()
+
+    def set_selected_pin_role(self, role: str | None) -> None:
+        if self.selected_pin is None or self.project is None:
+            return
+        self.project.set_pin_role(self.selected_pin.designator, self.selected_pin.pin, role)
+        self._save_project()
+        self._refresh_selection()
+        self._refresh_canvas()
+
+    def select(self, xnet: str | None, net: str | None = None) -> None:
+        self.selected = xnet
+        self.selected_net = net
+        self._refresh_selection()
+        self._refresh_canvas()
+        self._sync_lists_to_selection()
+
+    def clear_selection(self) -> None:
+        self.selected_pin = None
+        self.select(None)
+
+    # ======================================================================
+    # Refresh
+    # ======================================================================
+
+    def _refresh_all(self) -> None:
+        self._fill_signal_list()
+        self._fill_nets_table()
+        self._refresh_selection()
+        self._refresh_canvas()
+
+    def _tag_colour(self, tag: str) -> str:
+        return load_tag_colour(tag)
+
+    def _refresh_canvas(self) -> None:
+        if self.board is None or self.project is None:
+            return
+        hl: list[tuple[frozenset[str], str]] = []
+        if self.show_tags_box.isChecked() and self.tags is not None and self.xnets is not None:
+            members = {x.name: x.nets for x in self.xnets.xnets}
+            for tag in (TAG_VICTIM, TAG_AGGRESSOR):
+                nets = frozenset(n for xn, t in self.tags.by_xnet.items() if t == tag
+                                 for n in members.get(xn, ()))
+                if nets:
+                    hl.append((nets, self._tag_colour(tag)))
+        pair = self.coupling_pair
+        if pair is not None:
+            for name, tag in ((pair[1], TAG_VICTIM), (pair[0], TAG_AGGRESSOR)):
+                x = self._xnet(name)
+                if x is not None:
+                    hl.append((frozenset(x.nets), self._tag_colour(tag)))
+        sel = self._xnet(self.selected)
+        if sel is not None:
+            hl.append((frozenset(sel.nets), DEFAULT_SELECTION_COLOUR))
+        elif self.selected_net:
+            hl.append((frozenset({self.selected_net}), DEFAULT_SELECTION_COLOUR))
+        self.canvas.highlights = hl
+        self.canvas.dim_others = bool(hl)
+        self.canvas.markers = [Marker(x, y, r) for x, y, r in
+                               model.pin_markers(self.board, self.project)]
+        self._apply_features(hl)
+        self.canvas.update()
+
+    def _signal_nets(self, hl: list[tuple[frozenset[str], str]] | None = None) -> frozenset[str]:
+        """Nets of the selected and tagged signals (the Board Features
+        "signals" eye)."""
+        hl = self.canvas.highlights if hl is None else hl
+        out: set[str] = set()
+        for nets, _c in hl:
+            out |= nets
+        return frozenset(out)
+
+    def _apply_features(self, hl=None) -> None:
+        nets = self._signal_nets(hl)
+        self.canvas.feature_draws = self.features_panel.draws(nets)
+        self.canvas.text_draws = self.features_panel.text_draws(nets)
+
+    def _on_features_changed(self) -> None:
+        self._apply_features()
+        self.canvas.update()
+        self._remember_view_settings()
+
+    def _on_layers_changed(self) -> None:
+        p = self.layers_panel
+        self.canvas.visible_layers = p.visible()
+        self.canvas.layer_opacity = p.opacity()
+        self.canvas.layer_solid = p.solid()
+        self.canvas.update()
+        self._remember_view_settings()
+
+    def _on_active_layer(self, lid) -> None:
+        self.canvas.active_layer = lid
+        self.canvas.update()
+        self._remember_view_settings()
+
+    def _remember_view_settings(self) -> None:
+        """Keep the panels' state in the project (saved shortly after the
+        last change, so a run of clicks writes the file once)."""
+        if self.project is None:
+            return
+        self.project.viewer_settings["physical_layers"] = self.layers_panel.state()
+        self.project.viewer_settings["board_features"] = self.features_panel.state()
+        self._view_save_timer.start()
+
+    def _set_selection_enabled(self, on: bool) -> None:
+        for b in (self.btn_aggr, self.btn_vict, self.btn_untag):
+            b.setEnabled(on)
+
+    def _refresh_selection(self) -> None:
+        x = self._xnet(self.selected)
+        board = self.board
+        if board is None:
+            return
+        if x is None:
+            text = (model.describe_net(board, self.selected_net) if self.selected_net
+                    else "Click copper on the board, or a signal in the list.")
+            self.sel_label.setText(text)
+            self._set_selection_enabled(False)
+        else:
+            tag = self.tags.of(x.name) if self.tags else None
+            length, used = model.routed_length(board, x)
+            names = {c.layer_id: c.name for c in board.stackup.copper}
+            parts = [f"<b>{x.name}</b>"
+                     + (f" &nbsp;<i>{TAG_LABEL[tag]}</i>" if tag else "")]
+            if x.is_extended:
+                parts.append("Nets: " + ", ".join(x.nets))
+            for lk in x.links:
+                parts.append(f"Series {lk.designator} {lk.value_text}")
+            for s_ in x.shunts:
+                parts.append(f"Shunt {s_.designator} {s_.value_text} to {s_.to_net}")
+            parts.append(f"Routed {length:.1f} mm"
+                         + (" on " + ", ".join(names.get(lid, str(lid)) for lid in used)
+                            if used else ""))
+            sugg = next((s_ for s_ in self.suggestions if s_.xnet == x.name), None)
+            if sugg is not None:
+                parts.append(f"<i>Suggested aggressor: {sugg.reason}</i>")
+            self.sel_label.setText("<br>".join(parts))
+            self._set_selection_enabled(True)
+        pin = self.selected_pin
+        if pin is not None and self.project is not None:
+            role = self.project.pin_role(pin.designator, pin.pin)
+            self.pin_label.setText(f"Pin {pin.designator}.{pin.pin} on {pin.net or '(no net)'}"
+                                   + (f" - {role}" if role else ""))
+        else:
+            self.pin_label.setText("Click a pad to set a driver or receiver.")
+        for b in (self.btn_drv, self.btn_rcv, self.btn_pin_clear):
+            b.setEnabled(pin is not None)
+
+    def _fill_layers(self) -> None:
+        assert self.board is not None and self.project is not None
+        cu = self.board.stackup.copper
+        colours = {c.layer_id: model.layer_colour(c.index, len(cu)) for c in cu}
+        self.layers_panel.set_layers(
+            [(c.layer_id, c.name + (" (plane)" if c.is_plane else ""), colours[c.layer_id])
+             for c in cu], cu[0].layer_id if cu else None)
+        self.canvas.layer_colours = colours
+        # Bottom first so the top layer draws last.
+        self.canvas.layer_order = [c.layer_id for c in reversed(cu)]
+        self.canvas.visible_layers = {c.layer_id for c in cu}
+        # Plane layers, and signal layers that are mostly pour (a GND or PWR
+        # layer), are drawn faint: a full sheet would hide everything below.
+        fill = self.copper.fill if self.copper is not None else {}
+        # 3D heights: the stackup depths, exaggerated so the board's thickness
+        # shows as about 12 % of its size (real boards are far thinner).
+        b = self.copper.bounds if self.copper is not None else (0.0, 0.0, 1.0, 1.0)
+        extent = max(b[2] - b[0], b[3] - b[1], 1.0)
+        total = max(self.board.stackup.total_thickness_mm, 1e-3)
+        zscale = max(1.0, 0.12 * extent / total)
+        self.canvas.layer_z = {c.layer_id: -(c.z_top_mm + c.thickness_mm / 2) * zscale
+                               for c in cu}
+        self.canvas.faint_layers = {c.layer_id for c in cu
+                                    if c.is_plane or fill.get(c.layer_id, 0.0) > POUR_FILL}
+        self.layers_panel.set_state(self.project.viewer_settings.get("physical_layers") or {})
+        self.canvas.active_layer = self.layers_panel.active
+        p = self.layers_panel
+        self.canvas.visible_layers = p.visible()
+        self.canvas.layer_opacity = p.opacity()
+        self.canvas.layer_solid = p.solid()
+
+    def _signal_label(self, name: str) -> str:
+        tag = self.tags.of(name) if self.tags else None
+        x = self._xnet(name)
+        extra = f"  (+{len(x.nets) - 1})" if x is not None and x.is_extended else ""
+        return f"{TAG_MARK.get(tag or '', '')}{name}{extra}"
+
+    def _fill_signal_list(self) -> None:
+        if self.xnets is None:
+            return
+        text = self.net_filter.text().strip().lower()
+        tagged_only = self.only_tagged.isChecked()
+        self.signal_list.blockSignals(True)
+        self.signal_list.clear()
+        for x in self.xnets.xnets:
+            tag = self.tags.of(x.name) if self.tags else None
+            if tagged_only and not tag:
+                continue
+            if text and not any(text in n.lower() for n in x.nets):
+                continue
+            it = QListWidgetItem(self._signal_label(x.name))
+            it.setData(Qt.ItemDataRole.UserRole, x.name)
+            if tag:
+                it.setForeground(QColor(self._tag_colour(tag)))
+            self.signal_list.addItem(it)
+            if x.name == self.selected:
+                self.signal_list.setCurrentItem(it)
+        self.signal_list.blockSignals(False)
+
+    def _on_signal_list_pick(self, cur: QListWidgetItem | None, _prev=None) -> None:
+        if cur is not None:
+            self.selected_pin = None
+            self.select(cur.data(Qt.ItemDataRole.UserRole))
+
+    def _fill_nets_table(self) -> None:
+        if self.board is None or self.xnets is None or self.tags is None:
+            return
+        rows = model.net_rows(self.board, self.xnets, self.tags, self.suggestions)
+        self._last_rows = rows
+        t = self.nets_table
+        t.blockSignals(True)
+        t.setSortingEnabled(False)
+        t.setRowCount(len(rows))
+        for i, r in enumerate(rows):
+            name = _item(r.xnet)
+            name.setData(Qt.ItemDataRole.UserRole + 1, r.xnet)
+            t.setItem(i, 0, name)
+            tag = _item(TAG_LABEL[r.tag])
+            if r.tag:
+                tag.setForeground(QColor(self._tag_colour(r.tag)))
+            t.setItem(i, 1, tag)
+            t.setItem(i, 2, _item(r.nets))
+            t.setItem(i, 3, _item(r.series))
+            t.setItem(i, 4, _item(r.shunts))
+            t.setItem(i, 5, _item(f"{r.length_mm:.1f}", number=r.length_mm))
+            t.setItem(i, 6, _item(r.layers))
+            t.setItem(i, 7, _item(r.suggestion))
+        t.setSortingEnabled(True)
+        t.blockSignals(False)
+        t.resizeColumnsToContents()
+        for col, cap in ((2, 320), (3, 240), (4, 320), (6, 220)):
+            if t.columnWidth(col) > cap:
+                t.setColumnWidth(col, cap)
+        self._apply_nets_filter()
+
+    def _apply_nets_filter(self) -> None:
+        t = self.nets_table
+        text = self.nets_text.text().strip().lower()
+        mode = self.nets_tag_combo.currentIndex()
+        for row in range(t.rowCount()):
+            name_item, tag_item = t.item(row, 0), t.item(row, 1)
+            nets_item, sugg_item = t.item(row, 2), t.item(row, 7)
+            if name_item is None or tag_item is None or nets_item is None or sugg_item is None:
+                continue
+            tag = tag_item.text()
+            show = (not text or text in nets_item.text().lower()
+                    or text in name_item.text().lower())
+            if mode == 1:
+                show = show and "," in nets_item.text()
+            elif mode == 2:
+                show = show and tag == TAG_LABEL[TAG_AGGRESSOR]
+            elif mode == 3:
+                show = show and tag == TAG_LABEL[TAG_VICTIM]
+            elif mode == 4:
+                show = show and not tag
+            elif mode == 5:
+                show = show and bool(sugg_item.text())
+            show = show and self.nets_filter.accepts(row)
+            t.setRowHidden(row, not show)
+
+    def _table_selected_xnet(self) -> str | None:
+        rows = self.nets_table.selectionModel().selectedRows()
+        if not rows:
+            return None
+        it = self.nets_table.item(rows[0].row(), 0)
+        return it.data(Qt.ItemDataRole.UserRole + 1) if it is not None else None
+
+    def _on_nets_table_pick(self) -> None:
+        name = self._table_selected_xnet()
+        if name is not None and name != self.selected:
+            self.selected_pin = None
+            self.select(name)
+
+    def _on_nets_table_double(self, _row: int, _col: int) -> None:
+        self.tabs.setCurrentWidget(self.board_page)
+        self._zoom_to_selected()
+
+    # --- coupling scan ------------------------------------------------------------
+
+    def show_violations(self, points: list[tuple[float, float]]) -> None:
+        self.canvas.violations = list(points)
+        self.canvas.focus_violation = None
+        self.canvas.update()
+
+    def _on_coupling_pair(self, aggressor: str, victim: str) -> None:
+        res = self.coupling_tab.result
+        if not aggressor or res is None:
+            self.coupling_pair = None
+            self.canvas.overlay_lines = np.zeros((0, 2), np.float32)
+        else:
+            from tysa.coupling import overlay_lines
+            self.coupling_pair = (aggressor, victim)
+            pr = res.coupling.pair(aggressor, victim)
+            self.canvas.overlay_lines = overlay_lines(pr.stretches if pr else [])
+            if pr is not None and pr.stretches:
+                xs = [c for s_ in pr.stretches for c in (s_.a0[0], s_.a1[0], s_.v0[0], s_.v1[0])]
+                ys = [c for s_ in pr.stretches for c in (s_.a0[1], s_.a1[1], s_.v0[1], s_.v1[1])]
+                pad = max(max(xs) - min(xs), max(ys) - min(ys)) * 0.15 + 1.0
+                self.canvas.fit((min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad))
+        self._refresh_canvas()
+
+    def _on_return_issue(self, x: float, y: float) -> None:
+        self.canvas.focus_violation = (x, y)
+        self.canvas.fit((x - 3.0, y - 3.0, x + 3.0, y + 3.0))
+
+    def _on_whatifs_changed(self, scenarios: list[dict]) -> None:
+        if self.project is not None:
+            self.project.what_ifs = scenarios
+            self._save_project()
+
+    def _on_impedance_pick(self, net: str) -> None:
+        if self.xnets is None:
+            return
+        try:
+            self.select(self.xnets.of(net).name, net)
+        except KeyError:
+            self.select(None, net)
+
+    def _sync_lists_to_selection(self) -> None:
+        self.signal_list.blockSignals(True)
+        self.signal_list.setCurrentItem(None)  # ty: ignore[invalid-argument-type]
+        for i in range(self.signal_list.count()):
+            it = self.signal_list.item(i)
+            if it.data(Qt.ItemDataRole.UserRole) == self.selected:
+                self.signal_list.setCurrentItem(it)
+                self.signal_list.scrollToItem(it)
+                break
+        self.signal_list.blockSignals(False)
+        t = self.nets_table
+        t.blockSignals(True)
+        t.clearSelection()
+        for row in range(t.rowCount()):
+            it = t.item(row, 0)
+            if it is not None and it.data(Qt.ItemDataRole.UserRole + 1) == self.selected:
+                t.selectRow(row)
+                t.scrollToItem(it)
+                break
+        t.blockSignals(False)
+
+    def _zoom_to_selected(self) -> None:
+        x = self._xnet(self.selected)
+        if x is None or self.copper is None:
+            return
+        b = model.xnet_bounds(self.copper, x)
+        if b is not None:
+            self.canvas.fit(b)
+
+    # --- canvas ----------------------------------------------------------------
+
+    def _pick_layers(self) -> list[int]:
+        order = list(reversed(self.canvas.layer_order))      # top first
+        vis = [lid for lid in order if lid in self.canvas.visible_layers]
+        act = self.canvas.active_layer
+        if act in vis:
+            vis.remove(act)
+            vis.insert(0, act)
+        return vis
+
+    def _on_canvas_click(self, x: float, y: float) -> None:
+        if self.board is None or self.copper is None or self.xnets is None:
+            return
+        for lid in self._pick_layers():
+            net = self.copper.net_at(lid, x, y)
+            if net is None:
+                continue
+            self.selected_pin = model.pin_at(self.board, lid, x, y)
+            try:
+                xn = self.xnets.of(net).name
+            except KeyError:
+                xn = None
+            self.select(xn, net)
+            return
+        self.clear_selection()
+
+    def hover_text(self, x: float, y: float) -> str | None:
+        """The cursor tooltip's text at world ``(x, y)``, or None."""
+        if self.board is None or self.copper is None:
+            return None
+        info = model.hover_info(self.board, self.copper, self._pick_layers(), x, y,
+                                self.xnets, self.tags)
+        if info is None:
+            return None
+        z0 = None
+        if info.width_mm is not None:
+            key = (info.net, info.layer_id, round(info.width_mm, 4))
+            z0 = next((r.z0 for r in self.imp_tab.rows
+                       if (r.net, r.layer_id, r.width_mm) == key), None)
+        return info.text(z0)
+
+    def _show_hover_tip(self) -> None:
+        from PySide6.QtGui import QCursor
+        from PySide6.QtWidgets import QToolTip
+        if self._hover_xy is None or not self.tooltip_act.isChecked():
+            return
+        if not self.canvas.underMouse():
+            return
+        text = self.hover_text(*self._hover_xy)
+        if text:
+            QToolTip.showText(QCursor.pos(), text, self.canvas)
+        else:
+            QToolTip.hideText()
+
+    def _on_canvas_hover(self, x: float, y: float) -> None:
+        self._hover_xy = (x, y)
+        if self.tooltip_act.isChecked():
+            from PySide6.QtWidgets import QToolTip
+            QToolTip.hideText()
+            self._hover_timer.start()
+        text = f"x {x:.3f}  y {y:.3f} mm"
+        if self.copper is not None:
+            for lid in self._pick_layers():
+                net = self.copper.net_at(lid, x, y)
+                if net is not None:
+                    name = (self.board.stackup.layer(lid).name
+                            if self.board and self.board.stackup.has_layer(lid) else lid)
+                    text += f"   {net or '(no net)'} on {name}"
+                    break
+        self.pos_label.setText(text)
+
+    # --- stackup editor ---------------------------------------------------------
+
+    def _fill_stackup(self) -> None:
+        if self.board is None:
+            return
+        st = self.board.stackup
+        t = self.stack_table
+        t.blockSignals(True)
+        t.setRowCount(len(st.plies))
+        for i, p in enumerate(st.plies):
+            mark = (lambda key, p=p: " ✎" if key in p.overridden else "")
+            name = _item(p.name)
+            name.setData(Qt.ItemDataRole.UserRole, p.name)
+            t.setItem(i, 0, name)
+            t.setItem(i, 1, _item(p.kind))
+            t.setItem(i, 2, _item(f"{p.z_top_mm:.4f}", number=p.z_top_mm))
+            t.setItem(i, 3, _item(f"{p.thickness_mm:.4f}{mark('thickness_mm')}",
+                                  number=p.thickness_mm, editable=True))
+            copper = p.kind == STACK_PLY_COPPER
+            dk = "" if copper or p.dk is None else (
+                f"{p.dk:.2f}{'*' if p.dk_assumed else ''}{mark('dk')}")
+            df = "" if copper or p.df is None else f"{p.df:.4f}{mark('df')}"
+            t.setItem(i, 4, _item(dk, number=p.dk, editable=not copper))
+            t.setItem(i, 5, _item(df, number=p.df, editable=not copper))
+            notes = []
+            if copper:
+                c = next((c for c in st.copper if c.layer_id == p.layer_id), None)
+                if c is not None and c.is_plane:
+                    notes.append(f"plane {c.plane_net or ''}".strip())
+            t.setItem(i, 6, _item(", ".join(notes)))
+        t.blockSignals(False)
+        t.resizeColumnsToContents()
+        self.stack_summary.setText(
+            f"Board thickness {st.total_thickness_mm:.3f} mm"
+            + ("" if not st.notes else "  -  " + " ".join(st.notes)))
+
+    def _on_stack_edit(self, item: QTableWidgetItem) -> None:
+        if self.board is None or self.project is None:
+            return
+        col = item.column()
+        key = {3: "thickness_mm", 4: "dk", 5: "df"}.get(col)
+        name_item = self.stack_table.item(item.row(), 0)
+        if key is None or name_item is None:
+            return
+        ply = name_item.data(Qt.ItemDataRole.UserRole)
+        text = item.text().replace("✎", "").replace("*", "").strip()
+        ov = dict(self.project.stackup_overrides.get(ply, {}))
+        if not text:
+            ov.pop(key, None)
+        else:
+            try:
+                value = float(text)
+            except ValueError:
+                QMessageBox.warning(self, "TYSA", f"{text!r} is not a number.")
+                self._fill_stackup()
+                return
+            if value < 0:
+                QMessageBox.warning(self, "TYSA", "Values can't be negative.")
+                self._fill_stackup()
+                return
+            ov[key] = value
+        if ov:
+            self.project.stackup_overrides[ply] = ov
+        else:
+            self.project.stackup_overrides.pop(ply, None)
+        self.board.set_stackup_overrides(self.project.stackup_overrides)
+        self._save_project()
+        self.imp_tab.set_board(self.board)       # impedances depend on the stackup
+        self._mark_results_stale()
+        QTimer.singleShot(0, self._fill_stackup)
+        log.info("Stackup: %s %s set to %s", ply, key, text or "the design's value")
+
+    def _on_stack_reset(self) -> None:
+        if self.board is None or self.project is None or not self.project.stackup_overrides:
+            return
+        self.project.stackup_overrides.clear()
+        self.board.set_stackup_overrides({})
+        self.imp_tab.set_board(self.board)
+        self._save_project()
+        self._fill_stackup()
+
+    # --- settings ---------------------------------------------------------------
+
+    def _fill_rules(self) -> None:
+        r = self._rules()
+        self.max_r_edit.setText("" if r.max_series_ohm is None else f"{r.max_series_ohm:g}")
+        self.min_c_edit.setText("" if r.min_series_farad is None else f"{r.min_series_farad:g}")
+
+    def _on_apply_rules(self) -> None:
+        if self.project is None:
+            return
+        rules: dict[str, float | None] = {}
+        for key, edit in (("max_series_ohm", self.max_r_edit),
+                          ("min_series_farad", self.min_c_edit)):
+            text = edit.text().strip()
+            if not text:
+                rules[key] = None
+                continue
+            try:
+                rules[key] = parse_si_value(text)
+            except ValueError:
+                QMessageBox.warning(self, "TYSA", f"{text!r} is not a value.")
+                return
+        self.project.xnet_rules = rules
+        self._save_project()
+        self._mark_results_stale()
+        self._recompute_xnets()
+        self._refresh_all()
+        log.info("Extended nets rebuilt: %d extended",
+                 sum(1 for x in self.xnets.xnets if x.is_extended) if self.xnets else 0)
+
+    def _fill_variants(self) -> None:
+        self.variant_combo.clear()
+        if self.design is None or self.project is None:
+            return
+        pv = read_variants(self.design)
+        tool = "KiCad" if self.board is not None and self.board.kind == "kicad" else "Altium"
+        default = f"{tool} default: {pv.current or '[No Variations]'}"
+        self.variant_combo.addItem(default, None)
+        self.variant_combo.addItem("[No Variations]", "")
+        for name in pv.names:
+            self.variant_combo.addItem(name, name)
+        idx = self.variant_combo.findData(self.project.variant)
+        self.variant_combo.setCurrentIndex(max(idx, 0) if self.project.variant is not None else 0)
+
+    def _on_variant(self, index: int) -> None:
+        if self.project is None:
+            return
+        value = self.variant_combo.itemData(index)
+        if value == self.project.variant:
+            return
+        self.project.variant = value
+        self._save_project()
+        self._reload(clean=False)
+
+    def _on_theme(self, index: int) -> None:
+        mode = "dark" if index == 0 else "light"
+        app = QApplication.instance()
+        if app is not None:
+            apply_app_theme(app, mode)
+        save_theme_mode(mode)
+
+    def _update_colour_buttons(self) -> None:
+        for tag, b in self.colour_btns.items():
+            c = self._tag_colour(tag)
+            b.setText(c)
+            b.setIcon(_swatch(c, 14))
+
+    def _on_pick_colour(self, tag: str) -> None:
+        c = QColorDialog.getColor(QColor(self._tag_colour(tag)), self,
+                                  f"{TAG_LABEL[tag]} colour")
+        if c.isValid():
+            save_tag_colour(tag, c.name())
+            self._update_colour_buttons()
+            self._refresh_all()
+
+    # --- signals menu -----------------------------------------------------------
+
+    def _on_suggest(self) -> None:
+        if not self.suggestions:
+            QMessageBox.information(self, "Suggest Aggressors",
+                                    "No untagged signal has an SPI or clock name.")
+            return
+        listing = "\n".join(f"{s.xnet}  ({s.reason})" for s in self.suggestions[:40])
+        more = (f"\n… and {len(self.suggestions) - 40} more"
+                if len(self.suggestions) > 40 else "")
+        box = QMessageBox(self)
+        box.setWindowTitle("Suggest Aggressors")
+        box.setText(f"{len(self.suggestions)} untagged signals have SPI or clock names. "
+                    "Tag them all as aggressors?")
+        box.setDetailedText(listing + more)
+        box.setStandardButtons(QMessageBox.StandardButton.Yes
+                               | QMessageBox.StandardButton.No)
+        if box.exec() == QMessageBox.StandardButton.Yes:
+            self.tag_many([s.xnet for s in self.suggestions], TAG_AGGRESSOR)
+
+    def _on_clear_tags(self) -> None:
+        if self.project is None or not self.project.net_tags:
+            return
+        if QMessageBox.question(self, "Clear All Tags",
+                                f"Remove all {len(self.project.net_tags)} tags?") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        self.project.net_tags.clear()
+        self._recompute_tags()
+        self._save_project()
+        self._refresh_all()
+
+    def _on_about(self) -> None:
+        QMessageBox.about(
+            self, "About TYSA",
+            "<b>TYSA</b> - Transmission-line Y-parameter Signal Analyser<br>"
+            "Signal-integrity analysis for Altium and KiCad PCB designs.<br><br>"
+            "Free software under the GNU AGPL v3 or later. Contains code from "
+            "FYPA; see NOTICE.")
+
+    def showEvent(self, ev) -> None:
+        super().showEvent(ev)
+        if not getattr(self, "_icon_applied", False):
+            self._icon_applied = True
+            apply_window_icon(self)
+
+    def closeEvent(self, ev) -> None:
+        logging.getLogger().removeHandler(self._log_handler)
+        if self.spacemouse is not None:
+            self.spacemouse.shutdown()
+        if self._thread is not None:
+            self._thread.quit()
+            self._thread.wait(2000)
+        super().closeEvent(ev)
+
+    # Themed text colour for labels that need it.
+    @staticmethod
+    def theme_colour(key: str) -> str:
+        return _T()[key]

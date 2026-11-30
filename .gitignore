@@ -29,6 +29,21 @@ dist/
 ExampleDesigns/*
 ExampleProjects/
 
+# ...except FYPA's two shipped sandboxes (copied from FYPA; source files only)
+!ExampleDesigns/Sandbox/
+ExampleDesigns/Sandbox/*
+!ExampleDesigns/Sandbox/*.SchDoc
+!ExampleDesigns/Sandbox/*.SchLib
+!ExampleDesigns/Sandbox/*.PcbDoc
+!ExampleDesigns/Sandbox/*.PcbLib
+!ExampleDesigns/Sandbox/*.PrjPcb
+!ExampleDesigns/Sandbox/*.PrjPcbStructure
+!ExampleDesigns/KiCad_Sandbox/
+ExampleDesigns/KiCad_Sandbox/*
+!ExampleDesigns/KiCad_Sandbox/*.kicad_pcb
+!ExampleDesigns/KiCad_Sandbox/*.kicad_sch
+!ExampleDesigns/KiCad_Sandbox/*.kicad_pro
+
 # Editor metadata
 .vscode/
 .idea/

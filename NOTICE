@@ -1,0 +1,90 @@
+TYSA - Transmission-line Y-parameter Signal Analyser
+Copyright (C) 2026 CuTree Designs
+
+Licensed under the GNU Affero General Public License, version 3 or later.
+See LICENSE for the full text.
+
+================================================================================
+Code from FYPA
+================================================================================
+
+Parts of TYSA are copied from FYPA, the FEM Y-parameter Power Analyser
+(https://github.com/anarthrous-eda/FYPA), at commit a2c931c. FYPA is
+Copyright (C) 2025 CuTree Designs and its contributors, and is licensed under
+the GNU Affero General Public License v3.0 or later. Each copied file names its
+FYPA source in its header:
+
+  tysa/importers/altium/extract.py     <- fypa/altium/extract.py
+  tysa/importers/kicad/__init__.py     <- fypa/kicad/__init__.py
+  tysa/importers/kicad/extract.py      <- fypa/kicad/extract.py
+  tysa/importers/kicad/schematic_nets.py <- fypa/kicad/schematic_nets.py
+  tysa/importers/kicad/sexpr.py        <- fypa/kicad/sexpr.py
+  tysa/importers/design_source.py      <- fypa/design_source.py (part)
+  tysa/importers/_cache_io.py          <- fypa/cli.py (part)
+  tysa/units.py                        <- fypa/altium/annotations.py (part)
+  tysa/netclass.py                     <- fypa/autosetup/nets.py (part)
+  tysa/importers/altium/variants.py    <- fypa/altium/variants.py
+  tysa/importers/kicad/variants.py     <- fypa/kicad/variants.py
+  tysa/geometry/altium_geometry.py     <- fypa/altium_geometry.py
+  tysa/geometry/_clipper_fuse.py       <- fypa/_clipper_fuse.py
+  tysa/viewer/fypa_copies/theme.py     <- fypa/viewer/theme.py
+  tysa/viewer/fypa_copies/numeric.py   <- fypa/viewer/numeric.py
+  tysa/viewer/fypa_copies/table_filter.py <- fypa/viewer/table_filter.py
+  tysa/viewer/fypa_copies/table_export.py <- fypa/viewer/table_export.py
+  tysa/viewer/prefs.py                 <- fypa/viewer/prefs.py (part, adapted)
+  tysa/viewer/fypa_copies/widgets.py   <- fypa/viewer/widgets.py
+  tysa/viewer/fypa_copies/via_kinds.py <- fypa/via_kinds.py
+  tysa/viewer/fypa_copies/spacemouse_nav.py <- fypa/spacemouse_nav.py
+  tysa/viewer/fypa_copies/navlib_camera.py  <- fypa/navlib_camera.py
+  tysa/viewer/fypa_copies/tab_strip.py <- fypa/viewer/tab_strip.py
+  tysa/viewer/recent_panel.py          <- fypa/viewer/recent_panel.py (adapted)
+  tysa/viewer/assets.py (Win32 icon functions) <- fypa/viewer/assets.py (part)
+  tysa/report/html.py (stylesheet)     <- fypa/report/html.py (_CSS)
+
+The report package (tysa/report/), the What-If model (tysa/whatif.py), the
+launcher, the SpaceMouse adapter, and the Physical layers / Board Features
+controls (tysa/viewer/panels.py, tysa/viewer/features.py) follow the
+structure of FYPA's equivalents (fypa/report/, fypa/whatif.py,
+fypa/viewer/launcher.py, fypa/gl_mesh_viewer.py's NavLib methods,
+fypa/viewer/panels/layers.py and overlays.py, fypa/viewer/overlays.py's row
+definitions and default colours, fypa/altium/loader.py's overlay records).
+
+The viewer's layer colours, hotkey and mouse conventions, and OpenGL surface
+setup follow FYPA's viewer (fypa/viewer/, fypa/gl_mesh_viewer.py).
+
+The example designs in ExampleDesigns/Sandbox and ExampleDesigns/KiCad_Sandbox
+are copied from FYPA's ExampleDesigns.
+
+FYPA contributors whose work is in the copied files (from FYPA's NOTICE and
+history):
+
+--------------------------------------------------------------------------------
+Carsten Schurig (cs42)
+--------------------------------------------------------------------------------
+* Fork:     https://github.com/contronix/FYPA
+* License:  Contributed under the GNU Affero General Public License v3.0
+
+--------------------------------------------------------------------------------
+Tomachie LLC
+--------------------------------------------------------------------------------
+* Fork:     https://github.com/Tomachie/FYPA
+* License:  Contributed under the GNU Affero General Public License v3.0
+* Includes: split internal plane support in fypa/altium/extract.py
+
+================================================================================
+Third-party components
+================================================================================
+
+--------------------------------------------------------------------------------
+altium_monkey - Altium PCB project parser
+--------------------------------------------------------------------------------
+* Upstream: https://github.com/wavenumber-eng/altium_monkey
+* License:  GNU Affero General Public License v3.0
+* Used by:  tysa/importers/altium/extract.py (PyPI dependency, unmodified)
+
+================================================================================
+License compatibility
+================================================================================
+
+altium_monkey and the code copied from FYPA are AGPL-3.0, so TYSA is
+distributed under AGPL-3.0-or-later.

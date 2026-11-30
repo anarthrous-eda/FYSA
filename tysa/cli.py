@@ -1,0 +1,406 @@
+"""TYSA command line.
+
+    python TYSA.py summary  DESIGN            nets, layers, stackup, parts
+    python TYSA.py stackup  DESIGN            ply-by-ply stack and gaps
+    python TYSA.py traces   DESIGN [--net N] [--layer L]
+    python TYSA.py xnets    DESIGN [--all] [--max-r OHM] [--min-c F]
+    python TYSA.py tags     DESIGN [--suggest] [--accept] [--set NET TAG]
+    python TYSA.py impedance DESIGN [--net N] [--layer L]
+    python TYSA.py impedance DESIGN --layer L --width W [--gap G]   calculator
+    python TYSA.py gui      [DESIGN]          the board viewer
+
+The project file beside the design (``<design>.tysa``) supplies the variant,
+stackup overrides, extended-net rules and tags; options override it. Only
+``tags --accept`` / ``--set`` write it.
+
+DESIGN is an Altium .PrjPcb / .PcbDoc or a KiCad .kicad_pcb / .kicad_pro.
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import logging
+import sys
+from collections import Counter, defaultdict
+from collections.abc import Sequence
+from pathlib import Path
+
+from tysa.board import NET_GROUND, NET_POWER, NET_SIGNAL, Board, load_board
+from tysa.project_file import NET_TAGS, TAG_AGGRESSOR, ProjectFile, load_beside, save_beside
+from tysa.stackup import Stackup
+from tysa.tags import resolve_tags, suggest_aggressors, tag_xnet
+from tysa.xnets import (
+    DEFAULT_MAX_SERIES_OHM,
+    DEFAULT_MIN_SERIES_FARAD,
+    XnetRules,
+    build_extended_nets,
+)
+
+_DESIGN_HELP = "Altium .PrjPcb / .PcbDoc, or KiCad .kicad_pcb / .kicad_pro"
+
+
+def _layer_name(board: Board, layer_id: int) -> str:
+    st = board.stackup
+    return st.layer(layer_id).name if st.has_layer(layer_id) else str(layer_id)
+
+
+def _fmt_dk(dk: float | None, assumed: bool) -> str:
+    if dk is None:
+        return "-"
+    return f"{dk:.2f}{'*' if assumed else ''}"
+
+
+def format_stackup(st: Stackup) -> str:
+    lines = ["Copper layers (top to bottom):",
+             f"  {'#':>2}  {'Layer':<16} {'Cu mm':>7} {'Below mm':>9} {'Dk':>6}  Notes"]
+    for c in st.copper:
+        notes = []
+        if c.is_plane:
+            notes.append(f"plane {c.plane_net or ''}".strip())
+        if c.mask is not None:
+            notes.append(f"mask {c.mask.thickness_mm:.4f} mm Dk "
+                         f"{_fmt_dk(c.mask.dk, c.mask.dk_assumed)}")
+        below = (f"{c.below.thickness_mm:9.4f} {_fmt_dk(c.below.dk, c.below.dk_assumed):>6}"
+                 if c.below else f"{'-':>9} {'-':>6}")
+        lines.append((f"  {c.index + 1:>2}  {c.name:<16} {c.thickness_mm:7.4f} {below}  "
+                      + ", ".join(notes)).rstrip())
+    lines.append(f"  Board thickness {st.total_thickness_mm:.3f} mm "
+                 "(* = Dk assumed, not in the design)")
+    for n in st.notes:
+        lines.append(f"  Note: {n}")
+    return "\n".join(lines)
+
+
+def format_plies(st: Stackup) -> str:
+    lines = [f"  {'Ply':<34} {'Kind':<11} {'z mm':>8} {'t mm':>8} {'Dk':>6} {'Df':>7}"]
+    for p in st.plies:
+        df = f"{p.df:.4f}" if p.df is not None else "-"
+        lines.append(f"  {p.name:<34} {p.kind:<11} {p.z_top_mm:8.4f} {p.thickness_mm:8.4f} "
+                     f"{_fmt_dk(p.dk, p.dk_assumed):>6} {df:>7}")
+    return "\n".join(lines)
+
+
+def cmd_summary(board: Board) -> str:
+    x = board.extract
+    roles = Counter(board.net_role(n) for n in board.nets)
+    prefixes = Counter(c.prefix or "?" for c in board.components)
+    routed: dict[int, float] = defaultdict(float)
+    routed_nets: set[str] = set()
+    for (net, lid), runs in board.traces.items():
+        routed[lid] += sum(t.length_mm for t in runs)
+        routed_nets.add(net)
+    lines = [
+        f"Design : {board.path.name} ({board.kind})",
+        f"Board  : {len(board.stackup.copper)} copper layers, "
+        f"{len(x.pcb_components)} parts, {len(x.vias)} vias",
+        f"Nets   : {len(board.nets)} ({roles[NET_SIGNAL]} signal, "
+        f"{roles[NET_POWER]} power, {roles[NET_GROUND]} ground); "
+        f"{len(routed_nets)} with routed traces",
+        "Parts  : " + ", ".join(f"{p} {n}" for p, n in prefixes.most_common()),
+        f"Variant: {board.variant.label if board.variant else '-'}"
+        + (f" ({len(board.not_fitted)} parts not fitted)" if board.not_fitted else ""),
+        "",
+        format_stackup(board.stackup),
+        "",
+        "Routed trace length per layer:",
+    ]
+    for c in board.stackup.copper:
+        if routed.get(c.layer_id):
+            lines.append(f"  {c.name:<16} {routed[c.layer_id]:10.1f} mm")
+    for note in x.load_notes:
+        lines.append(f"Note: {note}")
+    return "\n".join(lines)
+
+
+def cmd_traces(board: Board, net: str | None, layer: str | None) -> str:
+    lines = [f"  {'Net':<24} {'Layer':<14} {'Runs':>4} {'Length mm':>10}  Widths mm"]
+    for (n, lid), runs in sorted(board.traces.items()):
+        lname = _layer_name(board, lid)
+        if net is not None and n != net:
+            continue
+        if layer is not None and layer.lower() not in (lname.lower(), str(lid)):
+            continue
+        widths = sorted({w for t in runs for w in t.widths_mm})
+        lines.append(f"  {n:<24} {lname:<14} {len(runs):>4} "
+                     f"{sum(t.length_mm for t in runs):10.2f}  "
+                     + ", ".join(f"{w:g}" for w in widths))
+    if len(lines) == 1:
+        lines.append("  (no routed traces match)")
+    return "\n".join(lines)
+
+
+def cmd_xnets(board: Board, show_all: bool, rules: XnetRules) -> str:
+    res = build_extended_nets(board, rules)
+    shown = [x for x in res.xnets if show_all or x.is_extended]
+    lines = [f"{sum(1 for x in res.xnets if x.is_extended)} extended nets "
+             f"(of {len(res.xnets)} signal nets / groups)"]
+    for x in shown:
+        lines.append(f"{x.name}: {' + '.join(x.nets)}")
+        for lk in x.links:
+            lines.append(f"    series {lk.designator:<8} {lk.value_text or '?':<10} "
+                         f"{lk.net_a} - {lk.net_b}")
+        for s in x.shunts:
+            lines.append(f"    shunt  {s.designator:<8} {s.value_text or '?':<10} "
+                         f"{s.net} - {s.to_net} ({s.to_role})")
+    if res.rejected:
+        lines.append("")
+        lines.append("Not taken as series:")
+        for r in res.rejected:
+            lines.append(f"    {r.designator:<8} {' - '.join(r.nets)}: {r.reason}")
+    return "\n".join(lines)
+
+
+def rules_from(project: ProjectFile, max_r: float | None,
+               min_c: float | None) -> XnetRules:
+    r = project.xnet_rules
+    return XnetRules(
+        max_r if max_r is not None else r.get("max_series_ohm", DEFAULT_MAX_SERIES_OHM),
+        min_c if min_c is not None else r.get("min_series_farad", DEFAULT_MIN_SERIES_FARAD))
+
+
+def cmd_tags(board: Board, project: ProjectFile, rules: XnetRules, suggest: bool,
+             accept: bool, sets: list[list[str]]) -> tuple[str, bool]:
+    """Show, suggest and change tags. Returns the text and whether the
+    project changed."""
+    res = build_extended_nets(board, rules)
+    changed = False
+    lines: list[str] = []
+    for net, tag in sets:
+        tag = tag.lower()
+        if tag not in (*NET_TAGS, "none"):
+            raise SystemExit(f"TYSA: tag must be one of {', '.join(NET_TAGS)}, none")
+        try:
+            xname = res.of(net).name
+        except KeyError:
+            raise SystemExit(f"TYSA: {net} is not a signal net of this design") from None
+        tag_xnet(project.net_tags, res, xname, None if tag == "none" else tag)
+        changed = True
+    tags = resolve_tags(project.net_tags, res)
+    sugg = suggest_aggressors(board, res, tags.by_xnet) if (suggest or accept) else []
+    if accept:
+        for s_ in sugg:
+            tag_xnet(project.net_tags, res, s_.xnet, TAG_AGGRESSOR)
+        changed = changed or bool(sugg)
+        tags = resolve_tags(project.net_tags, res)
+    lines.append(f"Aggressors ({len(tags.aggressors)}): " + ", ".join(tags.aggressors))
+    lines.append(f"Victims ({len(tags.victims)}): " + ", ".join(tags.victims))
+    for x in tags.conflicts:
+        lines.append(f"Conflict: {x} is tagged both aggressor and victim; not used")
+    for n in tags.unknown_nets:
+        lines.append(f"Tag on {n}, which is not a signal net of this design; not used")
+    if sugg and not accept:
+        lines.append("")
+        lines.append(f"Suggested aggressors ({len(sugg)}); --accept to tag them:")
+        for s_ in sugg:
+            lines.append(f"    {s_.xnet:<24} {s_.reason} ({s_.net})")
+    return "\n".join(lines), changed
+
+
+def _find_layer(board: Board, layer: str) -> int:
+    for c in board.stackup.copper:
+        if layer.lower() in (c.name.lower(), str(c.layer_id)):
+            return c.layer_id
+    raise SystemExit(f"TYSA: no copper layer {layer!r} "
+                     f"(layers: {', '.join(c.name for c in board.stackup.copper)})")
+
+
+def cmd_impedance(board: Board, net: str | None, layer: str | None,
+                  width: float | None, gap: float | None) -> str:
+    from tysa.impedance import impedance_rows
+    from tysa.solver2d.board_xsec import pair_impedance, trace_impedance
+    if width is not None:
+        if layer is None:
+            raise SystemExit("TYSA: --width needs --layer")
+        lid = _find_layer(board, layer)
+        z = trace_impedance(board.stackup, lid, width)
+        lines = [f"{z.kind} on {_layer_name(board, lid)}, {width:g} mm wide, "
+                 f"reference {' / '.join(z.refs)}",
+                 f"  Z0 {z.z0:.2f} ohm   eps_eff {z.eps_eff:.3f}   "
+                 f"delay {z.delay_ps_per_mm:.3f} ps/mm   "
+                 f"C {z.c_pf_per_mm:.4f} pF/mm   L {z.l_nh_per_mm:.4f} nH/mm"]
+        if gap is not None:
+            q = pair_impedance(board.stackup, lid, width, gap)
+            lines.append(f"  pair, {gap:g} mm gap: Zdiff {q.zdiff:.2f} ohm  Zodd {q.z_odd:.2f}  "
+                         f"Zeven {q.z_even:.2f}  kL {q.k_l:.4f}  kC {q.k_c:.4f}  "
+                         f"NEXT {q.next_coefficient:.4f}")
+        return "\n".join(lines)
+    lid = _find_layer(board, layer) if layer is not None else None
+    nets = [net] if net is not None else None
+    rows = [r for r in impedance_rows(board, nets) if lid is None or r.layer_id == lid]
+    lines = [f"  {'Net':<24} {'Layer':<14} {'Width mm':>8} {'Length mm':>9} "
+             f"{'Z0 ohm':>7} {'eps_eff':>7} {'Delay ps':>8}  Kind / reference"]
+    for r in rows:
+        lines.append(f"  {r.net:<24} {r.layer:<14} {r.width_mm:8.4g} {r.length_mm:9.2f} "
+                     f"{r.z0:7.2f} {r.eps_eff:7.3f} {r.delay_ps:8.1f}  "
+                     f"{r.kind} / {' / '.join(r.refs)}")
+    if len(lines) == 1:
+        lines.append("  (no routed traces match)")
+    lines.append("Reference planes are the adjacent copper layers, taken as solid.")
+    return "\n".join(lines)
+
+
+def cmd_coupling(board: Board, project: ProjectFile, rise: float | None, top: int,
+                 n_returns: int) -> str:
+    from tysa.coupling import ScanSettings
+    from tysa.scan import run_phase1
+    settings = ScanSettings.from_dict(project.viewer_settings.get("coupling_scan"))
+    if rise is not None:
+        settings.rise_time_ns = rise
+    res = run_phase1(board, project, settings=settings,
+                     progress=lambda m: print(m, file=sys.stderr))
+    sc = res.coupling
+    names = {c.layer_id: c.name for c in board.stackup.copper}
+    lines = [f"Aggressors: {len(sc.aggressors)} ({sc.aggressors_from}); victims: "
+             f"{len(sc.victims)} ({sc.victims_from}); rise time {settings.rise_time_ns:g} ns",
+             f"{len(sc.pairs)} coupled pairs. Crosstalk as % of the aggressor's swing, "
+             "matched terminations, stretches summed (an upper bound).",
+             f"  {'Aggressor':<18} {'Victim':<20} {'Same mm':>8} {'Broad mm':>8} "
+             f"{'Gap mm':>7} {'kC':>6} {'NEXT %':>7} {'FEXT %':>7}  Layers"]
+    for p in sc.pairs[:top]:
+        lines.append(f"  {p.aggressor:<18} {p.victim:<20} {p.length_same:8.1f} "
+                     f"{p.length_broadside:8.1f} {p.min_spacing:7.3f} {p.max_kc:6.3f} "
+                     f"{100 * p.next:7.2f} {100 * p.fext:7.2f}  "
+                     + ", ".join(names.get(lid, str(lid)) for lid in sorted(p.layers)))
+    lines.append("")
+    lines.append(f"Return paths of {len(res.checked)} signals: {len(res.returns)} issues")
+    for i in res.returns[:n_returns]:
+        lines.append(f"  {i.kind:<14} {i.net:<18} {names.get(i.layer_id, i.layer_id)!s:<10} "
+                     f"({i.x:.2f}, {i.y:.2f})  {i.detail}")
+    return "\n".join(lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="TYSA", description="TYSA signal-integrity tools")
+    p.add_argument("-v", "--verbose", action="store_true", help="Log progress")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def design_cmd(name: str, help_: str) -> argparse.ArgumentParser:
+        sp = sub.add_parser(name, help=help_)
+        sp.add_argument("design", type=Path, help=_DESIGN_HELP)
+        sp.add_argument("--clean", action="store_true",
+                        help="Ignore the extract cache and read the design again")
+        sp.add_argument("--variant", default=None,
+                        help="Assembly variant to apply (default: the one Altium "
+                             "has selected; \"\" for the base design)")
+        return sp
+
+    sp = sub.add_parser("gui", help="Open the board viewer")
+    sp.add_argument("design", type=Path, nargs="?", default=None, help=_DESIGN_HELP)
+    design_cmd("summary", "Summarise nets, layers, stackup and parts")
+    design_cmd("stackup", "Show the ply-by-ply stack and the gap per layer")
+    sp = design_cmd("traces", "Routed trace length and widths per net and layer")
+    sp.add_argument("--net", help="Only this net")
+    sp.add_argument("--layer", help="Only this layer (name or id)")
+    sp = design_cmd("xnets", "Extended nets through series parts")
+    sp.add_argument("--all", action="store_true",
+                    help="Also list signal nets with no series part")
+    sp.add_argument("--max-r", type=float, default=None,
+                    help="Largest resistor taken as series, ohms (default "
+                         f"{DEFAULT_MAX_SERIES_OHM:g}, or the project's)")
+    sp.add_argument("--min-c", type=float, default=None,
+                    help="Smallest capacitor taken as AC coupling, farads (default "
+                         f"{DEFAULT_MIN_SERIES_FARAD:g}, or the project's)")
+    sp = design_cmd("impedance", "Trace impedance from the 2D field solver")
+    sp.add_argument("--net", help="Only this net")
+    sp.add_argument("--layer", help="Only this layer (name or id)")
+    sp.add_argument("--width", type=float, help="Calculator: trace width, mm")
+    sp.add_argument("--gap", type=float, help="Calculator: pair gap (edge to edge), mm")
+    sp = design_cmd("coupling", "Coupling scan: aggressor -> victim ranking and return paths")
+    sp.add_argument("--rise", type=float, help="Aggressor rise time, ns (default 1)")
+    sp.add_argument("--top", type=int, default=25, help="Pairs to list (default 25)")
+    sp.add_argument("--returns", type=int, default=25,
+                    help="Return-path issues to list (default 25)")
+    sp = design_cmd("report", "Write a design report (HTML or PDF)")
+    sp.add_argument("output", type=Path, help="Report file; .html or .pdf picks the format")
+    sp.add_argument("--target", type=float, help="Target impedance, ohms (default: the "
+                    "project's, else unchecked)")
+    sp.add_argument("--tol", type=float, help="Impedance tolerance, %% (default 10)")
+    sp.add_argument("--scope", choices=("signals", "tagged"),
+                    help="Impedance rows for all routed signals or only tagged ones")
+    sp.add_argument("--detail", choices=("all", "failing"), help="Impedance rows to list")
+    sp.add_argument("--author", help="Prepared by")
+    sp.add_argument("--revision", help="Design revision")
+    sp.add_argument("--json", action="store_true", help="Also write the numbers as JSON")
+    sp.add_argument("--fail-exit", action="store_true",
+                    help="Exit with status 1 when the report has a failure")
+    sp = design_cmd("tags", "Aggressor / victim tags, and aggressor suggestions")
+    sp.add_argument("--suggest", action="store_true",
+                    help="List suggested aggressors (SPI, clocks) from net names")
+    sp.add_argument("--accept", action="store_true",
+                    help="Tag every suggested aggressor, and save")
+    sp.add_argument("--set", nargs=2, action="append", default=[],
+                    metavar=("NET", "TAG"),
+                    help="Tag the extended net containing NET as aggressor, "
+                         "victim or none, and save (repeatable)")
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    if argv is None and len(sys.argv) == 1:
+        # No arguments (double-click, or Run in the IDE): open the launcher,
+        # as FYPA does.
+        logging.basicConfig(level=logging.WARNING,
+                            format="%(levelname)s %(name)s: %(message)s")
+        from tysa.viewer.app import main as gui_main
+        return gui_main(None)
+    args = build_parser().parse_args(argv)
+    # Part values carry characters such as "Ω" that the Windows console code
+    # page can't encode: write UTF-8 when redirected, and never fail on one.
+    # (pytest's capture replaces stdout with an object that is not a
+    # TextIOWrapper; leave that alone.)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        if sys.stdout.isatty():
+            sys.stdout.reconfigure(errors="replace")
+        else:
+            sys.stdout.reconfigure(encoding="utf-8")
+    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
+                        format="%(levelname)s %(name)s: %(message)s")
+    if args.command == "gui":
+        from tysa.viewer.app import main as gui_main
+        return gui_main(args.design)
+    if not args.design.exists():
+        print(f"TYSA: design not found: {args.design}", file=sys.stderr)
+        return 2
+    project = load_beside(args.design)
+    variant = args.variant if args.variant is not None else project.variant
+    board = load_board(args.design, read_cache=not args.clean, variant=variant)
+    board.set_stackup_overrides(project.stackup_overrides)
+    if board.variant is not None and board.variant.note:
+        print(f"TYSA: {board.variant.note}", file=sys.stderr)
+    if args.command == "summary":
+        out = cmd_summary(board)
+    elif args.command == "stackup":
+        out = format_stackup(board.stackup) + "\n\nPlies (top to bottom):\n" \
+            + format_plies(board.stackup)
+    elif args.command == "traces":
+        out = cmd_traces(board, args.net, args.layer)
+    elif args.command == "coupling":
+        out = cmd_coupling(board, project, args.rise, args.top, args.returns)
+    elif args.command == "report":
+        from tysa.report import ReportSettings, build_report, write_report
+        from tysa.report.model import FAIL
+        settings = ReportSettings.from_dict(project.report_settings)
+        for key, value in (("z0_target", args.target), ("z0_tol_pct", args.tol),
+                           ("scope", args.scope), ("detail", args.detail),
+                           ("author", args.author), ("revision", args.revision)):
+            if value is not None:
+                setattr(settings, key, value)
+        report = build_report(board, project, settings)
+        written = write_report(report, args.output, json_sidecar=args.json)
+        sev, head, _ = report.verdict()
+        print(f"{sev}: {head}")
+        for path in written:
+            print(f"Wrote {path}")
+        return 1 if args.fail_exit and sev == FAIL else 0
+    elif args.command == "impedance":
+        out = cmd_impedance(board, args.net, args.layer, args.width, args.gap)
+    elif args.command == "xnets":
+        out = cmd_xnets(board, args.all, rules_from(project, args.max_r, args.min_c))
+    else:
+        out, changed = cmd_tags(board, project, rules_from(project, None, None),
+                                args.suggest, args.accept, args.set)
+        if changed:
+            where = save_beside(project, args.design)
+            out += f"\nSaved {where}"
+    print(out)
+    return 0
