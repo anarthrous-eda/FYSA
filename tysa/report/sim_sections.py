@@ -38,8 +38,9 @@ def noise_section(noise, supply=None) -> tuple[SimSection, list[Finding]]:
             f"({s.pattern} activity); peaks add every path with the edges aligned (worst "
             "case), in-band noise is the rms below the victim's own filter corner at its "
             "receiver. Supply-path figures use "
-            + ("FYPA's PDN Touchstone where mapped, else " if supply else "")
-            + "an estimated rail impedance. Return-path ground bounce is listed in TYSA's "
+            + ("FYPA's PDN export where a file covers the rail, else " if supply else "")
+            + "an estimated rail impedance (each line in TYSA's Noise tab says which). "
+            "Return-path ground bounce is listed in TYSA's "
             "Noise tab as a warning and is not in these totals.")
     findings = []
     over = [r for r, st in zip(noise.victims, statuses, strict=False) if st == WARN]

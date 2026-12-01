@@ -278,6 +278,9 @@ def _map_model_paths(models: dict[str, Any], fn) -> dict[str, Any]:
     pdn = out.get("pdn")
     if isinstance(pdn, dict) and pdn.get("touchstone"):
         pdn["touchstone"] = fn(pdn["touchstone"])
+    for entry in (pdn or {}).get("files") or [] if isinstance(pdn, dict) else []:
+        if isinstance(entry, dict) and entry.get("touchstone"):
+            entry["touchstone"] = fn(entry["touchstone"])
     return out
 
 

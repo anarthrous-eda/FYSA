@@ -10,7 +10,8 @@ Three pages:
   groups, with units and help.
 * **Models** - per part: an IBIS file and component, PSRR, EMIRR, and
   whether it is a regulator; per pin: a resistance / capacitance override
-  and a role; the PDN Touchstone file from FYPA with its port map.
+  and a role; the PDN Touchstone files FYPA exports (one per rail), their
+  ports mapped to parts by the .ports.json FYPA writes beside each.
 
 Every change is saved to the project file and marks the results out of
 date.
@@ -18,6 +19,7 @@ date.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from dataclasses import fields
 
 from PySide6.QtCore import Qt
@@ -65,6 +67,7 @@ class SimSetupTab(QWidget):
         super().__init__(parent)
         self.main = window
         self._loading = False
+        self._pdn_entries: list[dict] = []
         lay = QVBoxLayout(self)
         self.pages = QTabWidget()
         lay.addWidget(self.pages)
@@ -301,23 +304,35 @@ class SimSetupTab(QWidget):
         gl.addLayout(hb)
         lay.addWidget(g, 1)
 
-        g = QGroupBox("Power distribution (FYPA Touchstone)")
+        g = QGroupBox("Power distribution (FYPA PDN export)")
+        g.setToolTip("Touchstone files from FYPA (FYPA.py export-z, or the Impedance tab's "
+                     "Touchstone export), one per rail. The .ports.json FYPA writes beside "
+                     "each file maps its ports to parts; a rail with no file is estimated.")
         gl = QVBoxLayout(g)
+        self.pdn_files = QTableWidget(0, 4)
+        self.pdn_files.setHorizontalHeaderLabels(["File", "Rail", "Level", "Ports"])
+        self.pdn_files.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.pdn_files.verticalHeader().setVisible(False)
+        self.pdn_files.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.pdn_files.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.pdn_files.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.pdn_files.itemSelectionChanged.connect(self._show_pdn_ports)
+        gl.addWidget(self.pdn_files)
         hb = QHBoxLayout()
-        self.pdn_path = QLineEdit()
-        self.pdn_path.setPlaceholderText("No file: each rail's impedance is estimated")
-        self.pdn_path.editingFinished.connect(self._on_models_changed)
-        browse = QPushButton("Browse…")
-        browse.clicked.connect(self._browse_pdn)
-        hb.addWidget(self.pdn_path, 1)
-        hb.addWidget(browse)
+        add = QPushButton("Add files…")
+        add.clicked.connect(self._browse_pdn)
+        rm = QPushButton("Remove selected")
+        rm.clicked.connect(self._remove_pdn)
+        for x in (add, rm):
+            hb.addWidget(x)
+        hb.addStretch(1)
         gl.addLayout(hb)
-        self.pdn_ports = QTableWidget(0, 2)
-        self.pdn_ports.setHorizontalHeaderLabels(["Touchstone port", "Maps to (PART.PIN or "
-                                                  "rail:NAME)"])
-        self.pdn_ports.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.pdn_ports = QTableWidget(0, 3)
+        self.pdn_ports.setHorizontalHeaderLabels(
+            ["Touchstone port", "From FYPA", "Override (PART, PART.PIN or rail:NAME)"])
+        self.pdn_ports.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.pdn_ports.verticalHeader().setVisible(False)
-        self.pdn_ports.itemChanged.connect(self._on_models_changed)
+        self.pdn_ports.itemChanged.connect(self._on_pdn_port_edited)
         gl.addWidget(self.pdn_ports)
         lay.addWidget(g, 1)
         return w
@@ -392,29 +407,98 @@ class SimSetupTab(QWidget):
 
     def _browse_pdn(self) -> None:
         start = str(self.main.design.parent) if self.main.design else ""
-        path, _ = QFileDialog.getOpenFileName(self, "PDN Touchstone (from FYPA)", start,
-                                              "Touchstone (*.s*p *.ts);;All files (*)")
-        if path:
-            self.pdn_path.setText(path)
-            self._load_pdn_ports(path, {})
+        paths, _ = QFileDialog.getOpenFileNames(self, "PDN Touchstone files (from FYPA)", start,
+                                                "Touchstone (*.s*p *.ts);;All files (*)")
+        self.add_pdn_files(paths)
+
+    def add_pdn_files(self, paths: list[str]) -> None:
+        known = {e["touchstone"] for e in self._pdn_entries}
+        added = [p for p in paths if p not in known]
+        for path in added:
+            self._pdn_entries.append({"touchstone": path, "ports": {}})
+        if added:
+            self._fill_pdn_files(len(self._pdn_entries) - 1)
             self._on_models_changed()
 
-    def _load_pdn_ports(self, path: str, mapping: dict) -> None:
-        names: list[str] = list(mapping)
+    def _remove_pdn(self) -> None:
+        r = self.pdn_files.currentRow()
+        if 0 <= r < len(self._pdn_entries):
+            del self._pdn_entries[r]
+            self._fill_pdn_files(min(r, len(self._pdn_entries) - 1))
+            self._on_models_changed()
+
+    @staticmethod
+    def _pdn_info(path: str) -> tuple[list[str], dict, dict[str, str], str]:
+        """Port names, FYPA's port map document, its port -> part map, and a
+        problem to show (or "")."""
+        from tysa.sim.pdn import read_port_map
+        from tysa.sim.touchstone import read_touchstone
         try:
-            from tysa.sim.touchstone import read_touchstone
-            names = list(dict.fromkeys([*read_touchstone(path).ports, *names]))
-        except Exception as e:  # noqa: BLE001 - a missing file just shows the saved map
-            log.info("PDN Touchstone not read: %s", e)
+            names = list(read_touchstone(path).ports)
+        except Exception as e:  # noqa: BLE001 - shown in the table
+            return [], {}, {}, f"not read: {e}"
+        doc = read_port_map(path) or {}
+        parts = {str(p.get("name")): str(p.get("designator") or "")
+                 for p in doc.get("ports") or [] if isinstance(p, dict)}
+        return names, doc, parts, "" if doc else "no .ports.json"
+
+    def _fill_pdn_files(self, select: int = 0) -> None:
         was = self._loading
         self._loading = True
-        self.pdn_ports.setRowCount(len(names))
-        for i, n in enumerate(names):
-            it = QTableWidgetItem(n)
-            it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.pdn_ports.setItem(i, 0, it)
-            self.pdn_ports.setItem(i, 1, QTableWidgetItem(str(mapping.get(n, ""))))
-        self._loading = was
+        try:
+            self.pdn_files.setRowCount(len(self._pdn_entries))
+            for r, e in enumerate(self._pdn_entries):
+                names, doc, _parts, problem = self._pdn_info(e["touchstone"])
+                cells = [Path(e["touchstone"]).name, str(doc.get("rail") or "-"),
+                         str(doc.get("level") or "-"),
+                         f"{len(names)}" + (f" ({problem})" if problem else "")]
+                for c, text in enumerate(cells):
+                    it = QTableWidgetItem(text)
+                    if c == 0:
+                        it.setToolTip(e["touchstone"])
+                    self.pdn_files.setItem(r, c, it)
+            if self._pdn_entries:
+                self.pdn_files.selectRow(max(select, 0))
+        finally:
+            self._loading = was
+        self._show_pdn_ports()
+
+    def _show_pdn_ports(self) -> None:
+        r = self.pdn_files.currentRow()
+        was = self._loading
+        self._loading = True
+        try:
+            if not 0 <= r < len(self._pdn_entries):
+                self.pdn_ports.setRowCount(0)
+                return
+            e = self._pdn_entries[r]
+            names, _doc, parts, _problem = self._pdn_info(e["touchstone"])
+            overrides = dict(e.get("ports") or {})
+            names = list(dict.fromkeys([*names, *overrides]))
+            self.pdn_ports.setRowCount(len(names))
+            for i, n in enumerate(names):
+                for c, text in enumerate((n, parts.get(n, "") or "-",
+                                          str(overrides.get(n, "")))):
+                    it = QTableWidgetItem(text)
+                    if c < 2:
+                        it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                    self.pdn_ports.setItem(i, c, it)
+        finally:
+            self._loading = was
+
+    def _on_pdn_port_edited(self, *_a) -> None:
+        if self._loading:
+            return
+        r = self.pdn_files.currentRow()
+        if not 0 <= r < len(self._pdn_entries):
+            return
+        ports = {}
+        for i in range(self.pdn_ports.rowCount()):
+            a, b = self.pdn_ports.item(i, 0), self.pdn_ports.item(i, 2)
+            if a and b and b.text().strip():
+                ports[a.text()] = b.text().strip()
+        self._pdn_entries[r]["ports"] = ports
+        self._on_models_changed()
 
     def model_set(self) -> ModelSet:
         parts: dict[str, dict] = {}
@@ -456,14 +540,10 @@ class SimSetupTab(QWidget):
                 spec["role"] = combo.currentText()
             pins[k.text().strip()] = spec
         pdn: dict = {}
-        if self.pdn_path.text().strip():
-            pdn["touchstone"] = self.pdn_path.text().strip()
-            ports = {}
-            for r in range(self.pdn_ports.rowCount()):
-                a, b = self.pdn_ports.item(r, 0), self.pdn_ports.item(r, 1)
-                if a and b and b.text().strip():
-                    ports[a.text()] = b.text().strip()
-            pdn["ports"] = ports
+        if self._pdn_entries:
+            pdn["files"] = [{"touchstone": e["touchstone"],
+                             **({"ports": dict(e["ports"])} if e.get("ports") else {})}
+                            for e in self._pdn_entries]
         return ModelSet(pins=pins, parts=parts, pdn=pdn)
 
     def _on_models_changed(self, *_a) -> None:
@@ -510,8 +590,9 @@ class SimSetupTab(QWidget):
                 r = self.pins.rowCount()
                 self.pins.insertRow(r)
                 self._fill_pin_row(r, key, spec)
-            self.pdn_path.setText(str(ms.pdn.get("touchstone") or ""))
-            self._load_pdn_ports(self.pdn_path.text(), dict(ms.pdn.get("ports") or {}))
+            from tysa.sim.pdn import pdn_entries
+            self._pdn_entries = pdn_entries(ms.pdn)
+            self._fill_pdn_files(0)
         finally:
             self._loading = False
         self._count_rules(SignalRules.from_dict(project.signal_rules))

@@ -451,6 +451,18 @@ def test_simulation_tabs(qapp, tmp_path):
     w.sim_setup._add_pin()
     w.sim_setup.pins.item(0, 2).setText("10")
     assert w.project.models["pins"]["U4.1"] == {"c": pytest.approx(10e-12)}
+    # A PDN export from FYPA: its port map fills the ports table.
+    from .test_pdn import fypa_export
+    ts = fypa_export(tmp_path, "3V3", ["U1", "U5"], 0.05, 0.02)
+    w.sim_setup.add_pdn_files([str(ts)])
+    files = w.sim_setup.pdn_files
+    assert files.rowCount() == 1 and files.item(0, 1).text() == "3V3"
+    ports = w.sim_setup.pdn_ports
+    assert [ports.item(i, 1).text() for i in range(ports.rowCount())] == ["U1", "U5"]
+    assert w.project.models["pdn"]["files"][0]["touchstone"] == str(ts)
+    ports.item(0, 2).setText("rail:3V3")
+    assert w.project.models["pdn"]["files"][0]["ports"] == {"U1_probe": "rail:3V3"}
+    ports.item(0, 2).setText("")
     # Noise.
     w.noise_tab.run()
     assert w.noise_tab.wait(600), w.noise_tab.status.text()

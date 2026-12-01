@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
+
+import pytest
 
 from tysa.cli import main
 
@@ -76,3 +79,15 @@ def test_simulation_commands(capsys, tmp_path):
     assert main(["sparams", design, str(s2p), "--net", "P1V_TRACE", "--port", "J12.1",
                  "--port", "J11.1", "--fmax", "5e9", "--points", "50"]) == 0
     assert s2p.is_file() and "2 ports" in capsys.readouterr().out
+    # noise --pdn adds a FYPA export to the project's PDN files (--save keeps it).
+    import json
+
+    from .test_pdn import fypa_export
+    ts = fypa_export(tmp_path, "P1V_TRACE", ["J12", "J11"], 0.05, 0.02)
+    assert main(["noise", design, "--pdn", str(ts), "--save"]) == 0
+    capsys.readouterr()
+    (proj,) = tmp_path.glob("*.tysa")
+    files = json.loads(proj.read_text(encoding="utf-8"))["models"]["pdn"]["files"]
+    assert [Path(f["touchstone"]).name for f in files] == [ts.name]
+    with pytest.raises(SystemExit, match="PDN file not found"):
+        main(["noise", design, "--pdn", str(tmp_path / "missing.s2p")])

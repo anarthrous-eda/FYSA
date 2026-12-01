@@ -331,6 +331,9 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
     say = progress or (lambda _m: None)
     notes: list[str] = []
     hops = find_hops(board, mset)
+    from tysa.sim.pdn import load_pdn
+    pdn = load_pdn(mset.pdn)
+    notes += pdn.problems
     rails: dict[str, RailModel] = {}
 
     def rail(name: str) -> RailModel:
@@ -347,6 +350,7 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
     f_clk = clk.freqs(n_h)
     rail_load: dict[str, float] = {}
     rail_drivers: dict[str, list[str]] = {}
+    rail_driver_parts: dict[str, list[str]] = {}
     for a in scan.aggressors:
         ax = _xnet(xnets, a)
         drv = choose_driver(board, ax, project, mset, bus)
@@ -366,6 +370,9 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
             drv_list = rail_drivers.setdefault(net, [])
             if a not in drv_list:
                 drv_list.append(a)
+            parts_list = rail_driver_parts.setdefault(net, [])
+            if drv[0] not in parts_list:
+                parts_list.append(drv[0])
     rail_current = {r: c * s.v_io / s.rise_s for r, c in rail_load.items()}
 
     budgets: list[VictimBudget] = []
@@ -408,7 +415,9 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
                         continue
                     coeff_clk = supply_current_coeffs(clk, rail_load[arail], n_h)
                     coeff_b = supply_current_coeffs(stim_band, rail_load[arail], n_b)
-                    z_a = _rail_impedance(mset, rail(arail), arail, key, f_all, s)
+                    z_a, z_src = _rail_impedance(pdn, rail(arail), arail,
+                                                 rail_driver_parts.get(arail, []), key,
+                                                 chain[0].part if chain else None, f_all, s)
                     t_chain = np.ones(len(f_all))
                     for hp in chain:
                         rail(hp.to_rail)
@@ -429,8 +438,8 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
                     line = BudgetLine(
                         "supply", route,
                         f"{len(rail_drivers.get(arail, []))} driver(s), {i_amp:.3g} A peak; "
-                        f"{key[0]} ({role}) PSRR {psrr:g} dB; {rail(arail).source} PDN",
-                        peak, ib, estimate=rail(arail).source == "estimate")
+                        f"{key[0]} ({role}) PSRR {psrr:g} dB; {z_src}",
+                        peak, ib, estimate=z_src.startswith("estimated"))
                     if best is None or line.peak_v > best.peak_v:
                         best = line
                 if best is not None:
@@ -451,30 +460,18 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
                         settings=s, notes=notes)
 
 
-def _rail_impedance(models: ModelSet, r: RailModel, rail: str, victim_key, f: np.ndarray,
-                    s: SimSettings) -> np.ndarray:
-    """|Z| of *rail* (the Touchstone transfer impedance when the PDN file
-    maps both ends, else the estimate)."""
-    pdn = models.pdn or {}
-    path = pdn.get("touchstone")
-    ports = pdn.get("ports") or {}
-    if path:
-        try:
-            from tysa.sim.netparams import interpolate
-            from tysa.sim.touchstone import read_touchstone
-            net = read_touchstone(path)
-            idx = {str(v): i for i, v in enumerate(net.ports)}
-            by_map = {str(v): idx.get(str(k), None) for k, v in ports.items()}
-            a = by_map.get(f"rail:{rail}")
-            b = by_map.get(f"{victim_key[0]}.{victim_key[1]}") if victim_key else None
-            b = by_map.get(f"rail:{rail}") if b is None else b
-            if a is not None and b is not None:
-                z = interpolate(net.freqs_hz, net.z(), np.asarray(f, float))
-                r.source = f"Touchstone {path}"
-                return np.abs(z[:, a, b])
-        except Exception as e:  # noqa: BLE001 - fall back to the estimate
-            log.warning("PDN Touchstone not used: %s", e)
-    return np.abs(r.z(f, s))
+def _rail_impedance(pdn, r: RailModel, rail: str, drivers: list[str],
+                    victim_key: tuple[str, str] | None, via_part: str | None,
+                    f: np.ndarray, s: SimSettings) -> tuple[np.ndarray, str]:
+    """``(|Z|, source)`` of *rail* from its drivers to the victim end: FYPA's
+    PDN export when a file covers the rail and its ports reach the parts
+    (see :mod:`tysa.sim.pdn`), else the estimate, with the reason."""
+    z, why = pdn.transfer(rail, drivers, victim_key, via_part, f)
+    if z is not None:
+        return z, why
+    if pdn.files:
+        return np.abs(r.z(f, s)), f"estimated PDN ({why})"
+    return np.abs(r.z(f, s)), "estimated PDN"
 
 
 def _return_lines(board, v, returns: Sequence, s: SimSettings, filt: float = 1.0

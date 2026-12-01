@@ -7,7 +7,8 @@
 ``sparams``  Touchstone export of a net's or pair's interconnect
 
 Simulation settings come from the project file; ``--set name=value``
-overrides one for this run (``--save`` keeps it).
+overrides one for this run, and ``noise --pdn FILE`` adds a PDN export from
+FYPA (``--save`` keeps either).
 """
 from __future__ import annotations
 
@@ -43,6 +44,10 @@ def add_parsers(sub, design_cmd) -> None:
     sp.add_argument("--victim", action="append", default=[], metavar="PATTERN",
                     help="Only victims matching (repeatable)")
     sp.add_argument("--no-supply", action="store_true", help="Crosstalk only")
+    sp.add_argument("--pdn", action="append", default=[], metavar="FILE",
+                    help="A rail's PDN Touchstone file from FYPA (FYPA.py export-z); its "
+                         ".ports.json maps the ports to parts. Repeatable; added to the "
+                         "project's files for this run (--save keeps them)")
     sp.add_argument("--spacing", type=float, help="What-if: scale every coupled gap")
     sp.add_argument("--guard", action="store_true", help="What-if: grounded guard traces")
     sp.add_argument("--series-r", type=float, help="What-if: series R at aggressor drivers")
@@ -85,6 +90,27 @@ def _settings(project: ProjectFile, pairs: list[str], save: bool):
         if save:
             project.sim_settings = s.changed()
     return s
+
+
+def _with_pdn(project: ProjectFile, files: list[str], save: bool):
+    """The project's models with *files* added to its PDN files."""
+    from tysa.sim.models import ModelSet
+    from tysa.sim.pdn import pdn_entries
+    ms = ModelSet.from_dict(project.models)
+    if not files:
+        return ms
+    entries = pdn_entries(ms.pdn)
+    known = {str(Path(e["touchstone"]).resolve()) for e in entries}
+    for f in files:
+        path = Path(f)
+        if not path.is_file():
+            raise SystemExit(f"TYSA: PDN file not found: {f}")
+        if str(path.resolve()) not in known:
+            entries.append({"touchstone": str(path.resolve())})
+    ms.pdn = {"files": entries}
+    if save:
+        project.models = ms.to_dict()
+    return ms
 
 
 def _xnets(board, project):
@@ -153,8 +179,9 @@ def cmd_noise(board, project: ProjectFile, args) -> str:
         from tysa.board import project_cache_dir
         from tysa.viewer.copper import load_or_build_copper
         copper = load_or_build_copper(board, project_cache_dir(board.path))
+        models = _with_pdn(project, args.pdn, args.save)
         sup = run_supply(board, project, x, p1.coupling, noise, settings=s, returns=p1.returns,
-                         copper=copper, progress=say)
+                         copper=copper, progress=say, models=models)
         budgets = {b.victim: b for b in sup.budgets}
         for n in sup.notes:
             lines.append(f"Note: {n}")

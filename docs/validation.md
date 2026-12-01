@@ -163,11 +163,22 @@ The other modules are checked the same way:
 - Aggressors are simulated **one victim at a time**, each with its
   strongest aggressors; coupling between aggressors is not included, and
   stretches that overlap on a victim's track keep only the strongest.
-- The **supply path** uses an estimated rail impedance (regulator R + L,
-  each decoupling capacitor with mounted ESR and ESL, the rail's plane
-  capacitance) unless FYPA's PDN Touchstone file is given. The estimate has
-  no spreading inductance. Device PSRR is a single-pole model unless set
-  per part.
+- The **supply path** uses FYPA's PDN export for a rail when one is given
+  (`FYPA.py export-z`, one Touchstone file per rail, added in Simulation >
+  Models or with `noise --pdn FILE`): the transfer impedance from a port on
+  one of the switching drivers to a port on the victim part, or on the
+  regulator or filter feeding it. The `.ports.json` FYPA writes beside each
+  file maps its ports to parts, so there is nothing to set up; a port can be
+  re-mapped by hand. When only one end has a port, the self impedance there
+  is used for both ends, and the budget line says so. FYPA's ports are its
+  probes, which default to the rail's loads: add a probe on the switching
+  part in FYPA for a true transfer impedance. Above the file's highest
+  frequency the last value is held.
+- Otherwise the rail impedance is **estimated** (regulator R + L, each
+  decoupling capacitor with mounted ESR and ESL, the rail's plane
+  capacitance), and each budget line says which was used and why. The
+  estimate has no spreading inductance. Device PSRR is a single-pole model
+  unless set per part.
 - **Return-path** noise is an order-of-magnitude estimate (about 1 nH per
   mm of detour times the edge's dI/dt) and is reported as a warning, not
   added into a victim's totals.
