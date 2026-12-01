@@ -11,9 +11,7 @@
 * **Table** - one row per run and receiver: pass / fail, margins, eye,
   levels, overshoot, flight and rise time. Clicking a row picks that run
   out on the plots.
-* **Messages** - the board window's Messages table (FYPA's layout:
-  time, level, source, message, with level and column filters) holding the
-  topology's problems, the last run's notes and any errors.
+Problems, run notes and errors are on the window's Messages tab.
 """
 from __future__ import annotations
 
@@ -63,9 +61,7 @@ class ResultsPanel(QWidget):
         self.tabs.addTab(self._build_waves(), "Waveforms")
         self.tabs.addTab(self._build_eye(), "Eye")
         self.tabs.addTab(self._build_table(), "Table")
-        from tysa.viewer.messages_tab import MessagesTab
-        self.messages = MessagesTab(self, live=False, name="What-if messages")
-        self.tabs.addTab(self.messages, "Messages")
+
 
     # --- construction ------------------------------------------------------------
 
@@ -145,10 +141,6 @@ class ResultsPanel(QWidget):
         self.eye_plot.clear(message)
         self.table.setRowCount(0)
         self.summary.setText(message)
-
-    def set_messages(self, records: list) -> None:
-        """Replace the Messages rows (:func:`tysa.viewer.messages_tab.record`)."""
-        self.messages.set_records(records)
 
     def set_result(self, res: RunResult, thresholds: dict[str, tuple[float, float, bool]],
                    default_probes: list[str]) -> None:

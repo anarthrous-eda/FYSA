@@ -141,6 +141,11 @@ opens a `.whatif` file. Nothing needs a board.
    (Ctrl+P) writes the schematic, setup, table, waveforms and eyes as PDF or
    HTML.
 
+The What-if window has board mode's tab strip: *Schematic* (the editor and
+results), *Messages* (the log, with the topology's problems and each run's
+notes), *Settings* (What-if's own: engine, corner, time step, stimulus,
+IBIS-AMI, Live re-runs, the IBIS index cache) and *Help* (F1).
+
 More to try:
 
 - **Crosstalk.** A *Coupled lines* block holds 2 to 4 lines side by side

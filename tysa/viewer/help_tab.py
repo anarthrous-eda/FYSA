@@ -209,15 +209,17 @@ the stackup and widths of the loaded board.</p>
 )
 
 
-def help_html(expanded: set[str]) -> str:
+def help_html(expanded: set[str], sections=None) -> str:
     """The page: only the titles in *expanded* show their body; each heading
-    is a ``toggle:<title>`` link (``toggle:*`` all, ``toggle:-`` none)."""
+    is a ``toggle:<title>`` link (``toggle:*`` all, ``toggle:-`` none).
+    *sections* defaults to board mode's."""
+    sections = SECTIONS if sections is None else sections
     t = _T()
     link = f"color:{t['accent']}; text-decoration:none;"
     parts = [_style(),
              f"<p class='muted'><a href='toggle:*' style='{link}'>Expand all</a> "
              f"&nbsp;&middot;&nbsp; <a href='toggle:-' style='{link}'>Collapse all</a></p>"]
-    for title, body in SECTIONS:
+    for title, body in sections:
         is_open = title in expanded
         arrow = "&#9662;" if is_open else "&#9656;"
         parts.append(f"<h2><a href='toggle:{title}' style='color:{t['fg_strong']};"
@@ -228,11 +230,15 @@ def help_html(expanded: set[str]) -> str:
 
 
 class HelpTab(QWidget):
-    def __init__(self, parent=None) -> None:
+    """Collapsible help sections: board mode's, or *sections* given as
+    ``(title, html)`` (What-if mode's); *expanded* opens to start."""
+
+    def __init__(self, parent=None, *, sections=None, expanded: set[str] | None = None) -> None:
         super().__init__(parent)
+        self.sections = SECTIONS if sections is None else sections
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
-        self.expanded: set[str] = {"Getting started"}
+        self.expanded: set[str] = set(expanded) if expanded is not None else {"Getting started"}
         self.browser = QTextBrowser()
         self.browser.setOpenExternalLinks(False)
         self.browser.setOpenLinks(False)
@@ -240,7 +246,7 @@ class HelpTab(QWidget):
         t = _T()
         self.browser.setStyleSheet(
             f"QTextBrowser {{ background-color: {t['bg']}; color: {t['fg']}; }}")
-        self.browser.setHtml(help_html(self.expanded))
+        self.browser.setHtml(help_html(self.expanded, self.sections))
         lay.addWidget(self.browser)
 
     def _on_anchor(self, url) -> None:
@@ -249,12 +255,12 @@ class HelpTab(QWidget):
             return
         key = href[len("toggle:"):]
         if key == "*":
-            self.expanded = {title for title, _ in SECTIONS}
+            self.expanded = {title for title, _ in self.sections}
         elif key == "-":
             self.expanded = set()
         else:
             self.expanded ^= {key}
         bar = self.browser.verticalScrollBar()
         pos = bar.value()
-        self.browser.setHtml(help_html(self.expanded))
+        self.browser.setHtml(help_html(self.expanded, self.sections))
         bar.setValue(pos)

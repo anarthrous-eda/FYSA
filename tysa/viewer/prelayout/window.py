@@ -1,11 +1,15 @@
 """The What-if window: a schematic of a pre-layout topology, run as you edit.
 
-Layout: the block palette on the left, the schematic in the middle, the
-inspector (the selected block's parameters) on the right and the results
-(waveforms, eye, table, messages) along the bottom. The toolbar holds the
-run controls: **Run** (F5), **Stop**, the engine - *Live* (IBIS linearised;
-re-runs a moment after every edit) or *Accurate* (nonlinear IBIS; runs when
-asked) - the IBIS corner (one, or all three), the stimulus and the sweeps.
+Tabs, grouped as board mode's: **Schematic** (the block palette on the left,
+the schematic in the middle, the inspector - the selected block's
+parameters - on the right, and the results - waveforms, eye, table - along
+the bottom), then **Messages** (the log, the topology's problems and the
+runs' notes), **Settings** (What-if's own: engine, corner, time step,
+stimulus, IBIS-AMI, Live re-runs, the IBIS index cache) and **Help** (F1).
+The toolbar holds the run controls: **Run** (F5), **Stop**, the engine -
+*Live* (IBIS linearised; re-runs a moment after every edit) or *Accurate*
+(nonlinear IBIS; runs when asked) - the IBIS corner (one, or all three), the
+stimulus and the sweeps.
 
 The window holds one :class:`~tysa.prelayout.topology.Topology`. Every edit
 goes through :meth:`PrelayoutWindow.commit`, which keeps a snapshot for undo
@@ -17,6 +21,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -28,13 +33,10 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QDockWidget,
     QFileDialog,
-    QFormLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -42,12 +44,11 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
-    QTextBrowser,
     QToolBar,
     QVBoxLayout,
+    QWidget,
 )
 
 from tysa.prelayout.report import block_summary
@@ -82,7 +83,6 @@ log = logging.getLogger(__name__)
 
 FILE_FILTER = f"What-if topologies (*{EXTENSION});;JSON (*.json);;All files (*)"
 _CLIP_MIME = "application/x-tysa-whatif-blocks"
-LIVE_DELAY_MS = 350
 
 #: Open What-if windows (kept so they aren't collected).
 _open_windows: list[QMainWindow] = []
@@ -177,81 +177,6 @@ class _Palette(QListWidget):
 
 
 # --- dialogs -------------------------------------------------------------------------------
-
-class StimulusDialog(QDialog):
-    """The stimulus and run settings."""
-
-    def __init__(self, topo: Topology, parent=None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Stimulus and Settings")
-        st = topo.stimulus()
-        f = QFormLayout(self)
-        self.kind = QComboBox()
-        self.kind.addItems(["prbs", "clock", "step", "pattern"])
-        self.kind.setCurrentText(str(st["kind"]))
-        f.addRow("Stimulus", self.kind)
-        self.rate = QLineEdit(f"{float(st['bit_rate_mbps']):g}")
-        f.addRow("Bit rate (Mb/s)", self.rate)
-        self.order = QComboBox()
-        self.order.addItems(["7", "9", "11", "15", "23", "31"])
-        self.order.setCurrentText(str(int(st["prbs_order"])))
-        f.addRow("PRBS order", self.order)
-        self.nbits = QSpinBox()
-        self.nbits.setRange(8, 4096)
-        self.nbits.setValue(int(st["n_bits"]))
-        self.nbits.setToolTip("Bits simulated (the PRBS is cut to this length; the Live "
-                              "engine repeats it, the Accurate engine runs it once)")
-        f.addRow("Bits", self.nbits)
-        self.clock = QLineEdit(f"{float(st['clock_mhz']):g}")
-        f.addRow("Clock (MHz)", self.clock)
-        self.pattern = QLineEdit(str(st["pattern"]))
-        self.pattern.setToolTip("0s and 1s, at the bit rate")
-        f.addRow("Pattern", self.pattern)
-        self.window_ns = QLineEdit(f"{float(st['window_ns']):g}")
-        self.window_ns.setToolTip("Step: the whole window (low, rise, high, fall); 0 sizes "
-                               "it from the line delays and edges")
-        f.addRow("Step window (ns)", self.window_ns)
-        self.max_runs = QSpinBox()
-        self.max_runs.setRange(1, 5000)
-        self.max_runs.setValue(int(topo.setting("max_runs") or 200))
-        f.addRow("Max runs (sweeps x corners)", self.max_runs)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
-                              | QDialogButtonBox.StandardButton.Cancel)
-        bb.accepted.connect(self._ok)
-        bb.rejected.connect(self.reject)
-        f.addRow(bb)
-        self.kind.currentTextChanged.connect(self._sync)
-        self._sync()
-        self.values: dict = {}
-
-    def _sync(self) -> None:
-        k = self.kind.currentText()
-        self.rate.setEnabled(k in ("prbs", "pattern"))
-        self.order.setEnabled(k == "prbs")
-        self.nbits.setEnabled(k == "prbs")
-        self.clock.setEnabled(k == "clock")
-        self.pattern.setEnabled(k == "pattern")
-        self.window_ns.setEnabled(k == "step")
-
-    def _ok(self) -> None:
-        try:
-            vals = {"kind": self.kind.currentText(), "bit_rate_mbps": float(self.rate.text()),
-                    "prbs_order": int(self.order.currentText()), "n_bits": self.nbits.value(),
-                    "clock_mhz": float(self.clock.text()),
-                    "pattern": "".join(c for c in self.pattern.text() if c in "01"),
-                    "window_ns": float(self.window_ns.text())}
-        except ValueError:
-            QMessageBox.warning(self, "Stimulus", "Rates, clock and window are numbers.")
-            return
-        if vals["bit_rate_mbps"] <= 0 or vals["clock_mhz"] <= 0 or vals["window_ns"] < 0:
-            QMessageBox.warning(self, "Stimulus", "Rates and clock must be positive.")
-            return
-        if vals["kind"] == "pattern" and len(vals["pattern"]) < 2:
-            QMessageBox.warning(self, "Stimulus", "A pattern needs at least two bits.")
-            return
-        self.values = vals
-        self.accept()
-
 
 class SweepsDialog(QDialog):
     """Sweeps: a parameter and its values per row. Values are a list
@@ -380,7 +305,7 @@ figure), <i>stackup</i> (a microstrip or stripline cross-section, field
 solved), <i>RLGC</i>, or a <i>Touchstone</i> file with its ports mapped.</li>
 <li><b>Termination</b> - to ground, to Vtt, Thevenin, RC, across a pair, or
 split with a centre-tap capacitor. <b>S-parameter block</b> - any N-port.</li>
-<li><b>Coupled lines</b> - 2 to 4 lines side by side, for crosstalk: Z0 and a
+<li><b>Coupled lines</b> - 2 to 8 lines side by side, for crosstalk: Z0 and a
 near-end coefficient, a cross-section, or L and C matrices. Wire one leg of a
 pair to a single-ended pin by dragging onto it (you choose P or N).</li>
 <li>A driver's <b>Data</b>: <i>main</i> (the stimulus), <i>other</i> (an
@@ -420,7 +345,22 @@ routed signal or pair here, its routing as RLGC lines from the field solver,
 optionally with its strongest aggressors on coupled lines.</p>
 <p>The file is JSON; it can be written by hand or a script and run from the
 command line: <code>TYSA whatif run link.whatif --corner all --pdf link.pdf</code>.</p>
+<h3>Tabs and settings</h3>
+<p><b>Messages</b>: the application log with the topology's problems (errors) and
+the last run's notes (cautions as warnings) - filter by level or by any column.
+<b>Settings</b>: the engine, corner, time step, stimulus and IBIS-AMI switch are
+saved with the topology (and can be undone); whether Live re-runs after each edit,
+and the IBIS index cache, are this computer's. <b>File &gt; Close</b> (Ctrl+W)
+returns to the launcher; <b>File &gt; Exit</b> (Ctrl+Q) quits.</p>
 """
+
+
+def help_sections() -> list[tuple[str, str]]:
+    """The help as collapsible sections (the Help tab), one per heading."""
+    parts = re.split(r"<h3>(.*?)</h3>", HELP_HTML)
+    out = [("Getting started", parts[0].replace("<h2>What-if mode</h2>", ""))]
+    out += [(parts[k], parts[k + 1]) for k in range(1, len(parts) - 1, 2)]
+    return out
 
 
 # --- the window ----------------------------------------------------------------------------
@@ -450,43 +390,90 @@ class PrelayoutWindow(QMainWindow):
     # --- construction -----------------------------------------------------------
 
     def _build(self) -> None:
+        # Board mode's shell: the grouped tab strip across the window.
+        from PySide6.QtWidgets import QSplitter
+
+        from tysa.viewer.fypa_copies.tab_strip import GroupedTabWidget, TabGroup, TabStrip
+        from tysa.viewer.help_tab import HelpTab
+        from tysa.viewer.messages_tab import MessagesTab
+        from tysa.viewer.prelayout.settings_tab import WhatIfSettingsTab
+        shell = QWidget(self)
+        shell_lay = QVBoxLayout(shell)
+        shell_lay.setContentsMargins(0, 0, 0, 0)
+        shell_lay.setSpacing(0)
+        self.tabs = GroupedTabWidget(shell)
+        self._tab_strip = TabStrip(self.tabs, shell)
+        self.tabs.strip = self._tab_strip
+        shell_lay.addWidget(self._tab_strip)
+        shell_lay.addWidget(self.tabs, 1)
+        self.setCentralWidget(shell)
         self.scene = SchematicScene(self)
         self.view = SchematicView(self.scene, self)
-        self.setCentralWidget(self.view)
         q = Qt.ConnectionType.QueuedConnection
         self.scene.wire_requested.connect(self._on_wire, q)
         self.scene.blocks_moved.connect(self._on_moved, q)
         self.scene.delete_requested.connect(self._on_delete, q)
         self.scene.add_requested.connect(self._on_add, q)
         self.scene.context_requested.connect(self._on_context, q)
-        self.scene.block_activated.connect(lambda _b: self.inspector_dock.raise_())
+        self.scene.block_activated.connect(lambda _b: self.inspector.setFocus())
         self.scene.selectionChanged.connect(self._on_selection)
 
         self.block_palette = _Palette()
         self.block_palette.itemDoubleClicked.connect(self._add_from_palette)
-        dock = QDockWidget("Blocks", self)
-        dock.setObjectName("palette")
-        dock.setWidget(self.block_palette)
-        dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
-        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
-
         self.inspector = Inspector()
         self.inspector.param_changed.connect(self._on_param, q)
         self.inspector.rename_requested.connect(self._on_rename, q)
         self.inspector.sweep_requested.connect(self.edit_sweeps, q)
         self.inspector.choose_ibis.connect(self.choose_ibis, q)
-        self.inspector_dock = QDockWidget("Inspector", self)
-        self.inspector_dock.setObjectName("inspector")
-        self.inspector_dock.setWidget(self.inspector)
-        self.inspector_dock.setMinimumWidth(300)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.inspector_dock)
-
+        self.inspector.setMinimumWidth(280)
         self.results = ResultsPanel()
-        self.results_dock = QDockWidget("Results", self)
-        self.results_dock.setObjectName("results")
-        self.results_dock.setWidget(self.results)
-        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.results_dock)
-        self.resizeDocks([self.results_dock], [340], Qt.Orientation.Vertical)
+
+        # The Schematic tab: palette | schematic | inspector over the results.
+        def titled(title: str, w: QWidget) -> QWidget:
+            box = QWidget()
+            v = QVBoxLayout(box)
+            v.setContentsMargins(0, 0, 0, 0)
+            v.setSpacing(2)
+            lab = QLabel(f"<b>{title}</b>")
+            lab.setContentsMargins(6, 4, 6, 0)
+            v.addWidget(lab)
+            v.addWidget(w, 1)
+            return box
+        self.palette_pane = titled("Blocks", self.block_palette)
+        self.inspector_pane = titled("Inspector", self.inspector)
+        self.results_pane = titled("Results", self.results)
+        top = QSplitter(Qt.Orientation.Horizontal)
+        top.addWidget(self.palette_pane)
+        top.addWidget(self.view)
+        top.addWidget(self.inspector_pane)
+        top.setStretchFactor(1, 1)
+        top.setSizes([200, 900, 320])
+        page = QSplitter(Qt.Orientation.Vertical)
+        page.addWidget(top)
+        page.addWidget(self.results_pane)
+        page.setStretchFactor(0, 1)
+        page.setSizes([560, 340])
+        self.schematic_page = page
+        self._tab_schematic = self.tabs.addTab(page, "Schematic")
+
+        self.messages = MessagesTab(self, live=True, name="What-if messages",
+                                    notify=lambda m: self.statusBar().showMessage(m, 6000),
+                                    file_stem=lambda: self.topo.name,
+                                    start_dir=lambda: str(self.topo.path.parent)
+                                    if self.topo.path else "")
+        self._tab_messages = self.tabs.addTab(self.messages, "Messages")
+        self.settings_tab = WhatIfSettingsTab()
+        self.settings_tab.settings_changed.connect(self._on_settings)
+        self.settings_tab.theme_changed.connect(self._on_theme)
+        self.settings_tab.editing_changed.connect(lambda: self.refresh(rerun=True))
+        self._tab_settings = self.tabs.addTab(self.settings_tab, "Settings")
+        self.help_tab = HelpTab(sections=help_sections(), expanded={"Getting started"})
+        self._tab_help = self.tabs.addTab(self.help_tab, "Help")
+        self._tab_strip.rebuild([
+            TabGroup([self._tab_schematic], caption="WHAT-IF", key="views", tone="accent"),
+            TabGroup([self._tab_messages, self._tab_settings, self._tab_help], caption="APP",
+                     key="app", tone="neutral"),
+        ])
 
         self._build_menus()
         self._build_toolbar()
@@ -553,8 +540,19 @@ class PrelayoutWindow(QMainWindow):
 
         v = mb.addMenu("&View")
         self._act(v, "&Fit Schematic", self.view.fit, QKeySequence("Home"))
-        v.addAction(self.inspector_dock.toggleViewAction())
-        v.addAction(self.results_dock.toggleViewAction())
+        for label, pane in (("&Blocks", self.palette_pane), ("&Inspector", self.inspector_pane),
+                            ("&Results", self.results_pane)):
+            a = QAction(label, self)
+            a.setCheckable(True)
+            a.setChecked(True)
+            a.toggled.connect(pane.setVisible)
+            v.addAction(a)
+        v.addSeparator()
+        for label, tab, key in (("&Schematic", "_tab_schematic", "Ctrl+1"),
+                                ("&Messages", "_tab_messages", "Ctrl+2"),
+                                ("S&ettings", "_tab_settings", "Ctrl+3")):
+            self._act(v, label, lambda t=tab: self.tabs.setCurrentIndex(getattr(self, t)),
+                      QKeySequence(key))
 
         s = mb.addMenu("&Simulate")
         self.run_act = self._act(s, "&Run", lambda: self.run(), QKeySequence("F5"))
@@ -665,7 +663,11 @@ class PrelayoutWindow(QMainWindow):
             if probs:
                 self._live_timer.stop()
             else:
-                self._live_timer.start(LIVE_DELAY_MS)
+                from tysa.viewer.prelayout.settings_tab import live_autorun, live_delay_ms
+                if live_autorun():
+                    self._live_timer.start(live_delay_ms())
+                else:
+                    self._live_timer.stop()
 
     def _show_state(self, probs: list[str]) -> None:
         t = _T()
@@ -679,7 +681,7 @@ class PrelayoutWindow(QMainWindow):
             if self.result is None:
                 self.state_label.setText("Ready")
                 self.state_label.setStyleSheet(f"color: {t['fg_dim']};")
-        self.results.set_messages(self._message_records(probs))
+        self.messages.set_records(self._message_records(probs))
 
     def _message_records(self, probs: list[str]) -> list:
         """The Messages rows: the topology's problems (errors), the last
@@ -720,6 +722,8 @@ class PrelayoutWindow(QMainWindow):
         self.stim_btn.setText(f"{txt}…")
         n = sum(1 for s in self.topo.sweeps if s.values)
         self.sweep_btn.setText(f"Sweeps ({n})…" if n else "Sweeps…")
+        if hasattr(self, "settings_tab"):
+            self.settings_tab.load(self.topo)
 
     def engine(self) -> str:
         return str(self.topo.setting("engine"))
@@ -964,16 +968,28 @@ class PrelayoutWindow(QMainWindow):
     # --- dialogs -----------------------------------------------------------------------
 
     def edit_stimulus(self) -> None:
-        dlg = StimulusDialog(self.topo, self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        vals, runs = dlg.values, dlg.max_runs.value()
+        """The stimulus and run settings are on the Settings tab."""
+        self.tabs.setCurrentIndex(self._tab_settings)
+        self.settings_tab.focus_stimulus()
 
+    def _on_settings(self, settings: dict, stimulus: dict) -> None:
+        """The Settings tab's simulation and stimulus settings, as one edit."""
         def fn(t: Topology) -> None:
-            t.settings.setdefault("stimulus", {}).update(vals)
-            t.settings["max_runs"] = runs
-        self.commit("Stimulus", fn)
+            t.settings.update(settings)
+            t.settings.setdefault("stimulus", {}).update(stimulus)
+        self.commit("Settings", fn)
         self._sync_controls()
+
+    def _on_theme(self, mode: str) -> None:
+        from tysa.viewer.fypa_copies.theme import apply_app_theme, save_theme_mode
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_app_theme(app, mode)
+        save_theme_mode(mode)
+        self.refresh(rerun=False)
+        self.results.redraw()
+        self.results.draw_eye()
+        self.messages.populate()
 
     def edit_sweeps(self, focus: str | None) -> None:
         dlg = SweepsDialog(self.topo, focus, self)
@@ -991,6 +1007,7 @@ class PrelayoutWindow(QMainWindow):
         key = self.engine_combo.currentData()
         self.topo.settings["engine"] = key
         self._mark_dirty()
+        self._sync_controls()
         if key == "live":
             self.refresh(rerun=True)
         else:
@@ -1000,6 +1017,7 @@ class PrelayoutWindow(QMainWindow):
     def _on_corner(self, _i: int) -> None:
         self.topo.settings["corner"] = self.corner_combo.currentData()
         self._mark_dirty()
+        self._sync_controls()
         self.refresh(rerun=True)
 
     def _mark_dirty(self) -> None:
@@ -1007,17 +1025,7 @@ class PrelayoutWindow(QMainWindow):
         self._dirty_settings = True
 
     def show_help(self) -> None:
-        dlg = QDialog(self)
-        dlg.setWindowTitle("What-if Help")
-        dlg.resize(640, 640)
-        v = QVBoxLayout(dlg)
-        tb = QTextBrowser()
-        tb.setHtml(HELP_HTML)
-        v.addWidget(tb)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        bb.rejected.connect(dlg.reject)
-        v.addWidget(bb)
-        dlg.exec()
+        self.tabs.setCurrentIndex(self._tab_help)
 
     # --- running -------------------------------------------------------------------------
 
@@ -1026,7 +1034,7 @@ class PrelayoutWindow(QMainWindow):
         if probs:
             self._show_state(probs)
             if not auto:
-                self.results.tabs.setCurrentWidget(self.results.messages)
+                self.tabs.setCurrentIndex(self._tab_messages)
             return
         if self._thread is not None:
             if self._worker is not None:
@@ -1092,8 +1100,8 @@ class PrelayoutWindow(QMainWindow):
     def _on_failed(self, msg: str, gen: int) -> None:
         if msg:
             from tysa.viewer.messages_tab import record
-            self.results.set_messages([record(logging.ERROR, "Run", f"Run failed: {msg}")])
-            self.results.tabs.setCurrentWidget(self.results.messages)
+            self.messages.set_records([record(logging.ERROR, "Run", f"Run failed: {msg}")])
+            self.tabs.setCurrentIndex(self._tab_messages)
             self.state_label.setText("Run failed - see Messages")
             self.state_label.setStyleSheet(f"color: {_T()['err']}; font-weight: 600;")
         else:

@@ -102,7 +102,7 @@ def test_whatif_messages_are_problems_and_notes(qapp):
     try:
         assert w.wait_idle(60000)
         w._on_param("T1", "zcomm_ohm", 10.0)            # below Zdiff / 4: a problem
-        text = w.results.messages.messages_text()
+        text = w.messages.messages_text()
         assert "ERROR T1: common-mode impedance must exceed Zdiff / 4" in text
     finally:
         w.setWindowModified(False)

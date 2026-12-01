@@ -390,14 +390,16 @@ def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circu
     ami_exe = None
     if model.algorithmic:
         from tysa.prelayout.ami import pick_executable, platform_tags
+        ami_on = b.p("ami") == "auto" and bool(topo.setting("ami_enabled"))
         ami_exe = pick_executable(model.executables, path.parent) \
-            if b.p("ami") == "auto" and (b.type == "receiver" or driving) else None
+            if ami_on and (b.type == "receiver" or driving) else None
         if ami_exe is not None and not ami_exe[0].exists():
             net.notes.append(f"{b.id}: {ami_exe[0].name} (IBIS-AMI) not found beside the "
                              "IBIS file; the equaliser is not run")
             ami_exe = None
         if ami_exe is None:
-            why = "set off" if b.p("ami") == "off" else (
+            why = "set off" if b.p("ami") == "off" else "off in Settings" \
+                if not topo.setting("ami_enabled") else (
                 "it is not driving" if b.type == "driver" and not driving else
                 f"no library for {'-'.join(map(str, platform_tags()))}")
             net.notes.append(f"{b.id}: {model.name} is an IBIS-AMI model ({model.algorithmic}); "

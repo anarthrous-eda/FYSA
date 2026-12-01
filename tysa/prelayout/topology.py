@@ -481,6 +481,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "window_ns": 0.0,         # step: 0 = automatic
     },
     "max_runs": 200,
+    "samples_per_edge": 12,       # time step: samples on the fastest 10-90 % edge
+    "max_samples": 131072,        # samples per pattern at most
+    "ami_enabled": True,          # run IBIS-AMI libraries where blocks allow it
 }
 
 
@@ -728,7 +731,7 @@ class Topology:
         return {
             "format": FORMAT, "version": VERSION, "name": self.name,
             "notes": self.notes,
-            "settings": self.settings,
+            "settings": copy.deepcopy(self.settings),
             "blocks": blocks,
             "wires": [list(w) for w in self.wires],
             "sweeps": [{"target": s.target, "values": list(s.values)} for s in self.sweeps],

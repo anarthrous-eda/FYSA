@@ -17,8 +17,11 @@ Two modes:
   (:mod:`tysa.log_buffer`), so it holds everything logged since TYSA started,
   including what was logged before the window opened. Records arriving from
   worker threads are queued onto the GUI thread and added in batches.
-* **fixed** (the What-if results): :meth:`MessagesTab.set_records` replaces
-  the rows with a given list (a run's problems, notes and errors).
+* **fixed**: :meth:`MessagesTab.set_records` replaces the rows with a
+  given list (a run's problems, notes and errors).
+
+In log mode :meth:`MessagesTab.set_records` adds a window's own records to
+the log's, in time order (the What-if window's problems and run notes).
 """
 from __future__ import annotations
 
@@ -195,13 +198,18 @@ class MessagesTab(QWidget):
     # --- the records -------------------------------------------------------------
 
     def records(self) -> list[MessageRecord]:
-        return log_buffer.records() if self.live else list(self._fixed)
+        if not self.live:
+            return list(self._fixed)
+        if not self._fixed:
+            return log_buffer.records()
+        return sorted([*log_buffer.records(), *self._fixed], key=lambda r: r.ts)
 
     def _total(self) -> int:
-        return log_buffer.count() if self.live else len(self._fixed)
+        return (log_buffer.count() if self.live else 0) + len(self._fixed)
 
     def set_records(self, records: list[MessageRecord]) -> None:
-        """Fixed mode: show *records* (oldest first) instead of the log."""
+        """The window's own records: in fixed mode the only rows, in log
+        mode merged with the log's (replacing the last set)."""
         self._fixed = list(records)
         self.populate()
 
@@ -307,8 +315,7 @@ class MessagesTab(QWidget):
     def clear(self) -> None:
         if self.live:
             log_buffer.clear()
-        else:
-            self._fixed = []
+        self._fixed = []
         self.populate()
 
     def messages_text(self) -> str:
