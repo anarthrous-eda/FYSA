@@ -2490,6 +2490,9 @@ def _code_identity() -> dict:
             versions[dist] = version(dist)
         except Exception:  # noqa: BLE001
             versions[dist] = None
+    # TYSA: the release version too - a frozen build has no source to hash.
+    from tysa import __version__
+    versions["tysa_release"] = __version__
     return {"schema": _EXTRACT_CACHE_SCHEMA, "extract_src": src_hash,
             "versions": versions}
 

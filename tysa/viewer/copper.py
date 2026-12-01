@@ -213,7 +213,8 @@ def _copper_fingerprint(board: Board) -> dict | None:
         st = Path(src).stat()
     except OSError:
         return None
-    code = hashlib.sha1()
+    from tysa import __version__
+    code = hashlib.sha1(__version__.encode("utf-8"))    # a frozen build has no sources
     here = Path(__file__).resolve()
     for f in (here, here.parents[1] / "geometry" / "altium_geometry.py",
               here.parents[1] / "geometry" / "_clipper_fuse.py"):

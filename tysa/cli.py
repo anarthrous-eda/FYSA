@@ -270,7 +270,9 @@ def cmd_coupling(board: Board, project: ProjectFile, rise: float | None, top: in
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from tysa import __version__
     p = argparse.ArgumentParser(prog="TYSA", description="TYSA signal-integrity tools")
+    p.add_argument("--version", action="version", version=f"TYSA {__version__}")
     p.add_argument("-v", "--verbose", action="store_true", help="Log progress")
     sub = p.add_subparsers(dest="command", required=True)
 

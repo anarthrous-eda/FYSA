@@ -372,7 +372,12 @@ def load_or_build_features(board: Board, cache_dir, read_cache: bool = True) -> 
     log = logging.getLogger(__name__)
     fp = _copper_fingerprint(board) if cache_dir is not None else None
     if fp is not None:
-        fp = dict(fp, features=hashlib.sha1(Path(__file__).read_bytes()).hexdigest())
+        try:
+            code = hashlib.sha1(Path(__file__).read_bytes()).hexdigest()
+        except OSError:          # frozen build: the release version stands in
+            from tysa import __version__
+            code = __version__
+        fp = dict(fp, features=code)
     path = Path(cache_dir) / FEATURES_CACHE_NAME if cache_dir is not None else None
     if read_cache and fp is not None and path is not None and path.is_file():
         try:

@@ -57,6 +57,12 @@ dev = [
     "ruff==0.15.13",
     "ty==0.0.79",
 ]
+# Opt-in via `uv sync --group build`. Only needed by whoever is producing
+# the PyInstaller bundle (packaging/build_dist.bat, the release workflow),
+# not by end users. As FYPA.
+build = [
+    "pyinstaller",
+]
 
 [tool.uv]
 package = false

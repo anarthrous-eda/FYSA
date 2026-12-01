@@ -4,7 +4,11 @@ Signal-integrity analysis for Altium and KiCad PCB designs. The command-line
 entry point is :func:`tysa.cli.main`, run through the ``TYSA.py`` launcher at
 the repository root.
 """
-import os as _os
+#: The release version. Source checkouts say 0.0.0; the release workflow
+#: (.github/workflows/release.yml) stamps the tag here before building.
+__version__ = "0.0.0"
+
+import os as _os  # noqa: E402
 
 # One BLAS thread unless the user sets otherwise. TYSA's linear algebra is
 # many small matrices (a circuit per frequency, a plane cavity per issue);

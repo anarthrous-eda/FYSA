@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tysa import __version__
 from tysa.board import Board, load_board
 from tysa.importers.altium.extract import STACK_PLY_COPPER
 from tysa.importers.design_source import is_design_path
@@ -1662,7 +1663,7 @@ class TysaWindow(QMainWindow):
     def _on_about(self) -> None:
         QMessageBox.about(
             self, "About TYSA",
-            "<b>TYSA</b> - Transmission-line Y-parameter Signal Analyser<br>"
+            f"<b>TYSA</b> {__version__} - Transmission-line Y-parameter Signal Analyser<br>"
             "Signal-integrity analysis for Altium and KiCad PCB designs.<br><br>"
             "Free software under the GNU AGPL v3 or later. Contains code from "
             "FYPA; see NOTICE.")

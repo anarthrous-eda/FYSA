@@ -1,0 +1,123 @@
+# -*- mode: python ; coding: utf-8 -*-
+#
+# PyInstaller spec for TYSA  --  onedir build (FYPA's packaging/FYPA.spec,
+# adapted)
+#
+# Run via packaging/build_dist.bat, or manually from the project root:
+#   uv run pyinstaller packaging/TYSA.spec
+#
+# This spec lives in packaging/, but the project files it references sit one
+# level up at the repo root. SPECPATH (injected by PyInstaller) is this file's
+# own directory, so _REPO_ROOT below resolves correctly no matter what the
+# current working directory is.
+
+import glob
+import os
+
+from PyInstaller.utils.hooks import collect_submodules
+
+_REPO_ROOT = os.path.abspath(os.path.join(SPECPATH, os.pardir))
+
+# altium_monkey loads ~16 submodules via importlib.import_module at package
+# import time (_mark_declared_public_surfaces) plus more in its lazy __getattr__.
+# Static analysis misses these, so pull the whole package in explicitly.
+_altium_monkey_submodules = collect_submodules('altium_monkey')
+
+# The window icon and the launcher's logo - named file by file, so working
+# folders under assets/logo (drafts, references) never ship.
+_assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
+    (p, os.path.join('assets', 'logo'))
+    for p in glob.glob(os.path.join(_REPO_ROOT, 'assets', 'logo', 'tysa_*'))
+]
+
+a = Analysis(
+    [os.path.join(_REPO_ROOT, 'TYSA.py')],
+    pathex=[_REPO_ROOT],
+    binaries=[],
+    datas=_assets,
+    hiddenimports=[
+        # PyOpenGL resolves its platform backend and array handlers at runtime
+        # via string-based imports - static analysis cannot see them.
+        'OpenGL.platform.win32',
+        'OpenGL.arrays.numpymodule',
+        'OpenGL.arrays.ctypespointers',
+        # The board canvas (tysa/viewer/canvas.py).
+        'PySide6.QtOpenGL',
+        'PySide6.QtOpenGLWidgets',
+        # scipy uses lazy sub-module loading; hooks sometimes miss these
+        # (the 2D field solver and the circuit engine).
+        'scipy.sparse.linalg',
+        'scipy.sparse.csgraph',
+        # The plots (tysa/viewer/plotting.py) and the report's charts.
+        'matplotlib.backends.backend_qtagg',
+        'matplotlib.backends.backend_agg',
+        # Clipper2 fuse backend (compiled pybind11 ext) is imported behind a
+        # try/except in tysa/geometry/_clipper_fuse.py, which PyInstaller's
+        # analysis can skip - name it explicitly so the fast path ships.
+        'pyclipr',
+        # 3Dconnexion SpaceMouse (optional extra: uv sync --extra spacemouse)
+        'pynavlib',
+        'pynavlib.pynavlib_interface',
+        # KiCad import: reached through design-source dispatch - named so a
+        # frozen build can't ship without it.
+        'tysa.importers.kicad',
+        'tysa.importers.kicad.extract',
+        'tysa.importers.kicad.sexpr',
+        'tysa.importers.design_source',
+    ] + _altium_monkey_submodules,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    # Trim ~400 MB of unused dependencies. altium_monkey has a deferred
+    # `import cadquery` for STEP-file 3D-model bounds, which TYSA never
+    # uses (it is guarded by try/except ImportError).
+    excludes=[
+        'tkinter',           # ~10 MB, never used
+        # ---- cadquery / OpenCASCADE stack: ~370 MB ----
+        'cadquery',
+        'OCP',
+        'cadquery_ocp',
+        'vtk',
+        'vtkmodules',
+        'casadi',
+        # ---- unused PySide6 modules: ~18 MB ----
+        # TYSA uses QtCore / QtGui / QtWidgets / QtOpenGL / QtOpenGLWidgets.
+        'PySide6.QtQml',
+        'PySide6.QtQmlModels',
+        'PySide6.QtQmlWorkerScript',
+        'PySide6.QtQuick',
+        'PySide6.QtQuickWidgets',
+        'PySide6.QtPdf',
+        'PySide6.QtPdfWidgets',
+    ],
+    noarchive=False,
+    optimize=0,
+)
+
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name='TYSA',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    # GUI launcher - no terminal window. CLI subcommands still run but their
+    # stdout/stderr is discarded; rely on the file logger for diagnostics.
+    console=False,
+    icon=os.path.join(_REPO_ROOT, 'assets', 'icon.ico'),
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    strip=False,
+    upx=False,
+    name='TYSA',
+)

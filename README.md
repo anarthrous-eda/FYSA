@@ -52,7 +52,17 @@ one.
 
 ## Download
 
-There is no packaged release yet. To run TYSA, see
+Windows, no Python needed. Get `TYSA_v<version>.zip` from the
+[latest release](https://github.com/anarthrous-eda/TYSA/releases/latest),
+extract it somewhere permanent, and double-click `TYSA.exe`.
+
+- On first launch Windows SmartScreen shows a blue warning: click
+  **More info**, then **Run anyway**. The exe is unsigned; this is a one-time
+  prompt per machine.
+- Keep `TYSA.exe` and the `_internal\` folder together. Make a desktop
+  shortcut rather than moving the exe.
+
+On Linux or macOS, or to work on the code, see
 [Running from source](#running-from-source).
 
 ## Quick start
@@ -77,6 +87,7 @@ does.
 |---|---|
 | [Validation](docs/validation.md) | Every solver against closed-form answers; what each model leaves out |
 | Help tab (`F1`) | Shortcuts, mouse controls and every tab, in the app |
+| [Developer guide](docs/developer-guide.md) | Building the executable, releases |
 
 ## Setting up signals by rule
 
