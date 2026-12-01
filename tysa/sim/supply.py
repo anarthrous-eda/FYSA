@@ -18,11 +18,13 @@ aligned. The current's line spectrum comes from the activity pattern
 **Rail impedance.** From FYPA when its PDN Touchstone file is given
 (``models.pdn``: the file and a map from its ports to ``U5.12`` pins or
 ``rail:NAME``): the transfer impedance from the aggressor driver's port to
-the victim part's port. Otherwise an **estimate** per rail: the
-regulator's output (R + jwL) in parallel with every decoupling capacitor
-on the rail (value, mounted ESR and ESL) and the rail's plane capacitance
-(its copper area against the nearest layer). The estimate has no
-spreading inductance, so it is optimistic above a few hundred MHz.
+the victim part's port (see :mod:`tysa.sim.pdn`). Otherwise TYSA's own
+**estimate**: where the rail has a plane pair, a cavity model of it
+(:mod:`tysa.sim.plane`) with the regulator's output (R + jwL), every
+decoupling capacitor (value, mounted ESR and ESL) and the drivers and the
+victim end at their positions, so spreading inductance and plane
+resonances are in; a rail with no plane pair is one point (the same parts
+in parallel with its plane capacitance).
 
 **Between rails.** A regulator (an active part powered from one rail with
 an output on another) passes 10^(-PSRR/20), rising 20 dB/decade above
@@ -54,6 +56,7 @@ import re
 from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -77,6 +80,8 @@ class RailModel:
     caps: list[tuple[str, float]]
     plane_c_f: float
     source: str                    # "estimate" or the Touchstone file
+    #: The plane-pair network (tysa.sim.plane), when the rail has planes.
+    plane: Any = None
 
     def z(self, f: np.ndarray, s: SimSettings) -> np.ndarray:
         w = 2 * np.pi * np.maximum(np.asarray(f, float), 1.0)
@@ -341,6 +346,20 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
             rails[name] = rail_model(board, name, copper)
         return rails[name]
 
+    def with_plane(name: str) -> RailModel:
+        """The rail with its plane-pair network built (once)."""
+        r = rail(name)
+        if s.plane_model and copper is not None and r.plane is None and name not in no_plane:
+            say(f"Supply path: plane pair of {name}…")
+            r.plane = _build_plane(board, r, copper, hops, s)
+            if r.plane is None:
+                no_plane.add(name)
+            else:
+                notes.extend(r.plane.notes)
+        return r
+
+    no_plane: set[str] = set()
+
     # Switching current per rail.
     say("Supply path: aggressor switching currents…")
     bus = _bus_parts(board, xnets, scan.aggressors)
@@ -415,7 +434,7 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
                         continue
                     coeff_clk = supply_current_coeffs(clk, rail_load[arail], n_h)
                     coeff_b = supply_current_coeffs(stim_band, rail_load[arail], n_b)
-                    z_a, z_src = _rail_impedance(pdn, rail(arail), arail,
+                    z_a, z_src = _rail_impedance(pdn, with_plane(arail), arail,
                                                  rail_driver_parts.get(arail, []), key,
                                                  chain[0].part if chain else None, f_all, s)
                     t_chain = np.ones(len(f_all))
@@ -469,9 +488,30 @@ def _rail_impedance(pdn, r: RailModel, rail: str, drivers: list[str],
     z, why = pdn.transfer(rail, drivers, victim_key, via_part, f)
     if z is not None:
         return z, why
-    if pdn.files:
-        return np.abs(r.z(f, s)), f"estimated PDN ({why})"
-    return np.abs(r.z(f, s)), "estimated PDN"
+    fypa = f"; {why}" if pdn.files else ""
+    if r.plane is not None:
+        end = via_part or (victim_key[0] if victim_key else None)
+        got = r.plane.transfer(drivers, end, f)
+        if got is not None:
+            return got[0], f"estimated PDN, {got[1]}{fypa}"
+    why_lumped = ("no plane pair" if s.plane_model else "plane-pair model off")
+    return np.abs(r.z(f, s)), f"estimated PDN, lumped ({why_lumped}{fypa})"
+
+
+def _build_plane(board, r: RailModel, copper, hops: Sequence[Hop], s: SimSettings):
+    """The rail's plane-pair network (``None`` without a plane pair). The
+    regulator sits at a part that feeds the rail: a regulator or filter
+    joining it to another rail, else a connector with a pin on it."""
+    from tysa.sim.plane import build_rail_plane
+    sources = [h.part for h in hops if h.to_rail == r.name and h.kind == "regulator"]
+    sources += [h.part for h in hops if h.to_rail == r.name and h.kind == "filter"]
+    sources += [c.designator for c in board.components if c.fitted
+                and part_kind(c.designator) == "connector"
+                and any(p.net == r.name for p in c.pins)]
+    return build_rail_plane(board, r.name, copper, caps=r.caps, sources=sources,
+                            f_max=s.fmax(), port_r_mm=s.plane_port_r_m * 1e3,
+                            vrm_r=s.vrm_r_ohm, vrm_l=s.vrm_l_h, cap_esr=s.cap_esr_ohm,
+                            cap_esl=s.cap_esl_h)
 
 
 def _return_lines(board, v, returns: Sequence, s: SimSettings, filt: float = 1.0

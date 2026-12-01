@@ -150,6 +150,22 @@ The other modules are checked the same way:
 - **S-parameter export** (`tests/test_sim_channel.py`): exported networks
   are reciprocal and passive to 1e-6, and a short thru has |S21| > 0.95 at
   low frequency.
+- **Plane-pair PDN estimate** (`tysa/sim/plane.py`, `tests/test_plane.py`):
+  the cavity model of a rail's plane pair, against closed forms and FYPA.
+
+  | Case | Expected | Result |
+  |---|---|---|
+  | Loop inductance between two ports 5, 20 and 50 mm apart, 0.25 mm port radius, centre of a 1 m plane | μ0 h / π · ln(d / r) | within 0.2 % |
+  | Same on a 200 mm plane | (edges add inductance) | +0.1 to +2 % |
+  | One port at 1 kHz | the plane capacitance ε A / h | within 0.1 % |
+  | First resonance of a 200 mm square, Dk 4 | c / (2a √εr) = 375 MHz | within 1 % |
+  | Transfer impedance between two loads on FYPA's synthetic AC board (40 × 30 mm, 0.3 mm, Dk 4.5), bare plane | FYPA's plane level | within 0.3 % to 300 MHz, 1.7 % at 1 GHz |
+  | Spreading inductance between those loads (transfer impedance less its capacitive part) | FYPA: 15.6 pH | 17.0 pH (+9 %) |
+
+  On a board, a capacitor next to the switching part lowers the impedance it
+  sees more than the same capacitor across the plane, the low-frequency
+  impedance is the regulator's, and a plane is only found where the rail's
+  copper faces ground copper on an adjacent layer.
 
 ### What the simulation leaves out
 
@@ -174,11 +190,19 @@ The other modules are checked the same way:
   probes, which default to the rail's loads: add a probe on the switching
   part in FYPA for a true transfer impedance. Above the file's highest
   frequency the last value is held.
-- Otherwise the rail impedance is **estimated** (regulator R + L, each
-  decoupling capacitor with mounted ESR and ESL, the rail's plane
-  capacitance), and each budget line says which was used and why. The
-  estimate has no spreading inductance. Device PSRR is a single-pole model
-  unless set per part.
+- Otherwise the rail impedance is **estimated** by TYSA, and each budget
+  line says which was used and why. Where the rail's copper faces ground
+  copper on an adjacent layer, the plane pair is a cavity (see the table
+  above): the regulator (R + L) at a part that feeds the rail, every
+  decoupling capacitor (mounted ESR and ESL) at its pins, and the drivers
+  and victim end at theirs, so spreading inductance, the capacitors'
+  positions and the plane resonances are included. The pair is one
+  rectangle with the overlap's area and proportions (cut-outs, splits and
+  other layers' copper are not modelled; the Noise tab's notes say when
+  the shape is irregular); parts off the overlap are moved to its edge; the plane's
+  own DC resistance is not included. A rail with no plane pair is one point
+  (regulator, capacitors and plane capacitance in parallel). Device PSRR is
+  a single-pole model unless set per part.
 - **Return-path** noise is an order-of-magnitude estimate (about 1 nH per
   mm of detour times the edge's dI/dt) and is reported as a warning, not
   added into a victim's totals.

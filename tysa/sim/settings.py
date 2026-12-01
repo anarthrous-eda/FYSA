@@ -15,7 +15,9 @@ built (and are listed in the report's assumptions):
   read from the design);
 * conductor and dielectric losses on, 1 um rms copper roughness;
 * in-band noise is measured up to the victim's own filter corner
-  (found from the circuit), unless a band is set.
+  (found from the circuit), unless a band is set;
+* a rail's estimated PDN models its plane pair as a cavity, each part at
+  its position, with 0.25 mm ports.
 """
 from __future__ import annotations
 
@@ -89,6 +91,13 @@ class SimSettings:
     cap_esl_h: float = _f(0.6e-9, "Decoupling capacitor ESL", "nH", SUP,
                           "Mounted inductance of each decoupling capacitor.", 1e-9, 0.0)
     cap_esr_ohm: float = _f(15e-3, "Decoupling capacitor ESR", "mΩ", SUP, "", 1e-3, 0.0)
+    plane_model: bool = _f(True, "Plane-pair model", "", SUP,
+                           "Estimated PDN: model a rail's plane pair as a cavity, with each "
+                           "part at its position (spreading inductance, plane resonances). "
+                           "Off: the rail is one point.")
+    plane_port_r_m: float = _f(0.25e-3, "Plane port radius", "mm", SUP,
+                               "Plane-pair model: the effective radius of a part's connection "
+                               "to the planes (its vias).", 1e-3, 1e-6)
     psrr_dc_db: float = _f(80.0, "Default device PSRR at DC", "dB", SUP,
                            "Victim device supply rejection where none is set.", 1.0, 0.0)
     psrr_corner_hz: float = _f(1e3, "Default PSRR corner", "kHz", SUP,
