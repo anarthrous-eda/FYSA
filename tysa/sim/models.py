@@ -52,6 +52,9 @@ class PinModel:
     l_h: float = 0.0
     v_swing: float = 0.0
     rise_s: float = 0.0
+    #: Receivers: the pin voltages where the clamp diodes conduct (IBIS).
+    clamp_lo_v: float | None = None
+    clamp_hi_v: float | None = None
 
     def describe(self) -> str:
         parts = []
@@ -116,6 +119,16 @@ class ModelSet:
         v = self.part(designator).get("emirr_db")
         return float(v) if isinstance(v, (int, float)) else None
 
+    def rise_s(self, designator: str, pin: str | None = None) -> float | None:
+        """The edge rate set for a driver: on the pin, else on the part."""
+        if pin is not None:
+            ov = self.pins.get(f"{designator}.{pin}")
+            v = ov.get("rise_s") if isinstance(ov, dict) else None
+            if isinstance(v, (int, float)) and v > 0:
+                return float(v)
+        v = self.part(designator).get("rise_s")
+        return float(v) if isinstance(v, (int, float)) and v > 0 else None
+
     def _ibis_model(self, designator: str, pin: str):
         spec = self.part(designator)
         path, comp = spec.get("ibis"), spec.get("component")
@@ -143,7 +156,19 @@ class ModelSet:
     def pin_model(self, designator: str, pin: str, role: str, s: SimSettings) -> PinModel:
         """The model of an active pin in *role* (``driver``: drives an
         aggressor; ``receiver``: an aggressor's load; anything else: a pin
-        on a victim, or a pin whose role is unknown)."""
+        on a victim, or a pin whose role is unknown).
+
+        A driver's edge rate is the one set on the pin, else on the part,
+        else its IBIS ramp, else the global edge rate."""
+        m = self._pin_model(designator, pin, role, s)
+        if m.kind == DRIVER:
+            rise = self.rise_s(designator, pin)
+            if rise is not None:
+                from dataclasses import replace
+                m = replace(m, rise_s=rise)
+        return m
+
+    def _pin_model(self, designator: str, pin: str, role: str, s: SimSettings) -> PinModel:
         ov = self.pins.get(f"{designator}.{pin}")
         if isinstance(ov, dict) and (ov.get("r") is not None or ov.get("c") is not None):
             r = ov.get("r")
@@ -176,7 +201,8 @@ class ModelSet:
                     except ValueError:
                         pass
                 rx = receiver_model(model)
-                return PinModel(RECEIVER, None, rx.c_comp, src + f" {model.name}", l_h=l_pkg)
+                return PinModel(RECEIVER, None, rx.c_comp, src + f" {model.name}", l_h=l_pkg,
+                                clamp_lo_v=rx.v_clamp_lo, clamp_hi_v=rx.v_clamp_hi)
         if role == DRIVER:
             return PinModel(DRIVER, s.driver_r_ohm, None, "default driver",
                             v_swing=s.v_io, rise_s=s.rise_s)

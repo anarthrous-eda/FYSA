@@ -365,11 +365,12 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
     bus = _bus_parts(board, xnets, scan.aggressors)
     clk = wf.clock(s.clock_hz, s.rise_s, v_high=s.v_io)
     frame = wf.burst(s.clock_hz, s.rise_s, s.burst_cycles, s.frame_s, v_high=s.v_io)
-    n_h = max(1, int(s.fmax() / s.clock_hz))
-    f_clk = clk.freqs(n_h)
     rail_load: dict[str, float] = {}
+    #: Load capacitance per rail, split by the drivers' edge rates.
+    rail_edges: dict[str, dict[float, float]] = {}
     rail_drivers: dict[str, list[str]] = {}
     rail_driver_parts: dict[str, list[str]] = {}
+    agg_rise: dict[str, float] = {}
     for a in scan.aggressors:
         ax = _xnet(xnets, a)
         drv = choose_driver(board, ax, project, mset, bus)
@@ -383,16 +384,70 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
                    and c.designator != drv[0] and part_kind(c.designator) == "active"
                    and any(p.net == n for p in c.pins))
         c_load = c_line + n_rx * s.receiver_c_f
+        from tysa.sim.crosstalk import aggressor_rise
+        rise_a = aggressor_rise(mset.pin_model(drv[0], drv[1], "driver", s), s)
+        agg_rise[a] = rise_a
         # Shared between the part's supply rails in proportion to their pins.
         for _pin, net in pp:
             rail_load[net] = rail_load.get(net, 0.0) + c_load / len(pp)
+            by_edge = rail_edges.setdefault(net, {})
+            by_edge[rise_a] = by_edge.get(rise_a, 0.0) + c_load / len(pp)
             drv_list = rail_drivers.setdefault(net, [])
             if a not in drv_list:
                 drv_list.append(a)
             parts_list = rail_driver_parts.setdefault(net, [])
             if drv[0] not in parts_list:
                 parts_list.append(drv[0])
-    rail_current = {r: c * s.v_io / s.rise_s for r, c in rail_load.items()}
+    rail_current = {r: sum(c * s.v_io / rise for rise, c in rail_edges[r].items())
+                    for r in rail_load}
+    fastest = min((rise for e in rail_edges.values() for rise in e), default=s.rise_s)
+    n_h = max(1, int(s.fmax(fastest) / s.clock_hz))
+    f_clk = clk.freqs(n_h)
+
+    def current_coeffs(rail_name: str, stim_of, n: int) -> np.ndarray:
+        """The rail's switching-current harmonics, each driver group with
+        its own edges."""
+        out = np.zeros(n + 1, complex)
+        for rise, c in rail_edges[rail_name].items():
+            out = out + supply_current_coeffs(stim_of(rise), c, n)
+        return out
+
+    def clk_of(rise: float):
+        return wf.clock(s.clock_hz, rise, v_high=s.v_io)
+
+    def band_of(rise: float):
+        return (wf.burst(s.clock_hz, rise, s.burst_cycles, s.frame_s, v_high=s.v_io)
+                if s.pattern == "burst" else clk_of(rise))
+
+    # Return-path cavities: one network per aggressor layer change, observed
+    # at every victim's source and receiver.
+    agg_set = set(scan.aggressors)
+    agg_returns = [r for r in returns if r.xnet in agg_set]
+    vpoints: dict[str, tuple[float, float]] = {}
+    for v in noise.victims:
+        for role, pin in (("src", v.source_pin), ("rx", v.receiver_pin)):
+            xy = _pin_xy(board, _pin_key(pin))
+            if xy is not None:
+                vpoints[f"{v.victim}|{role}"] = xy
+    cavities: dict[int, Any] = {}
+
+    def cavity_of(k: int):
+        if k not in cavities:
+            from tysa.return_path import LAYER_CHANGE
+            from tysa.sim.returns import build_issue_cavity
+            iss = agg_returns[k]
+            cavities[k] = None
+            if (s.return_cavity and iss.kind == LAYER_CHANGE and copper is not None
+                    and vpoints):
+                try:
+                    cavities[k] = build_issue_cavity(
+                        board, copper, iss, vpoints, f_max=s.fmax(fastest),
+                        port_r_mm=s.plane_port_r_m * 1e3, cap_esr=s.cap_esr_ohm,
+                        cap_esl=s.cap_esl_h)
+                except Exception:  # noqa: BLE001 - falls back to the detour estimate
+                    log.warning("Return-path cavity at (%.1f, %.1f) not built", iss.x, iss.y,
+                                exc_info=True)
+        return cavities[k]
 
     budgets: list[VictimBudget] = []
     for i, v in enumerate(noise.victims):
@@ -432,8 +487,8 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
                     chain = rail_chain(hops, arail, vrail)
                     if chain is None:
                         continue
-                    coeff_clk = supply_current_coeffs(clk, rail_load[arail], n_h)
-                    coeff_b = supply_current_coeffs(stim_band, rail_load[arail], n_b)
+                    coeff_clk = current_coeffs(arail, clk_of, n_h)
+                    coeff_b = current_coeffs(arail, band_of, n_b)
                     z_a, z_src = _rail_impedance(pdn, with_plane(arail), arail,
                                                  rail_driver_parts.get(arail, []), key,
                                                  chain[0].part if chain else None, f_all, s)
@@ -463,15 +518,16 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
                         best = line
                 if best is not None:
                     lines.append(best)
-        # Return-path estimates near this victim (the aggressors' issues),
-        # through the victim's filter at the edge's knee frequency.
-        agg_set = set(scan.aggressors)
+        # Return-path noise near this victim (the aggressors' issues): through
+        # the cavity between the reference planes for a layer change, else
+        # the detour estimate through the victim's filter at the knee.
         filt = 1.0
         if h_v is not None:
-            knee = 0.35 / s.rise_s
+            knee = 0.35 / fastest
             k = int(np.argmin(np.abs(f_all[: len(f_clk)] - knee)))
             filt = float(min(abs(h_v[k]), 1.0))
-        lines += _return_lines(board, v, [r for r in returns if r.xnet in agg_set], s, filt)
+        ctx = _ReturnCtx(s, f_clk, f_b, f_all, h_v, n_h, n_b, stim_band, v.band_hz, agg_rise)
+        lines += _return_lines(board, v, agg_returns, s, filt, cavity_of=cavity_of, ctx=ctx)
         budgets.append(VictimBudget(v.victim, v.receiver_pin, lines, vnotes))
     if not rail_current:
         notes.append("No aggressor driver's supply pins were found; no supply path.")
@@ -514,11 +570,76 @@ def _build_plane(board, r: RailModel, copper, hops: Sequence[Hop], s: SimSetting
                             cap_esl=s.cap_esl_h)
 
 
-def _return_lines(board, v, returns: Sequence, s: SimSettings, filt: float = 1.0
-                  ) -> list[BudgetLine]:
-    """Return-path estimates for issues near the victim's copper."""
+@dataclass
+class _ReturnCtx:
+    s: SimSettings
+    f_clk: np.ndarray
+    f_b: np.ndarray
+    f_all: np.ndarray
+    h_v: np.ndarray | None
+    n_h: int
+    n_b: int
+    stim_band: Any
+    band_hz: float
+    agg_rise: dict[str, float]
+
+
+def _pin_xy(board, key: tuple[str, str] | None) -> tuple[float, float] | None:
+    if key is None:
+        return None
+    for c in board.components:
+        if c.designator == key[0]:
+            for p in c.pins:
+                if p.designator == key[1]:
+                    return (p.center.x, p.center.y)
+    return None
+
+
+def _cavity_line(iss, cav, v, ctx: _ReturnCtx) -> BudgetLine | None:
+    """The voltage the cavity puts between the victim's two ends, at its
+    receiver (through its filter), from the aggressor's return current."""
+    s = ctx.s
+    a, b = f"{v.victim}|src", f"{v.victim}|rx"
+    t = cav.transfer(a, b, ctx.f_all)
+    if t is None:
+        return None
+    rise = ctx.agg_rise.get(iss.xnet, s.rise_s)
+    clk = wf.clock(s.clock_hz, rise, v_high=s.v_io)
+    band = (wf.burst(s.clock_hz, rise, s.burst_cycles, s.frame_s, v_high=s.v_io)
+            if s.pattern == "burst" else clk)
+    h = ctx.h_v if ctx.h_v is not None else np.ones(len(ctx.f_all))
+    nk = len(ctx.f_clk)
+    i_clk = clk.harmonics(ctx.n_h) / 50.0
+    i_b = band.harmonics(ctx.n_b) / 50.0
+    _t, wave = wf.synthesize(i_clk * t[:nk] * h[:nk], clk.period, 2048)
+    peak = float(np.max(np.abs(wave - wave.mean())))
+    ib = wf.band_rms(ctx.f_b, i_b * t[nk:] * h[nk:], 1.0, ctx.band_hz)
+    return BudgetLine(
+        "return path", iss.xnet,
+        f"{iss.kind} at ({iss.x:.1f}, {iss.y:.1f}): its return crosses the cavity "
+        f"{cav.pair.describe().replace('plane pair ', '')}, returned by {cav.shunts}; "
+        "the voltage between the victim's ends (cavity model)",
+        peak, ib, estimate=True, in_total=s.return_in_total)
+
+
+def _return_lines(board, v, returns: Sequence, s: SimSettings, filt: float = 1.0, *,
+                  cavity_of=None, ctx: _ReturnCtx | None = None) -> list[BudgetLine]:
+    """Return-path lines for the aggressors' issues near the victim: the
+    cavity model for a layer change where it applies, else the detour
+    estimate for issues near the victim's copper."""
     if not returns:
         return []
+    out: list[BudgetLine] = []
+    done: set[int] = set()
+    if cavity_of is not None and ctx is not None:
+        for k, iss in enumerate(returns):
+            cav = cavity_of(k)
+            if cav is None:
+                continue
+            line = _cavity_line(iss, cav, v, ctx)
+            if line is not None:
+                out.append(line)
+                done.add(k)
     pts = []
     for (net, _lid), runs in board.traces.items():
         if net in v.nets:
@@ -527,11 +648,14 @@ def _return_lines(board, v, returns: Sequence, s: SimSettings, filt: float = 1.0
                     pts.append((seg.a.x, seg.a.y))
                     pts.append((seg.b.x, seg.b.y))
     if not pts:
-        return []
+        out.sort(key=lambda b: -b.peak_v)
+        return out[:5]
     arr = np.array(pts)
-    out: list[BudgetLine] = []
-    di_dt = (s.v_io / 50.0) / s.rise_s
-    for iss in returns:
+    for k, iss in enumerate(returns):
+        if k in done:
+            continue
+        rise = ctx.agg_rise.get(iss.xnet, s.rise_s) if ctx is not None else s.rise_s
+        di_dt = (s.v_io / 50.0) / rise
         d = float(np.min(np.hypot(arr[:, 0] - iss.x, arr[:, 1] - iss.y)))
         if d > RETURN_REACH_MM:
             continue
@@ -539,7 +663,9 @@ def _return_lines(board, v, returns: Sequence, s: SimSettings, filt: float = 1.0
         vb = DETOUR_H_PER_MM * detour * di_dt
         out.append(BudgetLine("return path", iss.xnet,
                               f"{iss.kind} at ({iss.x:.1f}, {iss.y:.1f}), {d:.1f} mm from the "
-                              f"victim; {vb * 1e3:.3g} mV across the detour",
-                              vb * min(filt, 1.0), 0.0, estimate=True, in_total=False))
+                              f"victim; {vb * 1e3:.3g} mV across the detour (detour "
+                              "estimate)",
+                              vb * min(filt, 1.0), 0.0, estimate=True,
+                              in_total=s.return_in_total))
     out.sort(key=lambda b: -b.peak_v)
     return out[:5]

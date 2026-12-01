@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from tysa.sim import loss as lossmod
-from tysa.sim.circuit import GROUND, Circuit, coupled_lc
+from tysa.sim.circuit import GROUND, Circuit, coupled_lc, coupled_lc_n
 from tysa.sim.models import DRIVER, PASSIVE, ModelSet, PinModel, part_kind
 from tysa.sim.netgraph import NetGraph, build_graph
 from tysa.sim.settings import SimSettings
@@ -118,7 +118,8 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
                       drivers: Mapping[tuple[str, str], str] | None = None,
                       settings: SimSettings | None = None, models: ModelSet | None = None,
                       depth: int = 2, losses: bool | None = None,
-                      include_pins: bool = True) -> NetCircuit:
+                      include_pins: bool = True, agg_stretches: Sequence = (),
+                      bundle: bool = False) -> NetCircuit:
     """The circuit of *nets* (distributed) and what hangs off them.
     *roles* gives pins a role (``driver``/``receiver``); *drivers* maps
     driver pins to the source name they get (a driver pin not in *drivers*
@@ -132,7 +133,7 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
     use_loss = s.losses if losses is None else losses
     nets = list(dict.fromkeys(nets))
     st = board.stackup
-    g = build_graph(board, nets, stretches)
+    g = build_graph(board, nets, stretches, agg_stretches=agg_stretches, bundle=bundle)
     c = Circuit()
     notes = list(g.notes)
 
@@ -173,6 +174,31 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
                 return out
         c.add_mtl(list(p.near), list(p.far), L, C, p.length_mm * 1e-3, r_per_m=rf,
                   g_per_m=gf, label=f"coupled {p.nets[0]}/{p.nets[1]}")
+    for p in g.bundles:
+        params = [imp(lid, w) for lid, w in zip(p.layers, p.widths_mm, strict=True)]
+        L, C, scale = coupled_lc_n([q[0] for q in params], [q[1] for q in params],
+                                   np.array(p.k_l), np.array(p.k_c))
+        if scale < 1.0:
+            notes.append(f"Coupled bundle {'/'.join(p.nets)}: the pairwise coupling was "
+                         f"scaled by {scale:.2f} to make a physical set.")
+        rf_b = gf_b = None
+        if use_loss:
+            fns = [_loss_fns(st, lid, w, q[2], q[1], s)
+                   for lid, w, q in zip(p.layers, p.widths_mm, params, strict=True)]
+
+            def rf_b(f, fns=fns):
+                out = np.zeros((len(f), len(fns), len(fns)), complex)
+                for i, fn in enumerate(fns):
+                    out[:, i, i] = fn[0](f)
+                return out
+
+            def gf_b(f, fns=fns):
+                out = np.zeros((len(f), len(fns), len(fns)), complex)
+                for i, fn in enumerate(fns):
+                    out[:, i, i] = fn[1](f)
+                return out
+        c.add_mtl(list(p.near), list(p.far), L, C, p.length_mm * 1e-3, r_per_m=rf_b,
+                  g_per_m=gf_b, label=f"bundle {'/'.join(p.nets)}")
     for p in g.barrels:
         c.add_tline(p.a, p.b, p.z0, p.length_mm * 1e-3 * math.sqrt(p.dk) / C0,
                     label=f"{p.net} via")

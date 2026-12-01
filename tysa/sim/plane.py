@@ -59,6 +59,10 @@ MAX_LOW_MODES = 2500
 MAX_CAP_PORTS = 80
 #: Frequency grid the network is solved on.
 GRID_POINTS = 160
+#: Pairs of ports farther apart than this (mm, along the series' closed-form
+#: side) need no more terms of the slow series past the point where e^-20 is
+#: reached; nearer pairs are summed to the end.
+CONVERGED_MM = 5.0
 #: Smallest rail / ground overlap treated as a plane pair (mm^2); below it
 #: (pads and short pours over ground) the rail is one point.
 MIN_PLANE_MM2 = 100.0
@@ -132,15 +136,49 @@ def find_plane_pair(board, rail: str, copper) -> PlanePair | None:
     if best is None or best[0].area < MIN_PLANE_MM2:
         return None
     ov, layer, ret, gap = best
+    dfs = [p.df for p in gap.plies if p.df]
+    return _rect(rail, ov, layer.name, ret.name, gap.thickness_mm, gap.dk,
+                 float(np.mean(dfs)) if dfs else 0.02)
+
+
+def _rect(rail: str, ov, name_a: str, name_b: str, h_mm: float, dk: float,
+          tan_d: float) -> PlanePair:
+    """The rectangle with the overlap's area and proportions."""
     x0, y0, x1, y1 = ov.bounds
     w, hgt = max(x1 - x0, 1e-3), max(y1 - y0, 1e-3)
     area = float(ov.area)
     scale = math.sqrt(area / (w * hgt))
-    dfs = [p.df for p in gap.plies if p.df]
-    tan_d = float(np.mean(dfs)) if dfs else 0.02
-    return PlanePair(rail, layer.name, ret.name, w * scale * 1e-3, hgt * scale * 1e-3,
-                     max(gap.thickness_mm, 1e-3) * 1e-3, gap.dk, tan_d, area,
-                     area / (w * hgt), ((x0 + x1) / 2, (y0 + y1) / 2), scale)
+    return PlanePair(rail, name_a, name_b, w * scale * 1e-3, hgt * scale * 1e-3,
+                     max(h_mm, 1e-3) * 1e-3, dk, tan_d, area, area / (w * hgt),
+                     ((x0 + x1) / 2, (y0 + y1) / 2), scale)
+
+
+def pair_between(board, copper, ref_a: tuple[str, int], ref_b: tuple[str, int]
+                 ) -> PlanePair | None:
+    """The cavity between two reference pours ``(net, layer)``, adjacent or
+    not (a signal's return moving from one to the other at a via): their
+    overlap, the full distance between the layers, and the mean Dk of the
+    dielectric between. ``None`` when they overlap by less than
+    :data:`MIN_PLANE_MM2`."""
+    if copper is None:
+        return None
+    (na, la), (nb, lb) = ref_a, ref_b
+    ga, gb = copper.shapes.get((la, na)), copper.shapes.get((lb, nb))
+    st = board.stackup
+    if ga is None or gb is None or la == lb or not (st.has_layer(la) and st.has_layer(lb)):
+        return None
+    ov = ga.intersection(gb)
+    if ov.is_empty or ov.area < MIN_PLANE_MM2:
+        return None
+    upper, lower = sorted((st.layer(la), st.layer(lb)), key=lambda c: c.index)
+    gaps = [c.below for c in st.copper if upper.index <= c.index < lower.index and c.below]
+    plies = [p for g in gaps for p in g.plies]
+    h = sum(p.thickness_mm for p in plies) or st.dielectric_between(la, lb)
+    dk = (h / sum(p.thickness_mm / (p.dk or 1.0) for p in plies)) if plies else 4.2
+    dfs = [p.df for p in plies if p.df]
+    return _rect(f"{na}/{nb}", ov, f"{upper.name} ({na if upper.layer_id == la else nb})",
+                 f"{lower.name} ({nb if lower.layer_id == lb else na})", h, dk,
+                 float(np.mean(dfs)) if dfs else 0.02)
 
 
 # --- the cavity impedance -------------------------------------------------------------
@@ -171,21 +209,39 @@ def _static_sum(pp: PlanePair, x: np.ndarray, y: np.ndarray, w_p: float) -> np.n
         return np.pi ** 2 / 6 - np.pi * t / 2 + t ** 2 / 4
 
     s = (b / np.pi) ** 2 * (clausen2(th1) + clausen2(th2))
-    # m >= 1: single series with the closed-form n sum.
+    # m >= 1: single series with the closed-form n sum. Each term falls as
+    # e^(-k d), d the pair's shortest distance in y, image included; pairs
+    # farther apart than CONVERGED_MM have converged (to e^-20) by
+    # m_split, so past it only the near pairs are summed.
     m_max = int(min(max(40 * a / (np.pi * w_p), 50), 20000))
+    m_split = int(min(m_max, max(20, 20 * a / (np.pi * CONVERGED_MM * 1e-3))))
     m = np.arange(1, m_max + 1, dtype=float)
     kx = m * np.pi / a
     sx = _sinc(kx * w_p / 2) ** 2
     cx = np.cos(np.outer(kx, x))                         # (M, N)
-    for lo in range(0, m_max, 256):
-        sl = slice(lo, lo + 256)
-        k = kx[sl][:, None, None]
+
+    def terms(k, d1, d2, c_i, c_j, sxs):
         den = 1.0 - np.exp(-2 * k * b)
-        t = (b / (2 * k)) * ((np.exp(-k * dy) + np.exp(-k * (2 * b - dy)))
-                             + (np.exp(-k * sy) + np.exp(-k * (2 * b - sy)))) / den
-        # cosh(k(b - sy)) / sinh(kb) for 0 <= sy <= 2b, same exponential form.
-        wgt = 2.0 * sx[sl][:, None, None] * cx[sl][:, :, None] * cx[sl][:, None, :]
-        s = s + np.sum(wgt * t, axis=0)
+        # cosh(k(b - d)) / sinh(kb) for 0 <= d <= 2b, as exponentials.
+        t = (b / (2 * k)) * ((np.exp(-k * d1) + np.exp(-k * (2 * b - d1)))
+                             + (np.exp(-k * d2) + np.exp(-k * (2 * b - d2)))) / den
+        return 2.0 * sxs * c_i * c_j * t
+
+    for lo in range(0, m_split, 128):
+        sl = slice(lo, min(lo + 128, m_split))
+        s = s + np.sum(terms(kx[sl][:, None, None], dy, sy, cx[sl][:, :, None],
+                             cx[sl][:, None, :], sx[sl][:, None, None]), axis=0)
+    if m_max > m_split:
+        near = np.minimum(np.minimum(dy, 2 * b - dy), np.minimum(sy, 2 * b - sy))
+        ii, jj = np.nonzero(near < CONVERGED_MM * 1e-3)
+        if ii.size:
+            d1, d2 = dy[ii, jj], sy[ii, jj]
+            acc = np.zeros(ii.size)
+            for lo in range(m_split, m_max, 256):
+                sl = slice(lo, min(lo + 256, m_max))
+                acc += np.sum(terms(kx[sl][:, None], d1[None], d2[None], cx[sl][:, ii],
+                                    cx[sl][:, jj], sx[sl][:, None]), axis=0)
+            s[ii, jj] += acc
     return s
 
 
@@ -193,6 +249,13 @@ def cavity_z(pp: PlanePair, xy_m: np.ndarray, f: np.ndarray, port_r_m: float
              ) -> np.ndarray:
     """``Z`` (F, N, N) between ports at ``xy_m`` (N, 2) metres on the
     rectangle, with nothing attached."""
+    if pp.a_m > pp.b_m:
+        # Sum the slow series across the short side (fewer terms, and the
+        # long side's distances make most pairs converge early): the result
+        # does not depend on which side is called x.
+        from dataclasses import replace
+        return cavity_z(replace(pp, a_m=pp.b_m, b_m=pp.a_m), xy_m[:, ::-1].copy(), f,
+                        port_r_m)
     x, y = xy_m[:, 0], xy_m[:, 1]
     a, b = pp.a_m, pp.b_m
     w_p = port_r_m * math.exp(1.5)

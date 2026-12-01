@@ -19,6 +19,15 @@ two pieces between become one coupled pair of lines. Stretches that
 overlap one already spliced on either run are skipped (the stronger is
 kept) and counted.
 
+With ``bundle=True`` several aggressors may share a stretch of the
+victim's run: the victim's run is the reference, every aggressor's stretch
+is mapped onto it, and each slice where two or more aggressors run beside
+the victim becomes one **bundle** of N coupled lines
+(:class:`BundlePiece`), with the aggressor-to-aggressor coupling from
+``agg_stretches`` where those aggressors run beside each other there (0
+where they do not). Aggressor-to-aggressor stretches away from the victim's
+stretches become coupled pairs of their own.
+
 Where a pin has no routed copper reaching it (a pour connection, or an
 unrouted net), it is joined to the net's nearest node with an ideal short
 and a note says so.
@@ -108,6 +117,20 @@ class CoupledPiece:
 
 
 @dataclass(frozen=True, slots=True)
+class BundlePiece:
+    """N lines side by side: the aggressors, then the victim (last).
+    ``k_l`` / ``k_c`` are N x N coupling coefficients (diagonal 1)."""
+    near: tuple[str, ...]
+    far: tuple[str, ...]
+    nets: tuple[str, ...]
+    layers: tuple[int, ...]
+    widths_mm: tuple[float, ...]
+    length_mm: float
+    k_l: tuple[tuple[float, ...], ...]
+    k_c: tuple[tuple[float, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class BarrelPiece:
     a: str
     b: str
@@ -122,6 +145,7 @@ class BarrelPiece:
 class NetGraph:
     lines: list[LinePiece] = field(default_factory=list)
     coupled: list[CoupledPiece] = field(default_factory=list)
+    bundles: list[BundlePiece] = field(default_factory=list)
     barrels: list[BarrelPiece] = field(default_factory=list)
     pins: dict[tuple[str, str], str] = field(default_factory=dict)
     pin_nets: dict[tuple[str, str], str] = field(default_factory=dict)
@@ -133,7 +157,8 @@ class NetGraph:
 
     def routed_length_mm(self, net: str) -> float:
         return sum(p.length_mm for p in self.lines if p.net == net) + sum(
-            p.length_mm for p in self.coupled for i in (0, 1) if p.nets[i] == net)
+            p.length_mm for p in self.coupled for i in (0, 1) if p.nets[i] == net) + sum(
+            p.length_mm for p in self.bundles for n in p.nets if n == net)
 
 
 class _UF:
@@ -206,10 +231,12 @@ def _layer_matches(pin_layer: int, layer: int) -> bool:
 
 
 def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
-                via_dk: float | None = None) -> NetGraph:
+                via_dk: float | None = None, agg_stretches: Sequence = (),
+                bundle: bool = False) -> NetGraph:
     """The graph of *nets* (their routed copper, pins and vias), with
     *stretches* (aggressor-victim coupled stretches between these nets)
-    spliced in."""
+    spliced in; with *bundle*, aggressors sharing the victim's stretch form
+    multi-line sections, coupled to each other by *agg_stretches*."""
     nets = list(dict.fromkeys(nets))
     g = NetGraph(nets=tuple(nets))
     uf = _UF()
@@ -251,8 +278,14 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
             continue
         vr, v0, v1 = va
         ar, a0, a1 = aa
-        if abs(v1 - v0) < MIN_PIECE_MM or overlaps(vr, v0, v1) or overlaps(ar, a0, a1) \
-                or (vr is ar):
+        # In a bundle several aggressors may share the victim's stretch, but
+        # not one aggressor run twice over the same stretch.
+        lo, hi = min(v0, v1), max(v0, v1)
+        same_agg_here = any(
+            e[1] is vr and e[4] is ar and lo < max(e[2], e[3]) - 1e-4
+            and hi > min(e[2], e[3]) + 1e-4 for e in pending)
+        vic_taken = overlaps(vr, v0, v1) and (not bundle or same_agg_here)
+        if abs(v1 - v0) < MIN_PIECE_MM or vic_taken or overlaps(ar, a0, a1) or (vr is ar):
             g.skipped_stretches += 1
             continue
         vr.coupled.append((min(v0, v1), max(v0, v1)))
@@ -260,6 +293,28 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
         vr.splits.update((v0, v1))
         ar.splits.update((a0, a1))
         pending.append((s, vr, v0, v1, ar, a0, a1))
+    # Aggressor-to-aggressor stretches: a lookup for the bundles, and a
+    # coupled pair of their own where they are clear of the victim's.
+    agg_k: dict[tuple[int, int], list[tuple[float, float, float, float]]] = defaultdict(list)
+    for s in sorted(agg_stretches, key=lambda s: -(s.k_l + s.k_c) * s.length_mm):
+        if s.agg_net not in nets or s.vic_net not in nets:
+            continue
+        p1 = locate(s.agg_net, s.agg_layer, s.a0, s.a1)
+        p2 = locate(s.vic_net, s.vic_layer, s.v0, s.v1)
+        if p1 is None or p2 is None or p1[0] is p2[0]:
+            continue
+        r1, s10, s11 = p1
+        r2, s20, s21 = p2
+        for ra, rb, x0, x1 in ((r1, r2, s10, s11), (r2, r1, s20, s21)):
+            agg_k[(id(ra), id(rb))].append((min(x0, x1), max(x0, x1), s.k_l, s.k_c))
+        if not bundle or abs(s21 - s20) < MIN_PIECE_MM or overlaps(r1, s10, s11) \
+                or overlaps(r2, s20, s21):
+            continue
+        r1.coupled.append((min(s10, s11), max(s10, s11)))
+        r2.coupled.append((min(s20, s21), max(s20, s21)))
+        r1.splits.update((s10, s11))
+        r2.splits.update((s20, s21))
+        pending.append((s, r2, s20, s21, r1, s10, s11))
     if g.skipped_stretches:
         g.notes.append(f"{g.skipped_stretches} coupled stretch(es) overlapped a stronger one "
                        "or could not be placed on the routing, and were left out.")
@@ -393,27 +448,80 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
         g.node_xy.setdefault(lab, (x, y, r.layer_id))
         return lab
 
-    # Coupled sections, split where either run is split inside the stretch.
-    for s, vr, v0, v1, ar, a0, a1 in pending:
-        us = {0.0, 1.0}
-        for r, p0, p1 in ((vr, v0, v1), (ar, a0, a1)):
-            for x in r.splits:
-                u = (x - p0) / (p1 - p0)
+    # Coupled sections, sliced along each victim run where any member run is
+    # split or a stretch starts or ends: one aggressor beside the victim is a
+    # coupled pair, several are a bundle.
+    by_vrun: dict[int, list[tuple]] = defaultdict(list)
+    for e in pending:
+        by_vrun[id(e[1])].append(e)
+
+    def to_a(e, x: float) -> float:
+        _s, _vr, v0, v1, _ar, a0, a1 = e
+        return a0 + (x - v0) / (v1 - v0) * (a1 - a0)
+
+    def k_between(ea, eb, x: float) -> tuple[float, float]:
+        """Coupling of two aggressors where the victim is at *x*."""
+        xa = to_a(ea, x)
+        for lo, hi, kl, kc in agg_k.get((id(ea[4]), id(eb[4])), ()):
+            if lo - 1e-6 <= xa <= hi + 1e-6:
+                return kl, kc
+        return 0.0, 0.0
+
+    for group in by_vrun.values():
+        vr = group[0][1]
+        vcuts: set[float] = set()
+        for e in group:
+            _s, _vr, v0, v1, ar, a0, a1 = e
+            lo, hi = min(v0, v1), max(v0, v1)
+            vcuts.update((lo, hi))
+            vcuts.update(x for x in vr.splits if lo < x < hi)
+            for x in ar.splits:
+                u = (x - a0) / (a1 - a0)
                 if 1e-6 < u < 1 - 1e-6:
-                    us.add(u)
-        ul = sorted(us)
-        for ua, ub in zip(ul, ul[1:], strict=False):
-            sv_a, sv_b = v0 + ua * (v1 - v0), v0 + ub * (v1 - v0)
-            sa_a, sa_b = a0 + ua * (a1 - a0), a0 + ub * (a1 - a0)
-            vr.splits.update((sv_a, sv_b))
-            ar.splits.update((sa_a, sa_b))
-            length = abs(sv_b - sv_a)
-            g.coupled.append(CoupledPiece(
-                near=(node_at(ar, sa_a), node_at(vr, sv_a)),
-                far=(node_at(ar, sa_b), node_at(vr, sv_b)),
-                nets=(ar.net, vr.net), layers=(ar.layer_id, vr.layer_id),
-                widths_mm=(ar.width_at((sa_a + sa_b) / 2), vr.width_at((sv_a + sv_b) / 2)),
-                length_mm=length, k_l=s.k_l, k_c=s.k_c))
+                    vcuts.add(v0 + u * (v1 - v0))
+        cl = sorted(vcuts)
+        for xa, xb in zip(cl, cl[1:], strict=False):
+            if xb - xa < MIN_PIECE_MM:
+                continue
+            mid = (xa + xb) / 2
+            members = [e for e in group if min(e[2], e[3]) - 1e-9 <= mid <= max(e[2], e[3]) + 1e-9]
+            if not members:
+                continue
+            vr.splits.update((xa, xb))
+            for e in members:
+                e[4].splits.update((to_a(e, xa), to_a(e, xb)))
+            length = xb - xa
+            if len(members) == 1:
+                e = members[0]
+                st_, _vr, _v0, _v1, ar, _a0, _a1 = e
+                sa_a, sa_b = to_a(e, xa), to_a(e, xb)
+                g.coupled.append(CoupledPiece(
+                    near=(node_at(ar, sa_a), node_at(vr, xa)),
+                    far=(node_at(ar, sa_b), node_at(vr, xb)),
+                    nets=(ar.net, vr.net), layers=(ar.layer_id, vr.layer_id),
+                    widths_mm=(ar.width_at((sa_a + sa_b) / 2), vr.width_at(mid)),
+                    length_mm=length, k_l=st_.k_l, k_c=st_.k_c))
+                continue
+            n = len(members) + 1
+            kl = np.eye(n)
+            kc = np.eye(n)
+            for i, e in enumerate(members):
+                kl[i, -1] = kl[-1, i] = e[0].k_l
+                kc[i, -1] = kc[-1, i] = e[0].k_c
+                for j in range(i + 1, len(members)):
+                    kl[i, j], kc[i, j] = k_between(e, members[j], mid)
+                    kl[j, i], kc[j, i] = kl[i, j], kc[i, j]
+            near = [node_at(e[4], to_a(e, xa)) for e in members] + [node_at(vr, xa)]
+            far = [node_at(e[4], to_a(e, xb)) for e in members] + [node_at(vr, xb)]
+            g.bundles.append(BundlePiece(
+                near=tuple(near), far=tuple(far),
+                nets=tuple([e[4].net for e in members] + [vr.net]),
+                layers=tuple([e[4].layer_id for e in members] + [vr.layer_id]),
+                widths_mm=tuple([e[4].width_at(to_a(e, mid)) for e in members]
+                                + [vr.width_at(mid)]),
+                length_mm=length,
+                k_l=tuple(tuple(float(x) for x in row) for row in kl),
+                k_c=tuple(tuple(float(x) for x in row) for row in kc)))
 
     for r in runs:
         # Width changes split too.
@@ -459,6 +567,9 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
     g.coupled = [CoupledPiece((c(p.near[0]), c(p.near[1])), (c(p.far[0]), c(p.far[1])),
                               p.nets, p.layers, p.widths_mm, p.length_mm, p.k_l, p.k_c)
                  for p in g.coupled]
+    g.bundles = [BundlePiece(tuple(c(x) for x in p.near), tuple(c(x) for x in p.far), p.nets,
+                             p.layers, p.widths_mm, p.length_mm, p.k_l, p.k_c)
+                 for p in g.bundles]
     g.barrels = [BarrelPiece(c(p.a), c(p.b), p.net, p.length_mm, p.z0, p.dk, p.stub)
                  for p in g.barrels if c(p.a) != c(p.b)]
     g.pins = {k: c(v) for k, v in g.pins.items()}

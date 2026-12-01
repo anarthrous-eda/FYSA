@@ -24,10 +24,12 @@
 * **Eye diagrams.** A PRBS at the clock rate through the net's step response
   (:mod:`tysa.sim.eye`).
 
-IBIS drivers are linearised (output resistance and edge rate), so clamp
-diodes and the driver's nonlinear I-V are not modelled; overshoot on an
-unterminated line is therefore pessimistic where the receiver's clamps
-would conduct.
+IBIS drivers are linearised (output resistance and edge rate), so the
+driver's nonlinear I-V is not modelled. Receiver clamps are an estimate
+(setting *Receiver clamp estimate*, on): each receiver's voltage is clipped
+where its clamps conduct (its IBIS clamp curves, else a diode drop beyond
+ground and the swing) before overshoot is measured, and the linear figure
+is kept beside it. The clamps' damping of later ringing is not modelled.
 """
 from __future__ import annotations
 
@@ -73,6 +75,8 @@ class ReceiverResult:
     settle_s: float
     flight_s: float
     monotonic: bool
+    #: Linear overshoot, before the clamp estimate (``None``: no clipping).
+    overshoot_unclamped: float | None = None
 
 
 @dataclass
@@ -153,6 +157,9 @@ def _piece_delays(board, g: NetGraph) -> dict[str, list[tuple[str, float]]]:
     for p in g.coupled:
         for i in (0, 1):
             link(p.near[i], p.far[i], p.length_mm * d_per_mm(p.layers[i], p.widths_mm[i]))
+    for b in g.bundles:
+        for i in range(len(b.nets)):
+            link(b.near[i], b.far[i], b.length_mm * d_per_mm(b.layers[i], b.widths_mm[i]))
     for p in g.barrels:
         link(p.a, p.b, p.length_mm * 1e-3 * math.sqrt(p.dk) / C0)
     return adj
@@ -253,11 +260,20 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
     waves: dict[str, np.ndarray] = {}
     results: list[ReceiverResult] = []
     t = np.zeros(0)
+    clipped: list[str] = []
     for k in rx:
         t, v = wf.synthesize(coeff * sol.transfer(nc.pin_nodes[k], "drv"), period, n_samp)
+        raw_over = None
+        if s.rx_clamps:
+            lo, hi = clamp_levels(nc.pin_models.get(k), swing, s)
+            if float(v.max()) > hi or float(v.min()) < lo:
+                raw_over = step_metrics(t, v, rise / 0.8 / 2, period / 2)[0]
+                v = np.clip(v, lo, hi)
+                clipped.append(f"{k[0]}.{k[1]} ({lo:.2g} to {hi:.2g} V)")
         waves[f"{k[0]}.{k[1]}"] = v
         over, under, settle, flight, mono = step_metrics(t, v, rise / 0.8 / 2, period / 2)
-        results.append(ReceiverResult(f"{k[0]}.{k[1]}", over, under, settle, flight, mono))
+        results.append(ReceiverResult(f"{k[0]}.{k[1]}", over, under, settle, flight, mono,
+                                      overshoot_unclamped=raw_over))
     first = next((p for p in g.lines if drv_node in (p.a, p.b)), None) or (
         g.lines[0] if g.lines else None)
     z0 = trace_impedance(board.stackup, first.layer_id, first.width_mm).z0 if first else 50.0
@@ -266,6 +282,10 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
                 driver_model=m.describe() if m else "", z0=z0, length_mm=length,
                 delay_s=total_delay, receivers=results, t=t, waves=waves,
                 notes=list(nc.notes))
+    if clipped:
+        out.notes.append("Receiver clamp estimate: clipped at " + ", ".join(clipped[:4])
+                         + (" and more" if len(clipped) > 4 else "")
+                         + "; the clamps' damping of later ringing is not modelled.")
     bad = out.worst_overshoot > s.overshoot_limit or any(not r.monotonic for r in results)
     out.flagged = bad
     r_drv = (m.r_ohm if m and m.r_ohm else s.driver_r_ohm)
@@ -280,6 +300,15 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
     if with_eye and rx and waves:
         out.eye, out.eye_wave, out.eye_spu = _eye_for(nc, rx[0], s, rise, swing)
     return out
+
+
+def clamp_levels(model, swing: float, s: SimSettings) -> tuple[float, float]:
+    """``(low, high)`` pin voltages where a receiver's clamps conduct: from
+    its IBIS clamp curves, else a diode drop beyond ground and the swing."""
+    lo = getattr(model, "clamp_lo_v", None)
+    hi = getattr(model, "clamp_hi_v", None)
+    return (lo if lo is not None else -s.clamp_vf_v,
+            hi if hi is not None else swing + s.clamp_vf_v)
 
 
 def _add_driver_r(nc: NetCircuit, r: float) -> None:

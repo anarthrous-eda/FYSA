@@ -147,6 +147,22 @@ The other modules are checked the same way:
 - **Eyes** (`tests/test_eye.py`): an ideal channel's eye is the full swing
   and 1 UI wide; peak-distortion analysis bounds a simulated PRBS eye from
   below; FFE de-emphasis opens an eye closed by a long RC tail.
+- **Coupled bundles** (`tests/test_bundles.py`): two identical aggressors
+  either side of a victim each add 211 mV and together give 1.99× one alone
+  (they are 0.45 mm apart, so their own coupling is weak); with bundles off
+  the second is lost (1.0×). With both on one side, the far one adds 31 mV
+  through the near one. A non-physical set of pairwise coefficients is
+  scaled to a positive-definite one.
+- **Return-path cavity** (`tests/test_returns.py`): a clock that drops from
+  Top (over GND) to Bottom (over 3V3) gives a layer-change issue with both
+  reference planes and a line for the victim; with the via midway between
+  the victim's ends the two ends see the same voltage and it cancels. A
+  stitching via 3 mm away between two GND planes cuts the voltage between
+  the victim's ends 3x or more below the first plane resonance (at
+  resonance it still leaves a small loop that excites the cavity, Q about
+  25); one 30 mm away is out of reach and changes nothing. A capacitor 8 mm
+  away barely helps: its 0.6 nH mounted inductance is no lower than the
+  plane at the edge's frequencies.
 - **S-parameter export** (`tests/test_sim_channel.py`): exported networks
   are reciprocal and passive to 1e-6, and a short thru has |S21| > 0.95 at
   low frequency.
@@ -169,16 +185,31 @@ The other modules are checked the same way:
 
 ### What the simulation leaves out
 
+- Each aggressor switches with its own driver's edge rate: set on the pin or
+  the part (Simulation > Models), else the IBIS ramp, else the global edge
+  rate; the what-if's edge, when set, replaces them all.
 - Drivers are **linear** (an output resistance and an edge rate, from IBIS
-  where given). Clamp diodes and the nonlinear I-V curve are not
-  simulated, so overshoot on an unterminated line is pessimistic where a
-  receiver's clamps would conduct.
+  where given); the nonlinear I-V curve is not simulated. **Receiver
+  clamps** are an estimate (*Receiver clamp estimate*, on by default): each
+  receiver's voltage is clipped where its clamps conduct (its IBIS clamp
+  curves, else 0.7 V beyond ground and the swing) before overshoot is
+  measured, and the linear figure is kept beside it. The clamps' damping of
+  later ringing is not modelled, so ringing after a clamped peak stays
+  pessimistic. A 15 Ω driver into an open line (`tests/test_sim_si.py`)
+  rings past the rails; clamped, its overshoot is held to one diode drop
+  above the swing.
 - An active pin with no model is a resistance to AC ground (1 kΩ unless
   set). Amplifier outputs are not given their closed-loop output
   impedance; set it per pin (Simulation > Models) where it matters.
-- Aggressors are simulated **one victim at a time**, each with its
-  strongest aggressors; coupling between aggressors is not included, and
-  stretches that overlap on a victim's track keep only the strongest.
+- Each victim is simulated with its strongest aggressors. Where several
+  run beside it together they are **one coupled bundle** (Simulation >
+  Settings, *Coupling between aggressors*, on by default): N lines with each
+  pair's measured coupling, including aggressor to aggressor where they run
+  beside each other there (0 where they do not). Pairwise coefficients that
+  do not make a physical set are scaled down together, and the result says
+  so. With the setting off, each aggressor is coupled to the victim on its
+  own and overlapping stretches keep only the strongest (faster, and it
+  misses all but one of the aggressors there).
 - The **supply path** uses FYPA's PDN export for a rail when one is given
   (`FYPA.py export-z`, one Touchstone file per rail, added in Simulation >
   Models or with `noise --pdn FILE`): the transfer impedance from a port on
@@ -203,8 +234,18 @@ The other modules are checked the same way:
   own DC resistance is not included. A rail with no plane pair is one point
   (regulator, capacitors and plane capacitance in parallel). Device PSRR is
   a single-pole model unless set per part.
-- **Return-path** noise is an order-of-magnitude estimate (about 1 nH per
-  mm of detour times the edge's dI/dt) and is reported as a warning, not
-  added into a victim's totals.
+- **Return-path** noise. Where an aggressor changes layer and its return
+  has to cross between its two reference planes (a *layer change* issue),
+  the cavity between those planes is modelled as for the plane-pair PDN:
+  the via injects the aggressor's signal current (swing over 50 Ω), its
+  nearest stitching vias (same reference net) or capacitors (different
+  nets) within 20 mm return it, and the voltage between the victim's two
+  ends, in series with its signal at the source and through its filter, is
+  the noise. Voids and splits change the plane's shape, which the
+  rectangle cannot show, so those issues keep an order-of-magnitude detour
+  estimate (about 1 nH per mm of detour times dI/dt). Return-path lines are
+  warnings unless *Count return-path noise in totals* is on (off by
+  default); *Return-path cavity model* off uses the detour estimate for
+  every issue (faster on a board with many layer changes).
 - The rectified-offset figure follows the EMIRR definition with one value
   per part; it is a screening number, not a prediction.

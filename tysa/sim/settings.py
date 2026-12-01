@@ -47,7 +47,9 @@ class SimSettings:
     clock_hz: float = _f(50e6, "Clock frequency", "MHz", AGG,
                          "Switching rate of the aggressor buses.", 1e6, 1.0)
     rise_s: float = _f(1e-9, "Edge rate (10-90 %)", "ns", AGG,
-                       "Rise and fall time of the aggressor drivers.", 1e-9, 1e-12)
+                       "Rise and fall time of an aggressor driver with no edge rate of "
+                       "its own (set per part or pin in Models, or from its IBIS ramp).",
+                       1e-9, 1e-12)
     v_io: float = _f(3.3, "Signal swing", "V", AGG, "Aggressor logic swing.", 1.0, 0.0)
     driver_r_ohm: float = _f(40.0, "Driver output resistance", "Ω", AGG,
                              "Used where a driver has no IBIS model.", 1.0, 0.0)
@@ -74,6 +76,24 @@ class SimSettings:
     max_aggressors: int = _f(8, "Aggressors per victim", "", VIC,
                              "Strongest coupled aggressors simulated for each victim.",
                              1.0, 1)
+    couple_aggressors: bool = _f(True, "Coupling between aggressors", "", VIC,
+                                 "Where several aggressors run beside the victim together, "
+                                 "simulate them as one coupled bundle, with their coupling "
+                                 "to each other (they shield each other and change each "
+                                 "other's edges). Off: each aggressor is coupled to the "
+                                 "victim on its own and overlapping stretches keep only the "
+                                 "strongest (faster).")
+    return_in_total: bool = _f(False, "Count return-path noise in totals", "", VIC,
+                               "Add the return-path lines (an aggressor's return current "
+                               "crossing between reference planes, or detouring round a "
+                               "void or split) into each victim's totals. Off: they are "
+                               "listed as warnings only (they are estimates).")
+    return_cavity: bool = _f(True, "Return-path cavity model", "", VIC,
+                             "For an aggressor's layer change, model the cavity between "
+                             "the two reference planes (its nearest stitching vias or "
+                             "capacitors, the victim's two ends). Off: the quick detour "
+                             "estimate for every return-path issue (much faster on a "
+                             "board with many layer changes).")
     noise_limit_v: float = _f(1e-3, "Noise limit (peak)", "mV", VIC,
                               "Peak noise at the victim's receiver above this is flagged.",
                               1e-3, 0.0)
@@ -115,6 +135,15 @@ class SimSettings:
                            1e-12, 0.0)
     overshoot_limit: float = _f(0.15, "Overshoot limit", "%", TIM,
                                 "Fraction of the swing.", 0.01, 0.0)
+    rx_clamps: bool = _f(True, "Receiver clamp estimate", "", TIM,
+                         "Clip each receiver's voltage where its clamp diodes would "
+                         "conduct (from its IBIS clamp curves, else a diode drop beyond "
+                         "the rails) before measuring overshoot. An estimate: the "
+                         "drivers stay linear and the clamps' damping of later ringing "
+                         "is not modelled. Off: the linear result (pessimistic).")
+    clamp_vf_v: float = _f(0.7, "Clamp diode drop", "V", TIM,
+                           "Where a receiver has no IBIS clamp curves: it clamps this far "
+                           "above the swing and below ground.", 1.0, 0.0)
     # --- channel --------------------------------------------------------------------
     data_rate_bps: float = _f(1e9, "Data rate", "Gb/s", CHAN,
                               "Channel analysis bit rate.", 1e9, 1.0)

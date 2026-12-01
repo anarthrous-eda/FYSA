@@ -341,6 +341,37 @@ def lc_from_line(z0: float, eps_eff: float) -> tuple[float, float]:
     return z0 / v, 1.0 / (z0 * v)
 
 
+def coupled_lc_n(z0: Sequence[float], eps_eff: Sequence[float], k_l: np.ndarray,
+                 k_c: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
+    """L and C matrices (per metre) of N lines from their own Z0 and
+    effective Dk and the N x N coupling coefficients (as :func:`coupled_lc`).
+
+    Pairwise coefficients measured one pair at a time need not make a
+    physical (positive-definite) set. When they don't, the mutual terms are
+    scaled down together until they do; the scale (1.0 when untouched) is
+    returned so the caller can say so."""
+    n = len(z0)
+    lc = [lc_from_line(z0[i], eps_eff[i]) for i in range(n)]
+    ls = np.array([x[0] for x in lc])
+    cs = np.array([x[1] for x in lc])
+    kl = np.array(k_l, float)
+    kc = np.array(k_c, float)
+    scale = 1.0
+    for _ in range(40):
+        ml = kl * scale
+        mc = kc * scale
+        np.fill_diagonal(ml, 1.0)
+        np.fill_diagonal(mc, 1.0)
+        L = ml * np.sqrt(np.outer(ls, ls))
+        C = -mc * np.sqrt(np.outer(cs, cs))
+        np.fill_diagonal(C, cs)
+        if np.min(np.linalg.eigvalsh(L)) > 0 and np.min(np.linalg.eigvalsh(C)) > 0:
+            return L, C, scale
+        scale *= 0.9
+    np.fill_diagonal(kl, 1.0)
+    return np.diag(ls), np.diag(cs), 0.0
+
+
 def coupled_lc(z0: Sequence[float], eps_eff: Sequence[float], k_l: float, k_c: float
                ) -> tuple[np.ndarray, np.ndarray]:
     """L and C matrices (per metre) of two lines with their own Z0 and

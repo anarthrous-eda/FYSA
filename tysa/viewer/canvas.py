@@ -146,6 +146,8 @@ class BoardCanvas(NavlibMixin, QOpenGLWidget):
 
     #: World position of a left click (not a drag).
     clicked = Signal(float, float)
+    #: True while :attr:`clicked` is emitted for a Ctrl+click.
+    click_ctrl = False
     #: World position under the cursor.
     hovered = Signal(float, float)
     #: The view mode changed ("2d" / "3d").
@@ -748,7 +750,10 @@ class BoardCanvas(NavlibMixin, QOpenGLWidget):
         if (self._press is not None and not self._dragging
                 and ev.button() == Qt.MouseButton.LeftButton):
             pos = ev.position()
+            # Read by the click's receiver: Ctrl adds to the selection.
+            self.click_ctrl = bool(ev.modifiers() & Qt.KeyboardModifier.ControlModifier)
             self.clicked.emit(*self.screen_to_world(pos.x(), pos.y()))
+            self.click_ctrl = False
         if ev.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             self._press = None
             self._dragging = False

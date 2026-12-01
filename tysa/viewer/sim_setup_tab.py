@@ -50,8 +50,12 @@ from tysa.sim.settings import SimSettings, settings_fields
 
 log = logging.getLogger(__name__)
 
-PART_COLUMNS = ["Part", "IBIS file", "IBIS component", "PSRR (dB)", "EMIRR (dB)", "Regulator"]
-PIN_COLUMNS = ["Pin (PART.PIN)", "R to ground (Ω)", "C to ground (pF)", "Role"]
+PART_COLUMNS = ["Part", "IBIS file", "IBIS component", "PSRR (dB)", "EMIRR (dB)", "Regulator",
+                "Edge (ns)"]
+PIN_COLUMNS = ["Pin (PART.PIN)", "R to ground (Ω)", "C to ground (pF)", "Role", "Edge (ns)"]
+#: Tooltip of the edge-rate columns.
+EDGE_TIP = ("10-90 % edge of this part's (or pin's) outputs when they drive an aggressor. "
+            "Blank: the IBIS ramp if a model is set, else the global edge rate.")
 PIN_ROLES = ("", "driver", "receiver", "source")
 
 
@@ -263,6 +267,8 @@ class SimSetupTab(QWidget):
         gl = QVBoxLayout(g)
         self.parts = QTableWidget(0, len(PART_COLUMNS))
         self.parts.setHorizontalHeaderLabels(PART_COLUMNS)
+        if (hdr := self.parts.horizontalHeaderItem(6)) is not None:
+            hdr.setToolTip(EDGE_TIP)
         self.parts.verticalHeader().setVisible(False)
         self.parts.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.parts.itemChanged.connect(self._on_models_changed)
@@ -287,6 +293,8 @@ class SimSetupTab(QWidget):
         gl = QVBoxLayout(g)
         self.pins = QTableWidget(0, len(PIN_COLUMNS))
         self.pins.setHorizontalHeaderLabels(PIN_COLUMNS)
+        if (hdr := self.pins.horizontalHeaderItem(4)) is not None:
+            hdr.setToolTip(EDGE_TIP)
         self.pins.verticalHeader().setVisible(False)
         self.pins.itemChanged.connect(self._on_models_changed)
         gl.addWidget(self.pins)
@@ -368,6 +376,8 @@ class SimSetupTab(QWidget):
         reg.setCheckState(Qt.CheckState.Checked if spec.get("regulator")
                           else Qt.CheckState.Unchecked)
         self.parts.setItem(r, 5, reg)
+        self.parts.setItem(r, 6, QTableWidgetItem("" if spec.get("rise_s") is None
+                                                  else f"{spec['rise_s'] * 1e9:g}"))
 
     def _add_pin(self) -> None:
         key = self.pin_edit.text().strip()
@@ -392,6 +402,8 @@ class SimSetupTab(QWidget):
         combo.setCurrentText(str(spec.get("role") or ""))
         combo.currentIndexChanged.connect(self._on_models_changed)
         self.pins.setCellWidget(r, 3, combo)
+        self.pins.setItem(r, 4, QTableWidgetItem("" if spec.get("rise_s") is None
+                                                 else f"{spec['rise_s'] * 1e9:g}"))
 
     def _browse_ibis(self) -> None:
         rows = sorted({i.row() for i in self.parts.selectedIndexes()})
@@ -520,6 +532,9 @@ class SimSetupTab(QWidget):
             reg = cells[5]
             if reg is not None and reg.checkState() == Qt.CheckState.Checked:
                 spec["regulator"] = True
+            v = _float_or_none(cells[6].text()) if cells[6] else None
+            if v is not None and v > 0:
+                spec["rise_s"] = v * 1e-9
             parts[des] = spec
         pins: dict[str, dict] = {}
         for r in range(self.pins.rowCount()):
@@ -538,6 +553,10 @@ class SimSetupTab(QWidget):
             combo = self.pins.cellWidget(r, 3)
             if isinstance(combo, QComboBox) and combo.currentText():
                 spec["role"] = combo.currentText()
+            ev = self.pins.item(r, 4)
+            v = _float_or_none(ev.text()) if ev else None
+            if v is not None and v > 0:
+                spec["rise_s"] = v * 1e-9
             pins[k.text().strip()] = spec
         pdn: dict = {}
         if self._pdn_entries:

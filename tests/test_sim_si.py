@@ -81,3 +81,30 @@ def test_bus_timing_and_stubs(bus):
     stubs = [v for v in res.stubs if v.net == "VSIG"]
     assert len(stubs) == 2 and all(v.stub_mm > 1.0 for v in stubs)
     assert all(1e9 < v.f_res_hz < 1e11 for v in stubs)
+
+
+def test_receiver_clamp_estimate(bus):
+    """A 15 ohm driver into an open line rings well past the rails: with the
+    clamp estimate the overshoot is held to a diode drop above the swing,
+    and the linear figure is kept beside it."""
+    board, x = bus
+    lin = simulate_net(board, ProjectFile(), x, "SCLK", driver=("U1", "1"),
+                       settings=SimSettings(clock_hz=10e6, driver_r_ohm=15.0, rx_clamps=False))
+    cl = simulate_net(board, ProjectFile(), x, "SCLK", driver=("U1", "1"),
+                      settings=SimSettings(clock_hz=10e6, driver_r_ohm=15.0))
+    assert lin is not None and cl is not None
+    assert lin.worst_overshoot > 0.7 / 3.3 + 0.02
+    rx = max(cl.receivers, key=lambda r: r.overshoot)
+    assert rx.overshoot <= 0.7 / 3.3 + 0.01
+    assert rx.overshoot_unclamped == pytest.approx(lin.worst_overshoot, rel=1e-6)
+    assert any("clamp estimate" in n for n in cl.notes)
+    assert all(r.overshoot_unclamped is None for r in lin.receivers)
+
+
+def test_clamp_levels_prefer_the_ibis_knees():
+    from tysa.sim.models import PinModel
+    from tysa.sim.si import clamp_levels
+    s = SimSettings(clamp_vf_v=0.6)
+    assert clamp_levels(None, 3.3, s) == pytest.approx((-0.6, 3.9))
+    m = PinModel("receiver", None, 2e-12, "IBIS", clamp_lo_v=-0.45, clamp_hi_v=3.75)
+    assert clamp_levels(m, 3.3, s) == pytest.approx((-0.45, 3.75))

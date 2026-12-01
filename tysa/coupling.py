@@ -37,7 +37,7 @@ from __future__ import annotations
 import logging
 import math
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -262,21 +262,11 @@ def choose_signals(board: Board, project: ProjectFile, xnets: XnetResult
     return aggs, agg_from, vics, vic_from
 
 
-def run_scan(board: Board, project: ProjectFile, settings: ScanSettings | None = None,
-             *, cache_dir=None, progress: Callable[[str], None] | None = None,
-             xnets: XnetResult | None = None) -> ScanResult:
-    s = settings or ScanSettings.from_dict(project.viewer_settings.get("coupling_scan"))
-    say = progress or (lambda _m: None)
-    if xnets is None:
-        r = project.xnet_rules
-        xnets = build_extended_nets(board, XnetRules(r.get("max_series_ohm", 1000.0),
-                                                     r.get("min_series_farad", 10e-9)))
-    aggs, agg_from, vics, vic_from = choose_signals(board, project, xnets)
+def _scan_pairs(board: Board, a_segs: list[Seg], v_segs: list[Seg], curves: CouplingCurves,
+                s: ScanSettings, say: Callable[[str], None]) -> dict[tuple[str, str], PairResult]:
+    """Coupled stretches of every aggressor segment against the victim
+    segments (same layer and the layers either side), by signal pair."""
     st = board.stackup
-    curves: CouplingCurves = load_curves(st, cache_dir)
-    say(f"Scanning {len(aggs)} aggressors against {len(vics)} victims…")
-    a_segs = segments_of(board, xnets, aggs)
-    v_segs = segments_of(board, xnets, vics)
     index = {c.layer_id: c.index for c in st.copper}
     by_index = {c.index: c.layer_id for c in st.copper}
     # Victim segments per layer, in an STRtree.
@@ -347,6 +337,42 @@ def run_scan(board: Board, project: ProjectFile, settings: ScanSettings | None =
                     spacing_mm=spacing, k_l=kl, k_c=kc, next=nxt, fext=fxt,
                     a0=a0, a1=a1, v0=v0, v1=v1, agg_width_mm=a.width_mm,
                     vic_width_mm=v.width_mm))
+    return pairs
+
+
+def stretches_between(board: Board, xnets: XnetResult, names: Sequence[str], *,
+                      settings: ScanSettings | None = None, curves: CouplingCurves | None = None
+                      ) -> list[Stretch]:
+    """Coupled stretches between the signals *names* themselves (each pair
+    once, the first-named as the "aggressor"), as the scan finds them: used
+    to couple a victim's aggressors to each other."""
+    names = list(dict.fromkeys(names))
+    if len(names) < 2:
+        return []
+    s = settings or ScanSettings()
+    if curves is None:
+        curves = load_curves(board.stackup, None)
+    segs = segments_of(board, xnets, names)
+    order = {n: i for i, n in enumerate(names)}
+    pairs = _scan_pairs(board, segs, segs, curves, s, lambda _m: None)
+    return [st for (a, v), pr in pairs.items() if order[a] < order[v] for st in pr.stretches]
+
+
+def run_scan(board: Board, project: ProjectFile, settings: ScanSettings | None = None,
+             *, cache_dir=None, progress: Callable[[str], None] | None = None,
+             xnets: XnetResult | None = None) -> ScanResult:
+    s = settings or ScanSettings.from_dict(project.viewer_settings.get("coupling_scan"))
+    say = progress or (lambda _m: None)
+    if xnets is None:
+        r = project.xnet_rules
+        xnets = build_extended_nets(board, XnetRules(r.get("max_series_ohm", 1000.0),
+                                                     r.get("min_series_farad", 10e-9)))
+    aggs, agg_from, vics, vic_from = choose_signals(board, project, xnets)
+    st = board.stackup
+    curves: CouplingCurves = load_curves(st, cache_dir)
+    say(f"Scanning {len(aggs)} aggressors against {len(vics)} victims…")
+    pairs = _scan_pairs(board, segments_of(board, xnets, aggs),
+                        segments_of(board, xnets, vics), curves, s, say)
     save_curves(curves, cache_dir)
     ranked = sorted(pairs.values(), key=lambda p: -p.score)
     log.info("Coupling scan: %d coupled pairs, %d field solves", len(ranked), curves.solves)

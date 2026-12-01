@@ -64,6 +64,9 @@ class ReturnIssue:
     length_mm: float
     detail: str
     path: list[tuple[float, float]] = field(default_factory=list)
+    #: Layer changes: the reference ``(net, layer)`` the return leaves and
+    #: the one it moves to (for the cavity model of the supply path).
+    refs: tuple[tuple[str, int], tuple[str, int]] | None = None
 
 
 class RefCopper:
@@ -262,7 +265,7 @@ def _layer_changes(board: Board, segs: list[Seg], ref: RefCopper,
                     LAYER_CHANGE, net, by_net[net][0].xnet, la, vx, vy, 0.0,
                     f"{lname.get(la, la)} → {lname.get(lb, lb)}: the {n} return changes "
                     f"plane with no {n} stitching via within {s.stitch_via_mm:g} mm",
-                    [(vx, vy)]))
+                    [(vx, vy)], refs=(sorted(ra)[0], sorted(rb)[0])))
         else:
             na_set, nb_set = {n for n, _ in ra}, {n for n, _ in rb}
             ok = any(len(nets) == 2 and nets & na_set and nets & nb_set
@@ -274,7 +277,7 @@ def _layer_changes(board: Board, segs: list[Seg], ref: RefCopper,
                     LAYER_CHANGE, net, by_net[net][0].xnet, la, vx, vy, 0.0,
                     f"{lname.get(la, la)} → {lname.get(lb, lb)}: return moves from {a_n} to "
                     f"{b_n} with no capacitor between them within {s.stitch_cap_mm:g} mm",
-                    [(vx, vy)]))
+                    [(vx, vy)], refs=(sorted(ra)[0], sorted(rb)[0])))
     return out
 
 

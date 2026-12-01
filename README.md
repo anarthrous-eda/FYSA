@@ -1,0 +1,233 @@
+# TYSA - Transmission-line Y-parameter Signal Analyser
+
+**Free, open-source signal-integrity (SI) analysis for PCBs.** TYSA reads an
+Altium or KiCad design directly and tells you how much noise reaches your
+sensitive signals, by which path (crosstalk, the supply, the return path),
+and whether your fast signals arrive cleanly and on time.
+
+![TYSA board viewer](screenshots/viewer.png)
+
+> **Disclaimer:** TYSA is a design-aid tool. Treat its results as guidance
+> and validate against measurement. See [Validation](docs/validation.md) for
+> how its solvers compare with closed-form answers, and what each model
+> leaves out.
+
+## What it does
+
+**Noise on sensitive signals**
+
+- Pick the aggressors (fast switching signals) and victims (sensitive
+  signals) on the board, or by net class and name pattern.
+- A geometric coupling scan: every aggressor &rarr; victim pair ranked by
+  coupled length, spacing and coupling coefficients from a 2D field solver,
+  plus return-path problems (voids, split crossings, layer changes with no
+  return via).
+- Crosstalk simulated as coupled transmission lines, with every part around
+  the victim: its amplifier, filter and converter. Aggressors that run
+  beside a victim together are one coupled bundle.
+- The supply path: each driver's switching current through the rail's
+  impedance and the victim parts' PSRR, through regulators and ferrites
+  between rails. The rail impedance is a cavity model of its plane pair
+  (parts at their positions, plane resonances), or FYPA's PDN export when
+  you have one.
+- Return-path noise where an aggressor changes layer and its return has to
+  cross between reference planes.
+- A noise budget per victim, by path, in its own signal band, with what-ifs:
+  wider spacing, guard traces, a series resistor, slower edges.
+
+**Signal integrity**
+
+- Trace impedance per layer and width, and a calculator.
+- Reflections at every receiver, with a suggested series termination.
+- Bus skew and SPI round-trip timing, via-stub resonance, eye diagrams.
+- Differential pairs and channels: impedance, skew, loss and PRBS eyes, with
+  transmit FFE and receive CTLE; Touchstone S-parameter export.
+- A design report (HTML or PDF), usable in CI.
+
+Uses [altium_monkey](https://github.com/wavenumber-eng/altium_monkey) to read
+Altium project files. Its design importers and viewer come from
+[FYPA](https://github.com/anarthrous-eda/FYPA), TYSA's sibling tool for power
+delivery; TYSA runs on its own, and reads FYPA's PDN export when you give it
+one.
+
+## Download
+
+There is no packaged release yet. To run TYSA, see
+[Running from source](#running-from-source).
+
+## Quick start
+
+1. **Open your design.** *File > Open Design* (`Ctrl+O`): an Altium
+   `.PrjPcb` or `.PcbDoc`, or a KiCad `.kicad_pcb`.
+2. **Say which signals matter.** Click a signal on the board and tag it
+   **Aggressor** (`A`) or **Victim** (`V`); `Ctrl`+click to tag several at
+   once. Or set rules by net class and name pattern on the *Simulation* tab.
+3. **Run the results tabs.** *Coupling* for the quick scan, then *Noise*,
+   *SI* and *Channels*. Each table lists the worst first and says what it
+   assumed.
+
+To try it without your own board, open
+[`ExampleDesigns/Sandbox/Sandbox.PrjPcb`](ExampleDesigns/Sandbox) from this
+repository. The **Help** tab (`F1`) has every shortcut and what each tab
+does.
+
+## Documentation
+
+| | |
+|---|---|
+| [Validation](docs/validation.md) | Every solver against closed-form answers; what each model leaves out |
+| Help tab (`F1`) | Shortcuts, mouse controls and every tab, in the app |
+
+## Setting up signals by rule
+
+On a board with many buses, tag by rule rather than by hand. Rules live in
+the project file and add to the tags you set yourself:
+
+```text
+Aggressors:  net class  SPI_BUSES          (read from the design)
+Victims:     pattern    AIN_[0-7]*         (wildcards with ranges)
+             pattern    re:^SENSE\d+$      (or a regular expression)
+```
+
+Set them on *Simulation > Signals*, or from the command line:
+
+```sh
+python TYSA.py rules YourBoard.PrjPcb --aggressor-class SPI_BUSES --victim-pattern "AIN_[0-7]*"
+python TYSA.py rules YourBoard.PrjPcb --classes      # list the design's net classes
+```
+
+## Models and settings
+
+Everything a simulation assumes is on *Simulation > Settings*, with its unit
+and help, and is listed in the report: clock rate, edge rate, activity,
+losses, the supply path, timing and channel settings. Where your design
+doesn't say, sensible defaults apply (a 40 Ω driver with 1 ns edges, 5 pF
+receivers, an unmodelled pin as 1 kΩ to ground).
+
+*Simulation > Models* makes them yours, per part or pin:
+
+- an **IBIS** file (drivers linearised, receiver clamps from its curves),
+- **PSRR** and **EMIRR**, and whether a part is a **regulator**,
+- an **edge rate** for a part's or a pin's outputs,
+- a resistance / capacitance to ground for a pin.
+
+Each choice that trades accuracy for speed is a setting: coupling between
+aggressors, the plane-pair and return-path cavity models, counting
+return-path noise in the totals, and the receiver clamp estimate.
+
+## Using FYPA's PDN (optional)
+
+TYSA estimates each rail's impedance itself. For a full plane solve, export
+the rail from [FYPA](https://github.com/anarthrous-eda/FYPA) (its Impedance
+tab's *Export > Touchstone*, or `FYPA.py export-z YourBoard.PrjPcb --rail +1V8`)
+and add the `.sNp` on *Simulation > Models*. The `.ports.json` FYPA writes
+beside it maps each port to its part, so there is nothing to set up. Each
+supply line in a noise budget says whether it used FYPA's PDN or TYSA's
+estimate, and why.
+
+## KiCad designs
+
+Every command that takes a `.PrjPcb` also takes a KiCad `.kicad_pcb` or
+`.kicad_pro`. Run *Edit > Fill All Zones* before saving so the pours are in
+the file. No KiCad installation is needed - TYSA reads the S-expression files
+itself. See [`ExampleDesigns/KiCad_Sandbox/`](ExampleDesigns/KiCad_Sandbox)
+for a minimal example.
+
+## Running from source
+
+TYSA uses [uv](https://docs.astral.sh/uv/) for dependency and Python-version
+management. Install uv once (Windows):
+
+```sh
+winget install astral-sh.uv          # or: pip install uv
+```
+
+> **First-time install: restart your terminal.** The installer adds `uv` to
+> your `PATH`, but shells that are already open don't see the change - you'll
+> get `uv : The term 'uv' is not recognized`. Close and reopen the terminal.
+> If you ran the install from the VS Code terminal, close and reopen **VS Code
+> itself** (it caches the environment it was launched with; a new terminal tab
+> isn't enough). `uv --version` should then work.
+
+Then clone and sync:
+
+```sh
+git clone git@github.com:anarthrous-eda/TYSA.git
+cd TYSA
+uv sync
+```
+
+That's it. `uv sync` reads `pyproject.toml` + `uv.lock`, fetches Python 3.12
+if it isn't already available (the version is pinned in `.python-version`),
+creates a `.venv\` inside the repo, and installs every runtime + dev
+dependency - including `altium_monkey`, at the version pinned in
+`pyproject.toml` (the same release FYPA uses).
+
+> **Python version: 3.12 only.** TYSA and `altium_monkey` pin
+> `requires-python = ">=3.12,<3.13"`. `.python-version` selects 3.12, which
+> uv fetches automatically.
+
+Day-to-day commands:
+
+```sh
+uv run python TYSA.py gui path\to\YourBoard.PrjPcb   # run the app
+uv run pytest                                        # test suite
+uv run ruff check .                                  # lint
+uv run ty check                                      # type check
+```
+
+`uv run` automatically syncs the venv if it's out of date, so you don't need
+to `activate` first. If you prefer the classic flow, `.venv\Scripts\activate`
+still works.
+
+`PyOpenGL` is required for the board viewer. A 3Dconnexion SpaceMouse works
+too: `uv sync --extra spacemouse`, with 3DxWare installed.
+
+## Command line
+
+Open the viewer:
+
+```sh
+python TYSA.py gui path\to\YourBoard.PrjPcb
+```
+
+Or use the individual subcommands:
+
+```sh
+python TYSA.py summary   YourBoard.PrjPcb            # nets, layers, stackup, parts
+python TYSA.py stackup   YourBoard.PrjPcb            # ply-by-ply stack and gaps
+python TYSA.py traces    YourBoard.PrjPcb            # routed length and widths per net and layer
+python TYSA.py xnets     YourBoard.PrjPcb            # nets joined through series parts
+python TYSA.py tags      YourBoard.PrjPcb --suggest  # aggressor / victim tags and suggestions
+python TYSA.py rules     YourBoard.PrjPcb ...        # signal rules by net class and pattern
+python TYSA.py impedance YourBoard.PrjPcb            # trace impedance; --layer/--width for one trace
+python TYSA.py coupling  YourBoard.PrjPcb            # coupling scan and return paths
+python TYSA.py noise     YourBoard.PrjPcb            # crosstalk + supply noise per victim; --pdn FILE
+python TYSA.py si        YourBoard.PrjPcb            # reflections, termination, timing, via stubs
+python TYSA.py channel   YourBoard.PrjPcb            # differential pairs and channel eyes
+python TYSA.py sparams   YourBoard.PrjPcb out.s2p --net N --port U1.1 --port U2.1
+python TYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels
+```
+
+`--set name=value` changes a simulation setting for one run (for example
+`--set clock_hz=25e6`); `--save` keeps it in the project. A lone Altium
+`.PcbDoc` is accepted in place of the `.PrjPcb` when you don't have the
+project; use the `.PrjPcb` whenever you have it.
+
+## Project file and cache
+
+Everything you set up - tags, rules, settings, models, stackup overrides,
+what-ifs - is saved on every change in a small `<design>.tysa` JSON file
+beside the design. It never modifies the Altium or KiCad files.
+
+Reading a large Altium board takes a while, so TYSA keeps the extracted
+design in `TYSA/.cache/<design>_<hash>/`, as FYPA does, and reuses it until
+the design files change. *File > Reload Design* reads the design again; when
+you save the design in Altium or KiCad while TYSA is open, a **DESIGN
+CHANGED** chip appears on the menu bar to do the same. To clear every cached
+design, delete the `.cache/` directory - it regenerates on the next run.
+
+## License
+
+AGPL-3.0-or-later. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for upstream
+attributions, including the code copied from FYPA.

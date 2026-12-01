@@ -20,7 +20,7 @@ import logging
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QItemSelectionModel, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -228,6 +229,9 @@ class TysaWindow(QMainWindow):
         self.tags: ResolvedTags | None = None
         self.suggestions: list[Suggestion] = []
         self.selected: str | None = None              # extended-net name
+        #: Several signals selected at once (Ctrl+click, or several rows of a
+        #: list); empty for a single selection, which is :attr:`selected`.
+        self.selected_many: list[str] = []
         self.selected_net: str | None = None          # the clicked net itself
         self.selected_pin: model.PinHit | None = None
         self.coupling_pair: tuple[str, str] | None = None
@@ -321,6 +325,10 @@ class TysaWindow(QMainWindow):
         r.addAction(self.report_act)
 
         h = mb.addMenu("&Help")
+        act = QAction("TYSA &Help", self)
+        act.setShortcut("F1")
+        act.triggered.connect(lambda: self.tabs.setCurrentWidget(self.help_tab))
+        h.addAction(act)
         act = QAction("&About TYSA", self)
         act.triggered.connect(self._on_about)
         h.addAction(act)
@@ -343,7 +351,12 @@ class TysaWindow(QMainWindow):
         shell_lay.addWidget(self.tabs, 1)
         self.setCentralWidget(shell)
 
+        from tysa.viewer.design_watch import DesignWatch
+        self.design_watch = DesignWatch(self, lambda: self._reload(clean=False))
         self.canvas = BoardCanvas()
+        # Toasts stack from the board view's corner (clear of the readout strip
+        # under it) while it shows; FYPA's toast bar looks for this name.
+        self._gl_viewer = self.canvas
         self.canvas.background = "#101010"
         self.canvas.clicked.connect(self._on_canvas_click)
         self.canvas.hovered.connect(self._on_canvas_hover)
@@ -381,7 +394,25 @@ class TysaWindow(QMainWindow):
             lambda: setattr(self, "_sidebar_drag_start_w", self._sidebar_requested_w))
         self._sidebar_toggle_btn.resizedBy.connect(self._on_sidebar_resized_by)
         outer.addWidget(self._sidebar_toggle_btn)
-        outer.addWidget(self.canvas, 1)
+        # The board, and under it the cursor readout strip (FYPA's probe
+        # label): messages show as toasts, so there is no status bar to
+        # hold it.
+        plot = QWidget()
+        plot_lay = QVBoxLayout(plot)
+        plot_lay.setContentsMargins(0, 0, 0, 0)
+        plot_lay.setSpacing(0)
+        plot_lay.addWidget(self.canvas, 1)
+        self.pos_label = QLabel("Hover the board to read the position and net")
+        t = _T()
+        self.pos_label.setStyleSheet(
+            f"QLabel {{ font-family: Consolas, monospace; padding: 6px 10px;"
+            f" color: {t['fg']}; background-color: {t['bg']};"
+            f" border-top: 1px solid {t['border']}; }}")
+        # A long readout must not set the board's minimum width.
+        self.pos_label.setSizePolicy(QSizePolicy.Policy.Ignored,
+                                     QSizePolicy.Policy.Preferred)
+        plot_lay.addWidget(self.pos_label)
+        outer.addWidget(plot, 1)
 
         self._tab_board = self.tabs.addTab(self.board_page, "Board")
         self._tab_nets = self.tabs.addTab(self._build_nets_tab(), "Nets")
@@ -427,6 +458,9 @@ class TysaWindow(QMainWindow):
         self.messages.setReadOnly(True)
         self._tab_messages = self.tabs.addTab(self.messages, "Messages")
         self._tab_settings = self.tabs.addTab(self._build_settings_tab(), "Settings")
+        from tysa.viewer.help_tab import HelpTab
+        self.help_tab = HelpTab()
+        self._tab_help = self.tabs.addTab(self.help_tab, "Help")
         self._results_state: dict[int, str] = {}     # tab -> "" (current) | "stale"
         self._tab_strip.rebuild([
             # The Board is where signals are tagged (setup) and where results
@@ -438,7 +472,7 @@ class TysaWindow(QMainWindow):
             TabGroup([self._tab_whatif, self._tab_impedance, self._tab_coupling,
                       self._tab_noise, self._tab_si, self._tab_channels],
                      caption="RESULTS", key="results", tone="dim"),
-            TabGroup([self._tab_messages, self._tab_settings], caption="APP", key="app",
+            TabGroup([self._tab_messages, self._tab_settings, self._tab_help], caption="APP", key="app",
                      tone="neutral"),
         ])
         self.imp_tab.computed.connect(lambda: self._mark_result(self._tab_impedance))
@@ -449,8 +483,6 @@ class TysaWindow(QMainWindow):
         self.channel_tab.computed.connect(lambda: self._mark_result(self._tab_channels))
         self._refresh_tab_strip_state()
 
-        self.pos_label = QLabel("")
-        self.statusBar().addPermanentWidget(self.pos_label)
         self._view_save_timer = QTimer(self)
         self._view_save_timer.setSingleShot(True)
         self._view_save_timer.setInterval(800)
@@ -569,7 +601,9 @@ class TysaWindow(QMainWindow):
         self.signal_list = QListWidget()
         style_list(self.signal_list)
         self.signal_list.setMinimumHeight(220)
+        self.signal_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.signal_list.currentItemChanged.connect(self._on_signal_list_pick)
+        self.signal_list.itemSelectionChanged.connect(self._on_signal_list_multi)
         side.addWidget(self.signal_list, 1)
         self.show_tags_box = QCheckBox("Show tags on board")
         self.show_tags_box.setChecked(True)
@@ -652,7 +686,7 @@ class TysaWindow(QMainWindow):
             "Signal", "Tag", "Nets", "Series parts", "Shunts", "Routed (mm)",
             "Layers", "Suggested as"])
         self.nets_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.nets_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.nets_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.nets_table.setSortingEnabled(True)
         self.nets_table.verticalHeader().setVisible(False)
         self.nets_table.itemSelectionChanged.connect(self._on_nets_table_pick)
@@ -844,6 +878,7 @@ class TysaWindow(QMainWindow):
         self.setWindowTitle(f"TYSA -- {path.stem}")
         self.reload_act.setEnabled(True)
         self.report_act.setEnabled(True)
+        self.design_watch.record(path)
         add_recent_design(str(path.resolve()))
         self._recompute_xnets()
         self._fill_layers()
@@ -918,7 +953,17 @@ class TysaWindow(QMainWindow):
 
     # --- tags / pins -------------------------------------------------------------
 
+    def selection_names(self) -> list[str]:
+        """Every selected signal: the multi-selection, else the one."""
+        if self.selected_many:
+            return list(self.selected_many)
+        return [self.selected] if self.selected is not None else []
+
     def tag_selected(self, tag: str | None) -> None:
+        if len(self.selected_many) > 1:
+            self._mark_results_stale()
+            self.tag_many(self.selected_many, tag)
+            return
         if self.selected is None or self.project is None or self.xnets is None:
             return
         self._mark_results_stale()
@@ -947,9 +992,34 @@ class TysaWindow(QMainWindow):
     def select(self, xnet: str | None, net: str | None = None) -> None:
         self.selected = xnet
         self.selected_net = net
+        self.selected_many = []
         self._refresh_selection()
         self._refresh_canvas()
         self._sync_lists_to_selection()
+
+    def select_many(self, xnets: list[str], *, sync_lists: bool = True) -> None:
+        """Select several signals; one or none is a plain selection."""
+        names = list(dict.fromkeys(x for x in xnets if x))
+        if len(names) <= 1:
+            self.select(names[0] if names else None)
+            return
+        self.selected = names[-1]
+        self.selected_net = None
+        self.selected_many = names
+        self.selected_pin = None
+        self._refresh_selection()
+        self._refresh_canvas()
+        if sync_lists:
+            self._sync_lists_to_selection()
+
+    def toggle_in_selection(self, xnet: str) -> None:
+        """Ctrl+click: add *xnet* to the selection, or take it out."""
+        names = self.selection_names()
+        if xnet in names:
+            names.remove(xnet)
+        else:
+            names.append(xnet)
+        self.select_many(names)
 
     def clear_selection(self) -> None:
         self.selected_pin = None
@@ -964,6 +1034,7 @@ class TysaWindow(QMainWindow):
         self._fill_nets_table()
         self._refresh_selection()
         self._refresh_canvas()
+        self._sync_lists_to_selection()
 
     def _tag_colour(self, tag: str) -> str:
         return load_tag_colour(tag)
@@ -986,7 +1057,11 @@ class TysaWindow(QMainWindow):
                 if x is not None:
                     hl.append((frozenset(x.nets), self._tag_colour(tag)))
         sel = self._xnet(self.selected)
-        if sel is not None:
+        if self.selected_many:
+            nets = frozenset(n for name in self.selected_many
+                             if (x := self._xnet(name)) is not None for n in x.nets)
+            hl.append((nets, DEFAULT_SELECTION_COLOUR))
+        elif sel is not None:
             hl.append((frozenset(sel.nets), DEFAULT_SELECTION_COLOUR))
         elif self.selected_net:
             hl.append((frozenset({self.selected_net}), DEFAULT_SELECTION_COLOUR))
@@ -1047,7 +1122,16 @@ class TysaWindow(QMainWindow):
         board = self.board
         if board is None:
             return
-        if x is None:
+        if len(self.selected_many) > 1:
+            names = self.selected_many
+            shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8
+                                            else "")
+            self.sel_label.setText(
+                f"<b>{len(names)} signals selected</b><br>{shown}<br>"
+                "<i>The tag buttons apply to all of them; Ctrl+click adds or removes "
+                "one.</i>")
+            self._set_selection_enabled(True)
+        elif x is None:
             text = (model.describe_net(board, self.selected_net) if self.selected_net
                     else "Click copper on the board, or a signal in the list.")
             self.sel_label.setText(text)
@@ -1142,9 +1226,15 @@ class TysaWindow(QMainWindow):
         self.signal_list.blockSignals(False)
 
     def _on_signal_list_pick(self, cur: QListWidgetItem | None, _prev=None) -> None:
-        if cur is not None:
+        if cur is not None and len(self.signal_list.selectedItems()) <= 1:
             self.selected_pin = None
             self.select(cur.data(Qt.ItemDataRole.UserRole))
+
+    def _on_signal_list_multi(self) -> None:
+        items = self.signal_list.selectedItems()
+        if len(items) > 1:
+            self.select_many([it.data(Qt.ItemDataRole.UserRole) for it in items],
+                             sync_lists=False)
 
     def _fill_nets_table(self) -> None:
         if self.board is None or self.xnets is None or self.tags is None:
@@ -1202,16 +1292,26 @@ class TysaWindow(QMainWindow):
             show = show and self.nets_filter.accepts(row)
             t.setRowHidden(row, not show)
 
+    def _table_selected_xnets(self) -> list[str]:
+        out = []
+        for idx in sorted(self.nets_table.selectionModel().selectedRows(),
+                          key=lambda i: i.row()):
+            it = self.nets_table.item(idx.row(), 0)
+            if it is not None:
+                out.append(it.data(Qt.ItemDataRole.UserRole + 1))
+        return out
+
     def _table_selected_xnet(self) -> str | None:
-        rows = self.nets_table.selectionModel().selectedRows()
-        if not rows:
-            return None
-        it = self.nets_table.item(rows[0].row(), 0)
-        return it.data(Qt.ItemDataRole.UserRole + 1) if it is not None else None
+        names = self._table_selected_xnets()
+        return names[0] if names else None
 
     def _on_nets_table_pick(self) -> None:
-        name = self._table_selected_xnet()
-        if name is not None and name != self.selected:
+        names = self._table_selected_xnets()
+        if len(names) > 1:
+            self.select_many(names, sync_lists=False)
+            return
+        name = names[0] if names else None
+        if name is not None and (name != self.selected or self.selected_many):
             self.selected_pin = None
             self.select(name)
 
@@ -1261,24 +1361,30 @@ class TysaWindow(QMainWindow):
             self.select(None, net)
 
     def _sync_lists_to_selection(self) -> None:
+        names = set(self.selection_names())
         self.signal_list.blockSignals(True)
         self.signal_list.setCurrentItem(None)  # ty: ignore[invalid-argument-type]
+        self.signal_list.clearSelection()
         for i in range(self.signal_list.count()):
             it = self.signal_list.item(i)
-            if it.data(Qt.ItemDataRole.UserRole) == self.selected:
-                self.signal_list.setCurrentItem(it)
-                self.signal_list.scrollToItem(it)
-                break
+            if it.data(Qt.ItemDataRole.UserRole) in names:
+                it.setSelected(True)
+                if it.data(Qt.ItemDataRole.UserRole) == self.selected:
+                    self.signal_list.setCurrentItem(it, QItemSelectionModel.SelectionFlag.Select)
+                    self.signal_list.scrollToItem(it)
         self.signal_list.blockSignals(False)
         t = self.nets_table
         t.blockSignals(True)
         t.clearSelection()
+        mode = t.selectionMode()
+        t.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
         for row in range(t.rowCount()):
             it = t.item(row, 0)
-            if it is not None and it.data(Qt.ItemDataRole.UserRole + 1) == self.selected:
+            if it is not None and it.data(Qt.ItemDataRole.UserRole + 1) in names:
                 t.selectRow(row)
-                t.scrollToItem(it)
-                break
+                if it.data(Qt.ItemDataRole.UserRole + 1) == self.selected:
+                    t.scrollToItem(it)
+        t.setSelectionMode(mode)
         t.blockSignals(False)
 
     def _zoom_to_selected(self) -> None:
@@ -1307,14 +1413,18 @@ class TysaWindow(QMainWindow):
             net = self.copper.net_at(lid, x, y)
             if net is None:
                 continue
-            self.selected_pin = model.pin_at(self.board, lid, x, y)
             try:
                 xn = self.xnets.of(net).name
             except KeyError:
                 xn = None
+            if self.canvas.click_ctrl and xn is not None:
+                self.toggle_in_selection(xn)
+                return
+            self.selected_pin = model.pin_at(self.board, lid, x, y)
             self.select(xn, net)
             return
-        self.clear_selection()
+        if not self.canvas.click_ctrl:
+            self.clear_selection()
 
     def hover_text(self, x: float, y: float) -> str | None:
         """The cursor tooltip's text at world ``(x, y)``, or None."""
@@ -1562,6 +1672,27 @@ class TysaWindow(QMainWindow):
         if not getattr(self, "_icon_applied", False):
             self._icon_applied = True
             apply_window_icon(self)
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802 (Qt override)
+        super().resizeEvent(ev)
+        watch = getattr(self, "design_watch", None)
+        if watch is not None:
+            watch.position()      # the design-changed chip, at the menu bar's end
+
+    def statusBar(self):  # noqa: N802 (Qt override)
+        """Messages show as toasts over the bottom-right of the tab pages
+        (FYPA's :mod:`toast`): a real status bar would keep its strip along
+        the bottom of the window, taking that height from the board."""
+        bar = getattr(self, "_toast_bar", None)
+        if bar is None:
+            from tysa.viewer.fypa_copies.toast import ToastBar
+            bar = self._toast_bar = ToastBar(self)
+        return bar
+
+    def notify(self, text: str, timeout_ms: int = 15000) -> None:
+        """A message on a card of its own, not replaced by the next status
+        message (a run finishing, a design reloaded)."""
+        self.statusBar().notify(text, timeout_ms)
 
     def closeEvent(self, ev) -> None:
         logging.getLogger().removeHandler(self._log_handler)

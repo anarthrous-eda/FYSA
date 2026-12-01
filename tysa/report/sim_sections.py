@@ -71,7 +71,10 @@ def si_sections(si) -> tuple[list[SimSection], list[Finding]]:
     nets = SimSection(
         id="si", title="Reflections and termination",
         note=(f"{len(si.nets)} nets from their driver (IBIS-linearised, or {s.driver_r_ohm:g} Ω "
-              f"with {s.rise_s * 1e9:g} ns edges) to every receiver. Flagged: overshoot over "
+              f"with {s.rise_s * 1e9:g} ns edges) to every receiver"
+              + ("; receiver voltages clipped where their clamps conduct (an estimate)"
+                 if s.rx_clamps else "; linear (no clamps)")
+              + ". Flagged: overshoot over "
               f"{s.overshoot_limit:.0%} or a non-monotonic edge; the series R is Z0 minus the "
               "driver's resistance (E24), with the overshoot it leaves."),
         columns=["Net", "Driver", "Z0", "Length", "Delay", "Overshoot", "Monotonic",

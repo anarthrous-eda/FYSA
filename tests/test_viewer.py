@@ -451,6 +451,13 @@ def test_simulation_tabs(qapp, tmp_path):
     w.sim_setup._add_pin()
     w.sim_setup.pins.item(0, 2).setText("10")
     assert w.project.models["pins"]["U4.1"] == {"c": pytest.approx(10e-12)}
+    # A part's edge rate (ns in the table, seconds in the project).
+    w.sim_setup.part_edit.setText("U1")
+    w.sim_setup._add_part()
+    w.sim_setup.parts.item(0, 6).setText("2")
+    assert w.project.models["parts"]["U1"]["rise_s"] == pytest.approx(2e-9)
+    w.sim_setup.parts.item(0, 6).setText("")
+    assert "rise_s" not in w.project.models["parts"]["U1"]
     # A PDN export from FYPA: its port map fills the ports table.
     from .test_pdn import fypa_export
     ts = fypa_export(tmp_path, "3V3", ["U1", "U5"], 0.05, 0.02)
@@ -488,4 +495,72 @@ def test_simulation_tabs(qapp, tmp_path):
     # A setup change marks the results out of date.
     w.sim_setup._reset_settings()
     assert w._results_state.get(w._tab_noise) == "stale"
+    w.close()
+
+
+def test_viewer_features(qapp, tmp_path):
+    """FYPA's viewer features: toasts instead of a status bar, the readout
+    strip, multi-select, the design-changed chip and the Help tab."""
+    import time
+
+    from tysa.viewer.copper import build_copper
+    from tysa.viewer.design_watch import changed_design_files, design_source_files, snapshot
+    from tysa.viewer.fypa_copies.toast import ToastBar
+    from tysa.viewer.window import TysaWindow
+
+    from .test_coupling import tagged
+    from .test_sim_noise import _with_supply_pins, supplied_board
+    board = _with_supply_pins(supplied_board()).board()
+    design = tmp_path / "synthetic.kicad_pcb"
+    design.write_text("(kicad_pcb)", encoding="utf-8")
+    (tmp_path / "synthetic.kicad_sch").write_text("(kicad_sch)", encoding="utf-8")
+    w = TysaWindow()
+    w.show()
+    w.show_loaded(design, board, tagged([], []), build_copper(board))
+    # Toasts.
+    bar = w.statusBar()
+    assert isinstance(bar, ToastBar)
+    bar.showMessage("hello", 0)
+    assert bar.currentMessage() == "hello"
+    assert w.pos_label.parent() is not None and "Hover" in w.pos_label.text()
+    # Multi-select: Ctrl+click toggles; the tag buttons apply to all.
+    names = [x.name for x in w.xnets.xnets][:3]
+    w.select(names[0])
+    w.toggle_in_selection(names[1])
+    w.toggle_in_selection(names[2])
+    assert w.selection_names() == names
+    assert "3 signals selected" in w.sel_label.text()
+    w.toggle_in_selection(names[2])
+    assert w.selection_names() == names[:2]
+    w.tag_selected(TAG_AGGRESSOR)
+    assert all(w.tags.of(n) == TAG_AGGRESSOR for n in names[:2])
+    w.nets_table.selectAll()
+    assert len(w.selection_names()) == w.nets_table.rowCount()
+    w.clear_selection()
+    assert w.selection_names() == []
+    # Design files: the KiCad board, project and schematics.
+    files = {p.name for p in design_source_files(design)}
+    assert {"synthetic.kicad_pcb", "synthetic.kicad_sch", "synthetic.kicad_pro"} <= files
+    base = snapshot(design)
+    assert changed_design_files(base, design) == []
+    time.sleep(0.05)
+    (tmp_path / "synthetic.kicad_sch").write_text("(kicad_sch (changed))", encoding="utf-8")
+    assert changed_design_files(base, design) == ["synthetic.kicad_sch"]
+    # The chip appears once a check finds the change (the window recorded the load).
+    w.design_watch.check()
+    end = time.monotonic() + 5
+    while not w.design_watch.changed and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert w.design_watch.changed == ("synthetic.kicad_sch",)
+    chip = w.design_watch.chip
+    assert chip is not None and chip.isVisible() and "synthetic.kicad_sch" in chip.toolTip()
+    # Help: collapsible sections, Expand all.
+    from PySide6.QtCore import QUrl
+    w.help_tab._on_anchor(QUrl("toggle:*"))
+    text = w.help_tab.browser.toPlainText()
+    assert "Ctrl+click" in text and "DESIGN CHANGED" in text and "--pdn FILE" in text
+    w.help_tab._on_anchor(QUrl("toggle:-"))
+    assert "Getting started" in w.help_tab.browser.toPlainText()
+    assert w.help_tab.expanded == set()
     w.close()

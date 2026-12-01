@@ -227,7 +227,7 @@ def apply_whatif(stretches: Sequence, board, w: NoiseWhatIf, curves=None) -> lis
 def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
                     settings: SimSettings | None = None, models: ModelSet | None = None,
                     whatif: NoiseWhatIf | None = None, bus_parts: dict[str, int] | None = None,
-                    curves=None) -> VictimNoise:
+                    curves=None, agg_stretches: Sequence | None = None) -> VictimNoise:
     s = settings or SimSettings()
     w = whatif or NoiseWhatIf()
     mset = models or ModelSet()
@@ -237,6 +237,15 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
     pairs = sorted(pairs, key=lambda p: -p.score)[: s.max_aggressors]
     stretches = [st for p in pairs for st in p.stretches]
     stretches = apply_whatif(stretches, board, w, curves)
+    # The aggressors' coupling to each other (a guard trace is between an
+    # aggressor and the victim only, so it does not change these).
+    if s.couple_aggressors and len(pairs) > 1:
+        if agg_stretches is None:
+            agg_stretches = aggressor_stretches(board, xnets, [p.aggressor for p in pairs],
+                                                curves)
+        agg_stretches = apply_whatif(agg_stretches, board, replace(w, guard=False), curves)
+    else:
+        agg_stretches = []
     bus = bus_parts or {}
     roles: dict[tuple[str, str], str] = {}
     drivers: dict[tuple[str, str], str] = {}
@@ -256,7 +265,12 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
             for d, pin in active_pins(board, n):
                 roles[(d, pin)] = DRIVER if (d, pin) == drv else RECEIVER
     nc = build_net_circuit(board, [*vx.nets, *agg_nets], stretches=stretches, roles=roles,
-                           drivers=drivers, settings=s, models=mset)
+                           drivers=drivers, settings=s, models=mset,
+                           agg_stretches=agg_stretches, bundle=s.couple_aggressors)
+    if nc.graph.bundles:
+        notes.append(f"{len(nc.graph.bundles)} section(s) simulated as coupled bundles of "
+                     f"up to {max(len(b.nets) for b in nc.graph.bundles)} lines (aggressors "
+                     "coupled to each other).")
     if w.series_r_ohm > 0:
         _add_series_r(nc, w.series_r_ohm)
     notes += nc.notes
@@ -275,8 +289,11 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
         rx_node = vic_nodes[0]
     if src is not None and src in nc.pin_nodes:
         nc.circuit.add_isource("victim_src", nc.pin_nodes[src])
+    # Each aggressor switches with its own driver's edges (the what-if's
+    # edge, when set, applies to all of them).
+    rises = {a: aggressor_rise(nc.pin_models.get(drv), s, w) for a, drv in agg_info.items()}
     clk = wf.clock(s.clock_hz, s.rise_s, v_high=s.v_io)
-    fmax = s.fmax()
+    fmax = s.fmax(min(rises.values(), default=s.rise_s))
     n_h = max(1, int(fmax / s.clock_hz))
     f_clk = clk.freqs(n_h)
     sweep = np.geomspace(10.0, 1e9, 61)
@@ -311,12 +328,17 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
     t = np.zeros(0)
     inband_sq = 0.0
     spec_total = np.zeros(nk)
-    c_clk = clk.harmonics(n_h)
+    coeffs: dict[str, np.ndarray] = {}
     for p in pairs:
         name = f"agg:{p.aggressor}"
         if name not in sol.sources:
             continue
         drv = agg_info[p.aggressor]
+        rise_a = rises.get(p.aggressor, s.rise_s)
+        c_clk = wf.clock(s.clock_hz, rise_a, v_high=s.v_io).harmonics(n_h)
+        coeffs[name] = c_clk
+        stim_a = (wf.burst(s.clock_hz, rise_a, s.burst_cycles, s.frame_s, v_high=s.v_io)
+                  if s.pattern == "burst" else wf.clock(s.clock_hz, rise_a, v_high=s.v_io))
         model = nc.pin_models.get(drv)
         amp = (model.v_swing or s.v_io) if model else s.v_io
         scale = amp / s.v_io
@@ -332,7 +354,7 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
                 peak_v, v_vic_worst = pk, vv
         ib = 0.0
         if sol_b is not None and rx_node is not None:
-            cb = stim_band.harmonics(len(f_b) - 1) * sol_b.transfer(rx_node, name) * scale
+            cb = stim_a.harmonics(len(f_b) - 1) * sol_b.transfer(rx_node, name) * scale
             ib = wf.band_rms(f_b, cb, 1.0, band)
         inband_sq += ib * ib
         spec_total = spec_total + np.abs(c_clk * h_rx * scale)
@@ -341,7 +363,7 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
                      else total_vic + v_vic_worst - v_vic_worst.mean())
         agg_rows.append(AggressorNoise(
             aggressor=p.aggressor, driver=f"{drv[0]}.{drv[1]}",
-            driver_model=model.describe() if model else "",
+            driver_model=(model.describe() if model else "") + f", {rise_a * 1e9:.3g} ns edges",
             coupled_mm=sum(x.length_mm for x in p.stretches),
             peak_victim_v=peak_v, peak_rx_v=float(np.max(np.abs(v_rx - v_rx.mean()))),
             inband_rms_v=ib))
@@ -359,8 +381,9 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
             vrf = 0.0
             for p in pairs:
                 name = f"agg:{p.aggressor}"
-                if name in sol.sources:
-                    vrf += float(np.sum(2 * np.abs(c_clk[rf] * sol.transfer(node, name)[:nk][rf])))
+                if name in coeffs:
+                    vrf += float(np.sum(2 * np.abs(coeffs[name][rf]
+                                                   * sol.transfer(node, name)[:nk][rf])))
             rect = max(rect, activity * vrf * vrf / 0.1 * 10 ** (-emirr / 20))
     z_rx = 0.0
     if rx_node is not None:
@@ -380,6 +403,21 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
         rectified_v=rect, pins=pins_desc, z_rx_ohm=z_rx, t=t, v_rx=total_rx,
         v_victim=total_vic, spec_f=f_clk, spec_v=spec_total, notes=notes,
         whatif=w.label, flagged=flagged)
+
+
+def aggressor_stretches(board, xnets, aggressors: Sequence[str], curves=None) -> list:
+    """Coupled stretches between the aggressors themselves (each pair once)."""
+    from tysa.coupling import stretches_between
+    return stretches_between(board, xnets, aggressors, curves=curves)
+
+
+def aggressor_rise(model, s: SimSettings, w: NoiseWhatIf | None = None) -> float:
+    """An aggressor's edge rate: the what-if's when it sets one, else its
+    driver model's (pin or part setting, IBIS ramp), else the global one."""
+    if w is not None and w.rise_s is not None:
+        return w.rise_s
+    rise = getattr(model, "rise_s", 0.0) if model is not None else 0.0
+    return rise if rise and rise > 0 else s.rise_s
 
 
 def _add_series_r(nc: NetCircuit, r: float) -> None:
@@ -468,18 +506,32 @@ def run_noise(board, project, xnets, scan, *, settings: SimSettings | None = Non
     bus = _bus_parts(board, xnets, scan.aggressors)
     from tysa.solver2d.coupling_xsec import load_curves
     curves = None
-    if whatif is not None and (whatif.spacing_scale != 1.0):
+    if (whatif is not None and whatif.spacing_scale != 1.0) or s.couple_aggressors:
         from tysa.board import project_cache_dir
-        curves = load_curves(board.stackup, project_cache_dir(board.path))
+        try:
+            cache_dir = project_cache_dir(board.path)
+        except Exception:  # noqa: BLE001 - a design with no cache folder solves afresh
+            cache_dir = None
+        curves = load_curves(board.stackup, cache_dir)
+    # Aggressor-to-aggressor stretches, per set of aggressors (victims on one
+    # bus share it).
+    agg_cache: dict[tuple[str, ...], list] = {}
     out: list[VictimNoise] = []
     skipped: list[str] = []
     for i, v in enumerate(names):
         say(f"Noise simulation: victim {i + 1} of {len(names)} ({v})")
         try:
+            vp = sorted(by_victim.get(v, []), key=lambda p: -p.score)[: s.max_aggressors]
+            key = tuple(sorted(p.aggressor for p in vp))
+            agg = None
+            if s.couple_aggressors and len(key) > 1:
+                if key not in agg_cache:
+                    agg_cache[key] = aggressor_stretches(board, xnets, list(key), curves)
+                agg = agg_cache[key]
             out.append(simulate_victim(board, project, xnets, v, by_victim.get(v, []),
                                        settings=s,
                                        models=mset, whatif=whatif, bus_parts=bus,
-                                       curves=curves))
+                                       curves=curves, agg_stretches=agg))
         except Exception as e:  # noqa: BLE001 - one bad victim must not stop the rest
             log.exception("Noise simulation failed for %s", v)
             skipped.append(f"{v}: {type(e).__name__}: {e}")
