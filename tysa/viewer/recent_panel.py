@@ -63,6 +63,7 @@ _KIND_CHIPS: dict[str, tuple[str, str]] = {
     "altium":   ("Altium",   "#f6c1b8"),
     "kicad":    ("KiCad",    "#bcd8f0"),
     "board":    ("Board",    "#f6e2a6"),     # an Altium .PcbDoc without its project
+    "whatif":   ("What-if",  "#c9e8c3"),     # a pre-layout topology (.whatif)
 }
 _CHIP_FG = "#2a2a2a"
 
@@ -76,6 +77,8 @@ _COL_KIND, _COL_NAME, _COL_LOAD, _COL_CLEAN = range(4)
 
 def _chip_kind(entry: dict) -> str:
     path = entry.get("path")
+    if path and str(path).lower().endswith(".whatif"):
+        return "whatif"
     if is_board_only_path(path):
         return "board"
     return kind_of_path(path)

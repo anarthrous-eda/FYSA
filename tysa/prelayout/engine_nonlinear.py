@@ -1,0 +1,278 @@
+"""The Accurate engine: IBIS buffers as nonlinear devices in the time domain,
+the interconnect as its impulse response.
+
+The linear part of the netlist (lines, packages, C_comp, passives, ideal
+sources) is reduced to what its *P* device pads see. Each pad gets a
+reference conductance ``g_ref`` to ground inside the linear part, and the
+device current is taken back out of it - which changes nothing physically
+but gives every pad a resistive path to ground, so the impulse responses
+die away in a few line delays rather than ringing on or integrating. With
+the pads' injected currents ``i_k(t) = -(I_dev,k(v_k, t) - g_ref,k v_k)``,
+
+    v(t) = v_dc + v_src(t) + sum_k (w_k * di_k)(t),
+
+where ``v_src`` is the response to the ideal sources' changes, ``di`` the
+injected currents' changes from DC, and ``w`` the response to a current
+that is linear between time samples (the port impedances times the
+triangle's spectrum, ``sinc^2(f dt)``, back through the FFT over twice the
+simulated time, so nothing wraps). Each step solves the P pads together by
+Newton iteration on ``v_n = h_n + W_0 di(v_n)``, with ``h_n`` the history
+from earlier steps; ``W`` is applied directly over its first part and in
+FFT blocks beyond it.
+
+The run starts at the DC operating point of the last bit's state (no
+power-up transient) and steps through the pattern once.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from tysa.sim.circuit import GROUND, Circuit
+from tysa.prelayout.dc import device_k, operating_point, source_values
+from tysa.prelayout.netlist import Netlist
+from tysa.prelayout.stimulus import Pattern, edge_train, ramp_edge, ramp_state
+
+_V_POINTS = 4001
+_HEAD = 1024
+_MAX_FREQS = 8000
+
+
+class _Tables:
+    """Every device's pull-up, pull-down and clamp currents on one uniform
+    voltage grid, for fast evaluation of all pads at once."""
+
+    def __init__(self, net: Netlist) -> None:
+        devs = net.devices
+        vmax = max(max(d.buffer.vcc, d.buffer.vlo) for d in devs)
+        vmin = min(min(d.buffer.vcc, d.buffer.vlo) for d in devs)
+        span = max(vmax - vmin, 1.0)
+        self.v0 = vmin - 2.0 * span - 1.0
+        v1 = vmax + 2.0 * span + 1.0
+        self.dv = (v1 - self.v0) / (_V_POINTS - 1)
+        grid = self.v0 + self.dv * np.arange(_V_POINTS)
+        P = len(devs)
+        # (P, 3, points): pull-up, pull-down, both clamps.
+        tab = np.zeros((P, 3, _V_POINTS))
+        for i, d in enumerate(devs):
+            b = d.buffer
+            if b.pu is not None:
+                tab[i, 0] = b.pu.current(grid)[0]
+            if b.pd is not None:
+                tab[i, 1] = b.pd.current(grid)[0]
+            for cv in (b.pc, b.gc):
+                if cv is not None:
+                    tab[i, 2] += cv.current(grid)[0]
+        self.tab = tab[:, :, :-1]
+        self.slope = np.diff(tab, axis=2) / self.dv
+        self.rows = np.arange(P)
+        self.inv_dv = 1.0 / self.dv
+
+    def current(self, v: np.ndarray, ku: np.ndarray, kd: np.ndarray
+                ) -> tuple[np.ndarray, np.ndarray]:
+        """``(I, dI/dV)`` of every pad (linear on the grid; beyond it, the
+        end segment's slope)."""
+        x = (v - self.v0) * self.inv_dv
+        k = np.minimum(np.maximum(x.astype(np.intp), 0), _V_POINTS - 2)
+        s = self.slope[self.rows, :, k]                 # (P, 3)
+        val = self.tab[self.rows, :, k] + s * ((x - k) * self.dv)[:, None]
+        return (ku * val[:, 0] + kd * val[:, 1] + val[:, 2],
+                ku * s[:, 0] + kd * s[:, 1] + s[:, 2])
+
+
+def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
+                 progress=None) -> tuple[np.ndarray, dict[str, np.ndarray], list[str]]:
+    """``(t, {node: v(t)}, notes)`` over one pass of the pattern."""
+    notes: list[str] = []
+    bits, ui = pattern.bits, pattern.ui_s
+    n = int(round(pattern.period_s / dt))
+    devs = net.devices
+    P = len(devs)
+    probe_nodes = sorted({nd for a, b in net.probes.values() for nd in (a, b)
+                          if nd is not None and nd != GROUND})
+    high0 = bool(bits[-1])
+    # Reference conductances: each pad's small-signal conductance at DC,
+    # kept between 1/200 and 1/20 S.
+    g_ref = np.full(P, 1 / 50.0)
+    op0 = operating_point(net, high0) if P else {}
+    ku0, kd0 = device_k(net, high0)
+    for i, d in enumerate(devs):
+        _, g = d.buffer.current(op0[d.node], ku0[i], kd0[i])
+        g_ref[i] = min(max(float(g), 1 / 200.0), 1 / 20.0)
+    c = Circuit(list(net.circuit.branches), list(net.circuit.blocks),
+                list(net.circuit.sources), dict(net.circuit.nodes))
+    for i, d in enumerate(devs):
+        c.add_g(d.node, GROUND, float(g_ref[i]))
+        c.add_isource(f"port{i}", d.node, GROUND)
+    # DC with the reference conductances in (same solution).
+    vals0 = source_values(net, high0)
+    op = operating_point(net, high0, circuit=c, values=vals0, k=(ku0, kd0), g_ref=g_ref)
+    # Source waveforms and device switching.
+    src_waves: dict[str, np.ndarray] = {}
+    for s in net.sources:
+        if s.kind == "dc":
+            continue
+        w = edge_train(bits, ui, dt, n, ramp_edge(s.v_low, s.v_high, s.rise_s, s.fall_s),
+                       ramp_state(s.v_low, s.v_high), delay_s=s.delay_s,
+                       invert=s.polarity < 0, periodic=False)[0]
+        src_waves[s.name] = w - vals0[s.name]
+    KU = np.zeros((P, n))
+    KD = np.zeros((P, n))
+    for i, d in enumerate(devs):
+        if not d.driving:
+            continue
+        buf = d.buffer
+
+        def edge(rising, dts, start, buf=buf):
+            sw = buf.rise if rising else buf.fall
+            if sw is None:
+                k_on = np.clip(dts / 1e-9, 0, 1)
+                k_on = k_on if rising else 1 - k_on
+                return np.vstack([k_on, 1 - k_on])
+            ku, kd = sw.at(dts)
+            return np.vstack([ku, kd])
+        kk = edge_train(bits, ui, dt, n, edge,
+                        lambda high, buf=buf: np.array(buf.state_k(high)),
+                        delay_s=d.delay_s, invert=d.polarity < 0, periodic=False)
+        KU[i], KD[i] = kk[0], kk[1]
+    # Responses: ports and sources to every probe node and to the ports.
+    m = 2 * n
+    nf = m // 2 + 1
+    freqs = np.arange(nf) / (m * dt)
+    port_nodes = [d.node for d in devs]
+    targets = list(dict.fromkeys([*port_nodes, *probe_nodes]))
+    src_names = [f"port{i}" for i in range(P)] + list(src_waves)
+    H = _solve(c, freqs, targets, src_names, net.delay_total_s)
+    # Ideal sources: their change from DC, through the circuit.
+    v_src = np.zeros((len(targets), n))
+    for j, name in enumerate(src_names[P:], start=P):
+        x = np.zeros(m)
+        x[:n] = src_waves[name]
+        v_src += np.fft.irfft(H[:, :, j] * np.fft.rfft(x)[:, None], m, axis=0)[:n].T
+    # Current-port kernels (current linear between samples).
+    tri = np.sinc(freqs * dt) ** 2
+    W = np.fft.irfft(H[:, :, :P] * tri[:, None, None], m, axis=0)[:n]   # (n, targets, P)
+    W = np.ascontiguousarray(W.transpose(1, 2, 0))                     # (targets, P, n)
+    Wp = W[:P]                                                          # ports only
+    v_dc = np.array([op[nd] for nd in targets])
+    di = np.zeros((P, n))
+    v_port = np.zeros((P, n))
+    if P:
+        _step(net, Wp, v_dc[:P], v_src[:P], KU, KD, g_ref, op, di, v_port, progress)
+    # All probes: DC + sources + port currents (FFT convolution).
+    out_v = v_dc[:, None] + v_src
+    if P:
+        Dn = np.fft.rfft(di, m, axis=1)                                 # (P, nf)
+        Wf = np.fft.rfft(W, m, axis=2)                                  # (targets, P, nf)
+        out_v += np.fft.irfft(np.einsum("tpf,pf->tf", Wf, Dn), m, axis=1)[:, :n]
+        # The pads themselves: the stepped values (identical up to rounding).
+        out_v[:P] = v_port
+    t = np.arange(n) * dt
+    out = {nd: out_v[i] for i, nd in enumerate(targets)}
+    out[GROUND] = np.zeros(n)
+    if net.f_data_max is not None and 0.5 / dt > net.f_data_max * 1.01:
+        notes.append(f"S-parameter data ends at {net.f_data_max / 1e9:g} GHz; the "
+                     f"simulation runs to {0.5 / dt / 1e9:.0f} GHz with the last point held")
+    return t, out, notes
+
+
+def _solve(c: Circuit, freqs: np.ndarray, targets: list[str], names: list[str],
+           delay_s: float) -> np.ndarray:
+    """(F, targets, sources) transfer, reduced grid and interpolated when the
+    grid is long."""
+    def pick(sol) -> np.ndarray:
+        out = np.zeros((len(sol.freqs), len(targets), len(names)), complex)
+        for i, nd in enumerate(targets):
+            for j, nm in enumerate(names):
+                out[:, i, j] = sol.transfer(nd, nm)
+        return out
+    if len(freqs) <= _MAX_FREQS:
+        return pick(c.solve(freqs))
+    fmax = float(freqs[-1])
+    n_lin = _MAX_FREQS * 3 // 4
+    lin = np.linspace(0.0, fmax, n_lin)
+    logs = np.geomspace(max(float(freqs[1]), 1.0), max(lin[1] * 4, float(freqs[1]) * 1.01),
+                        _MAX_FREQS - n_lin)
+    grid = np.unique(np.concatenate([lin, logs]))
+    h = pick(c.solve(grid))
+    if delay_s:
+        h = h * np.exp(2j * np.pi * grid * delay_s)[:, None, None]
+    flat = h.reshape(len(grid), -1)
+    out = np.empty((len(freqs), flat.shape[1]), complex)
+    for k in range(flat.shape[1]):
+        out[:, k] = np.interp(freqs, grid, flat[:, k].real) + 1j * np.interp(freqs, grid,
+                                                                             flat[:, k].imag)
+    out = out.reshape(len(freqs), len(targets), len(names))
+    if delay_s:
+        out = out * np.exp(-2j * np.pi * freqs * delay_s)[:, None, None]
+    return out
+
+
+def _step(net: Netlist, Wp: np.ndarray, v_dc: np.ndarray, v_src: np.ndarray,
+          KU: np.ndarray, KD: np.ndarray, g_ref: np.ndarray, op: dict[str, float],
+          di: np.ndarray, v_port: np.ndarray, progress) -> None:
+    """Time-step the pads (see the module docstring); fills *di* and *v_port*."""
+    P, n = KU.shape
+    tables = _Tables(net)
+    W0 = Wp[:, :, 0]
+    eye = np.eye(P)
+    # Head / tail split of the kernel.
+    energy = np.cumsum(np.sum(Wp ** 2, axis=(0, 1))[::-1])[::-1]
+    total = float(energy[0]) or 1.0
+    eff = int(np.searchsorted(-energy, -1e-12 * total))     # where the tail is negligible
+    L = max(2, min(n, eff + 1))
+    head = min(L, _HEAD)
+    tail = Wp[:, :, head:L] if L > head else None
+    nfft = 1 << int(math.ceil(math.log2(max(2, head + (L - head))))) if tail is not None else 0
+    tail_f = np.fft.rfft(tail, nfft, axis=2) if tail is not None else None
+    acc = np.zeros((P, n + L + nfft))
+    # DC injected current (the reference from which di is measured).
+    v0 = np.array([op[d.node] for d in net.devices])
+    i0, _ = tables.current(v0, KU[:, 0], KD[:, 0])
+    inj0 = -(i0 - g_ref * v0)
+    v = v0.copy()
+    v_prev = v0.copy()
+    block_start = 0
+    report = max(1, n // 20)
+    solve = np.linalg.solve
+    for k in range(n):
+        h = v_dc + v_src[:, k] + acc[:, k]
+        ku, kd = KU[:, k], KD[:, k]
+        # Start Newton from the straight line through the last two steps.
+        v, v_prev = 2.0 * v - v_prev, v
+        for _ in range(40):
+            i, g = tables.current(v, ku, kd)
+            d_inj = -(i - g_ref * v) - inj0
+            F = v - h - W0 @ d_inj
+            J = eye + W0 * (g - g_ref)[None, :]
+            try:
+                dv = solve(J, -F)
+            except np.linalg.LinAlgError:
+                dv = -F
+            mx = float(np.max(np.abs(dv)))
+            if mx > 0.5:
+                dv *= 0.5 / mx
+            v = v + dv
+            if mx < 1e-7:
+                break
+        i, _g = tables.current(v, ku, kd)
+        d_inj = -(i - g_ref * v) - inj0
+        di[:, k] = d_inj
+        v_port[:, k] = v
+        hi = min(head, n - k)
+        if hi > 1:
+            acc[:, k + 1:k + hi] += np.einsum("jpl,p->jl", Wp[:, :, 1:hi], d_inj)
+        # Tail: when a block of `head` steps is complete, its effect from
+        # `head` samples on, in one FFT.
+        if tail_f is not None and (k + 1 - block_start == head or k == n - 1):
+            blk = di[:, block_start:k + 1]
+            conv = np.fft.irfft(np.einsum("jpf,pf->jf", tail_f,
+                                          np.fft.rfft(blk, nfft, axis=1)), nfft, axis=1)
+            lo = block_start + head
+            span = min(conv.shape[1], acc.shape[1] - lo)
+            if span > 0:
+                acc[:, lo:lo + span] += conv[:, :span]
+            block_start = k + 1
+        if progress is not None and k % report == 0:
+            progress(k / n)

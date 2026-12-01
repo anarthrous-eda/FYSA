@@ -249,3 +249,55 @@ The other modules are checked the same way:
   every issue (faster on a board with many layer changes).
 - The rectified-offset figure follows the EMIRR definition with one value
   per part; it is a screening number, not a prediction.
+
+## What-if mode (`tysa/prelayout`)
+
+What-if mode simulates a topology drawn on its schematic (no board) with two
+engines. The interconnect is the same circuit solver as above; what is new is
+the IBIS buffer handling. Each check below is a test in
+`tests/test_prelayout.py`, against a synthetic IBIS file
+(`tests/prelayout_ibis.py`) whose answers are known.
+
+| Check | Expected | Result |
+|---|---|---|
+| 50 Ω source into a matched 150 mm line, open end (Live) | half the step at the driver, the full step one delay (1.0007 ns) later | within 10 mV; flight time within 5 % |
+| Switching coefficients from two V-t tables | the linear 0.5 ns ramp the tables were generated from | Ku, Kd within 0.01 |
+| Live vs Accurate, IBIS driver and receiver, 400 Mb/s pattern | the same waveform where no clamp conducts | within 20 mV everywhere |
+| 10 Ω ideal driver into an IBIS receiver on an open line | Accurate clips at the power clamp (0.3 V knee, 5 Ω); Live does not, and says so | Accurate peak 2.20 V, Live 3.24 V with a warning |
+| Current-mode LVDS pair (3.5 mA, 1 kΩ to 1.2 V) into 100 Ω on-die termination | 2 x 3.5 mA / (2/100 + 1/1000) = 0.333 V; ODT 110 / 90 Ω at min / max | within 1 %; levels ordered by corner |
+| Ideal 50 Ω, 800 ps line as an `.s2p` vs the simple line | the same receiver waveform | within 30 mV |
+| Microstrip cross-section (0.3 mm on 0.17 mm, Dk 4.2) | Hammerstad and Jensen | within 2 % |
+
+On Altera's Agilex 5 GPIO models (an LVDS `tds13_out_*` driver over a 150 mm
+pair into `tds13_in_e0t100`, 1.25 Gb/s PRBS7), the two engines agree on the eye
+(664 mV, 0.99 UI) and differ, as they should, on overshoot with pre-emphasis
+on (Live 239 mV, Accurate 163 mV). That run is the optional test
+`test_agilex_lvds_link` (set `TYSA_AGILEX_IBIS` to the file).
+
+### What What-if mode leaves out
+
+- **IBIS-AMI**: an AMI model's analog buffer is simulated; its algorithmic
+  part (the vendor's equaliser DLL) is not run. Every run that uses one says
+  so. TYSA's own CTLE and FFE (board mode's channels) are not applied here.
+- **Power-aware IBIS**: `[Composite Current]`, ISSO tables and supply noise
+  are not modelled - the rails are ideal. `[Add Submodel]` (dynamic clamps,
+  bus hold) is named in a note and left out; so are `[Driver Schedule]` and
+  `[External Model]`.
+- **Switching**: from two V-t tables per edge where given (fixture R, V and
+  C included; fixture and DUT inductance not), else one (with Kd = 1 - Ku),
+  else the ramp. An edge cut short by the next bit restarts the next
+  table from its start, as most IBIS simulators do; pre-emphasis that depends
+  on the data is only what one edge's table shows.
+- **Live** keeps one output resistance per driver (the mean of the two
+  states'), so the DC levels are exact but a resistance that changes through
+  the edge is not; a receiver is the chord through its clamp curve. It warns
+  when a waveform reaches where a clamp would conduct (above 2 mA).
+- **Accurate** starts at the DC point of the last bit's state (no power-up)
+  and runs the pattern once; its interconnect response is band-limited at the
+  time step's Nyquist frequency and is computed over twice the run, so very
+  slow tails (an AC-coupling capacitor's time constant much longer than the
+  run) are approximate.
+- **Corners** are the IBIS min / typ / max columns; temperature is part of
+  them. Line losses do not change with the corner. Touchstone data is held at
+  its last point above its highest frequency (a note says when a run goes
+  past it).

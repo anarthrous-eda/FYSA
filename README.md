@@ -44,6 +44,21 @@ and whether your fast signals arrive cleanly and on time.
   transmit FFE and receive CTLE; Touchstone S-parameter export.
 - A design report (HTML or PDF), usable in CI.
 
+**What-if mode: before there is a board**
+
+- Draw a link on a schematic: drivers, transmission lines, receivers,
+  terminations, R / L / C and S-parameter blocks; point to point or
+  multi-drop, single-ended or differential.
+- Buffers are ideal or **IBIS**. Large FPGA files (hundreds of MB, a thousand
+  models) are indexed once and searched by name, type or pin; a pair's
+  on-die termination and threshold come from the file.
+- Lines are typed in (Z0, delay, loss), solved from a cross-section, given as
+  RLGC, or a Touchstone file.
+- **Live** engine (IBIS linearised) re-runs as you edit; **Accurate** runs
+  the full nonlinear IBIS curves and switching waveforms in time.
+- Typical, slow-weak and fast-strong corners, and sweeps of any number:
+  waveforms, eyes, and a pass / fail table of margins, overshoot and timing.
+
 Uses [altium_monkey](https://github.com/wavenumber-eng/altium_monkey) to read
 Altium project files. Its design importers and viewer come from
 [FYPA](https://github.com/anarthrous-eda/FYPA), TYSA's sibling tool for power
@@ -88,6 +103,48 @@ does.
 | [Validation](docs/validation.md) | Every solver against closed-form answers; what each model leaves out |
 | Help tab (`F1`) | Shortcuts, mouse controls and every tab, in the app |
 | [Developer guide](docs/developer-guide.md) | Building the executable, releases |
+
+## What-if mode
+
+On the launcher, the **What-if** card starts a new topology from a template
+(LVDS point to point, single-ended point to point, multi-drop bus, blank) or
+opens a `.whatif` file. Nothing needs a board.
+
+1. **Draw.** Drag blocks from the palette; wire pins by dragging from one pin
+   to another (three or more pins on a node is a multi-drop junction). Tick
+   *Differential* on a driver, line or receiver for a pair: one thick wire
+   carries both legs.
+2. **Set it up.** The inspector shows the selected block's parameters; a
+   number may be typed with a unit (`2.5 in`, `1.2 ns`). For an IBIS buffer,
+   *Choose IBIS Model…* opens the file and lists its models: type words to
+   narrow them (`lvds 1.3`, `hstl12 40`). The details pane says what TYSA
+   will use: rails, C_comp, V-t tables, thresholds per corner, the pair and
+   its on-die termination, and whether it is IBIS-AMI (the analog buffer is
+   simulated; the algorithmic equaliser is not).
+3. **Run.** *Live* re-runs a moment after each edit. *Accurate* (F5) steps
+   the nonlinear buffers in time; use it where clamps conduct (Live warns).
+   Choose a corner or all three; the ⇄ button beside any number sweeps it.
+   *Stimulus…* sets a PRBS, clock, step or bit pattern.
+4. **Read.** *Table*: pass / fail per receiver, with margins to its
+   thresholds, eye height and width, levels, overshoot, flight and rise
+   time. Click a row to pick that run out on the plots. *Waveforms*: tick
+   any pin or die pad. *Eye*: one receiver, one run.
+
+The file is JSON and can be written by hand or a script (parameter names
+carry their unit: `length_mm`, `rise_ps`):
+
+```sh
+python TYSA.py whatif new link.whatif --template lvds      # start from a template
+python TYSA.py whatif check link.whatif                    # what stops it running
+python TYSA.py whatif run link.whatif --corner all --engine accurate --csv out.csv
+python TYSA.py whatif run link.whatif --set "T1.length_mm=10 in" --plot rx.png
+python TYSA.py whatif ibis agilex_5_device_gpio.ibs --search "tds13 out" --drivers
+python TYSA.py gui link.whatif                             # the schematic editor
+```
+
+`whatif run` exits with status 1 when a receiver fails a margin. See
+[Validation](docs/validation.md#what-if-mode-tysaprelayout) for how the
+engines are checked and what they leave out.
 
 ## Setting up signals by rule
 

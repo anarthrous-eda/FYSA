@@ -170,6 +170,18 @@ front: a <b>DESIGN CHANGED &middot; Reload</b> chip appears at the right of the 
 bar. Click it (or <b>File &gt; Reload Design</b>) to read the design again; results
 are cleared, because they were for the old board.</p>
 """),
+    ("What-if mode (no board)", """
+<p>From the launcher's <b>What-if</b> card (or <b>File &gt; New What-if</b> there):
+a schematic of drivers, transmission lines and receivers to try a link before
+there is a board. Buffers are ideal or IBIS (large FPGA files are indexed once and
+searched); lines are typed in, field-solved from a cross-section, RLGC or Touchstone.
+<b>Live</b> re-runs as you edit (IBIS linearised); <b>Accurate</b> runs the full
+nonlinear IBIS. Run at one corner or all three, and sweep any number. Saved as a
+<kbd>.whatif</kbd> JSON file; <kbd>TYSA.py whatif run file.whatif</kbd> runs it from
+the command line. F1 in its window has the details.</p>
+<p class='muted'>Not to be confused with the <b>What-If</b> tab here, which changes
+spacing, guards and edges on the loaded board.</p>
+"""),
     ("Command line", """
 <table>
   <tr><th>Command</th><th>Does</th></tr>
@@ -185,6 +197,8 @@ are cleared, because they were for the old board.</p>
   <td>Touchstone export</td></tr>
   <tr><td><kbd>TYSA.py report &lt;design&gt; out.pdf --noise --si --channels</kbd></td>
   <td>The report</td></tr>
+  <tr><td><kbd>TYSA.py whatif new|check|run|ibis ...</kbd></td><td>What-if mode: no
+  board</td></tr>
 </table>
 <p class='muted'><kbd>--set name=value</kbd> overrides a simulation setting for one run;
 <kbd>--save</kbd> keeps it.</p>

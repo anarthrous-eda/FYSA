@@ -1,0 +1,830 @@
+"""What-if topologies: blocks, wires, settings and sweeps, as JSON.
+
+A ``.whatif`` file is the saved What-if project. The schematic editor reads
+and writes it, and it can equally be written by hand or by a script::
+
+    {
+      "format": "tysa-whatif", "version": 1,
+      "name": "LVDS link",
+      "settings": {"corner": "typ", "engine": "live",
+                   "stimulus": {"kind": "prbs", "bit_rate_mbps": 800, "prbs_order": 7}},
+      "blocks": [
+        {"id": "U1", "type": "driver", "pos": [0, 0],
+         "params": {"diff": true, "source": "ideal", "vod_v": 0.7}},
+        {"id": "T1", "type": "tline", "params": {"diff": true, "length_mm": 100}},
+        {"id": "U2", "type": "receiver", "params": {"diff": true}}
+      ],
+      "wires": [["U1.out", "T1.a"], ["T1.b", "U2.in"]],
+      "sweeps": [{"target": "T1.length_mm", "values": [50, 100, 200]}]
+    }
+
+* **Blocks** have an ``id``, a ``type`` (:data:`BLOCK_TYPES`), an optional
+  schematic position and ``params``. Every parameter key carries its unit
+  (``length_mm``, ``rise_ps``, ``c_pf``); anything left out takes its
+  default (:func:`param_specs`). A value may also be a string with a unit,
+  ``"2.5 in"`` or ``"1.2ns"``, converted to the key's unit.
+* **Pins** are named per type (``out``, ``in``, ``a``/``b`` ...). A
+  differential block's pin is a pair: one wire carries both legs. One leg
+  of a pair is ``T1.b.p`` / ``T1.b.n``, for a single-ended part on one leg.
+* **Wires** join two pins; pins joined directly or through other wires are
+  one node (``nets`` - lists of pins - are accepted too and become wires).
+  Three or more pins on a node is a multi-drop junction.
+* **Sweeps** list values for any numeric parameter (``"target":
+  "T1.length_mm"``), as ``values`` or ``start``/``stop``/``points``; several
+  sweeps run as every combination.
+
+File paths (IBIS, Touchstone) are stored relative to the ``.whatif`` file
+when they sit below its folder, and resolved against it on load.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+FORMAT = "tysa-whatif"
+VERSION = 1
+EXTENSION = ".whatif"
+
+CORNERS = ("typ", "min", "max")
+CORNER_LABELS = {"typ": "Typical", "min": "Slow-weak (min)", "max": "Fast-strong (max)",
+                 "all": "All corners"}
+ENGINES = ("live", "accurate")
+ENGINE_LABELS = {"live": "Live (linearised)", "accurate": "Accurate (nonlinear IBIS)"}
+
+
+# --- parameter specifications ----------------------------------------------------------
+
+@dataclass(frozen=True)
+class Param:
+    """One block parameter: its JSON key (unit in the name), label, unit,
+    SI scale of that unit, kind and default. ``when`` says when it applies
+    (other parameters' values); a sweepable parameter is a number."""
+    key: str
+    label: str
+    default: Any
+    kind: str = "float"            # float | int | bool | choice | file | text
+    unit: str = ""
+    scale: float = 1.0             # SI value = JSON value * scale
+    choices: tuple[str, ...] = ()
+    when: Callable[[dict[str, Any]], bool] | None = None
+    help: str = ""
+    minimum: float | None = 0.0
+
+    @property
+    def sweepable(self) -> bool:
+        return self.kind in ("float", "int")
+
+    def applies(self, params: dict[str, Any]) -> bool:
+        return self.when is None or bool(self.when(params))
+
+
+def _is(key: str, *values: Any) -> Callable[[dict[str, Any]], bool]:
+    return lambda p: p.get(key) in values
+
+
+def _all(*conds: Callable[[dict[str, Any]], bool]) -> Callable[[dict[str, Any]], bool]:
+    return lambda p: all(c(p) for c in conds)
+
+
+_diff = _is("diff", True)
+_single = _is("diff", False)
+_ideal = _is("source", "ideal")
+_ibis = _is("source", "ibis")
+
+_PACKAGE = (
+    Param("package", "Package", "ibis", "choice", choices=("ibis", "none", "touchstone"),
+          when=_ibis, help="ibis: the file's [Package] R/L/C (per pin where given); "
+          "touchstone: a package S-parameter file (die ports first)"),
+    Param("pkg_file", "Package Touchstone", "", "file",
+          when=_all(_ibis, _is("package", "touchstone")),
+          help="Typical-corner package model (.s2p single-ended, .s4p a pair)"),
+    Param("pkg_file_min", "Package (min corner)", "", "file",
+          when=_all(_ibis, _is("package", "touchstone")), help="Blank: the typical file"),
+    Param("pkg_file_max", "Package (max corner)", "", "file",
+          when=_all(_ibis, _is("package", "touchstone")), help="Blank: the typical file"),
+    Param("pkg_ports", "Package port order", "", "text",
+          when=_all(_ibis, _is("package", "touchstone")),
+          help="Touchstone port numbers for die, then pin: 'die,pin' single-ended or "
+          "'die_p,die_n,pin_p,pin_n' for a pair. Blank: 1,2 / 1,2,3,4"),
+)
+
+_SPECS: dict[str, tuple[Param, ...]] = {
+    "driver": (
+        Param("diff", "Differential", False, "bool"),
+        Param("source", "Model", "ideal", "choice", choices=("ideal", "ibis")),
+        Param("v_low_v", "Low level", 0.0, unit="V", when=_all(_ideal, _single), minimum=None),
+        Param("v_high_v", "High level", 3.3, unit="V", when=_all(_ideal, _single), minimum=None),
+        Param("vod_v", "Open-circuit swing |Vp-Vn|", 0.7, unit="V", when=_all(_ideal, _diff),
+              help="Differential swing with no load. Into a load R across the pair it is "
+              "this times R / (R + 2 Rout): 0.7 V, 40 ohm per leg into 100 ohm gives 0.39 V"),
+        Param("vcm_v", "Common mode", 1.2, unit="V", when=_all(_ideal, _diff), minimum=None),
+        Param("r_out_ohm", "Output resistance (per leg)", 40.0, unit="ohm", when=_ideal),
+        Param("rise_ps", "Rise time 10-90 %", 500.0, unit="ps", scale=1e-12, when=_ideal),
+        Param("fall_ps", "Fall time 10-90 %", 500.0, unit="ps", scale=1e-12, when=_ideal),
+        Param("ibis_file", "IBIS file", "", "file", when=_ibis),
+        Param("ibis_model", "IBIS model", "", "text", when=_ibis),
+        *_PACKAGE,
+        Param("enabled", "Driving", True, "bool",
+              help="Off: the driver sits in receive mode (an I/O on a multi-drop bus)"),
+        Param("invert", "Invert pattern", False, "bool"),
+        Param("delay_ps", "Start delay", 0.0, unit="ps", scale=1e-12),
+    ),
+    "receiver": (
+        Param("diff", "Differential", False, "bool"),
+        Param("source", "Model", "ideal", "choice", choices=("ideal", "ibis")),
+        Param("c_in_pf", "Input capacitance", 2.0, unit="pF", scale=1e-12, when=_ideal),
+        Param("r_in_ohm", "Input resistance to ground", 0.0, unit="ohm", when=_ideal,
+              help="0: none (high impedance)"),
+        Param("r_diff_ohm", "On-die termination across the pair", 100.0, unit="ohm",
+              when=_all(_ideal, _diff), help="0: none"),
+        Param("vinh_v", "Vinh", 2.0, unit="V", when=_all(_ideal, _single), minimum=None),
+        Param("vinl_v", "Vinl", 0.8, unit="V", when=_all(_ideal, _single), minimum=None),
+        Param("vth_diff_v", "Differential threshold", 0.1, unit="V", when=_all(_ideal, _diff)),
+        Param("ibis_file", "IBIS file", "", "file", when=_ibis),
+        Param("ibis_model", "IBIS model", "", "text", when=_ibis),
+        Param("odt", "On-die termination", "auto", "choice", choices=("auto", "off", "custom"),
+              when=_all(_ibis, _diff),
+              help="auto: the series model the file maps between the pair's pins"),
+        Param("odt_ohm", "Termination across the pair", 100.0, unit="ohm",
+              when=_all(_ibis, _diff, _is("odt", "custom"))),
+        *_PACKAGE,
+    ),
+    "tline": (
+        Param("diff", "Differential pair", False, "bool"),
+        Param("definition", "Defined by", "simple", "choice",
+              choices=("simple", "stackup", "rlgc", "touchstone")),
+        Param("length_mm", "Length", 100.0, unit="mm", scale=1e-3,
+              when=lambda p: p.get("definition") != "touchstone"),
+        Param("z0_ohm", "Impedance Z0", 50.0, unit="ohm",
+              when=_all(_is("definition", "simple"), _single)),
+        Param("zdiff_ohm", "Differential impedance", 100.0, unit="ohm",
+              when=_all(_is("definition", "simple"), _diff)),
+        Param("zcomm_ohm", "Common-mode impedance", 30.0, unit="ohm",
+              when=_all(_is("definition", "simple"), _diff),
+              help="Zeven / 2; must exceed Zdiff / 4. About 30 ohm is a loosely coupled "
+              "100 ohm pair, nearer 25 ohm a tightly coupled one"),
+        Param("eps_eff", "Effective Dk", 3.6, when=_is("definition", "simple"),
+              help="Sets the delay: sqrt(eps_eff) / c per metre (3.6: 6.33 ps/mm)"),
+        Param("loss_db_per_mm", "Loss", 0.0, unit="dB/mm", when=_is("definition", "simple"),
+              help="Insertion loss per mm at the frequency below; half conductor "
+              "(grows as sqrt f), half dielectric (grows as f)"),
+        Param("loss_at_ghz", "Loss quoted at", 1.0, unit="GHz", scale=1e9,
+              when=_is("definition", "simple")),
+        Param("structure", "Structure", "microstrip", "choice",
+              choices=("microstrip", "stripline"), when=_is("definition", "stackup")),
+        Param("width_mm", "Trace width", 0.15, unit="mm", when=_is("definition", "stackup")),
+        Param("gap_mm", "Gap (edge to edge)", 0.15, unit="mm",
+              when=_all(_is("definition", "stackup"), _diff)),
+        Param("thickness_um", "Copper thickness", 35.0, unit="um",
+              when=_is("definition", "stackup")),
+        Param("height_mm", "Dielectric to the plane", 0.1, unit="mm",
+              when=_is("definition", "stackup")),
+        Param("height2_mm", "Dielectric to the other plane", 0.1, unit="mm",
+              when=_all(_is("definition", "stackup"), _is("structure", "stripline"))),
+        Param("er", "Dk", 4.2, when=_is("definition", "stackup")),
+        Param("df", "Df (loss tangent)", 0.02, when=_is("definition", "stackup")),
+        Param("mask_um", "Soldermask thickness", 0.0, unit="um",
+              when=_all(_is("definition", "stackup"), _is("structure", "microstrip")),
+              help="0: bare trace in air"),
+        Param("mask_er", "Soldermask Dk", 3.5,
+              when=_all(_is("definition", "stackup"), _is("structure", "microstrip"))),
+        Param("roughness_um", "Copper roughness (rms)", 1.0, unit="um",
+              when=_is("definition", "stackup")),
+        Param("l_nh_per_mm", "L", 0.33, unit="nH/mm", scale=1e-6, when=_is("definition", "rlgc")),
+        Param("c_pf_per_mm", "C", 0.13, unit="pF/mm", scale=1e-9, when=_is("definition", "rlgc")),
+        Param("lm_nh_per_mm", "Mutual L", 0.03, unit="nH/mm", scale=1e-6,
+              when=_all(_is("definition", "rlgc"), _diff)),
+        Param("cm_pf_per_mm", "Mutual C", 0.01, unit="pF/mm", scale=1e-9,
+              when=_all(_is("definition", "rlgc"), _diff)),
+        Param("r_ohm_per_mm", "R (DC)", 0.005, unit="ohm/mm", scale=1e3,
+              when=_is("definition", "rlgc")),
+        Param("rs_ohm_per_mm", "Rs (skin, at 1 GHz)", 0.02, unit="ohm/mm", scale=1e3,
+              when=_is("definition", "rlgc"), help="Skin-effect resistance at 1 GHz; "
+              "scales as sqrt(f)"),
+        Param("tand", "Loss tangent", 0.0, when=_is("definition", "rlgc")),
+        Param("sparam_file", "Touchstone file", "", "file", when=_is("definition", "touchstone")),
+        Param("port_map", "Port order", "", "text", when=_is("definition", "touchstone"),
+              help="Touchstone port numbers for a, b (single) or a.p, a.n, b.p, b.n "
+              "(pair). Blank: 1,2 / 1,2,3,4 (ports 1, 2 at end a)"),
+    ),
+    "resistor": (Param("r_ohm", "Resistance", 33.0, unit="ohm"),),
+    "capacitor": (
+        Param("c_pf", "Capacitance", 100000.0, unit="pF", scale=1e-12),
+        Param("esr_ohm", "ESR", 0.01, unit="ohm"),
+        Param("esl_nh", "ESL", 0.5, unit="nH", scale=1e-9),
+    ),
+    "inductor": (
+        Param("l_nh", "Inductance", 10.0, unit="nH", scale=1e-9),
+        Param("r_ohm", "Series resistance", 0.05, unit="ohm"),
+    ),
+    "termination": (
+        Param("mode", "Termination", "ground", "choice",
+              choices=("ground", "vtt", "thevenin", "rc", "diff", "split")),
+        Param("r_ohm", "R", 50.0, unit="ohm",
+              help="ground / vtt / rc: R to the rail; thevenin: R to Vcc; diff: across "
+              "the pair; split: total across the pair (two halves, centre tap)"),
+        Param("vtt_v", "Vtt", 1.65, unit="V", when=_is("mode", "vtt"), minimum=None),
+        Param("r2_ohm", "R to ground", 50.0, unit="ohm", when=_is("mode", "thevenin")),
+        Param("vcc_v", "Vcc", 3.3, unit="V", when=_is("mode", "thevenin"), minimum=None),
+        Param("c_pf", "C", 100.0, unit="pF", scale=1e-12, when=_is("mode", "rc", "split"),
+              help="rc: in series with R to ground; split: centre tap to ground"),
+    ),
+    "nport": (
+        Param("sparam_file", "Touchstone file", "", "file"),
+        Param("n_ports", "Ports (when no file)", 2, "int", minimum=1),
+    ),
+    "ground": (),
+}
+
+BLOCK_TYPES = tuple(_SPECS)
+BLOCK_LABELS = {"driver": "Driver", "receiver": "Receiver", "tline": "Transmission line",
+                "resistor": "Resistor", "capacitor": "Capacitor", "inductor": "Inductor",
+                "termination": "Termination", "nport": "S-parameter block",
+                "ground": "Ground"}
+_ID_PREFIX = {"driver": "U", "receiver": "U", "tline": "T", "resistor": "R",
+              "capacitor": "C", "inductor": "L", "termination": "RT", "nport": "S",
+              "ground": "GND"}
+
+
+def param_specs(block_type: str) -> tuple[Param, ...]:
+    return _SPECS[block_type]
+
+
+def spec(block_type: str, key: str) -> Param:
+    for p in _SPECS[block_type]:
+        if p.key == key:
+            return p
+    raise KeyError(f"{block_type} has no parameter {key!r}")
+
+
+def default_params(block_type: str) -> dict[str, Any]:
+    return {p.key: p.default for p in _SPECS[block_type]}
+
+
+# --- units ------------------------------------------------------------------------------
+
+_LENGTH_M = {"m": 1.0, "mm": 1e-3, "um": 1e-6, "cm": 1e-2, "in": 0.0254, "inch": 0.0254,
+             "mil": 25.4e-6, "mils": 25.4e-6, "thou": 25.4e-6, "ft": 0.3048}
+_UNIT_RE = re.compile(r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-zµμΩ/%]*)\s*$")
+
+
+def coerce(p: Param, value: Any) -> Any:
+    """*value* as parameter *p* stores it: a number in the key's unit, a
+    bool, a choice. Strings with units are converted ("2 in" for a
+    ``_mm`` key, "1.2ns" for a ``_ps`` key). Raises ValueError."""
+    if p.kind == "bool":
+        if isinstance(value, str):
+            return value.strip().lower() in ("1", "true", "yes", "on")
+        return bool(value)
+    if p.kind == "choice":
+        v = str(value)
+        if v not in p.choices:
+            raise ValueError(f"{p.label}: {v!r} is not one of {', '.join(p.choices)}")
+        return v
+    if p.kind in ("file", "text"):
+        return "" if value is None else str(value)
+    if isinstance(value, bool):
+        raise ValueError(f"{p.label}: expected a number")
+    if isinstance(value, (int, float)):
+        out = float(value)
+    else:
+        out = _parse_with_unit(p, str(value))
+    if not math.isfinite(out):
+        raise ValueError(f"{p.label}: not a finite number")
+    if p.minimum is not None and out < p.minimum:
+        raise ValueError(f"{p.label}: must be at least {p.minimum:g} {p.unit}".rstrip())
+    return int(round(out)) if p.kind == "int" else out
+
+
+def _parse_with_unit(p: Param, text: str) -> float:
+    m = _UNIT_RE.match(text.replace(",", ""))
+    if m is None:
+        raise ValueError(f"{p.label}: {text!r} is not a number")
+    num, unit = float(m.group(1)), m.group(2)
+    if not unit or unit == p.unit:
+        return num
+    if p.unit == "mm" and unit.lower() in _LENGTH_M:
+        return num * _LENGTH_M[unit.lower()] / 1e-3
+    from tysa.units import parse_si_value
+    try:
+        si = parse_si_value(f"{m.group(1)}{unit}")
+    except ValueError:
+        si = None
+    if si is None:
+        # A unit we don't know with a prefix we do: "1.2ns" -> strip the base unit.
+        stripped = re.sub(r"(s|Hz|F|H|V|ohm|Ω)$", "", unit)
+        si = parse_si_value(f"{m.group(1)}{stripped}") if stripped != unit else None
+    if si is None:
+        raise ValueError(f"{p.label}: unknown unit {unit!r}")
+    return si / p.scale
+
+
+def si(p: Param, value: Any) -> float:
+    """A stored value in SI units."""
+    return float(value) * p.scale
+
+
+# --- the topology ------------------------------------------------------------------------
+
+@dataclass
+class Block:
+    id: str
+    type: str
+    params: dict[str, Any] = field(default_factory=dict)
+    pos: tuple[float, float] | None = None
+
+    def p(self, key: str) -> Any:
+        """A parameter's stored value (default when unset)."""
+        if key in self.params:
+            return self.params[key]
+        return spec(self.type, key).default
+
+    def si(self, key: str) -> float:
+        return si(spec(self.type, key), self.p(key))
+
+    @property
+    def is_diff(self) -> bool:
+        if self.type in ("driver", "receiver", "tline"):
+            return bool(self.p("diff"))
+        if self.type == "termination":
+            return self.p("mode") in ("diff", "split")
+        return False
+
+    def pins(self, n_ports: int | None = None) -> list[tuple[str, int]]:
+        """``(pin name, width)``: width 2 is a differential pair."""
+        w = 2 if self.is_diff else 1
+        t = self.type
+        if t == "driver":
+            return [("out", w)]
+        if t == "receiver":
+            return [("in", w)]
+        if t == "tline":
+            return [("a", w), ("b", w)]
+        if t in ("resistor", "capacitor", "inductor"):
+            return [("a", 1), ("b", 1)]
+        if t == "termination":
+            return [("a", w)]
+        if t == "nport":
+            n = n_ports if n_ports is not None else int(self.p("n_ports"))
+            return [(f"p{i + 1}", 1) for i in range(max(1, n))]
+        return [("g", 1)]
+
+
+@dataclass
+class Sweep:
+    """Values for one numeric parameter, ``target`` = ``"BLOCK.key"``."""
+    target: str
+    values: list[float]
+
+    @property
+    def block(self) -> str:
+        return self.target.split(".", 1)[0]
+
+    @property
+    def key(self) -> str:
+        return self.target.split(".", 1)[1] if "." in self.target else ""
+
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "corner": "typ",              # typ | min | max | all
+    "engine": "live",             # live | accurate
+    "stimulus": {
+        "kind": "prbs",           # prbs | clock | step | pattern
+        "bit_rate_mbps": 800.0,   # prbs / pattern
+        "prbs_order": 7,
+        "n_bits": 127,
+        "clock_mhz": 100.0,       # clock
+        "duty_pct": 50.0,
+        "pattern": "0110",        # pattern
+        "window_ns": 0.0,         # step: 0 = automatic
+    },
+    "max_runs": 200,
+}
+
+
+@dataclass
+class Topology:
+    name: str = "Untitled"
+    blocks: list[Block] = field(default_factory=list)
+    wires: list[tuple[str, str]] = field(default_factory=list)
+    sweeps: list[Sweep] = field(default_factory=list)
+    settings: dict[str, Any] = field(default_factory=lambda: copy.deepcopy(DEFAULT_SETTINGS))
+    notes: str = ""
+    #: the file this topology was read from / saved to (resolves relative paths)
+    path: Path | None = None
+
+    # --- lookups -------------------------------------------------------------------
+
+    def block(self, block_id: str) -> Block:
+        for b in self.blocks:
+            if b.id == block_id:
+                return b
+        raise KeyError(f"no block {block_id!r}")
+
+    def has_block(self, block_id: str) -> bool:
+        return any(b.id == block_id for b in self.blocks)
+
+    def new_id(self, block_type: str) -> str:
+        prefix = _ID_PREFIX.get(block_type, "X")
+        used = {b.id for b in self.blocks}
+        i = 1
+        while f"{prefix}{i}" in used:
+            i += 1
+        return f"{prefix}{i}"
+
+    def setting(self, key: str) -> Any:
+        return self.settings.get(key, DEFAULT_SETTINGS.get(key))
+
+    def stimulus(self) -> dict[str, Any]:
+        out = dict(DEFAULT_SETTINGS["stimulus"])
+        out.update(self.settings.get("stimulus") or {})
+        return out
+
+    def resolve(self, file_value: str) -> Path | None:
+        """A stored file path as an absolute path (relative to this file)."""
+        if not file_value:
+            return None
+        p = Path(file_value)
+        if not p.is_absolute() and self.path is not None:
+            p = self.path.parent / p
+        return p
+
+    # --- nets ------------------------------------------------------------------------
+
+    def nets(self) -> list[list[str]]:
+        """Connected pin groups (``"BLOCK.pin"`` or ``"BLOCK.pin.leg"``), in
+        wire order; every pin of every block appears in exactly one."""
+        parent: dict[str, str] = {}
+
+        def find(x: str) -> str:
+            parent.setdefault(x, x)
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+        for b in self.blocks:
+            for pin, _w in self.pins_of(b):
+                find(f"{b.id}.{pin}")
+        for a, c in self.wires:
+            ra, rc = find(a), find(c)
+            if ra != rc:
+                parent[ra] = rc
+        groups: dict[str, list[str]] = {}
+        for x in list(parent):
+            groups.setdefault(find(x), []).append(x)
+        return list(groups.values())
+
+    def pins_of(self, b: Block) -> list[tuple[str, int]]:
+        if b.type == "nport":
+            n = self.nport_count(b)
+            return b.pins(n)
+        return b.pins()
+
+    def nport_count(self, b: Block) -> int:
+        f = self.resolve(b.p("sparam_file"))
+        if f is not None:
+            m = re.search(r"\.s(\d+)p$", f.name, re.IGNORECASE)
+            if m:
+                return int(m.group(1))
+        return int(b.p("n_ports"))
+
+    # --- validation ----------------------------------------------------------------
+
+    def problems(self) -> list[str]:
+        """What stops this topology simulating, as sentences."""
+        out: list[str] = []
+        ids = [b.id for b in self.blocks]
+        for d in sorted({i for i in ids if ids.count(i) > 1}):
+            out.append(f"Two blocks are called {d}.")
+        for b in self.blocks:
+            if b.type not in _SPECS:
+                out.append(f"{b.id}: unknown block type {b.type!r}.")
+                continue
+            for p in _SPECS[b.type]:
+                if not p.applies({**default_params(b.type), **b.params}):
+                    continue
+                try:
+                    coerce(p, b.p(p.key))
+                except ValueError as e:
+                    out.append(f"{b.id}: {e}")
+            if b.type in ("driver", "receiver") and b.p("source") == "ibis":
+                if not b.p("ibis_file") or not b.p("ibis_model"):
+                    out.append(f"{b.id}: choose an IBIS file and model, or set Model to ideal.")
+                elif not (self.resolve(b.p("ibis_file")) or Path()).exists():
+                    out.append(f"{b.id}: IBIS file not found: {b.p('ibis_file')}")
+            if b.type == "tline" and b.p("definition") == "touchstone":
+                f = self.resolve(b.p("sparam_file"))
+                if f is None or not f.exists():
+                    out.append(f"{b.id}: Touchstone file not found: {b.p('sparam_file')!r}")
+            if (b.type == "tline" and b.p("definition") == "simple" and b.is_diff
+                    and float(b.p("zcomm_ohm")) <= float(b.p("zdiff_ohm")) / 4):
+                out.append(f"{b.id}: common-mode impedance must exceed Zdiff / 4 "
+                           f"({float(b.p('zdiff_ohm')) / 4:g} ohm).")
+            if b.type == "nport":
+                f = self.resolve(b.p("sparam_file"))
+                if f is None or not f.exists():
+                    out.append(f"{b.id}: Touchstone file not found: {b.p('sparam_file')!r}")
+        widths: dict[str, int] = {}
+        for b in self.blocks:
+            if b.type in _SPECS:
+                for pin, w in self.pins_of(b):
+                    widths[f"{b.id}.{pin}"] = w
+        for a, c in self.wires:
+            wa, wc = self._pin_width(a, widths), self._pin_width(c, widths)
+            if wa is None or wc is None:
+                bad = a if wa is None else c
+                out.append(f"Wire {a} - {c}: there is no pin {bad}.")
+            elif wa != wc:
+                out.append(f"Wire {a} - {c} joins a pair to a single-ended pin; "
+                           "use one leg (.p / .n) of the pair.")
+        if not any(b.type == "driver" and b.p("enabled") for b in self.blocks):
+            out.append("There is no driving driver.")
+        for sw in self.sweeps:
+            if not self.has_block(sw.block):
+                out.append(f"Sweep {sw.target}: no block {sw.block}.")
+                continue
+            b = self.block(sw.block)
+            try:
+                p = spec(b.type, sw.key)
+            except KeyError:
+                out.append(f"Sweep {sw.target}: {b.type} has no parameter {sw.key!r}.")
+                continue
+            if not p.sweepable:
+                out.append(f"Sweep {sw.target}: {p.label} is not a number.")
+            elif not sw.values:
+                out.append(f"Sweep {sw.target}: no values.")
+        return out
+
+    @staticmethod
+    def _pin_width(ref: str, widths: dict[str, int]) -> int | None:
+        if ref in widths:
+            return widths[ref]
+        base, _, leg = ref.rpartition(".")
+        if leg in ("p", "n") and widths.get(base) == 2:
+            return 1
+        return None
+
+    # --- editing helpers --------------------------------------------------------------
+
+    def add_block(self, block_type: str, pos: tuple[float, float] | None = None,
+                  params: dict[str, Any] | None = None, block_id: str | None = None) -> Block:
+        b = Block(block_id or self.new_id(block_type), block_type,
+                  dict(params or {}), pos)
+        self.blocks.append(b)
+        return b
+
+    def remove_block(self, block_id: str) -> None:
+        self.blocks = [b for b in self.blocks if b.id != block_id]
+        self.wires = [(a, c) for a, c in self.wires
+                      if a.split(".")[0] != block_id and c.split(".")[0] != block_id]
+        self.sweeps = [s for s in self.sweeps if s.block != block_id]
+
+    def rename_block(self, old: str, new: str) -> None:
+        if old == new:
+            return
+        if self.has_block(new):
+            raise ValueError(f"there is already a block {new}")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", new):
+            raise ValueError("a block name is letters, digits and _")
+        self.block(old).id = new
+
+        def ren(ref: str) -> str:
+            head, dot, rest = ref.partition(".")
+            return f"{new}{dot}{rest}" if head == old else ref
+        self.wires = [(ren(a), ren(c)) for a, c in self.wires]
+        for s in self.sweeps:
+            s.target = ren(s.target)
+
+    def connect(self, a: str, c: str) -> None:
+        if a != c and (a, c) not in self.wires and (c, a) not in self.wires:
+            self.wires.append((a, c))
+
+    def drop_dangling_wires(self) -> None:
+        """Wires to pins a block no longer has (a pair made single, fewer
+        S-parameter ports)."""
+        widths: dict[str, int] = {}
+        for b in self.blocks:
+            for pin, w in self.pins_of(b):
+                widths[f"{b.id}.{pin}"] = w
+        self.wires = [(a, c) for a, c in self.wires
+                      if self._pin_width(a, widths) is not None
+                      and self._pin_width(c, widths) is not None]
+
+    # --- JSON ------------------------------------------------------------------------
+
+    def to_dict(self, *, relative_to: Path | None = None) -> dict[str, Any]:
+        base = relative_to or (self.path.parent if self.path is not None else None)
+        blocks = []
+        for b in self.blocks:
+            params = {}
+            for k, v in b.params.items():
+                try:
+                    p = spec(b.type, k)
+                except KeyError:
+                    params[k] = v
+                    continue
+                if p.kind == "file" and v and base is not None:
+                    v = _relative(self.resolve(v) or Path(v), base)
+                params[k] = v
+            d: dict[str, Any] = {"id": b.id, "type": b.type, "params": params}
+            if b.pos is not None:
+                d["pos"] = [round(b.pos[0], 1), round(b.pos[1], 1)]
+            blocks.append(d)
+        return {
+            "format": FORMAT, "version": VERSION, "name": self.name,
+            "notes": self.notes,
+            "settings": self.settings,
+            "blocks": blocks,
+            "wires": [list(w) for w in self.wires],
+            "sweeps": [{"target": s.target, "values": list(s.values)} for s in self.sweeps],
+        }
+
+    def to_json(self, *, relative_to: Path | None = None) -> str:
+        return json.dumps(self.to_dict(relative_to=relative_to), indent=2)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any], path: Path | None = None) -> Topology:
+        if not isinstance(d, dict):
+            raise ValueError("a What-if file holds one JSON object")
+        if d.get("format", FORMAT) != FORMAT:
+            raise ValueError(f"not a What-if file (format {d.get('format')!r})")
+        if int(d.get("version", VERSION)) > VERSION:
+            raise ValueError(f"written by a newer TYSA (version {d.get('version')}); "
+                             "update TYSA to open it")
+        settings = copy.deepcopy(DEFAULT_SETTINGS)
+        for k, v in (d.get("settings") or {}).items():
+            if k == "stimulus" and isinstance(v, dict):
+                settings["stimulus"].update(v)
+            else:
+                settings[k] = v
+        topo = cls(name=str(d.get("name") or (path.stem if path else "Untitled")),
+                   settings=settings, notes=str(d.get("notes") or ""), path=path)
+        for raw in d.get("blocks") or []:
+            btype = str(raw.get("type", ""))
+            if btype not in _SPECS:
+                raise ValueError(f"block {raw.get('id')!r}: unknown type {btype!r} "
+                                 f"(types: {', '.join(BLOCK_TYPES)})")
+            params: dict[str, Any] = {}
+            for k, v in (raw.get("params") or {}).items():
+                try:
+                    p = spec(btype, k)
+                except KeyError:
+                    raise ValueError(f"block {raw.get('id')!r}: {btype} has no parameter "
+                                     f"{k!r}") from None
+                params[k] = coerce(p, v) if p.kind not in ("file", "text") else str(v)
+            pos = raw.get("pos")
+            topo.blocks.append(Block(str(raw.get("id") or topo.new_id(btype)), btype, params,
+                                     (float(pos[0]), float(pos[1])) if pos else None))
+        for w in d.get("wires") or []:
+            if len(w) != 2:
+                raise ValueError(f"a wire joins two pins: {w!r}")
+            topo.wires.append((str(w[0]), str(w[1])))
+        for net in d.get("nets") or []:
+            pins = [str(x) for x in net]
+            for a, c in zip(pins, pins[1:], strict=False):
+                topo.wires.append((a, c))
+        for s in d.get("sweeps") or []:
+            topo.sweeps.append(Sweep(str(s.get("target", "")), sweep_values(s)))
+        return topo
+
+    @classmethod
+    def load(cls, path: str | Path) -> Topology:
+        p = Path(path)
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e:
+            raise ValueError(f"{p.name} is not valid JSON: {e}") from None
+        topo = cls.from_dict(data, p.resolve())
+        if any(b.pos is None for b in topo.blocks):
+            auto_layout(topo, only_missing=True)
+        return topo
+
+    def save(self, path: str | Path | None = None) -> Path:
+        p = Path(path) if path is not None else self.path
+        if p is None:
+            raise ValueError("no file to save to")
+        p = p.resolve()
+        text = self.to_json(relative_to=p.parent)
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp.write_text(text + "\n", encoding="utf-8")
+        tmp.replace(p)
+        # File params now resolve against the new folder: store them as written.
+        self.path = p
+        for b in self.blocks:
+            for k, v in list(b.params.items()):
+                try:
+                    if spec(b.type, k).kind == "file" and v:
+                        b.params[k] = _relative(Path(v) if Path(v).is_absolute()
+                                                else p.parent / v, p.parent)
+                except KeyError:
+                    pass
+        return p
+
+    def copy(self) -> Topology:
+        t = Topology.from_dict(json.loads(self.to_json()), self.path)
+        for b, src in zip(t.blocks, self.blocks, strict=True):
+            b.pos = src.pos
+        return t
+
+
+def _relative(p: Path, base: Path) -> str:
+    try:
+        return p.resolve().relative_to(base.resolve()).as_posix()
+    except (ValueError, OSError):
+        return str(p)
+
+
+def sweep_values(s: dict[str, Any]) -> list[float]:
+    """A sweep's values: ``values``, or ``start``/``stop``/``points``
+    (linear; ``"log": true`` for log spacing)."""
+    if s.get("values") is not None:
+        return [float(v) for v in s["values"]]
+    start, stop = float(s.get("start", 0)), float(s.get("stop", 0))
+    n = max(1, int(s.get("points", 2)))
+    if n == 1:
+        return [start]
+    if s.get("log") and start > 0 and stop > 0:
+        r = (stop / start) ** (1.0 / (n - 1))
+        return [start * r ** i for i in range(n)]
+    return [start + (stop - start) * i / (n - 1) for i in range(n)]
+
+
+# --- layout ---------------------------------------------------------------------------
+
+GRID = 20.0
+COL_STEP = 200.0
+ROW_STEP = 120.0
+
+
+def auto_layout(topo: Topology, *, only_missing: bool = False) -> None:
+    """Place blocks as a tree grown from the drivers: each block one column
+    right of the block it hangs off; the branch reaching furthest (the
+    trunk of a bus) carries on along its parent's row and the others (the
+    stubs) start new rows below. Ground symbols sit under their block."""
+    adj: dict[str, list[str]] = {b.id: [] for b in topo.blocks}
+    for a, c in topo.wires:
+        ba, bc = a.split(".")[0], c.split(".")[0]
+        if ba in adj and bc in adj and ba != bc:
+            if bc not in adj[ba]:
+                adj[ba].append(bc)
+            if ba not in adj[bc]:
+                adj[bc].append(ba)
+    is_gnd = {b.id: b.type == "ground" for b in topo.blocks}
+    roots = [b.id for b in topo.blocks if b.type == "driver"]
+    # A spanning tree by breadth-first search from the drivers, then any
+    # blocks not reached (each its own root).
+    parent: dict[str, str | None] = {}
+    for start in [*roots, *[b.id for b in topo.blocks]]:
+        if start in parent or is_gnd[start]:
+            continue
+        parent[start] = None
+        queue = [start]
+        while queue:
+            cur = queue.pop(0)
+            for nb in adj[cur]:
+                if nb not in parent and not is_gnd[nb]:
+                    parent[nb] = cur
+                    queue.append(nb)
+    children: dict[str, list[str]] = {k: [] for k in parent}
+    for k, p in parent.items():
+        if p is not None:
+            children[p].append(k)
+    reach: dict[str, int] = {}
+
+    def depth_of(n: str) -> int:
+        if n not in reach:
+            reach[n] = 1 + max((depth_of(c) for c in children[n]), default=0)
+        return reach[n]
+    pos: dict[str, tuple[float, float]] = {}
+    next_row = [0]
+
+    def place(n: str, col: int, row: int) -> None:
+        pos[n] = (col * COL_STEP, row * ROW_STEP)
+        kids = sorted(children[n], key=lambda c: -depth_of(c))
+        # Stubs first, so the rows below fill in order along the trunk.
+        for c in kids[1:]:
+            next_row[0] += 1
+            place(c, col + 1, next_row[0])
+        if kids:
+            place(kids[0], col + 1, row)
+    for k, p in parent.items():
+        if p is None:
+            place(k, 0, next_row[0])
+            next_row[0] += 1
+    for b in topo.blocks:
+        if only_missing and b.pos is not None:
+            continue
+        if b.id in pos:
+            b.pos = pos[b.id]
+    for b in topo.blocks:
+        if not is_gnd[b.id] or (only_missing and b.pos is not None):
+            continue
+        host = next(iter(adj[b.id]), None)
+        hp = topo.block(host).pos if host else None
+        b.pos = (hp[0] + 20.0, hp[1] + 100.0) if hp else (0.0, next_row[0] * ROW_STEP)

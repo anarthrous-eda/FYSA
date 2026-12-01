@@ -810,6 +810,11 @@ class TysaWindow(QMainWindow):
             self.open_design(self.design, clean=clean)
 
     def open_design(self, path: Path, clean: bool = False) -> None:
+        if path.suffix.lower() == ".whatif":
+            # A What-if topology (from the Recent list): its own window.
+            from tysa.viewer.prelayout.window import open_whatif_window
+            open_whatif_window(path)
+            return
         if not is_design_path(path) or not path.exists():
             QMessageBox.warning(self, "TYSA", f"Not a design TYSA can open:\n{path}")
             return

@@ -120,6 +120,29 @@ class Ramp:
     r_load: float = 50.0
 
 
+@dataclass(frozen=True, eq=False)
+class Waveform:
+    """A [Rising Waveform] / [Falling Waveform]: the buffer's die voltage
+    (V) over time (s) per corner, switching into its fixture: ``r_fixture``
+    to ``v_fixture`` (per corner), with the optional fixture and DUT
+    parasitics. NaN where the file says NA."""
+    r_fixture: float
+    v_fixture: TypMinMax
+    time: np.ndarray
+    typ: np.ndarray
+    min: np.ndarray
+    max: np.ndarray
+    c_fixture: float = 0.0
+    l_fixture: float = 0.0
+    r_dut: float = 0.0
+    l_dut: float = 0.0
+    c_dut: float = 0.0
+
+    def voltage(self, corner: Corner = "typ") -> np.ndarray:
+        col = getattr(self, corner)
+        return np.where(np.isnan(col), self.typ, col)
+
+
 @dataclass(frozen=True)
 class Rlc:
     """Package parasitics R_pkg / L_pkg / C_pkg (ohm, H, F)."""
@@ -139,11 +162,24 @@ class Pin:
 
 
 @dataclass(frozen=True)
+class DiffPin:
+    """One [Diff Pin] row: the inverting pin of a pair, the receiver's
+    differential threshold (V) and the driver's skew (s, per corner)."""
+    inv_pin: str
+    vdiff: float | None
+    tdelay: TypMinMax
+
+
+@dataclass(frozen=True)
 class Component:
     name: str
     manufacturer: str
     package: Rlc
     pins: dict[str, Pin]
+    #: non-inverting pin -> its pair ([Diff Pin])
+    diff_pins: dict[str, DiffPin] = field(default_factory=dict)
+    #: (pin, pin_2) -> series model name ([Series Pin Mapping])
+    series_pins: dict[tuple[str, str], str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -171,6 +207,25 @@ class Model:
     cref: float | None = None
     rref: float | None = None
     vref: float | None = None
+    rising: tuple[Waveform, ...] = ()
+    falling: tuple[Waveform, ...] = ()
+    #: [Model Spec] rows (lower-case names: vinh, vinl, vmeas, ...)
+    model_spec: dict[str, TypMinMax] = field(default_factory=dict)
+    temperature_range: TypMinMax | None = None
+    #: [R Series] of a Series model (ohm)
+    r_series: TypMinMax | None = None
+    #: the .ami file of an [Algorithmic Model] (IBIS-AMI), not used here
+    algorithmic: str | None = None
+    #: [Add Submodel] names (dynamic clamps, bus hold ...), not modelled
+    submodels: tuple[str, ...] = ()
+
+    def threshold(self, name: str, corner: Corner = "typ") -> float | None:
+        """Vinh / Vinl / Vmeas ... at *corner*: [Model Spec] when it gives
+        one, else the [Model] value."""
+        spec = self.model_spec.get(name.lower())
+        if spec is not None and spec.get(corner) is not None:
+            return spec.get(corner)
+        return getattr(self, name.lower(), None)
 
     def high_rail(self, corner: Corner = "typ") -> float:
         """Pull-up rail voltage (V) at *corner*."""
@@ -296,12 +351,64 @@ def _ramp(lines: list[str]) -> Ramp:
     return Ramp(rise[0], rise[1], fall[0], fall[1], r_load)
 
 
+def _safe_triple(tokens: list[str]) -> TypMinMax:
+    try:
+        return _triple(tokens)
+    except ValueError:
+        return _NONE3
+
+
+def _waveform(lines: list[str]) -> Waveform | None:
+    """A [Rising Waveform] / [Falling Waveform] section: fixture lines
+    (``R_fixture = 50``) then ``time V(typ) V(min) V(max)`` rows."""
+    fixture: dict[str, float | None] = {}
+    rows: list[tuple[float, float, float, float]] = []
+    for line in lines:
+        if "=" in line:
+            key, _, val = line.partition("=")
+            try:
+                fixture[key.strip().lower()] = parse_number(val.split()[0]) if val.split() else None
+            except ValueError:
+                pass
+            continue
+        tok = line.split()
+        try:
+            vals = [parse_number(t) for t in tok[:4]]
+        except ValueError:
+            continue
+        vals += [None] * (4 - len(vals))
+        if vals[0] is None or vals[1] is None:
+            continue
+        f = [math.nan if v is None else v for v in vals]
+        rows.append((f[0], f[1], f[2], f[3]))
+    if len(rows) < 2 or fixture.get("r_fixture") is None:
+        return None
+    a = np.array(sorted(rows), dtype=float)
+    vfix = fixture.get("v_fixture")
+
+    def fx(key: str) -> float:
+        v = fixture.get(key)
+        return 0.0 if v is None else v
+    return Waveform(
+        r_fixture=fixture["r_fixture"] or 50.0,
+        v_fixture=TypMinMax(vfix, fixture.get("v_fixture_min"), fixture.get("v_fixture_max")),
+        time=a[:, 0], typ=a[:, 1], min=a[:, 2], max=a[:, 3],
+        c_fixture=fx("c_fixture"), l_fixture=fx("l_fixture"), r_dut=fx("r_dut"),
+        l_dut=fx("l_dut"), c_dut=fx("c_dut"))
+
+
 def _model(name: str, sections: list[_Section]) -> Model:
     refs: dict[str, TypMinMax] = {}
     tables: dict[str, IVTable | None] = {}
     ramp: Ramp | None = None
     params: dict[str, list[str]] = {}
     spec: dict[str, list[str]] = {}
+    rising: list[Waveform] = []
+    falling: list[Waveform] = []
+    temperature: TypMinMax | None = None
+    r_series: TypMinMax | None = None
+    algorithmic: str | None = None
+    submodels: list[str] = []
     for sec in sections:
         k = sec.keyword
         if k == "model":
@@ -319,6 +426,24 @@ def _model(name: str, sections: list[_Section]) -> Model:
             tables[k.replace(" ", "_")] = _iv_table(sec.lines)
         elif k == "ramp":
             ramp = _ramp(sec.lines)
+        elif k in ("rising waveform", "falling waveform"):
+            wf = _waveform(sec.lines)
+            if wf is not None:
+                (rising if k.startswith("rising") else falling).append(wf)
+        elif k == "temperature range":
+            temperature = _safe_triple(sec.args.split() or
+                                       (sec.lines[0].split() if sec.lines else []))
+        elif k == "r series":
+            r_series = _safe_triple(sec.args.split() or
+                                    (sec.lines[0].split() if sec.lines else []))
+        elif k == "algorithmic model":
+            for line in sec.lines:
+                tok = line.split()
+                if tok and tok[0].lower() == "executable" and len(tok) >= 4:
+                    algorithmic = tok[3]
+                    break
+        elif k == "add submodel":
+            submodels += [line.split()[0] for line in sec.lines if line.split()]
 
     def scalar(key: str) -> float | None:
         if key in params and params[key]:
@@ -355,6 +480,10 @@ def _model(name: str, sections: list[_Section]) -> Model:
         enable=(params.get("enable") or [None])[0],
         vinl=scalar("vinl"), vinh=scalar("vinh"), vmeas=scalar("vmeas"),
         cref=scalar("cref"), rref=scalar("rref"), vref=scalar("vref"),
+        rising=tuple(rising), falling=tuple(falling),
+        model_spec={key: _safe_triple(tok) for key, tok in spec.items() if tok},
+        temperature_range=temperature, r_series=r_series, algorithmic=algorithmic,
+        submodels=tuple(submodels),
     )
 
 
@@ -362,6 +491,8 @@ def _component(name: str, sections: list[_Section]) -> Component:
     manufacturer = ""
     package = Rlc()
     pins: dict[str, Pin] = {}
+    diff_pins: dict[str, DiffPin] = {}
+    series_pins: dict[tuple[str, str], str] = {}
     for sec in sections:
         if sec.keyword == "manufacturer":
             manufacturer = sec.args or (sec.lines[0] if sec.lines else "")
@@ -377,9 +508,27 @@ def _component(name: str, sections: list[_Section]) -> Component:
                 tok = line.split()
                 if len(tok) < 3:
                     continue
-                rlc = [parse_number(t) for t in tok[3:6]] + [None] * 3
+                try:
+                    rlc = [parse_number(t) for t in tok[3:6]] + [None] * 3
+                except ValueError:
+                    rlc = [None] * 3
                 pins[tok[0]] = Pin(tok[1], tok[2], rlc[0], rlc[1], rlc[2])
-    return Component(name, manufacturer, package, pins)
+        elif sec.keyword == "diff pin":
+            for line in sec.lines:
+                tok = line.split()
+                if len(tok) < 2 or tok[0].lower() == "inv_pin":
+                    continue
+                try:
+                    vdiff = parse_number(tok[2]) if len(tok) > 2 else None
+                except ValueError:
+                    continue
+                diff_pins[tok[0]] = DiffPin(tok[1], vdiff, _safe_triple(tok[3:6]))
+        elif sec.keyword == "series pin mapping":
+            for line in sec.lines:
+                tok = line.split()
+                if len(tok) >= 3 and tok[0].lower() != "pin_2":
+                    series_pins[(tok[0], tok[1])] = tok[2]
+    return Component(name, manufacturer, package, pins, diff_pins, series_pins)
 
 
 #: Keywords that open a scope whose contents belong to neither a component

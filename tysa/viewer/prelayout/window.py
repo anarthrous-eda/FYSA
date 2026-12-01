@@ -1,0 +1,1243 @@
+"""The What-if window: a schematic of a pre-layout topology, run as you edit.
+
+Layout: the block palette on the left, the schematic in the middle, the
+inspector (the selected block's parameters) on the right and the results
+(waveforms, eye, table, messages) along the bottom. The toolbar holds the
+run controls: **Run** (F5), **Stop**, the engine - *Live* (IBIS linearised;
+re-runs a moment after every edit) or *Accurate* (nonlinear IBIS; runs when
+asked) - the IBIS corner (one, or all three), the stimulus and the sweeps.
+
+The window holds one :class:`~tysa.prelayout.topology.Topology`. Every edit
+goes through :meth:`PrelayoutWindow.commit`, which keeps a snapshot for undo
+(Ctrl+Z / Ctrl+Y), marks the file modified and refreshes the views.
+Simulations run on a worker thread; a newer edit cancels a Live run still
+going.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable
+from pathlib import Path
+
+from PySide6.QtCore import QMimeData, QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QAction, QIcon, QKeySequence, QUndoCommand, QUndoStack
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDockWidget,
+    QFileDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSpinBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextBrowser,
+    QToolBar,
+    QVBoxLayout,
+)
+
+from tysa.prelayout.run import Cancelled, RunResult, simulate
+from tysa.prelayout.templates import TEMPLATES
+from tysa.prelayout.templates import make as make_template
+from tysa.prelayout.topology import (
+    BLOCK_LABELS,
+    CORNER_LABELS,
+    ENGINE_LABELS,
+    EXTENSION,
+    Block,
+    Sweep,
+    Topology,
+    auto_layout,
+    param_specs,
+    sweep_values,
+)
+from tysa.viewer.assets import apply_window_icon
+from tysa.viewer.fypa_copies.theme import _T
+from tysa.viewer.prelayout.ibis_picker import IbisPicker
+from tysa.viewer.prelayout.inspector import Inspector
+from tysa.viewer.prelayout.results import ResultsPanel
+from tysa.viewer.prelayout.schematic import (
+    BLOCK_MIME,
+    SchematicScene,
+    SchematicView,
+    snap,
+    symbol_pixmap,
+)
+
+log = logging.getLogger(__name__)
+
+FILE_FILTER = f"What-if topologies (*{EXTENSION});;JSON (*.json);;All files (*)"
+_CLIP_MIME = "application/x-tysa-whatif-blocks"
+LIVE_DELAY_MS = 350
+
+#: Open What-if windows (kept so they aren't collected).
+_open_windows: list[QMainWindow] = []
+
+
+def open_whatif_window(path: Path | None = None, *, template: str | None = None
+                       ) -> PrelayoutWindow:
+    """Open *path* (or a new topology from *template*) in a new window."""
+    win = PrelayoutWindow()
+    if path is not None:
+        win.open_file(path)
+    else:
+        win.set_topology(make_template(template or "lvds"), path=None)
+    win.show()
+    _open_windows.append(win)
+    win.destroyed.connect(lambda *_a, w=win: _open_windows.remove(w)
+                          if w in _open_windows else None)
+    return win
+
+
+# --- undo ----------------------------------------------------------------------------------
+
+class _Snapshot(QUndoCommand):
+    def __init__(self, win: PrelayoutWindow, text: str, before: dict, after: dict) -> None:
+        super().__init__(text)
+        self.win, self.before, self.after = win, before, after
+        self._first = True
+
+    def redo(self) -> None:
+        if self._first:
+            self._first = False
+            return
+        self.win.restore(self.after)
+
+    def undo(self) -> None:
+        self.win.restore(self.before)
+
+
+# --- running -------------------------------------------------------------------------------
+
+class _RunWorker(QObject):
+    progress = Signal(str, float)
+    done = Signal(object, int)
+    failed = Signal(str, int)
+
+    def __init__(self, topo: Topology, gen: int) -> None:
+        super().__init__()
+        self.topo = topo
+        self.gen = gen
+        self.cancelled = False
+
+    def run(self) -> None:
+        try:
+            res = simulate(self.topo, progress=lambda m, f: self.progress.emit(m, f),
+                           cancel=lambda: self.cancelled)
+        except Cancelled:
+            self.failed.emit("", self.gen)
+            return
+        except Exception as e:  # noqa: BLE001 - reported in the window
+            log.debug("What-if run failed", exc_info=True)
+            self.failed.emit(str(e) or type(e).__name__, self.gen)
+            return
+        self.done.emit(res, self.gen)
+
+
+# --- palette -------------------------------------------------------------------------------
+
+class _Palette(QListWidget):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setDragEnabled(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
+        self.setIconSize(symbol_pixmap("driver", 34).size())
+        self.setSpacing(2)
+        for t in ("driver", "receiver", "tline", "termination", "resistor", "capacitor",
+                  "inductor", "nport", "ground"):
+            it = QListWidgetItem(QIcon(symbol_pixmap(t, 34)), BLOCK_LABELS[t])
+            it.setData(Qt.ItemDataRole.UserRole, t)
+            it.setToolTip(f"Drag onto the schematic, or double-click to add a "
+                          f"{BLOCK_LABELS[t].lower()}")
+            self.addItem(it)
+
+    def mimeData(self, items):  # noqa: N802 - Qt override
+        md = QMimeData()
+        if items:
+            md.setData(BLOCK_MIME, str(items[0].data(Qt.ItemDataRole.UserRole)).encode())
+        return md
+
+
+# --- dialogs -------------------------------------------------------------------------------
+
+class StimulusDialog(QDialog):
+    """The stimulus and run settings."""
+
+    def __init__(self, topo: Topology, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Stimulus and Settings")
+        st = topo.stimulus()
+        f = QFormLayout(self)
+        self.kind = QComboBox()
+        self.kind.addItems(["prbs", "clock", "step", "pattern"])
+        self.kind.setCurrentText(str(st["kind"]))
+        f.addRow("Stimulus", self.kind)
+        self.rate = QLineEdit(f"{float(st['bit_rate_mbps']):g}")
+        f.addRow("Bit rate (Mb/s)", self.rate)
+        self.order = QComboBox()
+        self.order.addItems(["7", "9", "11", "15", "23", "31"])
+        self.order.setCurrentText(str(int(st["prbs_order"])))
+        f.addRow("PRBS order", self.order)
+        self.nbits = QSpinBox()
+        self.nbits.setRange(8, 4096)
+        self.nbits.setValue(int(st["n_bits"]))
+        self.nbits.setToolTip("Bits simulated (the PRBS is cut to this length; the Live "
+                              "engine repeats it, the Accurate engine runs it once)")
+        f.addRow("Bits", self.nbits)
+        self.clock = QLineEdit(f"{float(st['clock_mhz']):g}")
+        f.addRow("Clock (MHz)", self.clock)
+        self.pattern = QLineEdit(str(st["pattern"]))
+        self.pattern.setToolTip("0s and 1s, at the bit rate")
+        f.addRow("Pattern", self.pattern)
+        self.window_ns = QLineEdit(f"{float(st['window_ns']):g}")
+        self.window_ns.setToolTip("Step: the whole window (low, rise, high, fall); 0 sizes "
+                               "it from the line delays and edges")
+        f.addRow("Step window (ns)", self.window_ns)
+        self.max_runs = QSpinBox()
+        self.max_runs.setRange(1, 5000)
+        self.max_runs.setValue(int(topo.setting("max_runs") or 200))
+        f.addRow("Max runs (sweeps x corners)", self.max_runs)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                              | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self._ok)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+        self.kind.currentTextChanged.connect(self._sync)
+        self._sync()
+        self.values: dict = {}
+
+    def _sync(self) -> None:
+        k = self.kind.currentText()
+        self.rate.setEnabled(k in ("prbs", "pattern"))
+        self.order.setEnabled(k == "prbs")
+        self.nbits.setEnabled(k == "prbs")
+        self.clock.setEnabled(k == "clock")
+        self.pattern.setEnabled(k == "pattern")
+        self.window_ns.setEnabled(k == "step")
+
+    def _ok(self) -> None:
+        try:
+            vals = {"kind": self.kind.currentText(), "bit_rate_mbps": float(self.rate.text()),
+                    "prbs_order": int(self.order.currentText()), "n_bits": self.nbits.value(),
+                    "clock_mhz": float(self.clock.text()),
+                    "pattern": "".join(c for c in self.pattern.text() if c in "01"),
+                    "window_ns": float(self.window_ns.text())}
+        except ValueError:
+            QMessageBox.warning(self, "Stimulus", "Rates, clock and window are numbers.")
+            return
+        if vals["bit_rate_mbps"] <= 0 or vals["clock_mhz"] <= 0 or vals["window_ns"] < 0:
+            QMessageBox.warning(self, "Stimulus", "Rates and clock must be positive.")
+            return
+        if vals["kind"] == "pattern" and len(vals["pattern"]) < 2:
+            QMessageBox.warning(self, "Stimulus", "A pattern needs at least two bits.")
+            return
+        self.values = vals
+        self.accept()
+
+
+class SweepsDialog(QDialog):
+    """Sweeps: a parameter and its values per row. Values are a list
+    (``50, 100, 200``) or a range (``50:200:4``, ``1:100:5 log``)."""
+
+    def __init__(self, topo: Topology, focus: str | None = None, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Sweeps")
+        self.resize(620, 320)
+        self.topo = topo
+        self.targets = [f"{b.id}.{p.key}" for b in topo.blocks for p in param_specs(b.type)
+                        if p.sweepable and p.applies({**{q.key: q.default
+                                                          for q in param_specs(b.type)},
+                                                       **b.params})]
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel("Every combination of the sweeps runs, at each corner chosen. "
+                           "Values: a list (50, 100, 200) or start:stop:points "
+                           "(add 'log' for log spacing), in the parameter's unit."))
+        self.table = QTableWidget(0, 2)
+        self.table.setHorizontalHeaderLabels(["Parameter", "Values"])
+        self.table.horizontalHeader().setStretchLastSection(True)
+        v.addWidget(self.table, 1)
+        for s in topo.sweeps:
+            self._add(s.target, ", ".join(f"{x:g}" for x in s.values))
+        if focus and focus not in [s.target for s in topo.sweeps]:
+            b = topo.block(focus.split(".")[0])
+            self._add(focus, f"{float(b.p(focus.split('.', 1)[1])):g}")
+        row = QHBoxLayout()
+        add = QPushButton("Add")
+        add.clicked.connect(lambda: self._add(self.targets[0] if self.targets else "", ""))
+        rm = QPushButton("Remove")
+        rm.clicked.connect(self._remove)
+        row.addWidget(add)
+        row.addWidget(rm)
+        row.addStretch(1)
+        v.addLayout(row)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                              | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self._ok)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self.sweeps: list[Sweep] = []
+        if focus:
+            for r in range(self.table.rowCount()):
+                if self._target(r) == focus:
+                    self.table.setCurrentCell(r, 1)
+
+    def _add(self, target: str, values: str) -> None:
+        r = self.table.rowCount()
+        self.table.insertRow(r)
+        combo = QComboBox()
+        combo.addItems(self.targets)
+        if target and target not in self.targets:
+            combo.addItem(target)
+        combo.setCurrentText(target)
+        self.table.setCellWidget(r, 0, combo)
+        self.table.setItem(r, 1, QTableWidgetItem(values))
+
+    def _target(self, r: int) -> str:
+        w = self.table.cellWidget(r, 0)
+        return w.currentText() if isinstance(w, QComboBox) else ""
+
+    def _remove(self) -> None:
+        r = self.table.currentRow()
+        if r >= 0:
+            self.table.removeRow(r)
+
+    def _ok(self) -> None:
+        out = []
+        for r in range(self.table.rowCount()):
+            target = self._target(r)
+            it = self.table.item(r, 1)
+            text = it.text().strip() if it is not None else ""
+            if not target or not text:
+                continue
+            try:
+                values = parse_values(text)
+            except ValueError as e:
+                QMessageBox.warning(self, "Sweeps", f"{target}: {e}")
+                return
+            out.append(Sweep(target, values))
+        self.sweeps = out
+        self.accept()
+
+
+def parse_values(text: str) -> list[float]:
+    """``50, 100, 200`` or ``start:stop:points [log]`` (units allowed in
+    neither; the parameter's own unit)."""
+    t = text.strip()
+    if ":" in t:
+        log_ = t.lower().endswith("log")
+        parts = [x.strip() for x in t.lower().replace("log", "").split(":")]
+        if len(parts) != 3:
+            raise ValueError("a range is start:stop:points")
+        start, stop, n = float(parts[0]), float(parts[1]), int(float(parts[2]))
+        return sweep_values({"start": start, "stop": stop, "points": n, "log": log_})
+    vals = [float(x) for x in t.replace(";", ",").split(",") if x.strip()]
+    if not vals:
+        raise ValueError("no values")
+    return vals
+
+
+HELP_HTML = """
+<h2>What-if mode</h2>
+<p>Try a link before there is a board: draw drivers, lines and receivers,
+choose ideal or IBIS buffers, and see waveforms, eyes and margins.</p>
+<h3>Drawing</h3>
+<ul>
+<li>Drag blocks from the <b>palette</b> (or right-click the schematic).</li>
+<li>Wire pins by dragging from one pin to another. A pin takes any number of
+wires: three or more pins on a node is a multi-drop junction.</li>
+<li>A <b>differential</b> block (tick <i>Differential</i>) has pair pins; one
+thick wire carries both legs.</li>
+<li>Delete removes the selection; Ctrl+C / Ctrl+V / Ctrl+D copy, paste and
+duplicate; Ctrl+Z / Ctrl+Y undo and redo. Wheel zooms, middle button or
+Space + drag pans, Home fits.</li>
+</ul>
+<h3>Blocks</h3>
+<ul>
+<li><b>Driver / Receiver</b> - <i>ideal</i> (levels, output resistance, edges /
+input C, thresholds) or <i>IBIS</i>: choose a file and search its models.
+Large FPGA files are indexed once. A receiver pair's on-die termination comes
+from the file's [Series Pin Mapping]; its threshold from [Diff Pin].</li>
+<li><b>Transmission line</b> - <i>simple</i> (Z0 or Zdiff, effective Dk, a loss
+figure), <i>stackup</i> (a microstrip or stripline cross-section, field
+solved), <i>RLGC</i>, or a <i>Touchstone</i> file with its ports mapped.</li>
+<li><b>Termination</b> - to ground, to Vtt, Thevenin, RC, across a pair, or
+split with a centre-tap capacitor. <b>S-parameter block</b> - any N-port.</li>
+</ul>
+<h3>Running</h3>
+<ul>
+<li><b>Live</b> linearises each IBIS buffer at its operating point and solves
+in the frequency domain - it re-runs as you edit. It warns where the clamps
+would conduct, which it can't model.</li>
+<li><b>Accurate</b> steps the buffers' full I-V tables and switching
+waveforms in time against the interconnect (F5 to run, Esc to stop).</li>
+<li><b>Corner</b>: typical, slow-weak (min), fast-strong (max), or all three.
+IBIS temperature is part of each corner.</li>
+<li><b>Sweeps</b>: the ⇄ button beside any number, or Simulate &gt; Sweeps.
+Every combination runs at each corner chosen.</li>
+<li>IBIS-AMI models run as their analog buffer; the equaliser DLL is not
+used (a note says so).</li>
+</ul>
+<h3>Results</h3>
+<p><b>Table</b>: pass / fail per receiver - margins to its thresholds, eye
+height and width, levels, overshoot, flight time (from the driver's 25 % or
+a pair's zero crossing) and 20-80 % rise. Click a row to pick that run out
+on the plots. <b>Waveforms</b>: tick any pin or die pad.
+<b>Eye</b>: one receiver, one run.</p>
+<p>The file is JSON; it can be written by hand or a script and run from the
+command line: <code>TYSA whatif run link.whatif --corner all</code>.</p>
+"""
+
+
+# --- the window ----------------------------------------------------------------------------
+
+class PrelayoutWindow(QMainWindow):
+    run_finished = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.topo = Topology()
+        self.result: RunResult | None = None
+        self.summaries: dict[str, str] = {}
+        self.undo = QUndoStack(self)
+        self.undo.cleanChanged.connect(lambda clean: self.setWindowModified(not clean))
+        self._gen = 0
+        self._thread: QThread | None = None
+        self._worker: _RunWorker | None = None
+        self._pending = False
+        self._running_gen = -1
+        self._live_timer = QTimer(self)
+        self._live_timer.setSingleShot(True)
+        self._live_timer.timeout.connect(lambda: self.run(auto=True))
+        self.resize(1500, 950)
+        self._build()
+        self._update_title()
+
+    # --- construction -----------------------------------------------------------
+
+    def _build(self) -> None:
+        self.scene = SchematicScene(self)
+        self.view = SchematicView(self.scene, self)
+        self.setCentralWidget(self.view)
+        q = Qt.ConnectionType.QueuedConnection
+        self.scene.wire_requested.connect(self._on_wire, q)
+        self.scene.blocks_moved.connect(self._on_moved, q)
+        self.scene.delete_requested.connect(self._on_delete, q)
+        self.scene.add_requested.connect(self._on_add, q)
+        self.scene.context_requested.connect(self._on_context, q)
+        self.scene.block_activated.connect(lambda _b: self.inspector_dock.raise_())
+        self.scene.selectionChanged.connect(self._on_selection)
+
+        self.block_palette = _Palette()
+        self.block_palette.itemDoubleClicked.connect(self._add_from_palette)
+        dock = QDockWidget("Blocks", self)
+        dock.setObjectName("palette")
+        dock.setWidget(self.block_palette)
+        dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
+
+        self.inspector = Inspector()
+        self.inspector.param_changed.connect(self._on_param, q)
+        self.inspector.rename_requested.connect(self._on_rename, q)
+        self.inspector.sweep_requested.connect(self.edit_sweeps, q)
+        self.inspector.choose_ibis.connect(self.choose_ibis, q)
+        self.inspector_dock = QDockWidget("Inspector", self)
+        self.inspector_dock.setObjectName("inspector")
+        self.inspector_dock.setWidget(self.inspector)
+        self.inspector_dock.setMinimumWidth(300)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.inspector_dock)
+
+        self.results = ResultsPanel()
+        self.results_dock = QDockWidget("Results", self)
+        self.results_dock.setObjectName("results")
+        self.results_dock.setWidget(self.results)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.results_dock)
+        self.resizeDocks([self.results_dock], [340], Qt.Orientation.Vertical)
+
+        self._build_menus()
+        self._build_toolbar()
+        self.progress = QProgressBar()
+        self.progress.setMaximumWidth(220)
+        self.progress.setRange(0, 1000)
+        self.progress.setVisible(False)
+        self.statusBar().addPermanentWidget(self.progress)
+
+    def _act(self, menu: QMenu, text: str, slot: Callable, shortcut=None, tip: str = ""
+             ) -> QAction:
+        a = QAction(text, self)
+        if shortcut is not None:
+            a.setShortcut(shortcut)
+        if tip:
+            a.setToolTip(tip)
+            a.setStatusTip(tip)
+        a.triggered.connect(lambda _c=False: slot())
+        menu.addAction(a)
+        return a
+
+    def _build_menus(self) -> None:
+        mb = self.menuBar()
+        f = mb.addMenu("&File")
+        new = f.addMenu("&New What-if")
+        for key, (label, desc, _fn) in TEMPLATES.items():
+            a = QAction(label, self)
+            a.setToolTip(desc)
+            a.triggered.connect(lambda _c=False, k=key: self.new_from_template(k))
+            new.addAction(a)
+        self._act(f, "&Open…", self.open_dialog, QKeySequence.StandardKey.Open)
+        self._act(f, "&Save", self.save, QKeySequence.StandardKey.Save)
+        self._act(f, "Save &As…", self.save_as, QKeySequence("Ctrl+Shift+S"))
+        f.addSeparator()
+        self._act(f, "Export Results &CSV…", self._export_csv)
+        f.addSeparator()
+        self._act(f, "Open &Board Design…", self._open_board,
+                  tip="Board mode: open an Altium or KiCad design")
+        f.addSeparator()
+        self._act(f, "&Close", self.close, QKeySequence.StandardKey.Close)
+
+        e = mb.addMenu("&Edit")
+        a = self.undo.createUndoAction(self, "&Undo")
+        a.setShortcut(QKeySequence.StandardKey.Undo)
+        e.addAction(a)
+        a = self.undo.createRedoAction(self, "&Redo")
+        a.setShortcuts([*QKeySequence.keyBindings(QKeySequence.StandardKey.Redo),
+                      QKeySequence("Ctrl+Y")])
+        e.addAction(a)
+        e.addSeparator()
+        self._act(e, "&Copy", self.copy_selection, QKeySequence.StandardKey.Copy)
+        self._act(e, "&Paste", self.paste, QKeySequence.StandardKey.Paste)
+        self._act(e, "&Duplicate", self.duplicate, QKeySequence("Ctrl+D"))
+        self._act(e, "De&lete", self._delete_selection, QKeySequence.StandardKey.Delete)
+        self._act(e, "Select &All", self._select_all, QKeySequence.StandardKey.SelectAll)
+        e.addSeparator()
+        self._act(e, "Re-&layout Schematic", self._relayout,
+                  tip="Place every block left to right from the drivers")
+
+        v = mb.addMenu("&View")
+        self._act(v, "&Fit Schematic", self.view.fit, QKeySequence("Home"))
+        v.addAction(self.inspector_dock.toggleViewAction())
+        v.addAction(self.results_dock.toggleViewAction())
+
+        s = mb.addMenu("&Simulate")
+        self.run_act = self._act(s, "&Run", lambda: self.run(), QKeySequence("F5"))
+        self.stop_act = self._act(s, "&Stop", self.stop, QKeySequence("Esc"))
+        s.addSeparator()
+        self._act(s, "S&timulus and Settings…", self.edit_stimulus)
+        self._act(s, "S&weeps…", lambda: self.edit_sweeps(None))
+
+        h = mb.addMenu("&Help")
+        self._act(h, "What-if &Help", self.show_help, QKeySequence("F1"))
+
+    def _build_toolbar(self) -> None:
+        tb = QToolBar("Run", self)
+        tb.setObjectName("run")
+        tb.setMovable(False)
+        self.addToolBar(tb)
+        tb.addAction(self.run_act)
+        tb.addAction(self.stop_act)
+        tb.addSeparator()
+        tb.addWidget(QLabel(" Engine "))
+        self.engine_combo = QComboBox()
+        for k, label in ENGINE_LABELS.items():
+            self.engine_combo.addItem(label, k)
+        self.engine_combo.setToolTip(
+            "Live: IBIS buffers linearised at their operating point; re-runs as you edit.\n"
+            "Accurate: the full nonlinear IBIS curves and switching, in time; runs on F5.")
+        self.engine_combo.currentIndexChanged.connect(self._on_engine)
+        tb.addWidget(self.engine_combo)
+        tb.addWidget(QLabel("  Corner "))
+        self.corner_combo = QComboBox()
+        for k in ("typ", "min", "max", "all"):
+            self.corner_combo.addItem(CORNER_LABELS[k], k)
+        self.corner_combo.setToolTip("The IBIS columns to use (temperature is part of each "
+                                     "corner); All runs the three")
+        self.corner_combo.currentIndexChanged.connect(self._on_corner)
+        tb.addWidget(self.corner_combo)
+        tb.addSeparator()
+        self.stim_btn = QPushButton("Stimulus…")
+        self.stim_btn.setToolTip("The pattern driven, and run settings")
+        self.stim_btn.clicked.connect(self.edit_stimulus)
+        tb.addWidget(self.stim_btn)
+        self.sweep_btn = QPushButton("Sweeps…")
+        self.sweep_btn.clicked.connect(lambda: self.edit_sweeps(None))
+        tb.addWidget(self.sweep_btn)
+        tb.addSeparator()
+        self.state_label = QLabel("")
+        self.state_label.setContentsMargins(8, 0, 8, 0)
+        tb.addWidget(self.state_label)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if not getattr(self, "_icon_done", False):
+            self._icon_done = True
+            apply_window_icon(self)
+
+    # --- topology -----------------------------------------------------------------
+
+    def set_topology(self, topo: Topology, *, path: Path | None) -> None:
+        self.topo = topo
+        self.topo.path = path.resolve() if path is not None else topo.path
+        self.undo.clear()
+        self.result = None
+        self.summaries = {}
+        self.results.clear("Run (F5) to simulate")
+        self._sync_controls()
+        self.refresh(rerun=True)
+        QTimer.singleShot(0, self.view.fit)
+        self._update_title()
+
+    def restore(self, data: dict) -> None:
+        """Undo / redo: put the topology back as *data* had it."""
+        sel = self.scene.selected_block_ids()
+        self.topo = Topology.from_dict(data, self.topo.path)
+        self._sync_controls()
+        self.refresh(rerun=True)
+        for bid in sel:
+            if bid in self.scene.blocks:
+                self.scene.blocks[bid].setSelected(True)
+
+    def commit(self, text: str, fn: Callable[[Topology], None], *, rerun: bool = True) -> bool:
+        """Apply *fn* to the topology as one undoable edit. Returns False (and
+        says why) when *fn* raises ValueError."""
+        before = self.topo.to_dict()
+        try:
+            fn(self.topo)
+        except (ValueError, KeyError) as e:
+            self.topo = Topology.from_dict(before, self.topo.path)
+            QMessageBox.warning(self, text, str(e).strip("'\""))
+            self.refresh(rerun=False)
+            return False
+        self.topo.drop_dangling_wires()
+        after = self.topo.to_dict()
+        if after == before:
+            self.refresh(rerun=False)
+            return True
+        self.undo.push(_Snapshot(self, text, before, after))
+        self.refresh(rerun=rerun)
+        return True
+
+    def refresh(self, *, rerun: bool) -> None:
+        self._sync_controls()
+        self.summaries = {b.id: block_summary(b, self.result) for b in self.topo.blocks}
+        self.scene.sync(self.topo, self.summaries)
+        self._on_selection()
+        probs = self.topo.problems()
+        self._show_state(probs)
+        if rerun and self.engine() == "live":
+            if probs:
+                self._live_timer.stop()
+            else:
+                self._live_timer.start(LIVE_DELAY_MS)
+
+    def _show_state(self, probs: list[str]) -> None:
+        t = _T()
+        if probs:
+            self.state_label.setText(f"{len(probs)} problem{'s' if len(probs) > 1 else ''} "
+                                     "- see Messages")
+            self.state_label.setStyleSheet(f"color: {t['warn']}; font-weight: 600;")
+            self.state_label.setToolTip("\n".join(probs))
+            self.results.set_messages(["Problems:"] + [f"  {p}" for p in probs]
+                                      + self._notes_lines())
+        else:
+            self.state_label.setToolTip("")
+            if self.result is None:
+                self.state_label.setText("Ready")
+                self.state_label.setStyleSheet(f"color: {t['fg_dim']};")
+            self.results.set_messages(self._notes_lines() or ["No problems."])
+
+    def _notes_lines(self) -> list[str]:
+        if self.result is None:
+            return []
+        out = [f"Last run: {len(self.result.cases)} run(s), {self.result.engine} engine, "
+               f"{self.result.elapsed_s:.2f} s"]
+        out += [f"Note: {n}" for n in self.result.notes]
+        for cr in self.result.cases:
+            if cr.error:
+                out.append(f"Error ({cr.case.label}): {cr.error}")
+        return out
+
+    def _sync_controls(self) -> None:
+        for combo, key in ((self.engine_combo, "engine"), (self.corner_combo, "corner")):
+            combo.blockSignals(True)
+            i = combo.findData(self.topo.setting(key))
+            combo.setCurrentIndex(max(i, 0))
+            combo.blockSignals(False)
+        st = self.topo.stimulus()
+        kind = st["kind"]
+        if kind == "prbs":
+            txt = f"PRBS{int(st['prbs_order'])} {float(st['bit_rate_mbps']):g} Mb/s"
+        elif kind == "clock":
+            txt = f"Clock {float(st['clock_mhz']):g} MHz"
+        elif kind == "pattern":
+            txt = f"Pattern {float(st['bit_rate_mbps']):g} Mb/s"
+        else:
+            txt = "Step"
+        self.stim_btn.setText(f"{txt}…")
+        n = sum(1 for s in self.topo.sweeps if s.values)
+        self.sweep_btn.setText(f"Sweeps ({n})…" if n else "Sweeps…")
+
+    def engine(self) -> str:
+        return str(self.topo.setting("engine"))
+
+    def _update_title(self) -> None:
+        name = self.topo.path.name if self.topo.path else f"{self.topo.name} (unsaved)"
+        self.setWindowTitle(f"TYSA What-if - {name}[*]")
+
+    # --- edits from the views -------------------------------------------------------
+
+    def _pin_width(self, ref: str) -> int:
+        bid, _, pin = ref.partition(".")
+        if not self.topo.has_block(bid):
+            return 1
+        return dict(self.topo.pins_of(self.topo.block(bid))).get(pin, 1)
+
+    def choose_leg(self, pair_ref: str) -> str | None:
+        """Which leg of *pair_ref* a single-ended pin joins (``p``, ``n``,
+        or None to cancel); a menu at the cursor. Tests replace it."""
+        from PySide6.QtGui import QCursor
+        menu = QMenu(self)
+        menu.addSection(f"Join one leg of {pair_ref}")
+        p = menu.addAction("P (non-inverting)")
+        n = menu.addAction("N (inverting)")
+        chosen = menu.exec(QCursor.pos())
+        return "p" if chosen == p else ("n" if chosen == n else None)
+
+    def _on_wire(self, a: str, c: str) -> None:
+        wa, wc = self._pin_width(a), self._pin_width(c)
+        if wa != wc:
+            # A single-ended pin to a pair: it joins one leg.
+            pair = a if wa == 2 else c
+            leg = self.choose_leg(pair)
+            if leg is None:
+                return
+            if wa == 2:
+                a = f"{a}.{leg}"
+            else:
+                c = f"{c}.{leg}"
+        if (a, c) in self.topo.wires or (c, a) in self.topo.wires:
+            return
+        self.commit("Connect", lambda t: t.connect(a, c))
+
+    def _on_moved(self) -> None:
+        pos = self.scene.positions()
+
+        def fn(t: Topology) -> None:
+            for b in t.blocks:
+                if b.id in pos:
+                    b.pos = pos[b.id]
+        self.commit("Move", fn, rerun=False)
+
+    def _on_delete(self, ids: list, wires: list) -> None:
+        def fn(t: Topology) -> None:
+            for bid in ids:
+                t.remove_block(bid)
+            for a, c in wires:
+                t.wires = [w for w in t.wires if w not in ((a, c), (c, a))]
+        self.commit("Delete", fn)
+
+    def _delete_selection(self) -> None:
+        ids = self.scene.selected_block_ids()
+        wires = [(w.a, w.b) for w in self.scene.selected_wires()]
+        if ids or wires:
+            self._on_delete(ids, wires)
+
+    def _on_add(self, block_type: str, x: float, y: float) -> None:
+        holder: dict[str, str] = {}
+
+        def fn(t: Topology) -> None:
+            holder["id"] = t.add_block(block_type, (x, y)).id
+        if self.commit(f"Add {BLOCK_LABELS[block_type].lower()}", fn):
+            self.scene.select_block(holder.get("id"))
+
+    def _add_from_palette(self, item: QListWidgetItem) -> None:
+        t = str(item.data(Qt.ItemDataRole.UserRole))
+        c = self.view.mapToScene(self.view.viewport().rect().center())
+        self._on_add(t, snap(c.x()), snap(c.y()))
+
+    def _on_param(self, block_id: str, key: str, value) -> None:
+        def fn(t: Topology) -> None:
+            t.block(block_id).params[key] = value
+        self.commit(f"{block_id} {key}", fn)
+        if self.inspector.is_structural(key) or key in ("ibis_model", "ibis_file"):
+            self._on_selection()
+
+    def _on_rename(self, old: str, new: str) -> None:
+        if self.commit("Rename", lambda t: t.rename_block(old, new)):
+            self.scene.select_block(new)
+
+    def _on_selection(self) -> None:
+        ids = self.scene.selected_block_ids()
+        bid = ids[0] if len(ids) == 1 else None
+        detail = ""
+        if bid is not None and self.result is not None and self.result.cases:
+            detail = self.result.cases[0].lines.get(bid, "")
+        self.inspector.show_block(self.topo, bid, f"Computed: {detail}" if detail else "")
+        follow: list[str] = []
+        if self.result is not None and ids:
+            for cr in self.result.cases[:1]:
+                follow = [k for k in cr.probes if k.split(".")[0] in ids]
+        self.results.set_follow(follow)
+
+    def _on_context(self, block_id: str, pos) -> None:
+        if not self.topo.has_block(block_id):
+            return
+        b = self.topo.block(block_id)
+        menu = QMenu(self)
+        a_rename = menu.addAction("Rename…")
+        a_dup = menu.addAction("Duplicate")
+        a_del = menu.addAction("Delete")
+        a_diff = a_src = a_ibis = a_en = None
+        if b.type in ("driver", "receiver", "tline"):
+            menu.addSeparator()
+            a_diff = menu.addAction("Differential")
+            a_diff.setCheckable(True)
+            a_diff.setChecked(b.is_diff)
+        if b.type in ("driver", "receiver"):
+            a_src = menu.addAction("Use IBIS model" if b.p("source") == "ideal"
+                                   else "Use ideal model")
+            a_ibis = menu.addAction("Choose IBIS Model…")
+        if b.type == "driver":
+            a_en = menu.addAction("Driving")
+            a_en.setCheckable(True)
+            a_en.setChecked(bool(b.p("enabled")))
+        chosen = menu.exec(pos)
+        if chosen is None:
+            return
+        if chosen == a_rename:
+            new, ok = QInputDialog.getText(self, "Rename", "Name", text=block_id)
+            if ok and new.strip():
+                self._on_rename(block_id, new.strip())
+        elif chosen == a_dup:
+            self.scene.select_block(block_id)
+            self.duplicate()
+        elif chosen == a_del:
+            self._on_delete([block_id], [])
+        elif chosen == a_diff:
+            self._on_param(block_id, "diff", not b.is_diff)
+        elif chosen == a_src:
+            self._on_param(block_id, "source", "ibis" if b.p("source") == "ideal" else "ideal")
+        elif chosen == a_ibis:
+            self.choose_ibis(block_id)
+        elif chosen == a_en:
+            self._on_param(block_id, "enabled", not b.p("enabled"))
+
+    def _select_all(self) -> None:
+        for item in self.scene.blocks.values():
+            item.setSelected(True)
+
+    def _relayout(self) -> None:
+        self.commit("Re-layout", lambda t: auto_layout(t), rerun=False)
+        self.view.fit()
+
+    # --- clipboard -------------------------------------------------------------------
+
+    def _selection_json(self) -> str | None:
+        ids = set(self.scene.selected_block_ids())
+        if not ids:
+            return None
+        d = self.topo.to_dict()
+        d["blocks"] = [b for b in d["blocks"] if b["id"] in ids]
+        d["wires"] = [w for w in d["wires"]
+                      if w[0].split(".")[0] in ids and w[1].split(".")[0] in ids]
+        d["sweeps"] = []
+        return json.dumps(d)
+
+    def copy_selection(self) -> None:
+        text = self._selection_json()
+        if text is None:
+            return
+        md = QMimeData()
+        md.setData(_CLIP_MIME, text.encode())
+        md.setText(text)
+        QApplication.clipboard().setMimeData(md)
+
+    def paste(self, text: str | None = None) -> None:
+        if text is None:
+            md = QApplication.clipboard().mimeData()
+            if md is None or not md.hasFormat(_CLIP_MIME):
+                return
+            text = bytes(md.data(_CLIP_MIME).data()).decode()
+        try:
+            src = Topology.from_dict(json.loads(text))
+        except (ValueError, KeyError):
+            return
+        new_ids: list[str] = []
+
+        def fn(t: Topology) -> None:
+            rename: dict[str, str] = {}
+            for b in src.blocks:
+                nid = b.id if not t.has_block(b.id) and b.id not in rename.values() \
+                    else t.new_id(b.type)
+                while t.has_block(nid):
+                    nid = t.new_id(b.type)
+                rename[b.id] = nid
+                pos = (b.pos[0] + 40, b.pos[1] + 40) if b.pos else None
+                t.add_block(b.type, pos, dict(b.params), nid)
+                new_ids.append(nid)
+            for a, c in src.wires:
+                ra = rename[a.split(".")[0]] + a[len(a.split(".")[0]):]
+                rc = rename[c.split(".")[0]] + c[len(c.split(".")[0]):]
+                t.connect(ra, rc)
+        if self.commit("Paste", fn):
+            self.scene.clearSelection()
+            for nid in new_ids:
+                if nid in self.scene.blocks:
+                    self.scene.blocks[nid].setSelected(True)
+
+    def duplicate(self) -> None:
+        text = self._selection_json()
+        if text is not None:
+            self.paste(text)
+
+    # --- IBIS -------------------------------------------------------------------------
+
+    def choose_ibis(self, block_id: str) -> None:
+        if not self.topo.has_block(block_id):
+            return
+        b = self.topo.block(block_id)
+        cur = self.topo.resolve(b.p("ibis_file"))
+        dlg = IbisPicker(self, file=str(cur) if cur else "", model=str(b.p("ibis_model")),
+                         drivers_only=b.type == "driver" and bool(b.p("enabled")),
+                         base_dir=self.topo.path.parent if self.topo.path else None)
+        if dlg.exec() != QDialog.DialogCode.Accepted or not dlg.model or not dlg.file:
+            return
+        file, model, paired = dlg.file, dlg.model, dlg.paired
+
+        def fn(t: Topology) -> None:
+            blk = t.block(block_id)
+            blk.params["source"] = "ibis"
+            blk.params["ibis_file"] = file
+            blk.params["ibis_model"] = model
+            if paired and not blk.is_diff:
+                blk.params["diff"] = True
+        self.commit(f"{block_id} IBIS model", fn)
+        self._on_selection()
+        if paired and not b.is_diff:
+            self.statusBar().showMessage(f"{model} is a differential pair in its file: "
+                                         f"{block_id} is now differential", 8000)
+
+    # --- dialogs -----------------------------------------------------------------------
+
+    def edit_stimulus(self) -> None:
+        dlg = StimulusDialog(self.topo, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        vals, runs = dlg.values, dlg.max_runs.value()
+
+        def fn(t: Topology) -> None:
+            t.settings.setdefault("stimulus", {}).update(vals)
+            t.settings["max_runs"] = runs
+        self.commit("Stimulus", fn)
+        self._sync_controls()
+
+    def edit_sweeps(self, focus: str | None) -> None:
+        dlg = SweepsDialog(self.topo, focus, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        sweeps = dlg.sweeps
+
+        def fn(t: Topology) -> None:
+            t.sweeps = sweeps
+        self.commit("Sweeps", fn)
+        self._sync_controls()
+        self._on_selection()
+
+    def _on_engine(self, _i: int) -> None:
+        key = self.engine_combo.currentData()
+        self.topo.settings["engine"] = key
+        self._mark_dirty()
+        if key == "live":
+            self.refresh(rerun=True)
+        else:
+            self._live_timer.stop()
+            self.state_label.setText("Accurate: F5 to run")
+
+    def _on_corner(self, _i: int) -> None:
+        self.topo.settings["corner"] = self.corner_combo.currentData()
+        self._mark_dirty()
+        self.refresh(rerun=True)
+
+    def _mark_dirty(self) -> None:
+        self.setWindowModified(True)
+        self._dirty_settings = True
+
+    def show_help(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("What-if Help")
+        dlg.resize(640, 640)
+        v = QVBoxLayout(dlg)
+        tb = QTextBrowser()
+        tb.setHtml(HELP_HTML)
+        v.addWidget(tb)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        dlg.exec()
+
+    # --- running -------------------------------------------------------------------------
+
+    def run(self, *, auto: bool = False) -> None:
+        probs = self.topo.problems()
+        if probs:
+            self._show_state(probs)
+            if not auto:
+                self.results.tabs.setCurrentWidget(self.results.messages)
+            return
+        if self._thread is not None:
+            if self._worker is not None:
+                self._worker.cancelled = True
+            self._pending = True
+            return
+        self._gen += 1
+        gen = self._gen
+        self._running_gen = gen
+        topo = self.topo.copy()
+        self._thread = QThread(self)
+        self._worker = _RunWorker(topo, gen)
+        self._worker.moveToThread(self._thread)
+        self._thread.started.connect(self._worker.run)
+        self._worker.progress.connect(self._on_progress)
+        self._worker.done.connect(self._on_done)
+        self._worker.failed.connect(self._on_failed)
+        self._worker.done.connect(self._thread.quit)
+        self._worker.failed.connect(self._thread.quit)
+        self._thread.finished.connect(self._on_thread_finished)
+        self.progress.setValue(0)
+        self.progress.setVisible(True)
+        self.state_label.setText("Running…")
+        self.state_label.setStyleSheet(f"color: {_T()['accent']};")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._pending = False
+        if self._worker is not None:
+            self._worker.cancelled = True
+
+    def _on_progress(self, msg: str, frac: float) -> None:
+        self.progress.setValue(int(frac * 1000))
+        if msg and msg != "done":
+            self.statusBar().showMessage(msg)
+
+    def _on_done(self, res: RunResult, gen: int) -> None:
+        if gen != self._running_gen:
+            return
+        self.result = res
+        thresholds, defaults = result_probes(self.topo, res)
+        self.results.set_result(res, thresholds, defaults)
+        self.summaries = {b.id: block_summary(b, res) for b in self.topo.blocks}
+        self.scene.sync(self.topo, self.summaries)
+        self._on_selection()
+        fails = sum(1 for cr in res.cases for m in cr.metrics if m.passed is False)
+        errs = sum(1 for cr in res.cases if cr.error)
+        t = _T()
+        if errs:
+            self.state_label.setText(f"{errs} run(s) failed - see Messages")
+            self.state_label.setStyleSheet(f"color: {t['err']}; font-weight: 600;")
+        elif fails:
+            self.state_label.setText(f"FAIL: {fails} receiver result(s) - see Table")
+            self.state_label.setStyleSheet(f"color: {t['err']}; font-weight: 600;")
+        else:
+            self.state_label.setText(f"Pass - {len(res.cases)} run(s), {res.elapsed_s:.2f} s")
+            self.state_label.setStyleSheet(f"color: {t['ok']}; font-weight: 600;")
+        self._show_state([])
+        self.statusBar().showMessage(f"{res.engine.capitalize()}: {len(res.cases)} run(s) in "
+                                     f"{res.elapsed_s:.2f} s", 6000)
+        self.run_finished.emit()
+
+    def _on_failed(self, msg: str, gen: int) -> None:
+        if msg:
+            self.results.set_messages([f"Run failed: {msg}"])
+            self.results.tabs.setCurrentWidget(self.results.messages)
+            self.state_label.setText("Run failed - see Messages")
+            self.state_label.setStyleSheet(f"color: {_T()['err']}; font-weight: 600;")
+        else:
+            self.state_label.setText("Stopped")
+        self.run_finished.emit()
+
+    def _on_thread_finished(self) -> None:
+        self._thread = None
+        self._worker = None
+        self.progress.setVisible(False)
+        if self._pending:
+            self._pending = False
+            self.run(auto=True)
+
+    def wait_idle(self, ms: int = 120000) -> bool:
+        """Process events until no run is going or due (tests)."""
+        from PySide6.QtCore import QCoreApplication, QElapsedTimer
+        t = QElapsedTimer()
+        t.start()
+        while t.elapsed() < ms:
+            QCoreApplication.processEvents()
+            if self._thread is None and not self._live_timer.isActive() and not self._pending:
+                return True
+        return False
+
+    # --- files -------------------------------------------------------------------------
+
+    def _confirm_discard(self) -> bool:
+        if not self.isWindowModified():
+            return True
+        r = QMessageBox.question(
+            self, "What-if", f"Save changes to {self.topo.name}?",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel)
+        if r == QMessageBox.StandardButton.Save:
+            return self.save()
+        return r == QMessageBox.StandardButton.Discard
+
+    def new_from_template(self, key: str) -> None:
+        if not self._confirm_discard():
+            return
+        self.set_topology(make_template(key), path=None)
+        self.setWindowModified(False)
+
+    def open_dialog(self) -> None:
+        if not self._confirm_discard():
+            return
+        start = str(self.topo.path.parent) if self.topo.path else ""
+        path, _ = QFileDialog.getOpenFileName(self, "Open What-if", start, FILE_FILTER)
+        if path:
+            self.open_file(Path(path))
+
+    def open_file(self, path: Path) -> bool:
+        try:
+            topo = Topology.load(path)
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "Open What-if", f"{path}\n\n{e}")
+            return False
+        self.set_topology(topo, path=path)
+        self.setWindowModified(False)
+        _remember(path)
+        return True
+
+    def save(self) -> bool:
+        if self.topo.path is None:
+            return self.save_as()
+        return self._write(self.topo.path)
+
+    def save_as(self) -> bool:
+        start = str(self.topo.path) if self.topo.path else f"{self.topo.name}{EXTENSION}"
+        path, _ = QFileDialog.getSaveFileName(self, "Save What-if", start, FILE_FILTER)
+        if not path:
+            return False
+        p = Path(path)
+        if not p.suffix:
+            p = p.with_suffix(EXTENSION)
+        return self._write(p)
+
+    def _write(self, path: Path) -> bool:
+        try:
+            if self.topo.name in ("Untitled", "") or self.topo.path is None:
+                self.topo.name = self.topo.name if self.topo.name not in ("Untitled", "") \
+                    else path.stem
+            self.topo.save(path)
+        except OSError as e:
+            QMessageBox.warning(self, "Save What-if", f"{path}\n\n{e}")
+            return False
+        self.undo.setClean()
+        self.setWindowModified(False)
+        self._update_title()
+        _remember(path)
+        self.statusBar().showMessage(f"Saved {path}", 5000)
+        return True
+
+    def _export_csv(self) -> None:
+        self.results._export_csv()
+
+    def _open_board(self) -> None:
+        from tysa.viewer.launcher import DESIGN_FILTER
+        path, _ = QFileDialog.getOpenFileName(self, "Open Design", "", DESIGN_FILTER)
+        if path:
+            from tysa.viewer.window import TysaWindow
+            win = TysaWindow()
+            win.show()
+            win.open_design(Path(path))
+            _open_windows.append(win)
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        if not self._confirm_discard():
+            event.ignore()
+            return
+        self.stop()
+        self._live_timer.stop()
+        if self._thread is not None:
+            self._thread.quit()
+            self._thread.wait(5000)
+        super().closeEvent(event)
+
+
+def _remember(path: Path) -> None:
+    try:
+        from tysa.viewer.prefs import add_recent_design
+        add_recent_design(str(path.resolve()))
+    except Exception as e:  # noqa: BLE001
+        log.debug("could not record a recent file: %s", e)
+
+
+def result_probes(topo: Topology, res: RunResult
+                  ) -> tuple[dict[str, tuple[float, float, bool]], list[str]]:
+    """Receiver probes with their thresholds, and the probes to tick first
+    (receivers and driving pins)."""
+    thresholds: dict[str, tuple[float, float, bool]] = {}
+    for cr in res.cases:
+        for m in cr.metrics:
+            if m.probe and m.probe not in thresholds:
+                thresholds[m.probe] = (m.vinh, m.vinl, m.diff)
+    defaults = list(thresholds)
+    for b in topo.blocks:
+        if b.type == "driver" and b.p("enabled"):
+            defaults.append(f"{b.id}.out")
+    return thresholds, defaults
+
+
+def block_summary(b: Block, res: RunResult | None) -> str:
+    """The line under a block's symbol."""
+    if res is not None and res.cases and b.id in res.cases[0].lines:
+        return res.cases[0].lines[b.id]
+    t = b.type
+    if t in ("driver", "receiver"):
+        if b.p("source") == "ibis":
+            name = b.p("ibis_model") or "(choose a model)"
+            return f"IBIS {name}" + ("" if t == "receiver" or b.p("enabled") else ", idle")
+        if t == "driver":
+            if b.is_diff:
+                return (f"{b.p('vod_v'):g} V o/c, {b.p('r_out_ohm'):g} Ω/leg, "
+                        f"{b.p('rise_ps'):g} ps")
+            return f"{b.p('v_high_v'):g} V, {b.p('r_out_ohm'):g} Ω, {b.p('rise_ps'):g} ps"
+        txt = f"{b.p('c_in_pf'):g} pF"
+        if b.is_diff and float(b.p("r_diff_ohm")) > 0:
+            txt += f", {b.p('r_diff_ohm'):g} Ω across"
+        return txt
+    if t == "tline":
+        d = b.p("definition")
+        if d == "simple":
+            z = f"Zdiff {b.p('zdiff_ohm'):g} Ω" if b.is_diff else f"{b.p('z0_ohm'):g} Ω"
+            return f"{z}, {b.p('length_mm'):g} mm"
+        if d == "touchstone":
+            return Path(str(b.p("sparam_file"))).name or "(choose a file)"
+        return f"{d}, {b.p('length_mm'):g} mm"
+    if t == "resistor":
+        return f"{b.p('r_ohm'):g} Ω"
+    if t == "capacitor":
+        return f"{b.p('c_pf'):g} pF"
+    if t == "inductor":
+        return f"{b.p('l_nh'):g} nH"
+    if t == "termination":
+        return f"{b.p('r_ohm'):g} Ω"
+    if t == "nport":
+        return Path(str(b.p("sparam_file"))).name or "(choose a file)"
+    return ""
+

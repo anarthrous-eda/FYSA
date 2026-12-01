@@ -1,0 +1,108 @@
+"""The DC operating point of a netlist with its IBIS devices.
+
+At DC every inductor is a short and every capacitor open, so the linear part
+of the circuit is its admittance matrix at the solver's floor frequency
+(:data:`tysa.sim.circuit.F_FLOOR_HZ`). Each IBIS device adds its pad
+current ``I(V)`` (:meth:`tysa.prelayout.buffer.Buffer.current`) at its
+switching state, and the node voltages solve
+
+    Y V + I_dev(V) = J
+
+(``J`` the sources' Norton currents) by damped Newton iteration. Both
+engines start here: the Live engine linearises each buffer at the points
+this finds in the high and low states, the Accurate engine steps away from
+it.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from tysa.sim.circuit import F_FLOOR_HZ, GROUND, Circuit
+from tysa.prelayout.netlist import Netlist
+
+
+class ConvergenceError(RuntimeError):
+    pass
+
+
+def device_k(net: Netlist, high: bool) -> tuple[np.ndarray, np.ndarray]:
+    """(Ku, Kd) of every device with the pattern in state *high*."""
+    ku = np.zeros(len(net.devices))
+    kd = np.zeros(len(net.devices))
+    for i, d in enumerate(net.devices):
+        if d.driving:
+            ku[i], kd[i] = d.buffer.state_k(high if d.polarity > 0 else not high)
+    return ku, kd
+
+
+def source_values(net: Netlist, high: bool) -> dict[str, float]:
+    out = {}
+    for s in net.sources:
+        if s.kind == "dc":
+            out[s.name] = s.v_low
+        else:
+            on = high if s.polarity > 0 else not high
+            out[s.name] = s.v_high if on else s.v_low
+    return out
+
+
+def operating_point(net: Netlist, high: bool, *, circuit: Circuit | None = None,
+                    values: dict[str, float] | None = None,
+                    k: tuple[np.ndarray, np.ndarray] | None = None,
+                    g_ref: np.ndarray | None = None,
+                    tol: float = 1e-7, max_iter: int = 200) -> dict[str, float]:
+    """Node voltages at DC with the pattern in state *high* (or the source
+    *values* and device *k* given). ``g_ref`` is a conductance at each
+    device node that *circuit* already holds; the same current is taken
+    back out of the device, so the solution is unchanged (the Accurate
+    engine's form)."""
+    c = circuit or net.circuit
+    nodes = c.nodes
+    n = len(nodes)
+    Y = c.admittance_matrix(np.array([F_FLOOR_HZ]))[0].real
+    vals = values if values is not None else source_values(net, high)
+    J = np.zeros(n)
+    f0 = np.array([F_FLOOR_HZ])
+    for s in c.sources:
+        v = vals.get(s.name, 0.0)
+        inj = v * (1.0 / s.z(f0)).real[0] if s.z is not None else v
+        if s.a in nodes:
+            J[nodes[s.a]] += inj
+        if s.b in nodes:
+            J[nodes[s.b]] -= inj
+    ku, kd = k if k is not None else device_k(net, high)
+    idx = np.array([nodes[d.node] for d in net.devices], dtype=int)
+    gr = np.zeros(len(net.devices)) if g_ref is None else g_ref
+    V = np.zeros(n)
+    if not len(net.devices):
+        V = np.linalg.solve(Y, J)
+        return {name: float(V[i]) for name, i in nodes.items()} | {GROUND: 0.0}
+    # Start from a guess where every driver pad sits at its state's rail.
+    vcc = max(d.buffer.vcc for d in net.devices)
+    V[:] = 0.0
+    for i, d in enumerate(net.devices):
+        V[idx[i]] = d.buffer.vcc * (ku[i] > kd[i]) if d.driving else 0.5 * d.buffer.vcc
+    step_cap = max(0.25, 0.2 * vcc)
+    for _ in range(max_iter):
+        vd = V[idx]
+        i_dev = np.zeros(len(idx))
+        g_dev = np.zeros(len(idx))
+        for j, d in enumerate(net.devices):
+            ii, gg = d.buffer.current(vd[j], ku[j], kd[j])
+            i_dev[j], g_dev[j] = float(ii), float(gg)
+        F = Y @ V - J
+        np.add.at(F, idx, i_dev - gr * vd)
+        Jm = Y.copy()
+        Jm[idx, idx] += g_dev - gr
+        try:
+            dV = np.linalg.solve(Jm, -F)
+        except np.linalg.LinAlgError:
+            dV = np.linalg.lstsq(Jm, -F, rcond=None)[0]
+        m = float(np.max(np.abs(dV))) if dV.size else 0.0
+        if m > step_cap:
+            dV *= step_cap / m
+        V += dV
+        if m < tol:
+            return {name: float(V[i]) for name, i in nodes.items()} | {GROUND: 0.0}
+    raise ConvergenceError("the DC operating point did not converge (check the IBIS "
+                           "tables and the supply levels)")

@@ -30,6 +30,10 @@ def main(design: Path | None = None) -> int:
         launcher = LauncherWindow()
         launcher.show()
         return app.exec()
+    if design.suffix.lower() == ".whatif":
+        from tysa.viewer.prelayout.window import open_whatif_window
+        open_whatif_window(design)
+        return app.exec()
     win = TysaWindow()
     win.show()
     win.open_design(design)

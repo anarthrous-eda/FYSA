@@ -1,0 +1,336 @@
+"""What-if mode: topology files, the IBIS additions and index, switching
+extraction, both engines (against closed-form answers and each other),
+lines, sweeps and the command line."""
+from __future__ import annotations
+
+import json
+import math
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from tysa.sim import ibis_index
+from tysa.sim.ibis import load_ibis, parse_ibis
+from tysa.prelayout.buffer import make_buffer
+from tysa.prelayout.run import cases, simulate
+from tysa.prelayout.topology import Topology, coerce, spec
+
+from . import prelayout_ibis as whatif_ibis
+
+C0 = 299_792_458.0
+
+
+@pytest.fixture(scope="module")
+def synth(tmp_path_factory) -> Path:
+    p = tmp_path_factory.mktemp("ibis") / "synth.ibs"
+    whatif_ibis.write(p)
+    return p
+
+
+def _link(drv: dict, rx: dict, line: dict | None = None, stim: dict | None = None,
+          **settings) -> Topology:
+    return Topology.from_dict({
+        "name": "t", "settings": {"stimulus": stim or {"kind": "step", "window_ns": 20},
+                                  **settings},
+        "blocks": [{"id": "U1", "type": "driver", "params": drv},
+                   {"id": "T1", "type": "tline",
+                    "params": line or {"z0_ohm": 50, "length_mm": 100}},
+                   {"id": "U2", "type": "receiver", "params": rx}],
+        "wires": [["U1.out", "T1.a"], ["T1.b", "U2.in"]]})
+
+
+def _ibis(path: Path, model: str, **kw) -> dict:
+    return {"source": "ibis", "ibis_file": str(path), "ibis_model": model,
+            "package": "none", **kw}
+
+
+# --- topology files ---------------------------------------------------------------------
+
+def test_units_in_strings():
+    assert coerce(spec("tline", "length_mm"), "2 in") == pytest.approx(50.8)
+    assert coerce(spec("tline", "length_mm"), "100mil") == pytest.approx(2.54)
+    assert coerce(spec("driver", "rise_ps"), "1.2ns") == pytest.approx(1200.0)
+    assert coerce(spec("capacitor", "c_pf"), "100nF") == pytest.approx(1e5)
+    with pytest.raises(ValueError):
+        coerce(spec("tline", "length_mm"), "-5")
+    with pytest.raises(ValueError):
+        coerce(spec("tline", "definition"), "magic")
+
+
+def test_round_trip_and_relative_paths(tmp_path, synth):
+    sub = tmp_path / "models"
+    sub.mkdir()
+    (sub / "x.ibs").write_text(synth.read_text(encoding="latin-1"), encoding="latin-1")
+    t = _link(_ibis(sub / "x.ibs", "drv"), {"c_in_pf": 3})
+    t.sweeps.append(__import__("tysa.prelayout.topology", fromlist=["Sweep"])
+                    .Sweep("T1.length_mm", [50.0, 100.0]))
+    out = t.save(tmp_path / "link.whatif")
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["format"] == "tysa-whatif"
+    assert data["blocks"][0]["params"]["ibis_file"] == "models/x.ibs"
+    back = Topology.load(out)
+    assert back.block("U1").p("ibis_file") == "models/x.ibs"
+    assert back.resolve(back.block("U1").p("ibis_file")) == (sub / "x.ibs").resolve()
+    assert back.sweeps[0].values == [50.0, 100.0]
+    assert all(b.pos is not None for b in back.blocks)      # laid out on load
+
+
+def test_nets_and_problems():
+    t = Topology.from_dict({
+        "blocks": [{"id": "U1", "type": "driver", "params": {"diff": True}},
+                   {"id": "T1", "type": "tline", "params": {}},
+                   {"id": "R1", "type": "resistor"}],
+        "nets": [["U1.out", "T1.a"], ["T1.b", "R1.a", "Q9.x"]],
+        "sweeps": [{"target": "T1.definition", "values": [1]}]})
+    probs = "\n".join(t.problems())
+    assert "joins a pair to a single-ended pin" in probs
+    assert "there is no pin Q9.x" in probs
+    assert "is not a number" in probs
+    t2 = Topology.from_dict({"blocks": [{"id": "T1", "type": "tline"}]})
+    assert "There is no driving driver." in t2.problems()
+
+
+def test_rename_and_remove():
+    t = _link({}, {})
+    t.sweeps.append(__import__("tysa.prelayout.topology", fromlist=["Sweep"])
+                    .Sweep("T1.length_mm", [10.0]))
+    t.rename_block("T1", "TL")
+    assert ("U1.out", "TL.a") in t.wires and t.sweeps[0].target == "TL.length_mm"
+    with pytest.raises(ValueError):
+        t.rename_block("TL", "U1")
+    t.remove_block("TL")
+    assert not t.wires and not t.sweeps
+
+
+def test_legs_of_a_pair():
+    t = Topology.from_dict({
+        "blocks": [{"id": "U1", "type": "driver", "params": {"diff": True}},
+                   {"id": "T1", "type": "tline", "params": {"diff": True}},
+                   {"id": "R1", "type": "termination", "params": {"mode": "ground"}},
+                   {"id": "R2", "type": "termination", "params": {"mode": "ground"}}],
+        "wires": [["U1.out", "T1.a"], ["T1.b.p", "R1.a"], ["T1.b.n", "R2.a"]]})
+    assert not t.problems()
+    from tysa.prelayout.netlist import build
+    net = build(t)
+    a, b = net.probes["T1.b"]
+    assert net.probes["R1.a"][0] == a and net.probes["R2.a"][0] == b
+
+
+# --- IBIS additions and the index --------------------------------------------------------
+
+def test_ibis_waveforms_pairs_and_series(synth):
+    ib = load_ibis(synth)
+    m = ib.models["drv"]
+    assert len(m.rising) == 2 and len(m.falling) == 2
+    w = m.rising[1]
+    assert w.r_fixture == 50.0 and w.v_fixture.typ == pytest.approx(whatif_ibis.VCC)
+    assert m.temperature_range is not None and m.temperature_range.min == 100.0
+    rcv = ib.models["rcv"]
+    assert rcv.threshold("vinh", "typ") == 1.2 and rcv.threshold("vinh", "max") == 1.3
+    comp = ib.components["SYNTH"]
+    assert comp.diff_pins["5"].inv_pin == "6" and comp.diff_pins["5"].vdiff == 0.1
+    assert comp.series_pins[("5", "6")] == "R_odt_100"
+    assert ib.models["R_odt_100"].r_series.get("min") == 110.0
+    assert ib.models["lvds_in"].algorithmic == "rx.ami"
+
+
+def test_index_matches_full_parse(synth, tmp_path, monkeypatch):
+    monkeypatch.setattr(ibis_index, "SMALL_FILE_BYTES", 0)
+    ibis_index._libraries.clear()
+    lib = ibis_index.open_library(synth, cache_dir=tmp_path)
+    assert lib.indexed
+    full = parse_ibis(synth.read_text(encoding="latin-1"))
+    assert set(lib.summaries) == set(full.models)
+    s = lib.summaries["drv"]
+    assert (s.model_type, s.n_rising, s.n_falling, s.has_ramp) == ("Output", 2, 2, True)
+    assert s.c_comp_f == pytest.approx(1e-12) and s.v_range == pytest.approx(1.8)
+    assert lib.summaries["lvds_in"].ami == "rx.ami"
+    assert "OUT" in s.signals and "SEL" in s.signals          # direct and via the selector
+    m = lib.model("drv")
+    assert np.allclose(m.rising[0].typ, full.models["drv"].rising[0].typ)
+    assert lib.model("drv_sel").name == "drv"                 # a selector's default
+    pair = lib.pair_info("lvds_in")
+    assert pair is not None and pair.series_model == "R_odt_100"
+    assert pair.r_series is not None and pair.r_series.typ == 100.0
+    assert [x.name for x in lib.search("lvds", can_drive=True)] == ["lvds_out"]
+    assert list(tmp_path.glob("synth_*.json"))                # the index was cached
+    ibis_index._libraries.clear()
+    again = ibis_index.open_library(synth, cache_dir=tmp_path)
+    assert set(again.summaries) == set(lib.summaries)
+
+
+def test_switching_recovers_the_ramp(synth):
+    b = make_buffer(load_ibis(synth).models["drv"], "typ")
+    assert b.rise is not None and b.rise.source == "2 waveforms"
+    t = np.linspace(0, 1.2e-9, 25)
+    expect = np.clip((t - whatif_ibis.T_DELAY) / whatif_ibis.T_EDGE, 0, 1)
+    ku, kd = b.rise.at(t)
+    assert np.max(np.abs(ku - expect)) < 0.01
+    assert np.max(np.abs(kd - (1 - expect))) < 0.01
+    ku, kd = b.fall.at(t)
+    assert np.max(np.abs(ku - (1 - expect))) < 0.01
+    assert b.edge_10_90() is not None and 0.1e-9 < b.edge_10_90() < 1e-9
+
+
+# --- engines ------------------------------------------------------------------------------
+
+def test_live_matched_line_closed_form():
+    """50 ohm source into a matched 50 ohm line, open end: half the step at
+    the driver, the full step at the far end one delay later."""
+    t = _link({"r_out_ohm": 50, "rise_ps": 50, "fall_ps": 50, "v_high_v": 2.0},
+              {"c_in_pf": 0.0}, {"z0_ohm": 50, "length_mm": 150, "eps_eff": 4.0})
+    cr = simulate(t).cases[0]
+    delay = 0.15 * 2 / C0
+    ui = cr.ui_s
+    tt = cr.t
+
+    def at(label, when):
+        return float(np.interp(when, tt, cr.probes[label].v))
+    assert at("U1.out", ui + 0.5 * delay) == pytest.approx(1.0, abs=0.01)
+    assert at("U2.in", ui + 0.9 * delay) == pytest.approx(0.0, abs=0.01)
+    assert at("U2.in", ui + delay + 0.2e-9) == pytest.approx(2.0, abs=0.01)
+    assert at("U1.out", ui + 2 * delay + 0.2e-9) == pytest.approx(2.0, abs=0.01)
+    m = cr.metrics[0]
+    assert m.flight_s == pytest.approx(delay, rel=0.05)
+
+
+def test_live_and_accurate_agree_on_ibis(synth):
+    t = _link(_ibis(synth, "drv"), _ibis(synth, "rcv"),
+              stim={"kind": "pattern", "pattern": "0000111100001111", "bit_rate_mbps": 400})
+    live = simulate(t, engine="live").cases[0]
+    acc = simulate(t, engine="accurate").cases[0]
+    assert not live.error and not acc.error
+    for label in ("U1.die", "U2.die"):
+        diff = np.max(np.abs(live.probes[label].v - acc.probes[label].v))
+        assert diff < 0.02, label
+    # The DC levels are the buffer's own: 0 and Vcc.
+    assert np.max(acc.probes["U2.die"].v) > 1.75
+
+
+def test_accurate_clamps_where_live_cannot(synth):
+    t = _link({"v_high_v": 1.8, "r_out_ohm": 10, "rise_ps": 200, "fall_ps": 200},
+              _ibis(synth, "rcv"))
+    live = simulate(t, engine="live")
+    acc = simulate(t, engine="accurate")
+    v_live = live.cases[0].probes["U2.die"].v
+    v_acc = acc.cases[0].probes["U2.die"].v
+    assert v_live.max() > 3.0                  # unclamped: far end nearly doubles
+    assert 2.0 < v_acc.max() < 2.4             # the power clamp's 0.3 V knee and 5 ohm
+    assert any("clamps of U2 would conduct" in n for n in live.notes)
+
+
+def test_lvds_pair_with_odt_and_corners(synth):
+    t = _link(_ibis(synth, "lvds_out", diff=True), _ibis(synth, "lvds_in", diff=True),
+              {"diff": True, "zdiff_ohm": 100, "length_mm": 100},
+              stim={"kind": "prbs", "bit_rate_mbps": 800, "n_bits": 63}, corner="all")
+    res = simulate(t, engine="live")
+    assert [c.case.corner for c in res.cases] == ["typ", "min", "max"]
+    m = {c.case.corner: c.metrics[0] for c in res.cases}
+    # 3.5 mA each way into 100 ohm || 2 x 1 kohm: 0.333 V, and the ODT per corner.
+    assert m["typ"].high_level_v == pytest.approx(2 * 3.5e-3 / (2 / 100 + 1e-3), rel=0.01)
+    assert m["min"].high_level_v > m["typ"].high_level_v > m["max"].high_level_v
+    assert m["typ"].vcm_v == pytest.approx(1.2, abs=0.01)
+    assert m["typ"].passed
+    notes = " ".join(res.notes)
+    assert "IBIS-AMI" in notes and "110 ohm" in notes
+
+
+def test_sweeps_and_cases():
+    t = _link({}, {"c_in_pf": 2})
+    from tysa.prelayout.topology import Sweep
+    t.sweeps = [Sweep("T1.length_mm", [50.0, 100.0, 200.0]), Sweep("U2.c_in_pf", [1.0, 5.0])]
+    t.settings["corner"] = "all"
+    assert len(cases(t)) == 3 * 2 * 3
+    t.settings["corner"] = "typ"
+    res = simulate(t)
+    assert len(res.cases) == 6
+    flights = {c.case.values: c.metrics[0].flight_s for c in res.cases}
+    f50 = flights[(("T1.length_mm", 50.0), ("U2.c_in_pf", 1.0))]
+    f200 = flights[(("T1.length_mm", 200.0), ("U2.c_in_pf", 1.0))]
+    assert f200 > f50 + 0.5e-9
+
+
+def test_stackup_line_matches_closed_form():
+    from tysa.solver2d.closed_form import microstrip_z0
+    from tysa.prelayout.lines import stackup_line
+    t = Topology.from_dict({"blocks": [{"id": "T1", "type": "tline", "params": {
+        "definition": "stackup", "width_mm": 0.3, "height_mm": 0.17, "thickness_um": 0.0001,
+        "er": 4.2, "df": 0.0}}]})
+    lm = stackup_line(t.block("T1"))
+    assert lm.impedance == pytest.approx(microstrip_z0(0.3, 0.17, 4.2), rel=0.02)
+
+
+def test_touchstone_line_matches_simple(tmp_path):
+    """An ideal 50 ohm, 800 ps line written as an .s2p behaves like the
+    simple line."""
+    f = np.linspace(0, 20e9, 2001)
+    tau = 800e-12
+    lines = ["# Hz S RI R 50"]
+    for fi in f:
+        s21 = np.exp(-2j * np.pi * fi * tau)
+        lines.append(f"{fi:.6e} 0 0 {s21.real:.9f} {s21.imag:.9f} "
+                     f"{s21.real:.9f} {s21.imag:.9f} 0 0")
+    (tmp_path / "line.s2p").write_text("\n".join(lines))
+    a = _link({"r_out_ohm": 30, "rise_ps": 200, "fall_ps": 200}, {"c_in_pf": 2},
+              {"definition": "touchstone", "sparam_file": str(tmp_path / "line.s2p")})
+    b = _link({"r_out_ohm": 30, "rise_ps": 200, "fall_ps": 200}, {"c_in_pf": 2},
+              {"z0_ohm": 50, "length_mm": tau * C0 / math.sqrt(3.6) * 1e3})
+    va = simulate(a).cases[0].probes["U2.in"].v
+    vb = simulate(b).cases[0].probes["U2.in"].v
+    assert np.max(np.abs(va - vb)) < 0.03
+
+
+def test_terminations_dc_levels():
+    t = Topology.from_dict({
+        "settings": {"stimulus": {"kind": "step", "window_ns": 40}},
+        "blocks": [{"id": "U1", "type": "driver", "params": {"r_out_ohm": 50, "v_high_v": 3.3}},
+                   {"id": "T1", "type": "tline", "params": {"length_mm": 50}},
+                   {"id": "RT", "type": "termination",
+                    "params": {"mode": "thevenin", "r_ohm": 100, "r2_ohm": 100, "vcc_v": 3.3}}],
+        "wires": [["U1.out", "T1.a"], ["T1.b", "RT.a"]]})
+    cr = simulate(t).cases[0]
+    v = cr.probes["RT.a"].v
+    # Low: 1.65 V Thevenin (50 ohm) against 50 ohm to 0 -> 0.825; high: -> 2.475.
+    assert np.median(v[: len(v) // 5]) == pytest.approx(0.825, abs=0.01)
+    assert np.median(v[len(v) * 2 // 5: len(v) // 2]) == pytest.approx(2.475, abs=0.01)
+
+
+# --- command line -------------------------------------------------------------------------
+
+def test_cli_new_check_run(tmp_path, capsys):
+    from tysa.cli import main
+    f = tmp_path / "x.whatif"
+    assert main(["whatif", "new", str(f), "--template", "cmos"]) == 0
+    assert main(["whatif", "new", str(f)]) == 2                     # exists
+    assert main(["whatif", "check", str(f)]) == 0
+    csv_path = tmp_path / "r.csv"
+    rc = main(["whatif", "run", str(f), "--set", "T1.length_mm=3 in",
+               "--csv", str(csv_path)])
+    out = capsys.readouterr().out
+    assert rc == 0 and "U2" in out and "pass" in out
+    assert "Flight ps" in csv_path.read_text(encoding="utf-8")
+    assert main(["whatif", "run", str(f), "--set", "U2.vinh_v=3.4"]) == 1   # fails margin
+    assert main(["whatif", "run", str(f), "--set", "Q.x=1"]) == 2
+
+
+def test_cli_ibis_listing(synth, capsys):
+    from tysa.cli import main
+    assert main(["whatif", "ibis", str(synth), "--search", "lvds", "--drivers"]) == 0
+    out = capsys.readouterr().out
+    assert "lvds_out" in out and "lvds_in" not in out
+
+
+@pytest.mark.skipif(not os.environ.get("TYSA_AGILEX_IBIS"),
+                    reason="set TYSA_AGILEX_IBIS to Altera's agilex_5_device_gpio.ibs")
+def test_agilex_lvds_link():
+    f = os.environ["TYSA_AGILEX_IBIS"]
+    t = _link(_ibis(Path(f), "tds13_out_poff_vhigh", diff=True, package="ibis"),
+              _ibis(Path(f), "tds13_in_e0t100", diff=True, package="ibis"),
+              {"diff": True, "zdiff_ohm": 100, "length_mm": 150},
+              stim={"kind": "prbs", "bit_rate_mbps": 800, "n_bits": 31})
+    res = simulate(t, engine="live")
+    m = res.cases[0].metrics[0]
+    assert m.passed and 0.25 < m.high_level_v < 0.5
+    assert any("R_ser_out_tds_13V_100" in n for n in res.notes)

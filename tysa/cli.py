@@ -7,7 +7,9 @@
     python TYSA.py tags     DESIGN [--suggest] [--accept] [--set NET TAG]
     python TYSA.py impedance DESIGN [--net N] [--layer L]
     python TYSA.py impedance DESIGN --layer L --width W [--gap G]   calculator
-    python TYSA.py gui      [DESIGN]          the board viewer
+    python TYSA.py gui      [DESIGN]          the board viewer (or a .whatif file)
+    python TYSA.py whatif   new|check|run|ibis ...   What-if mode, no board
+                            (:mod:`tysa.prelayout.cli`)
 
 The project file beside the design (``<design>.tysa``) supplies the variant,
 stackup overrides, extended-net rules and tags; options override it. Only
@@ -342,6 +344,8 @@ def build_parser() -> argparse.ArgumentParser:
                          "victim or none, and save (repeatable)")
     from tysa.cli_sim import add_parsers
     add_parsers(sub, design_cmd)
+    from tysa.prelayout.cli import add_parser as add_whatif
+    add_whatif(sub)
     return p
 
 
@@ -368,6 +372,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "gui":
         from tysa.viewer.app import main as gui_main
         return gui_main(args.design)
+    if args.command == "whatif":
+        from tysa.prelayout.cli import run as run_whatif
+        return run_whatif(args)
     if not args.design.exists():
         print(f"TYSA: design not found: {args.design}", file=sys.stderr)
         return 2
