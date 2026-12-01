@@ -253,9 +253,15 @@ class TysaWindow(QMainWindow):
         self.reload_act.setEnabled(False)
         m.addAction(self.reload_act)
         m.addSeparator()
+        act = QAction("&Close", self)
+        act.setShortcut(QKeySequence.StandardKey.Close)
+        act.setToolTip("Close this design and go back to the launcher")
+        act.triggered.connect(self.close)
+        m.addAction(act)
         act = QAction("E&xit", self)
         act.setShortcut(QKeySequence.StandardKey.Quit)
-        act.triggered.connect(self.close)
+        act.setToolTip("Quit TYSA (every window)")
+        act.triggered.connect(self._quit_app)
         m.addAction(act)
 
         v = mb.addMenu("&View")
@@ -797,6 +803,10 @@ class TysaWindow(QMainWindow):
     def _reload(self, clean: bool) -> None:
         if self.design is not None:
             self.open_design(self.design, clean=clean)
+
+    def _quit_app(self) -> None:
+        from tysa.viewer.launcher import quit_app
+        quit_app()
 
     def send_to_whatif(self, *, ask: bool = True, aggressors: int = 0):
         """The selected signal (or the differential pair it belongs to) as a
@@ -1751,6 +1761,9 @@ class TysaWindow(QMainWindow):
             self._thread.quit()
             self._thread.wait(2000)
         super().closeEvent(ev)
+        if ev.isAccepted():
+            from tysa.viewer.launcher import return_to_launcher
+            return_to_launcher(self)
 
     # Themed text colour for labels that need it.
     @staticmethod

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Board mark: two traces running side by side between pads. -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#1d1630"/>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="none" stroke="#8f0da4" stroke-width="3"/>
+  <path d="M12 24 H22 L26 28 H38 L42 24 H52" fill="none" stroke="#fca636" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M12 40 H22 L26 36 H38 L42 40 H52" fill="none" stroke="#f6e6ff" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="12" cy="24" r="4" fill="#8f0da4"/><circle cx="52" cy="24" r="4" fill="#f0f921"/>
+  <circle cx="12" cy="40" r="4" fill="#8f0da4"/><circle cx="52" cy="40" r="4" fill="#f0f921"/>
+</svg>

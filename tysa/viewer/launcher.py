@@ -44,6 +44,67 @@ DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro);;"
                  "KiCad board or project (*.kicad_pcb *.kicad_pro)")
 
 
+#: Launchers shown again after a window closed (kept so they aren't
+#: collected; each holds the window it opens).
+_launchers: list[LauncherWindow] = []
+#: The application property that turns returning to the launcher on (set by
+#: tysa.viewer.app.main, so scripts and tests that open windows aren't affected).
+RETURN_PROPERTY = "tysa_launcher_on_close"
+_QUITTING = "tysa_quitting"
+
+
+def _main_windows(app) -> list:
+    from tysa.viewer.prelayout.window import PrelayoutWindow
+    from tysa.viewer.window import TysaWindow
+    return [w for w in app.topLevelWidgets()
+            if isinstance(w, (TysaWindow, PrelayoutWindow, LauncherWindow)) and w.isVisible()]
+
+
+def return_to_launcher(closing) -> LauncherWindow | None:
+    """After *closing* (a board or What-if window) closes: show the launcher
+    when it was the last TYSA window, unless the app is quitting (File >
+    Exit) or was not started as the app."""
+    app = QApplication.instance()
+    if not isinstance(app, QApplication) or not app.property(RETURN_PROPERTY) \
+            or app.property(_QUITTING):
+        return None
+    if any(w is not closing for w in _main_windows(app)):
+        return None
+    lw = LauncherWindow()
+    lw.show()
+    _launchers.append(lw)
+    return lw
+
+
+def quit_app() -> bool:
+    """File > Exit: close every TYSA window (each may ask to save), then
+    quit. False (and nothing quits) when one of them refuses."""
+    app = QApplication.instance()
+    if not isinstance(app, QApplication):
+        return False
+    app.setProperty(_QUITTING, True)
+    for w in _main_windows(app):
+        if not w.close():
+            app.setProperty(_QUITTING, False)
+            return False
+    app.quit()
+    return True
+
+
+class _ClickLabel(QLabel):
+    """A label that acts on a left click (a mode card's hero image)."""
+
+    def __init__(self, on_click) -> None:
+        super().__init__()
+        self._on_click = on_click
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._on_click()
+            return
+        super().mousePressEvent(event)
+
+
 class LauncherWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -94,7 +155,8 @@ class LauncherWindow(QMainWindow):
         m.addSeparator()
         act = QAction("E&xit", self)
         act.setShortcut(QKeySequence.StandardKey.Quit)
-        act.triggered.connect(self.close)
+        act.setToolTip("Quit TYSA")
+        act.triggered.connect(quit_app)
         m.addAction(act)
 
     def _build_home_tab(self) -> QWidget:
@@ -124,7 +186,7 @@ class LauncherWindow(QMainWindow):
         cards = QHBoxLayout()
         cards.addStretch(1)
         cards.addWidget(self._mode_card(
-            "Board",
+            "Board", "modes/mark_board.svg", "modes/hero_board.svg",
             "Analyse an Altium or KiCad design: crosstalk, supply noise, reflections, "
             "timing and channels.",
             [("Open Design…", "Ctrl+O: an Altium .PrjPcb / .PcbDoc or a KiCad .kicad_pcb / "
@@ -133,11 +195,11 @@ class LauncherWindow(QMainWindow):
               lambda _b: self.pick_design(clean=True))]))
         cards.addSpacing(18)
         cards.addWidget(self._mode_card(
-            "What-if",
+            "What-if", "modes/mark_whatif.svg", "modes/hero_whatif.svg",
             "Try a link before there is a board: drivers, lines and receivers on a "
             "schematic, ideal or IBIS, at every corner and over sweeps.",
-            [("New…", "Start from a template (LVDS, single-ended, multi-drop, blank)",
-              self._new_whatif_menu),
+            [("New…", "Start from a template (LVDS, single-ended, crosstalk, multi-drop, "
+              "blank)", self._new_whatif_menu),
              ("Open…", "Open a .whatif topology", lambda _b: self.pick_whatif())]))
         cards.addStretch(1)
         lay.addLayout(cards)
@@ -160,24 +222,45 @@ class LauncherWindow(QMainWindow):
         row.addWidget(centre, 1)
         return home
 
-    def _mode_card(self, title: str, text: str, buttons) -> QFrame:
-        """One mode on the Home tab: a title, what it is for, its actions."""
+    def _mode_card(self, title: str, mark: str, hero: str, text: str, buttons) -> QFrame:
+        """One mode on the Home tab, as FYPA's mode cards: its mark and name,
+        a hero image, one line on what it is for, and its actions. Clicking
+        the image does the first action."""
+        from tysa.viewer.assets import svg_pixmap
         t = _T()
         card = QFrame()
         card.setObjectName("modeCard")
         card.setStyleSheet(
             f"QFrame#modeCard {{ background-color: {t['bg_alt']}; border: 1px solid "
-            f"{t['border']}; border-radius: 8px; }}")
-        card.setFixedWidth(330)
+            f"{t['border']}; border-radius: 8px; }}"
+            f"QFrame#modeCard:hover {{ border: 2px solid {t['tab_bar_setup']}; }}"
+            "QLabel { border: none; background: transparent; }")
+        card.setFixedWidth(290)
         v = QVBoxLayout(card)
-        v.setContentsMargins(16, 14, 16, 14)
-        head = QLabel(f"<span style='font-size:13pt; font-weight:700; color:{t['fg_strong']};'>"
-                      f"{title}</span>")
-        head.setTextFormat(Qt.TextFormat.RichText)
-        v.addWidget(head)
+        v.setContentsMargins(14, 12, 14, 12)
+        v.setSpacing(8)
+        head = QHBoxLayout()
+        pm = svg_pixmap(mark, 40)
+        if pm is not None:
+            ml = QLabel()
+            ml.setPixmap(pm)
+            head.addWidget(ml)
+        name = QLabel(f"<b>{title}</b>")
+        name.setStyleSheet(f"QLabel {{ color: {t['fg_strong']}; font-size: 14pt; }}")
+        head.addWidget(name, 1)
+        v.addLayout(head)
+        hp = svg_pixmap(hero, 260)
+        if hp is not None:
+            hl = _ClickLabel(lambda: buttons[0][2](None))
+            hl.setPixmap(hp)
+            hl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            hl.setCursor(Qt.CursorShape.PointingHandCursor)
+            hl.setToolTip(buttons[0][1])
+            hl.setObjectName(f"hero{title.replace('-', '')}")
+            v.addWidget(hl)
         body = QLabel(text)
         body.setWordWrap(True)
-        body.setStyleSheet(f"color: {t['fg_label']}; border: none;")
+        body.setStyleSheet(f"QLabel {{ color: {t['fg_dim']}; }}")
         v.addWidget(body)
         row = QHBoxLayout()
         for label, tip, slot in buttons:

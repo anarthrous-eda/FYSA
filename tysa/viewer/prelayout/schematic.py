@@ -49,6 +49,10 @@ from tysa.prelayout.topology import BLOCK_LABELS, GRID, Block, Topology
 from tysa.viewer.fypa_copies.theme import _T
 
 BLOCK_MIME = "application/x-tysa-block"
+#: TYSA's transmitter / receiver colours (the board canvas's pin markers,
+#: :data:`tysa.viewer.canvas.DRIVER_COLOUR` / ``RECEIVER_COLOUR``).
+DRIVER_COLOUR = "#8f0da4"
+RECEIVER_COLOUR = "#f0f921"
 PIN_R = 4.0
 
 
@@ -134,8 +138,21 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
     ibis = block is not None and block.type in ("driver", "receiver") \
         and block.p("source") == "ibis"
     if block_type in ("driver", "receiver"):
+        # TYSA's colours, as the board's pin markers: purple transmits,
+        # yellow receives. Selection is a dashed frame, so the yellow and the
+        # selection colour never read as one another.
+        brand = QColor(DRIVER_COLOUR if block_type == "driver" else RECEIVER_COLOUR)
         tri = QPolygonF([r.topLeft(), QPointF(r.right(), r.center().y()), r.bottomLeft()])
+        fill = QColor(brand)
+        fill.setAlpha(40)
+        p.setBrush(QBrush(fill))
+        p.setPen(QPen(brand, 2.6 if selected else 2.2))
         p.drawPolygon(tri)
+        if selected:
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(col["sel"], 1.2, Qt.PenStyle.DashLine))
+            p.drawRoundedRect(r.adjusted(-6, -6, 6, 6), 4, 4)
+        p.setPen(QPen(col["fg"], 1.6))
         if diff:
             # A bubble on the inverting output / a second input mark.
             p.setBrush(Qt.BrushStyle.NoBrush)

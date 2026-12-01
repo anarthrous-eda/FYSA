@@ -97,6 +97,9 @@ On Linux or macOS, or to work on the code, see
    *SI* and *Channels*. Each table lists the worst first and says what it
    assumed.
 
+*File > Close* (Ctrl+W) closes a design or What-if topology and returns to
+the launcher; *File > Exit* (Ctrl+Q) quits TYSA.
+
 To try it without your own board, open
 [`ExampleDesigns/Sandbox/Sandbox.PrjPcb`](ExampleDesigns/Sandbox) from this
 repository. The **Help** tab (`F1`) has every shortcut and what each tab

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- What-if mark: a transmitter driving into an open eye. -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#1d1630"/>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="none" stroke="#f0f921" stroke-width="3"/>
+  <path d="M10 20 L26 32 L10 44 Z" fill="#8f0da4" stroke="#d27ce0" stroke-width="2" stroke-linejoin="round"/>
+  <g fill="none" stroke-width="2.5" stroke-linecap="round">
+    <path d="M30 22 C38 22 40 42 46 42 C52 42 54 22 56 22" stroke="#fca636"/>
+    <path d="M30 42 C38 42 40 22 46 22 C52 22 54 42 56 42" stroke="#e16462"/>
+  </g>
+</svg>

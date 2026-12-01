@@ -20,6 +20,9 @@ def main(design: Path | None = None) -> int:
     existing = QApplication.instance()
     app = existing if isinstance(existing, QApplication) else QApplication(sys.argv)
     app.setApplicationName("TYSA")
+    # Closing the last window returns to the launcher; File > Exit quits.
+    from tysa.viewer.launcher import RETURN_PROPERTY
+    app.setProperty(RETURN_PROPERTY, True)
     apply_app_theme(app, load_saved_theme_mode())
     icon = load_app_icon()
     if icon is not None:

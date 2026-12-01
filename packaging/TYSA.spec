@@ -28,6 +28,10 @@ _altium_monkey_submodules = collect_submodules('altium_monkey')
 _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
     (p, os.path.join('assets', 'logo'))
     for p in glob.glob(os.path.join(_REPO_ROOT, 'assets', 'logo', 'tysa_*'))
+] + [
+    # The launcher's mode cards (marks and hero images).
+    (p, os.path.join('assets', 'modes'))
+    for p in glob.glob(os.path.join(_REPO_ROOT, 'assets', 'modes', '*.svg'))
 ]
 
 a = Analysis(
@@ -44,6 +48,8 @@ a = Analysis(
         # The board canvas (tysa/viewer/canvas.py).
         'PySide6.QtOpenGL',
         'PySide6.QtOpenGLWidgets',
+        # The launcher's mode-card artwork (QSvgRenderer, imported lazily).
+        'PySide6.QtSvg',
         # scipy uses lazy sub-module loading; hooks sometimes miss these
         # (the 2D field solver and the circuit engine).
         'scipy.sparse.linalg',

@@ -529,7 +529,9 @@ class PrelayoutWindow(QMainWindow):
         self._act(f, "Open &Board Design…", self._open_board,
                   tip="Board mode: open an Altium or KiCad design")
         f.addSeparator()
-        self._act(f, "&Close", self.close, QKeySequence.StandardKey.Close)
+        self._act(f, "&Close", self.close, QKeySequence.StandardKey.Close,
+                  tip="Close this topology and go back to the launcher")
+        self._act(f, "E&xit", _quit, QKeySequence.StandardKey.Quit, tip="Quit TYSA (every window)")
 
         e = mb.addMenu("&Edit")
         a = self.undo.createUndoAction(self, "&Undo")
@@ -1233,6 +1235,9 @@ class PrelayoutWindow(QMainWindow):
             self._thread.quit()
             self._thread.wait(5000)
         super().closeEvent(event)
+        if event.isAccepted():
+            from tysa.viewer.launcher import return_to_launcher
+            return_to_launcher(self)
 
 
 _CAUTION = ("not run", "would conduct", "fewer than", "not found", "left out", "skew",
@@ -1253,6 +1258,11 @@ def _split_source(text: str, default: str) -> tuple[str, str]:
     if sep and head and len(head) <= 40 and " " not in head.strip():
         return head.strip(), rest
     return default, text
+
+
+def _quit() -> None:
+    from tysa.viewer.launcher import quit_app
+    quit_app()
 
 
 def _remember(path: Path) -> None:

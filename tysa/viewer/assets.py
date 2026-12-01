@@ -31,6 +31,36 @@ _WORDMARK_PNG = _ASSETS / "logo" / "tysa_wordmark_transparent.png"
 _AUMID: str = "cutreedesigns.tysa.viewer"
 
 
+def svg_pixmap(name: str, width: int) -> QPixmap | None:
+    """``assets/<name>`` (an SVG) rendered *width* px wide, aspect kept and
+    sharp on high-DPI screens; ``None`` when the file or Qt's SVG module is
+    missing. FYPA's ``fypa.viewer.product_mode.svg_pixmap``, for the
+    launcher's mode cards."""
+    from PySide6.QtCore import QRectF, QSize, Qt
+    from PySide6.QtGui import QGuiApplication, QPainter
+    try:
+        from PySide6.QtSvg import QSvgRenderer
+    except ImportError:
+        return None
+    path = _ASSETS / name
+    if not path.is_file():
+        return None
+    r = QSvgRenderer(str(path))
+    if not r.isValid() or r.defaultSize().width() <= 0:
+        return None
+    size = r.defaultSize()
+    h = round(width * size.height() / size.width())
+    app = QGuiApplication.instance()
+    dpr = app.devicePixelRatio() if isinstance(app, QGuiApplication) else 1.0
+    pm = QPixmap(QSize(round(width * dpr), round(h * dpr)))
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    r.render(p, QRectF(0, 0, width * dpr, h * dpr))
+    p.end()
+    pm.setDevicePixelRatio(dpr)
+    return pm
+
+
 def load_app_icon() -> QIcon | None:
     if _ICON_PATH_ICO.is_file():
         icon = QIcon(str(_ICON_PATH_ICO))
