@@ -13,6 +13,21 @@ The layers the net actually uses split it into sections; whatever runs on
 past the last used layer is an open **stub** (:mod:`tysa.sim.si` reports
 its quarter-wave resonance). Through-hole pins are taken as one node.
 
+The barrel's impedance is that of a coaxial line, 60 / sqrt(Dk) ln(D / d),
+with d the drilled hole and D the **antipad**. With the board's copper
+attached (:meth:`tysa.board.Board.attach_copper`) D is measured: on every
+copper layer the barrel passes, twice the distance from the via's centre to
+the nearest ground or supply copper within :data:`ANTIPAD_SEARCH_MM`; the
+layers that have such copper are combined as the mean of ln D (capacitances
+in parallel along the barrel). Where no layer has copper that close, the
+return current's nearest path is the closest via of a ground or supply net,
+and D is twice the distance to it (to :data:`RETURN_VIA_MAX_MM`). With
+neither, or with no copper attached, D is the via's pad plus
+:data:`ANTIPAD_EXTRA_MM` each side, as an estimate. Each via records which
+it used (``antipad_source``). This is a reduced model, not a 3D solution:
+pads, the barrel's fringing at each plane and coupling to neighbouring
+signal vias are not in it.
+
 **Coupled stretches** (:class:`tysa.coupling.Stretch`) are spliced in: the
 victim's and the aggressor's runs are split at the stretch ends, and the
 two pieces between become one coupled pair of lines. Stretches that
@@ -49,6 +64,15 @@ MIN_PIECE_MM = 1e-3
 MULTI_LAYER = 74
 #: Extra annular clearance assumed for a via's antipad (mm), for its impedance.
 ANTIPAD_EXTRA_MM = 0.3
+#: Copper of another net further than this from a via's centre is not its
+#: antipad edge (mm).
+ANTIPAD_SEARCH_MM = 2.0
+#: A return via further than this is not taken as the barrel's return (mm).
+RETURN_VIA_MAX_MM = 5.0
+
+ANTIPAD_MEASURED = "measured"
+ANTIPAD_RETURN_VIA = "return via"
+ANTIPAD_ASSUMED = "assumed"
 
 
 @dataclass
@@ -78,6 +102,14 @@ class _Run:
         i = int(np.searchsorted(self.cum, s, side="right") - 1)
         return float(self.widths[min(max(i, 0), len(self.widths) - 1)])
 
+    def slice(self, sa: float, sb: float) -> tuple[tuple[float, float], ...]:
+        """The polyline from arc position *sa* to *sb* (its corners kept)."""
+        lo, hi = min(sa, sb), max(sa, sb)
+        inner = [(float(self.pts[i][0]), float(self.pts[i][1]))
+                 for i in range(len(self.cum)) if lo + 1e-9 < self.cum[i] < hi - 1e-9]
+        out = (self.point_at(lo), *inner, self.point_at(hi))
+        return out if sa <= sb else tuple(reversed(out))
+
     def project(self, x: float, y: float) -> tuple[float, float]:
         """``(arc position, distance)`` of the closest point on the run."""
         a = self.pts[:-1]
@@ -101,6 +133,9 @@ class LinePiece:
     layer_id: int
     width_mm: float
     length_mm: float
+    #: The piece's polyline from node ``a`` to node ``b`` (for drawing a
+    #: position along it; empty when not recorded).
+    path: tuple[tuple[float, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,13 +265,106 @@ def _layer_matches(pin_layer: int, layer: int) -> bool:
     return pin_layer == layer or pin_layer == MULTI_LAYER
 
 
+class _CopperIndex:
+    """Per-layer spatial index of the board's copper shapes, for a via's
+    clearance to other nets."""
+
+    def __init__(self, shapes) -> None:
+        self._shapes = shapes
+        self._trees: dict[int, tuple[object, list[str], list[object]]] = {}
+
+    def _layer(self, lid: int):
+        if lid not in self._trees:
+            from shapely import STRtree
+            names = [n for (layer, n) in self._shapes if layer == lid]
+            geoms = [self._shapes[(lid, n)] for n in names]
+            self._trees[lid] = (STRtree(geoms) if geoms else None, names, geoms)
+        return self._trees[lid]
+
+    def clearance(self, lid: int, x: float, y: float, refs: set[str],
+                  reach: float) -> float | None:
+        """Distance from ``(x, y)`` to the nearest copper of one of the
+        nets *refs* on layer *lid*, within *reach*; ``None`` with none."""
+        import shapely
+        tree, names, geoms = self._layer(lid)
+        if tree is None:
+            return None
+        pt = shapely.Point(x, y)
+        best = None
+        for i in tree.query(pt.buffer(reach)):
+            if names[int(i)] not in refs:
+                continue
+            d = float(geoms[int(i)].distance(pt))
+            if d <= reach and (best is None or d < best):
+                best = d
+        return best
+
+
+def _copper_index(board) -> _CopperIndex | None:
+    shapes = getattr(board, "copper_shapes", None)
+    if not shapes:
+        return None
+    idx = board.__dict__.get("_copper_index")
+    if idx is None:
+        idx = board.__dict__["_copper_index"] = _CopperIndex(shapes)
+    return idx
+
+
+def _return_vias(board, nets: set[str]) -> np.ndarray:
+    """Centres of the vias on ground and supply nets, ``(n, 2)``."""
+    pts = []
+    for v in board.extract.vias:
+        if v.net_index < 0:
+            continue
+        name = board.net_name(v.net_index)
+        if name not in nets and board.net_role(name) in ("ground", "power"):
+            pts.append((v.center.x, v.center.y))
+    return np.asarray(pts, float).reshape(-1, 2)
+
+
+def _reference_nets(board, nets: set[str]) -> set[str]:
+    """Ground and supply nets (a via's return references), cached."""
+    refs = board.__dict__.get("_reference_nets")
+    if refs is None:
+        refs = board.__dict__["_reference_nets"] = {
+            n for n in board.nets if board.net_role(n) in ("ground", "power")}
+    return refs - nets
+
+
+def via_antipad(board, v, net: str, span: Sequence[int], index: _CopperIndex | None,
+                returns: np.ndarray | None) -> tuple[float, str, float | None]:
+    """``(antipad diameter mm, source, distance to the nearest return via
+    mm or None)`` of via *v* (see the module docstring)."""
+    near = None
+    if returns is not None and len(returns):
+        d = np.hypot(returns[:, 0] - v.center.x, returns[:, 1] - v.center.y)
+        near = float(d.min())
+    assumed = v.diameter_mm + ANTIPAD_EXTRA_MM
+    if index is None:
+        return assumed, ANTIPAD_ASSUMED, near
+    floor = v.hole_diameter_mm / 2 + 0.02
+    refs = _reference_nets(board, {net})
+    logs = []
+    for lid in span:
+        c = index.clearance(lid, v.center.x, v.center.y, refs, ANTIPAD_SEARCH_MM)
+        if c is not None and c > floor:
+            logs.append(math.log(2.0 * c))
+    if logs:
+        return math.exp(sum(logs) / len(logs)), ANTIPAD_MEASURED, near
+    if near is not None and floor < near <= RETURN_VIA_MAX_MM:
+        return 2.0 * near, ANTIPAD_RETURN_VIA, near
+    return assumed, ANTIPAD_ASSUMED, near
+
+
 def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 via_dk: float | None = None, agg_stretches: Sequence = (),
-                bundle: bool = False) -> NetGraph:
+                bundle: bool = False, measure_vias: bool = True) -> NetGraph:
     """The graph of *nets* (their routed copper, pins and vias), with
     *stretches* (aggressor-victim coupled stretches between these nets)
     spliced in; with *bundle*, aggressors sharing the victim's stretch form
-    multi-line sections, coupled to each other by *agg_stretches*."""
+    multi-line sections, coupled to each other by *agg_stretches*. With
+    *measure_vias* (and the board's copper attached) each via's antipad is
+    read from the copper; otherwise it is assumed."""
     nets = list(dict.fromkeys(nets))
     g = NetGraph(nets=tuple(nets))
     uf = _UF()
@@ -387,6 +515,8 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
     # Vias.
     dk_default = via_dk or _mean_dk(st)
     z_of = {c.layer_id: c.z_top_mm + c.thickness_mm / 2 for c in st.copper}
+    cu_index = _copper_index(board) if measure_vias and vias else None
+    ret_vias = _return_vias(board, set(nets)) if measure_vias and vias else None
     for vi, v in enumerate(vias):
         net = board.net_name(v.net_index)
         span = sorted((lid for lid in z_of if _between(lid, v, z_of)), key=lambda k: z_of[k])
@@ -422,8 +552,9 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
         for lid in stops:
             g.node_xy[lab_of[lid]] = (v.center.x, v.center.y, lid)
         used_ids = [lid for lid in span if lid in used]
+        antipad, ap_source, ret_mm = via_antipad(board, v, net, span, cu_index, ret_vias)
         z0 = 60.0 / math.sqrt(dk_default) * math.log(
-            (v.diameter_mm + ANTIPAD_EXTRA_MM) / max(v.hole_diameter_mm, 0.05))
+            max(antipad, v.hole_diameter_mm + 0.05) / max(v.hole_diameter_mm, 0.05))
         for a, b in zip(stops, stops[1:], strict=False):
             ln = abs(z_of[b] - z_of[a])
             stub = (a not in used and z_of[a] < z_of[used_ids[0]]) or (
@@ -435,7 +566,8 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
         g.vias.append({"index": vi, "net": net, "x": v.center.x, "y": v.center.y,
                        "layers": used_ids, "span": (span[0], span[-1]),
                        "stub_mm": max(top_stub, bot_stub), "z0": z0, "dk": dk_default,
-                       "drill_mm": v.hole_diameter_mm})
+                       "drill_mm": v.hole_diameter_mm, "antipad_mm": antipad,
+                       "antipad_source": ap_source, "return_via_mm": ret_mm})
 
     # --- pieces ---------------------------------------------------------------------
     def node_at(r: _Run, s: float) -> str:
@@ -537,7 +669,8 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
             if sb - sa < MIN_PIECE_MM:
                 uf.union(na, nb)
                 continue
-            g.lines.append(LinePiece(na, nb, r.net, r.layer_id, r.width_at(mid), sb - sa))
+            g.lines.append(LinePiece(na, nb, r.net, r.layer_id, r.width_at(mid), sb - sa,
+                                     r.slice(sa, sb)))
 
     # --- unreached pins: join to the nearest node -------------------------------------
     for key, pin_lab in g.pins.items():
@@ -562,7 +695,7 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
     # --- canonical names ------------------------------------------------------------
     def c(lab: str) -> str:
         return uf.find(lab)
-    g.lines = [LinePiece(c(p.a), c(p.b), p.net, p.layer_id, p.width_mm, p.length_mm)
+    g.lines = [LinePiece(c(p.a), c(p.b), p.net, p.layer_id, p.width_mm, p.length_mm, p.path)
                for p in g.lines if c(p.a) != c(p.b)]
     g.coupled = [CoupledPiece((c(p.near[0]), c(p.near[1])), (c(p.far[0]), c(p.far[1])),
                               p.nets, p.layers, p.widths_mm, p.length_mm, p.k_l, p.k_c)

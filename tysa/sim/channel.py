@@ -16,6 +16,14 @@
   (superposition) and a peak-distortion worst case, optionally with
   transmit FFE taps and a receiver CTLE (:mod:`tysa.sim.eye`). A
   single-ended net is the same with one leg terminated to ground.
+* **Interface profiles**: a channel whose net class has a profile
+  (:mod:`tysa.profiles`, through :mod:`tysa.targets`) runs at the profile's
+  data rate, edge, swing and impedance, and is judged against its guide
+  limits on loss, return loss, skew and the eye: PASS, WARN (within 10 % of
+  a limit, or the impedance outside its window) or FAIL. Without a profile
+  it runs with the simulation settings and fails only on a closed eye.
+* **Mode conversion** (Scd21) of a pair is reported at Nyquist and plotted;
+  it is information, not judged.
 * **S-parameters**: the bare interconnect (no pin models) between chosen
   pins, as a Touchstone file (:mod:`tysa.sim.touchstone`) in 50 ohm per
   port. A pair exports as a 4-port (P and N at the transmitter, then at the
@@ -74,8 +82,28 @@ class ChannelResult:
     freqs: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
     sdd21: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
     sdd11: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
+    #: Differential to common mode conversion through the pair (Scd21);
+    #: empty for a single-ended channel.
+    scd21: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
+    mode_conv_db_nyquist: float | None = None
     flagged: bool = False
     notes: list[str] = field(default_factory=list)
+    #: Interface profile the channel was run and judged with (tysa.profiles).
+    profile: str = ""
+    profile_label: str = ""
+    #: The impedance target of its class, if any (ohm, tolerance %).
+    z_target: float | None = None
+    z_tol_pct: float = 10.0
+    #: PASS / WARN / FAIL, each check behind it, and what to keep in mind.
+    verdict: str = "PASS"
+    checks: list = field(default_factory=list)
+    verdict_notes: list[str] = field(default_factory=list)
+    swing_v: float = 0.0
+
+    @property
+    def reasons(self) -> str:
+        return "; ".join(f"{c.name} {c.value} (guide {c.limit})" for c in self.checks
+                         if c.status in ("WARN", "FAIL"))
 
     @property
     def zdiff_range(self) -> tuple[float, float] | None:
@@ -160,11 +188,21 @@ def pair_sections(board, stretches: Sequence) -> list[PairSection]:
 
 def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
                      settings: SimSettings | None = None, models: ModelSet | None = None,
-                     ) -> ChannelResult | None:
-    """A pair (two nets) or a single-ended net through its channel."""
+                     profile=None, target=None) -> ChannelResult | None:
+    """A pair (two nets) or a single-ended net through its channel. With a
+    *profile* (:class:`tysa.profiles.Profile`) that sets a data rate, the
+    channel runs at the profile's rate, edge, swing and impedance, and is
+    judged against its limits; *target* (:class:`tysa.targets.Target`) sets
+    the impedance window."""
     s = settings or SimSettings()
     mset = models or ModelSet()
     nets = list(nets)
+    if profile is not None and profile.has_channel:
+        s = replace(
+            s, data_rate_bps=profile.data_rate_bps,
+            tx_rise_s=profile.tx_rise_s or s.tx_rise_s,
+            tx_swing_v=profile.tx_swing_v or s.tx_swing_v,
+            tx_r_ohm=(profile.z_ohm / 2 if profile.diff else profile.z_ohm))
     tx, rx = _ends(board, project, nets, mset)
     if not tx:
         return None
@@ -224,9 +262,11 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
     sp = export_sparams(board, nets, [*tx, *rx], None, freqs=fr, stretches=stretches)
     nyq = s.data_rate_bps / 2
     k = int(np.argmin(np.abs(fr - nyq)))
+    scd21 = np.zeros(0)
     if is_pair:
         mm = single_to_mixed(sp.s, [(0, 1), (2, 3)])
         sdd21, sdd11 = mm.sdd[:, 1, 0], mm.sdd[:, 0, 0]
+        scd21 = mm.scd[:, 1, 0]
     else:
         sdd21, sdd11 = sp.s[:, 1, 0], sp.s[:, 0, 0]
     g = nc.graph
@@ -248,12 +288,29 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
         il_db_nyquist=float(-20 * np.log10(max(abs(sdd21[k]), 1e-12))),
         rl_db_nyquist=float(-20 * np.log10(max(abs(sdd11[k]), 1e-12))),
         eye=met, pda=pda, eye_wave=wave, eye_spu=spu, freqs=fr, sdd21=sdd21, sdd11=sdd11,
-        notes=list(nc.notes))
-    lo = s.zdiff_target_ohm * (1 - s.zdiff_tol_pct / 100)
-    hi = s.zdiff_target_ohm * (1 + s.zdiff_tol_pct / 100)
-    res.flagged = (met is None or met.height_v <= 0.1 * amp
-                   or skew > s.max_skew_s or (res.zdiff_range is not None and (
-                       res.zdiff_range[0] < lo or res.zdiff_range[1] > hi)))
+        scd21=scd21, notes=list(nc.notes), swing_v=amp)
+    if is_pair and scd21.size:
+        res.mode_conv_db_nyquist = float(20 * np.log10(max(abs(scd21[k]), 1e-12)))
+    # The impedance window: the class's target, else (a pair) the settings'.
+    if target is not None:
+        res.z_target, res.z_tol_pct = target.z_ohm, target.tol_pct
+    elif is_pair:
+        res.z_target, res.z_tol_pct = s.zdiff_target_ohm, s.zdiff_tol_pct
+    from tysa import profiles as prof
+    z_range = res.zdiff_range
+    if not is_pair and g.lines:
+        zs = [trace_impedance(board.stackup, p.layer_id, p.width_mm).z0 for p in g.lines]
+        z_range = (min(zs), max(zs))
+    v = prof.judge(profile=profile, z_range=z_range, z_target=res.z_target,
+                   z_tol_pct=res.z_tol_pct, il_db=res.il_db_nyquist, rl_db=res.rl_db_nyquist,
+                   skew_s=skew, max_skew_s=s.max_skew_s,
+                   eye_height_v=met.height_v if met is not None else None,
+                   eye_width_ui=met.width_ui if met is not None else None,
+                   swing_v=amp, is_pair=is_pair)
+    res.verdict, res.checks, res.verdict_notes = v.status, v.checks, v.notes
+    if profile is not None:
+        res.profile, res.profile_label = profile.id, profile.label
+    res.flagged = v.status != prof.PASS
     return res
 
 
@@ -302,13 +359,26 @@ def run_channels(board, project, *, pairs: Sequence | None = None,
     skipped: list[str] = []
     jobs: list[tuple[str, list[str]]] = [(p.name, [p.positive, p.negative]) for p in pairs]
     jobs += [(n, [n]) for n in singles]
+    from tysa import profiles as prof
+    from tysa.targets import net_targets
+    try:
+        targets = net_targets(board, project)
+    except Exception as e:  # noqa: BLE001 - targets are optional
+        log.debug("No class targets: %s", e)
+        targets = {}
     for i, (name, nets) in enumerate(jobs):
         say(f"Channel: {i + 1} of {len(jobs)} ({name})")
         if not all(n in board.nets for n in nets):
             skipped.append(f"{name}: not on this board")
             continue
+        t = next((targets[n] for n in nets if n in targets), None)
+        # A single-ended target on a pair's class says nothing about Zdiff.
+        if t is not None and t.diff != (len(nets) == 2):
+            t = None
         try:
-            r = simulate_channel(board, project, nets, name=name, settings=s, models=mset)
+            r = simulate_channel(board, project, nets, name=name, settings=s, models=mset,
+                                 profile=prof.get(t.profile) if t is not None else None,
+                                 target=t)
         except Exception as e:  # noqa: BLE001 - one bad channel must not stop the rest
             log.exception("Channel failed for %s", name)
             skipped.append(f"{name}: {type(e).__name__}: {e}")
@@ -317,7 +387,8 @@ def run_channels(board, project, *, pairs: Sequence | None = None,
             skipped.append(f"{name}: no transmitter and receiver found")
             continue
         out.append(r)
-    out.sort(key=lambda r: (not r.flagged, r.eye.height_v if r.eye else 0.0))
+    rank = {"FAIL": 0, "WARN": 1, "PASS": 2}
+    out.sort(key=lambda r: (rank.get(r.verdict, 3), r.eye.height_v if r.eye else 0.0))
     return ChannelSetResult(out, s, skipped)
 
 

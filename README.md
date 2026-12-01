@@ -37,12 +37,28 @@ and whether your fast signals arrive cleanly and on time.
 
 **Signal integrity**
 
-- Trace impedance per layer and width, and a calculator.
+- Trace impedance per layer and width against each net's **target**, read
+  from the design's net classes (`50Z`, `90Z_Diff`) or set per class; each
+  value with its typical accuracy; and a calculator.
+- Impedance **along a net's path** with its **TDR**; the plot's cursor marks
+  the position on the board.
 - Reflections at every receiver, with a suggested series termination.
-- Bus skew and SPI round-trip timing, via-stub resonance, eye diagrams.
-- Differential pairs and channels: impedance, skew, loss and PRBS eyes, with
-  transmit FFE and receive CTLE; Touchstone S-parameter export.
+- Bus skew and SPI round-trip timing, via-stub resonance, eye diagrams. Via
+  impedance uses each via's real antipad, measured from the copper.
+- Differential pairs and channels: impedance, skew, loss, mode conversion and
+  PRBS eyes, with transmit FFE and receive CTLE; a pass / warning / fail
+  **verdict** against an interface profile (USB, PCIe, DDR, HDMI, LVDS, MIPI
+  and others, as guide values); Touchstone S-parameter export.
 - A design report (HTML or PDF), usable in CI.
+
+**Finding your way**
+
+- A **Checklist** of what the design does not say and TYSA has filled with a
+  default, most important first, each with a button to where it is set.
+- Results **painted on the board**: colour the copper by impedance deviation,
+  by crosstalk or by verdict.
+- Summary tiles on every results tab: how many passed, were flagged, failed.
+- JSON output and exit codes from the command line, for scripts and CI.
 
 **What-if mode: before there is a board**
 
@@ -90,26 +106,33 @@ On Linux or macOS, or to work on the code, see
 
 1. **Open your design.** *File > Open Design* (`Ctrl+O`): an Altium
    `.PrjPcb` or `.PcbDoc`, or a KiCad `.kicad_pcb`.
-2. **Say which signals matter.** Click a signal on the board and tag it
+2. **Read the Checklist tab.** It lists what the design does not say (a Dk,
+   which signals matter, target impedances, driver models) with a button to
+   the tab that sets each. An analysis is ready when nothing of high or
+   medium priority is open for it.
+3. **Say which signals matter.** Click a signal on the board and tag it
    **Aggressor** (`A`) or **Victim** (`V`); `Ctrl`+click to tag several at
    once. Or set rules by net class and name pattern on the *Simulation* tab.
-3. **Run the results tabs.** *Coupling* for the quick scan, then *Noise*,
-   *SI* and *Channels*. Each table lists the worst first and says what it
-   assumed.
+4. **Run the results tabs.** *Impedance* needs nothing set; *Coupling* is the
+   quick scan, then *Noise*, *SI* and *Channels*. Each starts with tiles that
+   count what passed and what was flagged, lists the worst first and says
+   what it assumed.
+5. **Look at the board.** *Colour by* on the Board tab paints a result onto
+   the copper, with a legend.
 
 *File > Close* (Ctrl+W) closes a design or What-if topology and returns to
 the launcher; *File > Exit* (Ctrl+Q) quits TYSA.
 
-To try it without your own board, open
-[`ExampleDesigns/Sandbox/Sandbox.PrjPcb`](ExampleDesigns/Sandbox) from this
-repository. The **Help** tab (`F1`) has every shortcut and what each tab
-does.
+To try it without your own board, click **Try an example board…** on the
+launcher's Board card (or *File > Open Example*): it opens
+[`ExampleDesigns/Sandbox`](ExampleDesigns/Sandbox) or its KiCad twin. The
+**Help** tab (`F1`) has every shortcut and what each tab does.
 
 ## Documentation
 
 | | |
 |---|---|
-| [Validation](docs/validation.md) | Every solver against closed-form answers; what each model leaves out |
+| [Validation](docs/validation.md) | Every solver against exact results and published formulas; what each model leaves out |
 | Help tab (`F1`) | Shortcuts, mouse controls and every tab, in the app |
 | [Developer guide](docs/developer-guide.md) | Building the executable, releases |
 
@@ -199,6 +222,41 @@ python TYSA.py gui link.whatif                             # the schematic edito
 `whatif run` exits with status 1 when a receiver fails a margin. See
 [Validation](docs/validation.md#what-if-mode-tysaprelayout) for how the
 engines are checked and what they leave out.
+
+## Targets, profiles and verdicts
+
+**Target impedances** come from the design's net classes, so the Impedance
+tab judges a board with nothing typed:
+
+```text
+Class 50Z, Z50, HS_50_OHM        ->  50 Ω single-ended
+Class 90Z_Diff, DIFF100          ->  90 / 100 Ω differential
+Class USB3_SS, PCIE_GEN3, LVDS   ->  that interface's impedance (an assumption)
+```
+
+*Impedance > Class targets…* sets a class's target, tolerance and interface
+profile yourself; a fallback target covers nets in no such class. A
+differential target compares Zdiff of the pair's coupled stretches. Each
+impedance carries the solver's typical accuracy for that kind of section
+(±0.5 % stripline, ±1 % outer-layer traces; see
+[Validation](docs/validation.md#accuracy-shown-beside-an-impedance)).
+
+**Interface profiles** give a channel its data rate, edge, swing and limits.
+A channel whose class has one gets a verdict on loss and return loss at
+Nyquist, skew and the eye: pass, warning (within 10 % of a limit, or the
+impedance outside its window) or fail.
+
+> **Profile limits are guide values** for a first look at one board. They are
+> not any standard's compliance limits: a standard budgets a whole channel
+> and often an equalising receiver, which a board-only, linear check does not
+> reproduce. Where the receiver equalises (USB 3, PCIe 3 and up, HDMI 2.0)
+> the eye is listed and not judged. Impedances, loss budgets and edge rates
+> were checked against published sources where one could be found; return
+> loss, most skew limits and the eye limits are TYSA's own
+> ([what was checked](docs/validation.md#what-the-profile-numbers-were-checked-against)).
+> The profiles are in
+> [`tysa/data/profiles.json`](tysa/data/profiles.json); add your own in
+> `~/.tysa/profiles.json`.
 
 ## Setting up signals by rule
 
@@ -322,13 +380,26 @@ python TYSA.py traces    YourBoard.PrjPcb            # routed length and widths 
 python TYSA.py xnets     YourBoard.PrjPcb            # nets joined through series parts
 python TYSA.py tags      YourBoard.PrjPcb --suggest  # aggressor / victim tags and suggestions
 python TYSA.py rules     YourBoard.PrjPcb ...        # signal rules by net class and pattern
-python TYSA.py impedance YourBoard.PrjPcb            # trace impedance; --layer/--width for one trace
+python TYSA.py gaps      YourBoard.PrjPcb            # the Checklist: what the design still needs
+python TYSA.py impedance YourBoard.PrjPcb            # trace impedance against targets; --layer/--width for one trace
+python TYSA.py path      YourBoard.PrjPcb --net CLK  # impedance along a net and its TDR (two --net: a pair)
 python TYSA.py coupling  YourBoard.PrjPcb            # coupling scan and return paths
 python TYSA.py noise     YourBoard.PrjPcb            # crosstalk + supply noise per victim; --pdn FILE
 python TYSA.py si        YourBoard.PrjPcb            # reflections, termination, timing, via stubs
 python TYSA.py channel   YourBoard.PrjPcb            # differential pairs and channel eyes
 python TYSA.py sparams   YourBoard.PrjPcb out.s2p --net N --port U1.1 --port U2.1
 python TYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels
+```
+
+`impedance`, `coupling`, `noise`, `si`, `channel`, `gaps` and `path` take
+`--json`: the whole result as one JSON document on standard output, with the
+settings and assumptions it rests on (progress goes to standard error). With
+`--fail-exit` they exit with status 1 when something fails or is flagged, as
+`report --fail-exit` does:
+
+```sh
+python TYSA.py gaps    YourBoard.PrjPcb --for channels --fail-exit   # is the setup complete?
+python TYSA.py channel YourBoard.PrjPcb --json --fail-exit > channels.json
 ```
 
 `--set name=value` changes a simulation setting for one run (for example
@@ -339,7 +410,7 @@ project; use the `.PrjPcb` whenever you have it.
 ## Project file and cache
 
 Everything you set up - tags, rules, settings, models, stackup overrides,
-scenarios - is saved on every change in a small `<design>.tysa` JSON file
+class targets and profiles, dismissed checklist items, scenarios - is saved on every change in a small `<design>.tysa` JSON file
 beside the design. It never modifies the Altium or KiCad files.
 
 Reading a large Altium board takes a while, so TYSA keeps the extracted

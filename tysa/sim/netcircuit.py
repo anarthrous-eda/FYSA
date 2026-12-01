@@ -133,7 +133,8 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
     use_loss = s.losses if losses is None else losses
     nets = list(dict.fromkeys(nets))
     st = board.stackup
-    g = build_graph(board, nets, stretches, agg_stretches=agg_stretches, bundle=bundle)
+    g = build_graph(board, nets, stretches, agg_stretches=agg_stretches, bundle=bundle,
+                    measure_vias=s.via_measured)
     c = Circuit()
     notes = list(g.notes)
 

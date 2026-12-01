@@ -4,6 +4,10 @@ Every solver is checked against closed-form answers, and the numbers are kept
 here (the rule TYSA keeps from FYPA). Regenerate a table with the script named
 in its section, and update this file when a solver changes.
 
+The references are exact results and published formulas. None is a
+measurement or another field solver's output: TYSA has not been compared with
+hardware or with a commercial or full-wave solver.
+
 ## 2D field solver (`tysa/solver2d`)
 
 Per-unit-length C, L and G of line cross-sections by P1 finite elements on an
@@ -49,6 +53,18 @@ maintainer's workstation, 30 Nov 2026, default tolerance 0.1 %).
 | Microstrip w/h=1.0, t/h=0.05, Dk 4.3 | H-J with thickness | Z0 | 70.747 | 69.747 | -1.41 % | 17275 | 0.28 s |
 | Microstrip w/h=2.0, t/h=0.1, Dk 4.3 | H-J with thickness | Z0 | 48.431 | 47.708 | -1.49 % | 15499 | 0.24 s |
 | Microstrip w/h=1.0, t/h=0.2, Dk 4.3 | H-J with thickness | Z0 | 68.781 | 66.354 | -3.53 % | 14768 | 0.23 s |
+| Stripline w/b=0.2, t/b=0.05, Dk 4 | Wheeler 1978 | Z0 | 66.137 | 66.096 | -0.06 % | 19083 | 0.27 s |
+| Stripline w/b=0.5, t/b=0.05, Dk 4 | Wheeler 1978 | Z0 | 45.122 | 45.121 | -0.00 % | 23621 | 0.35 s |
+| Stripline w/b=0.5, t/b=0.1, Dk 4 | Wheeler 1978 | Z0 | 41.508 | 41.517 | +0.02 % | 21636 | 0.31 s |
+| Stripline w/b=1.0, t/b=0.1, Dk 4 | Wheeler 1978 | Z0 | 27.758 | 27.826 | +0.24 % | 9257 | 0.10 s |
+| Stripline w/b=0.3, t/b=0.2, Dk 4 | Wheeler 1978 | Z0 | 44.327 | 44.312 | -0.03 % | 15666 | 0.21 s |
+| Microstrip w/h=1.0, t/h=0.05, Dk 4.3 | Wheeler 1977 | Z0 | 69.970 | 69.747 | -0.32 % | 17275 | 0.28 s |
+| Microstrip w/h=2.0, t/h=0.1, Dk 4.3 | Wheeler 1977 | Z0 | 47.721 | 47.708 | -0.03 % | 15499 | 0.19 s |
+| Microstrip w/h=1.0, t/h=0.2, Dk 4.3 | Wheeler 1977 | Z0 | 66.772 | 66.354 | -0.63 % | 14768 | 0.18 s |
+| Microstrip w/h=0.5, t/h=0.2, Dk 4.3 | Wheeler 1977 | Z0 | 86.762 | 85.999 | -0.88 % | 14170 | 0.17 s |
+| Microstrip w/h=2.0, t/h=0.3, Dk 4.3 | Wheeler 1977 | Z0 | 46.091 | 46.031 | -0.13 % | 13990 | 0.16 s |
+
+The last ten rows were added on 1 Dec 2026, on the same machine.
 
 ### Reading the table
 
@@ -64,11 +80,37 @@ maintainer's workstation, 30 Nov 2026, default tolerance 0.1 %).
   height changes Z0 by under 0.05 % (checked at 150x).
 - **Thick strips:** in air TYSA matches Hammerstad and Jensen's thickness
   correction to 0.07 %, so the strip's geometry is handled correctly. With a
-  dielectric the two differ by 1.4-3.5 % (TYSA lower). The difference
-  appears only with a dielectric present, which points at H-J's empirical
-  correction of the effective Dk for a thick strip rather than at the
-  solver. That is an inference, not checked against a third reference yet;
-  a measured or published thick-microstrip result would settle it.
+  dielectric the two differ by 1.4-3.5 % (TYSA lower).
+- **A second published reference for thick strips** settles which side that
+  difference is on. Wheeler's formulas carry the strip thickness in their
+  own way: for stripline (Wheeler 1978, in the form Pozar's textbook
+  gives, quoted to 0.5 %) and for microstrip (Wheeler 1977, the form in
+  IPC-2141A and Wadell's handbook, quoted to about 2 %). Both reduce to the
+  exact thin-strip results within 0.3 % (test
+  `test_wheeler_formulas_reduce_to_the_exact_thin_strip_results`). TYSA is
+  within 0.24 % of Wheeler on thick stripline and within 0.9 % on thick
+  microstrip over a dielectric, on the same cases where Hammerstad and
+  Jensen's correction is 1.4-4.9 % away. So the solver and Wheeler agree, and
+  the outlier is Hammerstad and Jensen's thickness correction with a
+  dielectric. These are still published closed forms, not a measurement or a
+  field solver's result.
+
+### Accuracy shown beside an impedance
+
+The Impedance tab, the calculator and `TYSA impedance` show a typical
+deviation with every Z0 (`tysa/accuracy.py`), rounded up from the table
+above:
+
+| Cross-section | Shown | From |
+|---|---|---|
+| Stripline, thin or thick | field solver ±0.5 % | within 0.24 % of Cohn and of Wheeler 1978 |
+| Microstrip, thin strip | field solver ±0.5 % | within 0.32 % of Hammerstad-Jensen |
+| Microstrip, strip thicker than 2 % of its height (every outer-layer board trace) | field solver ±1 % | within 0.9 % of Wheeler 1977 |
+| Any of these with a Dk the design did not store | estimate, 5 % wider | Z0 goes as 1/sqrt(Dk); FR-4 grades span about 3.8 to 4.8 around the 4.5 default |
+
+The figure covers the solve. It does not cover what the model leaves out
+(below): reference planes taken as solid, rectangular traces, and a stackup
+whose Dk is taken as exact.
 
 ### What the solver leaves out
 
@@ -324,3 +366,118 @@ on (Live 239 mV, Accurate 163 mV). That run is the optional test
   them. Line losses do not change with the corner. Touchstone data is held at
   its last point above its highest frequency (a note says when a run goes
   past it).
+
+## Targets, profiles and verdicts (`tysa/targets.py`, `tysa/profiles.py`)
+
+- **Targets from class names** are parsed by pattern; the cases that must and
+  must not match are in `test_impedance_in_a_class_name` (`50Z`, `90Z_Diff`,
+  `Z50`, `DIFF100`, `100_OHM_DIFF` match; `USB3_SS`, `DDR4_1600`, `50MHZ`,
+  `P3V3`, `100BASE` do not). A target taken from an interface keyword in a
+  class name is an assumption, and the Checklist lists it until it is
+  confirmed.
+- **A net's impedance check** compares each (layer, width) row with the
+  target. For a differential target it compares Zdiff of the pair's coupled
+  stretches on that layer, from the field solver at each stretch's measured
+  gap (length-weighted), or twice Z0 where the legs run apart. A net is off
+  target when more than 5 % of its routed length is outside the tolerance, so
+  a short neck at a pad does not fail it.
+- **Profile limits are guide values** for a first look at one board. They are
+  not any standard's compliance limits. A standard budgets a whole channel
+  and often an equalising receiver; TYSA's check is the board alone, with a
+  linear transmitter and receiver. Where the interface's receiver equalises,
+  the eye is listed and not judged. Edit `tysa/data/profiles.json`, or add
+  `~/.tysa/profiles.json`.
+
+### What the profile numbers were checked against
+
+Checked on 1 Dec 2026 by web search. Most of the standards are not public,
+so the sources are mostly vendor application notes, datasheets and test
+specifications that quote them; one is a primary document (the USB-IF loss
+budget paper, read in full). Each profile's `basis` in the file says the
+same in more detail.
+
+| Profile | Confirmed | Changed by the check | TYSA's own (no standard figure found or used) |
+|---|---|---|---|
+| USB 2.0 | 90 Ω ±15 %; 500 ps minimum edge (the compliance test uses 300 ps); about 100 ps skew | - | Loss, return loss, eye; the standard sets no board loss budget |
+| USB 3.2 Gen 1 | 20 dB total at 2.5 GHz; 6.5 dB for a Type-C host or device, package and vias included (USB-IF paper) | Skew 15 to 10 ps | Edge, swing, return loss, skew (vendor guides ask for 5 mil, about 1 ps) |
+| USB 3.2 Gen 2 | 23 dB total at 5 GHz; 8.5 dB host or device, 6 dB cable (USB-IF paper) | Skew 10 to 5 ps | Edge, swing, return loss, skew |
+| PCIe 3.0 / 4.0 / 5.0 | 22 / 28 / 36 dB whole channel at 4 / 8 / 16 GHz (Astera Labs' table of the PCI-SIG budgets); 85 Ω | - | Edge, swing, return loss, skew |
+| PCIe 1.x | 13.2 dB whole channel at 1.25 GHz; 100 Ω in most sources | Loss 10 to 13.2 dB; impedance 85 to 100 Ω | Edge, swing, return loss, skew, eye |
+| PCIe 2.0 | 13.2 dB at 2.5 GHz in one source (others give 12 and 16.5 dB); sources split between 85 and 100 Ω | Loss 12 to 13.2 dB | Edge, swing, return loss, skew |
+| HDMI 2.0 | 100 Ω ±15 % at the source; skew 0.15 of a bit (25 ps); 42.5 ps minimum edge | Edge 42 to 42.5 ps | Swing, loss, return loss |
+| MIPI D-PHY | Swing 140 / 200 / 270 mV; edge at least 100 ps and at most 0.3 UI (0.35 UI above 1 Gb/s) | Skew 15 to 5 ps (AMD asks for ±2 ps) | Loss, return loss, eye; impedance is 95 Ω ±10 % to 100 Ω ±20 % between vendors |
+| LVDS | 260 ps minimum edge and at most 0.3 UI; 247 to 454 mV into 100 Ω; 655 Mb/s was the original standard's recommended maximum | Rate 1 Gb/s to 655 Mb/s | Loss, return loss, skew, eye |
+| RGMII | 0.75 ns maximum edge (20-80 %); clock-to-data skew ±500 ps at the transmitter | - | Impedance, data-to-data skew, loss, eye |
+| SGMII | Edge 100 to 200 ps | - | Swing (sources disagree), loss, return loss, skew, eye |
+| DDR3 / DDR4 | 50 Ω single-ended and 100 Ω strobes (TI's guidance; JEDEC sets no trace impedance) | - | Skew (vendor rules run from about 2 ps to ±100 ps), loss, return loss, eye |
+| Ethernet MDI | 100 Ω to match the cable | - | Return loss (IEEE 802.3 40.8.3.1 could not be read online), loss, skew |
+
+Two things the check did not settle: the transmitter edge and swing of USB 3
+and PCIe (they set how the eye looks, not the verdict, because those eyes are
+not judged), and every return-loss figure, none of which is a standard's.
+- **Verdicts**: `test_judge_marks_margins_and_failures` checks each rule
+  (fail beyond a limit, warning within 10 % of it or with the impedance
+  outside its window, and with no profile a failure only on a closed eye).
+
+## Impedance along the path and TDR (`tysa/sim/tdr.py`)
+
+- **Profile.** Each section on the shortest-delay path from transmitter to
+  receiver carries the field-solved Z0 of its layer and width; a pair's
+  coupled stretch carries twice its odd-mode impedance,
+  Z0 sqrt((1 - kL) / (1 + kC)).
+- **TDR against the profile.** On a synthetic net of 50 mm at 0.15 mm then
+  30 mm at 0.4 mm (four-layer test stackup), with losses off the TDR reads
+  the first section within 0.5 % of its field-solved Z0
+  (`test_tdr_without_losses_reads_the_field_solved_impedance`). With losses
+  on it reads 54.4 Ω against 53.8 Ω and 31.5 Ω against 29.9 Ω: series loss
+  lifts a TDR trace along the line, as it does on an instrument. On an 80 mm
+  pair it reads 96.3 Ω against a 94.4 Ω coupled section.
+- **Distance.** Time maps to distance through the path's own delays, half an
+  edge late; a width step at 50 mm appears at 50 mm.
+
+### What it leaves out
+
+- It is TYSA's line and via models, not a 3D solution: pads, via pads and
+  plane cut-outs show only as far as those models carry them.
+- As on an instrument, everything behind a large discontinuity reads through
+  it, and features shorter than half the edge (about 3 mm at 35 ps) blur.
+- Frequencies are capped at 40 GHz whatever the edge.
+
+## Via barrels (`tysa/sim/netgraph.py`)
+
+A via is a coaxial line, 60 / sqrt(Dk) ln(D / d), with d the drilled hole.
+With *Via antipads from the copper* on (the default) D is measured from the
+board: on every copper layer the barrel passes, twice the distance to the
+nearest ground or supply copper within 2 mm, combined as the mean of ln D.
+With no such copper, D is twice the distance to the nearest ground or supply
+via (to 5 mm). With neither, D is the via's pad plus 0.3 mm each side, which
+was the only model before.
+
+- **Checked** on synthetic boards only: a via through two planes with a
+  1.2 mm slot reads D = 1.2 mm and the coaxial Z0 for it; a via with no
+  planes and a ground via 3 mm away reads D = 6 mm; with nothing nearby the
+  assumed antipad is used (`test_via_antipad_is_measured_from_the_planes`,
+  `test_via_falls_back_to_the_return_via_then_to_the_assumed_antipad`).
+- **Not checked against a 3D solver or a measurement.** The coaxial form is
+  a reduced model. The antipad it uses is now the board's own rather than a
+  guess, which is the improvement; the model itself is unchanged, and a
+  via's impedance should be read as an estimate (the same order as the
+  ±25 % a coaxial fallback shows against 3D results in published
+  comparisons, not a figure TYSA has measured).
+
+### What it leaves out
+
+- The capacitance of the via's pads and of non-functional pads, the
+  barrel's fringing at each plane, and coupling to neighbouring signal vias.
+- The return current's actual path between planes (that is the return-path
+  cavity model's job, for an aggressor's layer change).
+- Back-drilling: a stub is the barrel past the last layer the net uses.
+- A non-round antipad is read as the nearest edge on each layer.
+
+## Checklist (`tysa/readiness.py`)
+
+The Checklist reports defaults in force; it computes nothing. Its tests
+(`test_gaps_on_an_untouched_board`,
+`test_gaps_close_as_the_setup_is_filled_in`) check that each item appears
+when its default is in use and goes when the value is set. It does not know
+whether a value that was typed in is right.

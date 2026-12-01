@@ -1,0 +1,395 @@
+"""The results on screen and on the command line: summary tiles, verdict
+columns, board colour modes, the Checklist tab, the path cursor, the
+launcher's examples, and JSON output with exit codes."""
+from __future__ import annotations
+
+import json
+import math
+import os
+import shutil
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from tysa.cli import main  # noqa: E402
+from tysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, ProjectFile  # noqa: E402
+from tysa.viewer import board_colours as bc  # noqa: E402
+
+from .conftest import KICAD_SANDBOX, SANDBOX  # noqa: E402
+
+
+# --- colour buckets (no Qt) -----------------------------------------------------------
+
+class _Net:
+    def __init__(self, dev):
+        self.dev_pct = dev
+
+
+def test_impedance_buckets_and_legend():
+    groups, legend, title = bc.impedance_groups({
+        "A": _Net(-20.0), "B": _Net(-7.0), "C": _Net(1.0), "D": _Net(8.0), "E": _Net(30.0),
+        "F": _Net(None)})
+    colour_of = {n: c for nets, c in groups for n in nets}
+    assert [colour_of[n] for n in "ABCDE"] == [c for _hi, c, _l in bc.IMPEDANCE_BUCKETS]
+    assert colour_of["F"] == bc.GREY
+    assert len(legend) == 6 and all("(1)" in label for _c, label in legend)
+    assert "target" in title
+    # The worst buckets are drawn last, so they land on top.
+    assert groups[-1][1] == bc.IMPEDANCE_BUCKETS[-1][1]
+
+
+def test_crosstalk_buckets_follow_the_limit():
+    groups, legend, _ = bc.crosstalk_groups({"V1": 0.5, "V2": 4.0, "V3": 9.0},
+                                            {"V1": ("V1", "V1B")}, limit_pct=5.0)
+    by = {n: c for nets, c in groups for n in nets}
+    assert by["V1"] == by["V1B"] != by["V2"] != by["V3"]
+    assert "over 5 %" in legend[-1][1]
+
+
+def test_verdict_groups_and_worst_status():
+    assert bc.worst_status(None, "PASS") == "PASS"
+    assert bc.worst_status("WARN", "PASS") == "WARN" and bc.worst_status("WARN", "FAIL") == "FAIL"
+    groups, legend, _ = bc.verdict_groups({"A": "PASS", "B": "FAIL", "C": "FAIL"})
+    assert [len(n) for n, _c in groups] == [1, 2]
+    assert [label for _c, label in legend] == ["pass (1)", "warning (0)", "fail (2)"]
+
+
+# --- the window -----------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def qapp(tmp_path_factory):
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+
+    from tysa.viewer.canvas import install_default_surface_format
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+                      str(tmp_path_factory.mktemp("qsettings")))
+    install_default_surface_format()
+    yield QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(tmp_path, qapp):
+    from tysa.viewer.window import TysaWindow
+    for f in SANDBOX.parent.iterdir():
+        if f.is_file() and f.suffix != ".tysa":
+            shutil.copy(f, tmp_path / f.name)
+    w = TysaWindow()
+    w.show()
+    w.open_design(tmp_path / SANDBOX.name)
+    assert w.wait_loaded(300000)
+    assert w.board is not None, w.canvas.message
+    yield w
+    w.close()
+
+
+def pump(qapp, n: int = 20) -> None:
+    import time
+    for _ in range(n):
+        qapp.processEvents()
+        time.sleep(0.01)
+
+
+def test_checklist_tab_lists_and_follows_the_setup(window, qapp, tmp_path):
+    tab = window.checklist
+    ids = [g.id for g in tab.gaps]
+    assert "no-aggressors" in ids and "no-targets" in ids
+    n = tab.open_count()
+    assert n >= 3 and window.tabs.tabText(window._tab_checklist) == f"Checklist ({n})"
+    assert tab.table.rowCount() == len(tab.gaps)
+    assert any(t.startswith("not ready") for t in tab.kpi.texts())
+    assert "No aggressors chosen" in tab.detail.text() or tab.detail.text()
+    # Tagging an aggressor closes that item (the list rebuilds itself).
+    window.select("P1V_TRACE")
+    window.tag_selected(TAG_AGGRESSOR)
+    window._checklist_timer.stop()
+    tab.refresh()
+    assert "no-aggressors" not in [g.id for g in tab.gaps]
+    # Its driver is now on the default model: a new, lesser item.
+    assert "aggressor-drivers" in [g.id for g in tab.gaps]
+    before = tab.open_count()
+    # Dismissing is saved in the project and stops the item counting.
+    tab.set_dismissed("no-victims", True)
+    assert ProjectFile.load(tmp_path / "Sandbox.tysa").dismissed_gaps == ["no-victims"]
+    assert tab.open_count() == before - 1
+    assert "no-victims" not in [tab.table.item(r, 0).data(0x0101)
+                                for r in range(tab.table.rowCount())]
+    tab.show_dismissed.setChecked(True)
+    assert tab.table.rowCount() == len(tab.gaps)
+    tab.set_dismissed("no-victims", False)
+    assert ProjectFile.load(tmp_path / "Sandbox.tysa").dismissed_gaps == []
+
+
+def test_checklist_opens_the_tab_that_fixes_an_item(window):
+    window.checklist.goTo.emit("Stackup")
+    assert window.tabs.currentIndex() == window._tab_stackup
+    window.checklist.goTo.emit("Impedance")
+    assert window.tabs.currentWidget() is window.imp_tab
+
+
+def test_impedance_tab_judges_rows_and_counts_them(window, tmp_path):
+    from tysa.viewer.impedance_tab import COL_ACCURACY, COL_DEV, COL_STATUS, COL_TARGET
+    tab = window.imp_tab
+    tab.compute()
+    assert tab.wait(300)
+    assert tab.kpi.texts()[:2] == ["4 routed nets", "0 nets with a target"]
+    assert all(tab.table.item(r, COL_TARGET).text() == "-" for r in range(tab.table.rowCount()))
+    assert "field solver" in tab.table.item(0, COL_ACCURACY).text()
+    row = next(r for r in tab.rows if r.net == "P1V_ARC")
+    tab.target_edit.setText(f"{row.z0:.1f}")        # a fallback target: no new solve
+    assert ProjectFile.load(tmp_path / "Sandbox.tysa").targets["fallback_ohm"] == \
+        pytest.approx(row.z0, abs=0.06)
+    assert tab.kpi.texts()[1] == "4 nets with a target"
+    assert "1 nets on target" in tab.kpi.texts() and "3 nets off target" in tab.kpi.texts()
+    status = {tab.table.item(r, 0).text(): tab.table.item(r, COL_STATUS).text()
+              for r in range(tab.table.rowCount())}
+    assert status["P1V_ARC"].endswith("pass") and status["P1V_TRACE"].endswith("fail")
+    dev = {tab.table.item(r, 0).text(): tab.table.item(r, COL_DEV).data(0x0100)
+           for r in range(tab.table.rowCount())}
+    assert abs(dev["P1V_ARC"]) < 0.5 and dev["P1V_TRACE"] < -10
+    nets = tab.net_status()
+    assert nets["P1V_ARC"].status == "PASS" and nets["P1V_TRACE"].status == "FAIL"
+    tab.target_edit.setText("")
+    assert "fallback_ohm" not in ProjectFile.load(tmp_path / "Sandbox.tysa").targets
+    assert tab.kpi.texts()[1] == "0 nets with a target"
+
+
+def test_path_plot_and_cursor_mark_the_board(window, qapp):
+    tab = window.imp_tab
+    tab.compute()
+    assert tab.wait(300)
+    row = next(r for r in range(tab.table.rowCount())
+               if tab.table.item(r, 0).text() == "P1V_TRACE")
+    tab.table.selectRow(row)
+    assert tab.wait_path(120)
+    pump(qapp)
+    p = tab.profile
+    assert p is not None and p.nets == ("P1V_TRACE",) and p.sections
+    assert p.length_mm == pytest.approx(30.0, abs=0.5)
+    assert "TDR" in tab.path_note.text() and window.selected == "P1V_TRACE"
+    tab.probe_at(p.length_mm / 2)
+    x0, y0, x1, y1 = window.copper.shapes[(1, "P1V_TRACE")].bounds
+    px, py = window.canvas.probe_point
+    assert x0 <= px <= x1 and y0 <= py <= y1
+    tab._on_plot_leave()
+    assert window.canvas.probe_point is None
+
+
+def test_board_colour_modes(window):
+    assert window.colour_mode() == bc.MODE_TAGS and window.canvas.legend == []
+    window.set_colour_mode(bc.MODE_IMPEDANCE)
+    # Nothing computed yet: no colours, and the legend says what to run.
+    assert "Compute impedances" in window.canvas.legend[0][1]
+    window.imp_tab.target_edit.setText("50")
+    window.imp_tab.compute()
+    assert window.imp_tab.wait(300)
+    assert window.canvas.legend_title == "Impedance against target"
+    low = bc.IMPEDANCE_BUCKETS[0][1]
+    painted = {n for nets, c in window.canvas.highlights if c == low for n in nets}
+    assert {"P1V_TRACE", "P1V_ARC"} <= painted           # all far below 50 ohm
+    assert window.canvas.dim_others
+    # The selection still shows on top of the result.
+    window.select("P1V_TRACE")
+    assert window.canvas.highlights[-1][0] == frozenset({"P1V_TRACE"})
+    window.set_colour_mode(bc.MODE_VERDICT)
+    fails = {n for nets, c in window.canvas.highlights[:-1]
+             if c == bc.STATUS_COLOUR["FAIL"] for n in nets}
+    assert "P1V_ARC" in fails and window.net_verdicts()["P1V_ARC"] == "FAIL"
+    window.set_colour_mode(bc.MODE_CROSSTALK)
+    assert "Run coupling scan" in window.canvas.legend[0][1]
+    window.set_colour_mode(bc.MODE_TAGS)
+    assert window.canvas.legend == [] and window.canvas.legend_title == ""
+
+
+def test_crosstalk_mode_and_coupling_tiles(window):
+    for name, tag in (("P1V_TRACE", TAG_AGGRESSOR), ("P1V_ARC", TAG_VICTIM)):
+        window.select(name)
+        window.tag_selected(tag)
+    window.coupling_tab.run()
+    assert window.coupling_tab.wait(600)
+    tiles = window.coupling_tab.kpi.texts()
+    assert tiles[0].endswith("coupled pairs") and any("return-path" in t for t in tiles)
+    window.set_colour_mode(bc.MODE_CROSSTALK)
+    assert window.canvas.legend_title.startswith("Worst crosstalk")
+    if window.coupling_tab.victim_scores():
+        assert len(window.canvas.legend) == 4
+    else:                               # these two test traces do not run together
+        assert window.canvas.legend == [(bc.GREY, "The scan found no coupled pairs")]
+
+
+def test_channel_tab_shows_a_verdict_and_selects_the_net(window):
+    from tysa.viewer.sim_tabs import CHANNEL_COLUMNS
+    tab = window.channel_tab
+    tab.singles.setText("P1V_TRACE")
+    tab.run()
+    assert tab.wait(600), tab.status.text()
+    t = tab.chans.table
+    assert t.rowCount() == 1 and t.columnCount() == len(CHANNEL_COLUMNS)
+    verdict = t.item(0, CHANNEL_COLUMNS.index("Verdict")).text()
+    assert verdict.split()[-1] in ("pass", "warning", "fail")
+    assert t.item(0, CHANNEL_COLUMNS.index("Mode conv. (dB)")).text() == "-"    # single-ended
+    assert tab.kpi.texts()[0] == "1 channels"
+    assert "P1V_TRACE" in tab.detail.text() and "no interface profile" in tab.detail.text()
+    assert window.selected == "P1V_TRACE"                  # picked row -> board
+    assert tab.statuses() == {"P1V_TRACE": tab.result.channels[0].verdict}
+
+
+def test_kpi_strip_and_status_cells(qapp):
+    from tysa.viewer.kpi import STATUS_COLOUR, KpiStrip, status_item
+    k = KpiStrip()
+    assert not k.isVisibleTo(k) or not k.tiles
+    k.set_tiles([("3", "pass", "pass"), ("1", "fail", "fail")])
+    assert k.texts() == ["3 pass", "1 fail"]
+    k.clear()
+    assert k.tiles == []
+    f, p = status_item("FAIL"), status_item("PASS")
+    assert f.text().endswith("fail") and f.foreground().color().name() == STATUS_COLOUR["FAIL"]
+    assert f.data(0x0100) < p.data(0x0100)                # fails sort first
+
+
+def test_class_targets_dialog_writes_the_project(qapp, monkeypatch):
+    from tysa.importers.netclasses import DesignClasses, DiffPair
+    from tysa.viewer.impedance_tab import ClassTargetsDialog
+
+    from .test_sim_channel import pair_board
+    board = pair_board().board()
+    dc = DesignClasses({"LVDS_LINK": ("LNK_P", "LNK_N"), "MISC": ()},
+                       (DiffPair("LNK", "LNK_P", "LNK_N"),))
+    monkeypatch.setattr("tysa.importers.netclasses.design_classes", lambda _b: dc)
+    proj = ProjectFile()
+    dlg = ClassTargetsDialog(board, proj)
+    assert [r[0] for r in dlg.rows] == ["LVDS_LINK", "MISC"]
+    cls, z, d, tol, combo = dlg.rows[0]
+    assert "interface keyword" in z.placeholderText() and d.isChecked()
+    z.setText("95")
+    tol.setText("8")
+    combo.setCurrentIndex(combo.findData("lvds"))
+    dlg.apply()
+    assert proj.targets["classes"] == {
+        "LVDS_LINK": {"z_ohm": 95.0, "tol_pct": 8.0, "profile": "lvds", "diff": True}}
+
+
+def test_launcher_offers_the_examples(qapp, monkeypatch):
+    from PySide6.QtWidgets import QPushButton
+
+    from tysa.examples import example_designs
+    from tysa.viewer.launcher import LauncherWindow
+    examples = example_designs()
+    assert [p.name for _l, p, _d in examples] == [SANDBOX.name, KICAD_SANDBOX.name]
+    lw = LauncherWindow()
+    lw.show()
+    btn = next(b for b in lw.tabs.widget(0).findChildren(QPushButton)
+               if b.objectName() == "moreBoard")
+    assert "example" in btn.text().lower()
+    from PySide6.QtWidgets import QMenu
+    ex = next(m for m in lw.findChildren(QMenu) if m.title() == "Open &Example")
+    assert [a.text() for a in ex.actions()] == [label for label, _p, _d in examples]
+    opened = []
+    monkeypatch.setattr(lw, "open_design", lambda p, clean=False: opened.append(p))
+    ex.actions()[0].trigger()
+    assert opened == [examples[0][1]]
+    lw.close()
+
+
+# --- command line: JSON and exit codes ---------------------------------------------------
+
+@pytest.fixture
+def design(tmp_path):
+    for f in SANDBOX.parent.iterdir():
+        if f.is_file() and f.suffix != ".tysa":
+            shutil.copy(f, tmp_path / f.name)
+    return tmp_path / SANDBOX.name
+
+
+def test_gaps_command(design, capsys):
+    assert main(["gaps", str(design)]) == 0
+    out = capsys.readouterr().out
+    assert "No aggressors chosen" in out and "not ready" in out and "Fix on the" in out
+    assert main(["gaps", str(design), "--fail-exit"]) == 1
+    capsys.readouterr()
+    assert main(["gaps", str(design), "--json", "--for", "impedance"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["command"] == "gaps" and doc["verdict"] == "WARN"
+    assert all("impedance" in g["affects"] for g in doc["gaps"])
+    assert doc["ready"]["impedance"]["ready"] is False
+
+
+def test_impedance_json_and_exit_code(design, capsys):
+    assert main(["impedance", str(design), "--json", "--fail-exit"]) == 0   # nothing judged
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["verdict"] == "UNCHECKED" and doc["summary"]["with_target"] == 0
+    row = doc["rows"][0]
+    assert row["accuracy_level"] == "field solver" and row["status"] == "UNCHECKED"
+    # A fallback target in the project: rows are judged and the exit code says so.
+    proj = ProjectFile(targets={"fallback_ohm": 50.0})
+    proj.save(design.with_suffix(".tysa"))
+    assert main(["impedance", str(design), "--json", "--fail-exit"]) == 1
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["verdict"] == "FAIL" and doc["summary"]["failing"] == 4
+    assert all(r["target_ohm"] == 50.0 and r["deviation_pct"] < 0 for r in doc["rows"])
+    assert main(["impedance", str(design)]) == 0          # without --fail-exit: 0
+    assert "4 nets with a target, 4 outside it" in capsys.readouterr().out
+
+
+def test_channel_and_si_json(design, capsys):
+    assert main(["channel", str(design), "--net", "P1V_TRACE", "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    ch = doc["channels"][0]
+    assert doc["command"] == "channel" and ch["channel"] == "P1V_TRACE"
+    assert ch["status"] in ("PASS", "WARN", "FAIL") and ch["checks"]
+    assert ch["mode_conversion_db_nyquist"] is None and "assumptions" in doc
+    assert doc["summary"]["channels"] == 1
+    assert main(["si", str(design), "--net", "P1V_TRACE", "--json", "--fail-exit"]) in (0, 1)
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["command"] == "si" and [n["net"] for n in doc["nets"]] == ["P1V_TRACE"]
+    assert set(doc["summary"]) >= {"nets", "nets_flagged", "via_stubs"}
+
+
+def test_coupling_and_noise_json(design, capsys):
+    proj = ProjectFile()
+    proj.set_net_tag("P1V_TRACE", TAG_AGGRESSOR)
+    proj.set_net_tag("P1V_ARC", TAG_VICTIM)
+    proj.save(design.with_suffix(".tysa"))
+    code = main(["coupling", str(design), "--json", "--fail-exit"])
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["command"] == "coupling" and "pairs" in doc and "return_path_issues" in doc
+    assert code == (1 if doc["verdict"] != "PASS" else 0)
+    assert main(["noise", str(design), "--json", "--no-supply"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["command"] == "noise" and doc["verdict"] in ("PASS", "WARN")
+    assert doc["summary"]["victims"] == len(doc["victims"])
+    assert not any(isinstance(v, float) and math.isnan(v)
+                   for r in doc["victims"] for v in r.values())
+
+
+def test_text_output_still_lists_verdicts(design, capsys):
+    assert main(["channel", str(design), "--net", "P1V_TRACE"]) == 0
+    out = capsys.readouterr().out
+    assert "Verdict" in out and "Scd21" in out
+
+
+def test_path_command(design, capsys):
+    assert main(["path", str(design), "--net", "P1V_TRACE"]) == 0
+    out = capsys.readouterr().out
+    assert "P1V_TRACE" in out and "TDR (35 ps edge" in out and "trace" in out
+    assert main(["path", str(design), "--net", "P1V_TRACE", "--json", "--rise", "50"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["rise_s"] == pytest.approx(50e-12) and doc["length_mm"] == pytest.approx(30, abs=0.5)
+    assert len(doc["tdr"]["time_s"]) == len(doc["tdr"]["impedance_ohm"]) > 10
+    with pytest.raises(SystemExit):
+        main(["path", str(design), "--net", "NOT_A_NET"])
+
+
+def test_report_uses_class_and_fallback_targets(design):
+    from tysa.board import load_board
+    from tysa.report import ReportSettings, build_report
+    board = load_board(design, use_cache=False)
+    r = build_report(board, ProjectFile(targets={"fallback_ohm": 50.0}), ReportSettings())
+    assert r.judged == len(r.impedance) and r.verdict()[0] == "FAIL"
+    assert all(c.target == "50 Ω ± 10 %" and c.dev_pct is not None for c in r.impedance)
+    assert "Impedance tab" in r.target_note
+    assert any("checklist item" in f.title for f in r.findings) and r.gaps
+    plain = build_report(board, ProjectFile(), ReportSettings())
+    assert plain.verdict()[0] == "UNCHECKED" and plain.judged == 0

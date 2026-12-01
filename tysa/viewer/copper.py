@@ -247,6 +247,7 @@ def load_or_build_copper(board: Board, cache_dir, read_cache: bool = True,
                     copper = pickle.load(f)
                     if isinstance(copper, BoardCopper):
                         log.info("Copper cache hit (%.1f MB).", path.stat().st_size / 1e6)
+                        board.attach_copper(copper.shapes)
                         return copper
                 else:
                     log.info("Copper cache: board or code changed - rebuilding.")
@@ -268,4 +269,5 @@ def load_or_build_copper(board: Board, cache_dir, read_cache: bool = True,
                 tmp.unlink()
             except OSError:
                 pass
+    board.attach_copper(copper.shapes)
     return copper

@@ -7,6 +7,8 @@
     python TYSA.py tags     DESIGN [--suggest] [--accept] [--set NET TAG]
     python TYSA.py impedance DESIGN [--net N] [--layer L]
     python TYSA.py impedance DESIGN --layer L --width W [--gap G]   calculator
+    python TYSA.py gaps     DESIGN [--for ANALYSIS] [--json]   what the design still needs
+    python TYSA.py path     DESIGN --net N [--net N2]   impedance along a net, and its TDR
     python TYSA.py gui      [DESIGN]          the board viewer (or a .whatif file)
     python TYSA.py whatif   new|check|run|ibis ...   What-if mode, no board
                             (:mod:`tysa.prelayout.cli`)
@@ -14,6 +16,12 @@
 The project file beside the design (``<design>.tysa``) supplies the variant,
 stackup overrides, extended-net rules and tags; options override it. Only
 ``tags --accept`` / ``--set`` write it.
+
+``impedance``, ``coupling``, ``noise``, ``si``, ``channel``, ``gaps`` and
+``path`` take ``--json``: the full result on stdout as one JSON document
+(:mod:`tysa.cli_json`), with progress on stderr. With ``--fail-exit`` they
+exit with status 1 when something fails or is flagged; a missing design or
+bad arguments exit with 2.
 
 DESIGN is an Altium .PrjPcb / .PcbDoc or a KiCad .kicad_pcb / .kicad_pro.
 """
@@ -206,9 +214,88 @@ def _find_layer(board: Board, layer: str) -> int:
                      f"(layers: {', '.join(c.name for c in board.stackup.copper)})")
 
 
-def cmd_impedance(board: Board, net: str | None, layer: str | None,
-                  width: float | None, gap: float | None) -> str:
-    from tysa.impedance import impedance_rows
+def cmd_gaps(board: Board, project: ProjectFile, only: str | None,
+             as_json: bool) -> tuple[str, bool]:
+    """The Checklist: ``(text, something high or medium is open)``."""
+    from tysa import readiness as rd
+    gaps = rd.find_gaps(board, project)
+    if only:
+        gaps = [g for g in gaps if only in g.affects]
+    ready = rd.readiness(gaps)
+    failed = any(not ok for a, (ok, _n) in ready.items() if not only or a == only)
+    if as_json:
+        from tysa import cli_json
+        doc = cli_json.header("gaps", board) | rd.gaps_to_dict(gaps)
+        doc["verdict"] = "WARN" if failed else "PASS"
+        return cli_json.dumps(doc), failed
+    lines = [f"Checklist: {rd.summary_text(gaps)}"]
+    for a, (ok, n) in ready.items():
+        if only and a != only:
+            continue
+        lines.append(f"  {rd.ANALYSIS_LABEL[a]:<10} {'ready' if ok else 'not ready'}"
+                     + (f" ({n} open)" if n else ""))
+    for g in gaps:
+        lines.append("")
+        lines.append(f"[{'dismissed' if g.dismissed else g.priority}] {g.title}  ({g.id})")
+        lines.append(f"    {g.detail}")
+        if g.items:
+            lines.append("    Items: " + ", ".join(g.items))
+        lines.append(f"    Affects: {', '.join(rd.ANALYSIS_LABEL[a] for a in g.affects)}")
+        lines.append(f"    Fix on the {g.tab} tab: {g.action}")
+    return "\n".join(lines), failed
+
+
+def cmd_path(board: Board, project: ProjectFile, nets: list[str], rise_ps: float | None,
+             as_json: bool) -> str:
+    """Impedance along a net (or a pair, two nets) and its TDR."""
+    from tysa.sim.tdr import net_path_profile
+    for n in nets:
+        if n not in board.nets:
+            raise SystemExit(f"TYSA: {n} is not a net of this design")
+    if len(nets) not in (1, 2):
+        raise SystemExit("TYSA: path takes one net, or two for a differential pair")
+    from tysa.cli_sim import _attach_copper
+    _attach_copper(board)
+    p = net_path_profile(board, project, nets, rise_s=rise_ps * 1e-12 if rise_ps else None)
+    if p is None:
+        raise SystemExit(f"TYSA: {', '.join(nets)} has no active pin or connector to "
+                         "start from")
+    what = "Zdiff" if p.is_pair else "Z0"
+    if as_json:
+        from tysa import cli_json
+        doc = cli_json.header("path", board)
+        doc.update({
+            "nets": list(p.nets), "from": p.tx, "to": p.rx, "length_mm": p.length_mm,
+            "delay_s": p.delay_s, "reference_ohm": p.z_ref, "rise_s": p.rise_s,
+            "sections": [{"kind": s.kind, "layer": s.layer, "width_mm": s.width_mm,
+                          "start_mm": s.start_mm, "length_mm": s.length_mm,
+                          "impedance_ohm": s.z, "delay_s": s.delay_s} for s in p.sections],
+            "tdr": {"time_s": p.tdr_t.tolist(), "impedance_ohm": p.tdr_z.tolist(),
+                    "distance_mm": p.tdr_d.tolist()},
+            "notes": list(p.notes)})
+        return cli_json.dumps(doc)
+    lines = [f"{p.name}: {p.tx} to {p.rx}, {p.length_mm:.1f} mm, "
+             f"{p.delay_s * 1e12:.0f} ps",
+             f"  {'From mm':>8} {'Length mm':>9}  {'Kind':<8} {'Layer':<14} {'Width mm':>8} "
+             f"{what + ' ohm':>9}"]
+    for s in p.sections:
+        lines.append(f"  {s.start_mm:8.2f} {s.length_mm:9.2f}  {s.kind:<8} {s.layer:<14} "
+                     f"{s.width_mm:8.4g} {s.z:9.1f}")
+    r = p.tdr_range
+    if r is not None:
+        lines.append(f"TDR ({p.rise_s * 1e12:g} ps edge, {p.z_ref:g} ohm reference): "
+                     f"{r[0]:.1f} to {r[1]:.1f} ohm along the path")
+    for n in p.notes:
+        lines.append(f"Note: {n}")
+    return "\n".join(lines)
+
+
+def cmd_impedance(board: Board, project: ProjectFile | None, net: str | None,
+                  layer: str | None, width: float | None, gap: float | None,
+                  as_json: bool = False) -> tuple[str, bool]:
+    """``(text, a net is outside its target)``."""
+    from tysa.impedance import FAIL, evaluate, impedance_rows, net_checks, pair_zdiff
+    from tysa.targets import net_targets
     from tysa.solver2d.board_xsec import pair_impedance, trace_impedance
     if width is not None:
         if layer is None:
@@ -225,25 +312,51 @@ def cmd_impedance(board: Board, net: str | None, layer: str | None,
             lines.append(f"  pair, {gap:g} mm gap: Zdiff {q.zdiff:.2f} ohm  Zodd {q.z_odd:.2f}  "
                          f"Zeven {q.z_even:.2f}  kL {q.k_l:.4f}  kC {q.k_c:.4f}  "
                          f"NEXT {q.next_coefficient:.4f}")
-        return "\n".join(lines)
+        lines.append(f"  typical accuracy: {z.accuracy_level} +/-{z.accuracy_pct:g} %")
+        return "\n".join(lines), False
     lid = _find_layer(board, layer) if layer is not None else None
     nets = [net] if net is not None else None
     rows = [r for r in impedance_rows(board, nets) if lid is None or r.layer_id == lid]
+    targets = net_targets(board, project)
+    diff_nets = {r.net for r in rows if r.net in targets and targets[r.net].diff}
+    checks = evaluate(rows, targets, pair_zdiff(board, diff_nets) if diff_nets else None)
+    per_net = net_checks(rows, checks)
+    failed = any(n.status == FAIL for n in per_net.values())
+    if as_json:
+        from tysa import cli_json
+        return cli_json.dumps(cli_json.impedance_doc(board, rows, checks, per_net)), failed
     lines = [f"  {'Net':<24} {'Layer':<14} {'Width mm':>8} {'Length mm':>9} "
-             f"{'Z0 ohm':>7} {'eps_eff':>7} {'Delay ps':>8}  Kind / reference"]
-    for r in rows:
+             f"{'Z0 ohm':>7} {'eps_eff':>7} {'Delay ps':>8} {'Target':>10} {'Dev %':>6} "
+             f"{'Status':<9} {'+/- %':>5}  Kind / reference"]
+    for r, c in zip(rows, checks, strict=True):
+        tgt = "-" if c.target is None else f"{c.target.z_ohm:g}{' diff' if c.is_diff else ''}"
+        dev = "-" if c.dev_pct is None else f"{c.dev_pct:+.1f}"
         lines.append(f"  {r.net:<24} {r.layer:<14} {r.width_mm:8.4g} {r.length_mm:9.2f} "
-                     f"{r.z0:7.2f} {r.eps_eff:7.3f} {r.delay_ps:8.1f}  "
+                     f"{r.z0:7.2f} {r.eps_eff:7.3f} {r.delay_ps:8.1f} {tgt:>10} {dev:>6} "
+                     f"{c.status:<9} {r.accuracy_pct:5.1f}  "
                      f"{r.kind} / {' / '.join(r.refs)}")
     if len(lines) == 1:
         lines.append("  (no routed traces match)")
-    lines.append("Reference planes are the adjacent copper layers, taken as solid.")
-    return "\n".join(lines)
+    judged = [n for n in per_net.values() if n.status != "UNCHECKED"]
+    if judged:
+        lines.append(f"{len(judged)} nets with a target, "
+                     f"{sum(1 for n in judged if n.status == FAIL)} outside it (more than "
+                     "5 % of their length). A differential target compares Zdiff of the "
+                     "coupled stretches (twice Z0 where the legs run apart).")
+    else:
+        lines.append("No target impedances: name a net class 50Z or 90Z_Diff, or set "
+                     "targets on the Impedance tab.")
+    lines.append("Reference planes are the adjacent copper layers, taken as solid. "
+                 "+/- % is the solver's typical deviation for that kind of section.")
+    return "\n".join(lines), failed
 
 
 def cmd_coupling(board: Board, project: ProjectFile, rise: float | None, top: int,
-                 n_returns: int) -> str:
+                 n_returns: int, as_json: bool = False) -> tuple[str, bool]:
+    """``(text, a pair is over the crosstalk limit or a return path has an
+    issue)``."""
     from tysa.coupling import ScanSettings
+    from tysa.report.model import ReportSettings
     from tysa.scan import run_phase1
     settings = ScanSettings.from_dict(project.viewer_settings.get("coupling_scan"))
     if rise is not None:
@@ -251,6 +364,11 @@ def cmd_coupling(board: Board, project: ProjectFile, rise: float | None, top: in
     res = run_phase1(board, project, settings=settings,
                      progress=lambda m: print(m, file=sys.stderr))
     sc = res.coupling
+    limit = ReportSettings.from_dict(project.report_settings).xtalk_limit_pct
+    failed = bool(res.returns) or any(100 * p.score > limit for p in sc.pairs)
+    if as_json:
+        from tysa import cli_json
+        return cli_json.dumps(cli_json.coupling_doc(board, res, limit)), failed
     names = {c.layer_id: c.name for c in board.stackup.copper}
     lines = [f"Aggressors: {len(sc.aggressors)} ({sc.aggressors_from}); victims: "
              f"{len(sc.victims)} ({sc.victims_from}); rise time {settings.rise_time_ns:g} ns",
@@ -268,7 +386,7 @@ def cmd_coupling(board: Board, project: ProjectFile, rise: float | None, top: in
     for i in res.returns[:n_returns]:
         lines.append(f"  {i.kind:<14} {i.net:<18} {names.get(i.layer_id, i.layer_id)!s:<10} "
                      f"({i.x:.2f}, {i.y:.2f})  {i.detail}")
-    return "\n".join(lines)
+    return "\n".join(lines), failed
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -287,6 +405,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Assembly variant to apply (default: the one Altium "
                              "has selected; \"\" for the base design)")
         return sp
+
+    def machine_opts(sp: argparse.ArgumentParser, when: str) -> None:
+        sp.add_argument("--json", action="store_true",
+                        help="Print the full result as JSON (progress stays on stderr)")
+        sp.add_argument("--fail-exit", action="store_true",
+                        help=f"Exit with status 1 when {when}")
 
     sp = sub.add_parser("gui", help="Open the board viewer")
     sp.add_argument("design", type=Path, nargs="?", default=None, help=_DESIGN_HELP)
@@ -309,11 +433,25 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--layer", help="Only this layer (name or id)")
     sp.add_argument("--width", type=float, help="Calculator: trace width, mm")
     sp.add_argument("--gap", type=float, help="Calculator: pair gap (edge to edge), mm")
+    machine_opts(sp, "a net is outside its target impedance")
     sp = design_cmd("coupling", "Coupling scan: aggressor -> victim ranking and return paths")
     sp.add_argument("--rise", type=float, help="Aggressor rise time, ns (default 1)")
     sp.add_argument("--top", type=int, default=25, help="Pairs to list (default 25)")
     sp.add_argument("--returns", type=int, default=25,
                     help="Return-path issues to list (default 25)")
+    machine_opts(sp, "a pair is over the crosstalk limit or a return path has an issue")
+    sp = design_cmd("gaps", "Checklist: what the design still needs before its results "
+                            "mean much")
+    sp.add_argument("--for", dest="only", choices=("impedance", "coupling", "noise", "si",
+                                                   "channels"),
+                    help="Only the gaps that affect this analysis")
+    machine_opts(sp, "a high or medium priority gap is open")
+    sp = design_cmd("path", "Impedance along a net's routed path, and its TDR")
+    sp.add_argument("--net", action="append", required=True, metavar="NET",
+                    help="The net (repeat with the other leg for a differential pair)")
+    sp.add_argument("--rise", type=float, metavar="PS",
+                    help="TDR edge, 10-90 %%, ps (default 35)")
+    sp.add_argument("--json", action="store_true", help="Print the result as JSON")
     sp = design_cmd("report", "Write a design report (HTML or PDF)")
     sp.add_argument("output", type=Path, help="Report file; .html or .pdf picks the format")
     sp.add_argument("--target", type=float, help="Target impedance, ohms (default: the "
@@ -388,6 +526,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     board.set_stackup_overrides(project.stackup_overrides)
     if board.variant is not None and board.variant.note:
         print(f"TYSA: {board.variant.note}", file=sys.stderr)
+    failed = False
     if args.command == "summary":
         out = cmd_summary(board)
     elif args.command == "stackup":
@@ -396,7 +535,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command == "traces":
         out = cmd_traces(board, args.net, args.layer)
     elif args.command == "coupling":
-        out = cmd_coupling(board, project, args.rise, args.top, args.returns)
+        out, failed = cmd_coupling(board, project, args.rise, args.top, args.returns,
+                                   args.json)
+    elif args.command == "gaps":
+        out, failed = cmd_gaps(board, project, args.only, args.json)
+    elif args.command == "path":
+        out = cmd_path(board, project, args.net, args.rise, args.json)
     elif args.command == "report":
         from tysa.report import ReportSettings, build_report, write_report
         from tysa.report.model import FAIL
@@ -418,11 +562,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1 if args.fail_exit and sev == FAIL else 0
     elif args.command in ("rules", "noise", "si", "channel", "sparams"):
         from tysa.cli_sim import run as run_sim
-        out, changed = run_sim(args.command, board, project, args)
+        out, changed, failed = run_sim(args.command, board, project, args)
         if changed:
-            out += f"\nSaved {save_beside(project, args.design)}"
+            where = save_beside(project, args.design)
+            if getattr(args, "json", False):
+                print(f"Saved {where}", file=sys.stderr)
+            else:
+                out += f"\nSaved {where}"
     elif args.command == "impedance":
-        out = cmd_impedance(board, args.net, args.layer, args.width, args.gap)
+        out, failed = cmd_impedance(board, project, args.net, args.layer, args.width,
+                                    args.gap, args.json)
     elif args.command == "xnets":
         out = cmd_xnets(board, args.all, rules_from(project, args.max_r, args.min_c))
     else:
@@ -432,4 +581,4 @@ def main(argv: Sequence[str] | None = None) -> int:
             where = save_beside(project, args.design)
             out += f"\nSaved {where}"
     print(out)
-    return 0
+    return 1 if failed and getattr(args, "fail_exit", False) else 0

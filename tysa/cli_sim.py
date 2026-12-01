@@ -9,6 +9,11 @@
 Simulation settings come from the project file; ``--set name=value``
 overrides one for this run, and ``noise --pdn FILE`` adds a PDN export from
 FYPA (``--save`` keeps either).
+
+``noise``, ``si`` and ``channel`` take ``--json`` (the full result as JSON
+on stdout, :mod:`tysa.cli_json`; progress stays on stderr) and
+``--fail-exit`` (exit status 1 when anything is flagged, 0 otherwise), for
+scripts and CI.
 """
 from __future__ import annotations
 
@@ -38,6 +43,11 @@ def add_parsers(sub, design_cmd) -> None:
                             "--set clock_hz=25e6")
         p.add_argument("--save", action="store_true", help="Keep --set values in the project")
         p.add_argument("--top", type=int, default=20, help="Rows to list (default 20)")
+        p.add_argument("--json", action="store_true",
+                       help="Print the full result as JSON (every row, with the settings "
+                            "and assumptions used)")
+        p.add_argument("--fail-exit", action="store_true",
+                       help="Exit with status 1 when anything is flagged")
 
     sp = design_cmd("noise", "Crosstalk and supply noise on each victim (Phases 2 and 3)")
     sim_opts(sp)
@@ -150,7 +160,20 @@ def cmd_rules(board, project: ProjectFile, args) -> tuple[str, bool]:
     return "\n".join(lines), changed
 
 
-def cmd_noise(board, project: ProjectFile, args) -> str:
+def _attach_copper(board) -> None:
+    """Give the board its copper shapes (cached on disk), so vias read
+    their real antipads as they do in the viewer."""
+    if getattr(board, "copper_shapes", None):
+        return
+    try:
+        from tysa.board import project_cache_dir
+        from tysa.viewer.copper import load_or_build_copper
+        load_or_build_copper(board, project_cache_dir(board.path))
+    except Exception as e:  # noqa: BLE001 - the models fall back to assumed geometry
+        print(f"TYSA: copper not built ({e}); via antipads are assumed.", file=sys.stderr)
+
+
+def cmd_noise(board, project: ProjectFile, args) -> tuple[str, bool]:
     from tysa.scan import run_phase1
     from tysa.signals import match_nets
     from tysa.sim.crosstalk import NoiseWhatIf, run_noise
@@ -175,6 +198,7 @@ def cmd_noise(board, project: ProjectFile, args) -> str:
              f"{s.rise_s * 1e9:g} ns edges, {s.pattern} activity"
              + (f"; scenario: {w}" if w else "")]
     budgets = {}
+    sup = None
     if not args.no_supply:
         from tysa.board import project_cache_dir
         from tysa.viewer.copper import load_or_build_copper
@@ -185,6 +209,11 @@ def cmd_noise(board, project: ProjectFile, args) -> str:
         budgets = {b.victim: b for b in sup.budgets}
         for n in sup.notes:
             lines.append(f"Note: {n}")
+    failed = any(v.flagged or (budgets[v.victim].peak_v if v.victim in budgets
+                               else v.peak_rx_v) > s.noise_limit_v for v in noise.victims)
+    if args.json:
+        from tysa import cli_json
+        return cli_json.dumps(cli_json.noise_doc(board, p1, noise, sup)), failed
     lines.append(f"  {'Victim':<22} {'Source':<14} {'Receiver':<14} {'Band':>9} "
                  f"{'Xtalk pk':>9} {'Supply pk':>9} {'Total pk':>9} {'In-band':>9} "
                  f"{'Rectified':>9}")
@@ -214,10 +243,10 @@ def cmd_noise(board, project: ProjectFile, args) -> str:
                              f"{eng(ln.inband_rms_v, 'V'):>10}  {ln.detail}{tag}")
     for sk in noise.skipped:
         lines.append(f"Skipped: {sk}")
-    return "\n".join(lines)
+    return "\n".join(lines), failed
 
 
-def cmd_si(board, project: ProjectFile, args) -> str:
+def cmd_si(board, project: ProjectFile, args) -> tuple[str, bool]:
     from tysa.coupling import choose_signals
     from tysa.signals import match_nets
     from tysa.sim.si import run_si
@@ -227,8 +256,14 @@ def cmd_si(board, project: ProjectFile, args) -> str:
         names = list(dict.fromkeys(x.of(n).name for n in match_nets(board.nets, args.net)))
     else:
         names, *_ = choose_signals(board, project, x)
+    _attach_copper(board)
     res = run_si(board, project, x, names, settings=s,
                  progress=lambda m: print(m, file=sys.stderr))
+    failed = (any(r.flagged for r in res.nets) or any(b.flagged for b in res.buses)
+              or any(v.flagged for v in res.stubs))
+    if args.json:
+        from tysa import cli_json
+        return cli_json.dumps(cli_json.si_doc(board, res)), failed
     lines = [f"Nets: {len(res.nets)}; driver edge {s.rise_s * 1e9:g} ns "
              f"(where no IBIS model), overshoot limit {s.overshoot_limit:.0%}",
              f"  {'Net':<20} {'Driver':<14} {'Z0':>6} {'Length':>8} {'Delay':>8} "
@@ -255,10 +290,10 @@ def cmd_si(board, project: ProjectFile, args) -> str:
                      f"resonance {eng(v.f_res_hz, 'Hz')}")
     for sk in res.skipped:
         lines.append(f"Skipped: {sk}")
-    return "\n".join(lines)
+    return "\n".join(lines), failed
 
 
-def cmd_channel(board, project: ProjectFile, args) -> str:
+def cmd_channel(board, project: ProjectFile, args) -> tuple[str, bool]:
     from tysa.importers.netclasses import DiffPair
     from tysa.sim.channel import run_channels
     s = _settings(project, args.set, args.save)
@@ -268,27 +303,38 @@ def cmd_channel(board, project: ProjectFile, args) -> str:
         for p in args.pair:
             a, _, b = p.partition(",")
             pairs.append(DiffPair(a.rstrip("_P+") or a, a.strip(), b.strip()))
+    _attach_copper(board)
     res = run_channels(board, project, pairs=pairs, singles=args.net, settings=s,
                        progress=lambda m: print(m, file=sys.stderr))
+    failed = any(c.verdict == "FAIL" for c in res.channels)
+    if args.json:
+        from tysa import cli_json
+        return cli_json.dumps(cli_json.channel_doc(board, res)), failed
     lines = [f"Channels: {len(res.channels)} at {eng(s.data_rate_bps, 'b/s')} "
              f"(PRBS{s.prbs_order}, TX {s.tx_swing_v:g} V / {s.tx_r_ohm:g} Ω / "
              f"{s.tx_rise_s * 1e12:g} ps"
              + (f", FFE {s.ffe_taps}" if s.ffe() else "")
              + (f", CTLE {s.ctle_db:g} dB" if s.ctle_db else "") + ")",
              f"  {'Channel':<22} {'Zdiff':>13} {'Length':>8} {'Uncoupled':>9} {'Skew':>8} "
-             f"{'IL@Nyq':>7} {'RL@Nyq':>7} {'Eye H':>9} {'Eye W':>6} {'PDA H':>9}"]
+             f"{'IL@Nyq':>7} {'RL@Nyq':>7} {'Scd21':>7} {'Eye H':>9} {'Eye W':>6} "
+             f"{'PDA H':>9}  Verdict"]
     for c in res.channels[: args.top]:
         zr = c.zdiff_range
         z = f"{zr[0]:.0f}-{zr[1]:.0f} Ω" if zr else "-"
         lines.append(f"  {c.name:<22} {z:>13} {c.length_mm:7.1f}mm {c.uncoupled_mm:8.1f}mm "
                      f"{eng(c.skew_s, 's'):>8} {c.il_db_nyquist:6.2f}dB {c.rl_db_nyquist:6.1f}dB "
-                     f"{eng(c.eye.height_v if c.eye else None, 'V'):>9} "
+                     + ("      -" if c.mode_conv_db_nyquist is None
+                        else f"{c.mode_conv_db_nyquist:5.0f}dB")
+                     + f" {eng(c.eye.height_v if c.eye else None, 'V'):>9} "
                      f"{(c.eye.width_ui if c.eye else 0):6.2f} "
-                     f"{eng(c.pda.height_v if c.pda else None, 'V'):>9}"
-                     + ("  FLAG" if c.flagged else ""))
+                     f"{eng(c.pda.height_v if c.pda else None, 'V'):>9}  {c.verdict}"
+                     + (f" [{c.profile_label}]" if c.profile_label else "")
+                     + (f": {c.reasons}" if c.reasons else ""))
+    if any(c.profile for c in res.channels):
+        lines.append("Profile limits are guide values, not a standard's compliance limits.")
     for sk in res.skipped:
         lines.append(f"Skipped: {sk}")
-    return "\n".join(lines)
+    return "\n".join(lines), failed
 
 
 def cmd_sparams(board, args) -> str:
@@ -301,24 +347,29 @@ def cmd_sparams(board, args) -> str:
         if not d:
             raise SystemExit(f"TYSA: --port expects PART.PIN, got {p!r}")
         ports.append((d, pin))
+    _attach_copper(board)
     stretches = pair_stretches(board, args.net[0], args.net[1]) if len(args.net) == 2 else []
     f = np.linspace(args.fmax / args.points, args.fmax, args.points)
     net = export_sparams(board, args.net, ports, args.output, freqs=f, stretches=stretches)
     return f"Wrote {args.output} ({net.n_ports} ports, {len(f)} points to {eng(args.fmax, 'Hz')})"
 
 
-def run(command: str, board, project: ProjectFile, args) -> tuple[str, bool]:
-    """``(output, project changed)`` for a simulation command."""
+def run(command: str, board, project: ProjectFile, args) -> tuple[str, bool, bool]:
+    """``(output, project changed, anything flagged)`` for a simulation
+    command."""
     if command == "rules":
-        return cmd_rules(board, project, args)
+        return (*cmd_rules(board, project, args), False)
     if command == "noise":
-        return cmd_noise(board, project, args), args.save
+        out, failed = cmd_noise(board, project, args)
+        return out, args.save, failed
     if command == "si":
-        return cmd_si(board, project, args), args.save
+        out, failed = cmd_si(board, project, args)
+        return out, args.save, failed
     if command == "channel":
-        return cmd_channel(board, project, args), args.save
+        out, failed = cmd_channel(board, project, args)
+        return out, args.save, failed
     if command == "sparams":
-        return cmd_sparams(board, args), False
+        return cmd_sparams(board, args), False, False
     raise ValueError(command)
 
 

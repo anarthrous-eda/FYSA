@@ -142,7 +142,7 @@ def pairs_by_name(nets: Iterable[str]) -> list[DiffPair]:
     return out
 
 
-_CACHE: dict[tuple[str, float], DesignClasses] = {}
+_CACHE: dict[tuple[str, float, int], DesignClasses] = {}
 
 
 def design_classes(board) -> DesignClasses:
@@ -152,10 +152,13 @@ def design_classes(board) -> DesignClasses:
         stamp = src.with_suffix(".kicad_pro")
     else:
         stamp = Path(board.extract.pcbdoc_path)
+    # The nets are part of the key: two boards built in memory share a path
+    # that does not exist, and a variant can change the nets of a real one.
+    nets_id = hash(tuple(board.nets))
     try:
-        key = (str(stamp), stamp.stat().st_mtime)
+        key = (str(stamp), stamp.stat().st_mtime, nets_id)
     except OSError:
-        key = (str(stamp), 0.0)
+        key = (str(stamp), 0.0, nets_id)
     if key in _CACHE:
         return _CACHE[key]
     try:

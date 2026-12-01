@@ -166,6 +166,11 @@ class SimSettings:
     via_stub_factor: float = _f(3.0, "Via stub margin", "×", CHAN,
                                 "A stub whose quarter-wave resonance is below this many "
                                 "times the signal's knee frequency is flagged.", 1.0, 1.0)
+    via_measured: bool = _f(True, "Via antipads from the copper", "", CHAN,
+                            "A via barrel's impedance uses its real antipad: the "
+                            "clearance to other nets' copper on each layer it passes, "
+                            "else the distance to the nearest ground or supply via. Off: "
+                            "every antipad is the via's pad plus 0.3 mm each side.")
     # --- simulation -------------------------------------------------------------------
     f_max_hz: float = _f(0.0, "Highest frequency", "GHz", SIM,
                          "0 picks it from the fastest edge (5 / rise time).", 1e9, 0.0)

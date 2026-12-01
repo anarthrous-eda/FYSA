@@ -32,6 +32,18 @@ _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
     # The launcher's mode cards (marks and hero images).
     (p, os.path.join('assets', 'modes'))
     for p in glob.glob(os.path.join(_REPO_ROOT, 'assets', 'modes', '*.svg'))
+] + [
+    # Interface profiles (tysa/profiles.py reads tysa/data/profiles.json).
+    (os.path.join(_REPO_ROOT, 'tysa', 'data', 'profiles.json'), os.path.join('tysa', 'data')),
+] + [
+    # The example designs the launcher opens (tysa/examples.py): the shipped
+    # source files only, never a project file or cache left beside them.
+    (p, os.path.join('ExampleDesigns', 'Sandbox'))
+    for ext in ('SchDoc', 'SchLib', 'PcbDoc', 'PcbLib', 'PrjPcb', 'PrjPcbStructure')
+    for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Sandbox', '*.' + ext))
+] + [
+    (p, os.path.join('ExampleDesigns', 'KiCad_Sandbox'))
+    for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'KiCad_Sandbox', '*.kicad_*'))
 ]
 
 a = Analysis(

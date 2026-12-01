@@ -124,23 +124,33 @@ def channel_section(ch) -> tuple[SimSection, list[Finding]]:
                      f"{c.length_mm:.1f} mm", f"{c.uncoupled_mm:.1f} mm", eng(c.skew_s, "s"),
                      f"{c.il_db_nyquist:.2f} dB", f"{c.rl_db_nyquist:.1f} dB",
                      "-" if c.eye is None else eng(c.eye.height_v, "V"),
-                     "-" if c.eye is None else f"{c.eye.width_ui:.2f} UI"])
-        statuses.append(WARN if c.flagged else PASS)
+                     "-" if c.eye is None else f"{c.eye.width_ui:.2f} UI",
+                     "-" if c.mode_conv_db_nyquist is None
+                     else f"{c.mode_conv_db_nyquist:.0f} dB",
+                     c.profile_label or "-", c.reasons or "-"])
+        statuses.append(c.verdict)
     findings = []
-    bad = [c for c in ch.channels if c.flagged]
-    if bad:
-        findings.append(Finding(WARN, f"{len(bad)} channels flagged (eye, skew or Zdiff)",
-                                f"Worst: {bad[0].name}."))
+    fails = [c for c in ch.channels if c.verdict == "FAIL"]
+    warns = [c for c in ch.channels if c.verdict == "WARN"]
+    if fails:
+        findings.append(Finding(WARN, f"{len(fails)} channels fail their checks",
+                                f"Worst: {fails[0].name} ({fails[0].reasons})."))
+    if warns:
+        findings.append(Finding(WARN, f"{len(warns)} channels with warnings",
+                                f"First: {warns[0].name} ({warns[0].reasons})."))
     sec = SimSection(
         id="channels", title="Differential pairs and channels",
         note=(f"{len(ch.channels)} channels at {eng(s.data_rate_bps, 'b/s')} with losses "
               f"(skin effect, {s.roughness_um:g} µm rms roughness, wideband dielectric); "
               f"transmitter {s.tx_swing_v:g} V, {s.tx_r_ohm:g} Ω, {eng(s.tx_rise_s, 's')}; "
-              "eye from PRBS superposition. Flagged: eye under 10 % of the swing, skew over "
-              f"the limit, or a coupled section outside {s.zdiff_target_ohm:g} Ω ± "
-              f"{s.zdiff_tol_pct:g} %."),
+              "eye from PRBS superposition. A channel whose net class has an interface "
+              "profile runs at the profile's rate, edge, swing and impedance and is judged "
+              "against its guide limits (not a standard's compliance limits); others fail on "
+              "an eye under 10 % of the swing and warn on skew over the limit or a coupled "
+              f"section outside {s.zdiff_target_ohm:g} Ω ± {s.zdiff_tol_pct:g} % (or the "
+              "class's target). Mode conversion (Scd21) is information."),
         columns=["Channel", "Kind", "Zdiff", "Length", "Uncoupled", "Skew", "IL at Nyquist",
-                 "RL at Nyquist", "Eye height", "Eye width"],
+                 "RL at Nyquist", "Eye height", "Eye width", "Mode conv.", "Profile", "Why"],
         rows=rows, statuses=statuses)
     return sec, findings
 

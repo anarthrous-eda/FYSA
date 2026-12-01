@@ -65,6 +65,12 @@ class ImpedanceCheck:
     eps_eff: float
     delay_ps: float
     status: str
+    #: The net's target as text ("50 Ω ± 10 %", "90 Ω diff ± 10 %"; "" none),
+    #: the impedance compared with it and the deviation.
+    target: str = ""
+    compared: float | None = None
+    dev_pct: float | None = None
+    accuracy: str = ""
 
 
 @dataclass
@@ -155,6 +161,12 @@ class Report:
     coupling_note: str = ""
     returns: list[ReturnEntry] = field(default_factory=list)
     sim_sections: list[SimSection] = field(default_factory=list)
+    #: Where the impedance targets came from, in a sentence.
+    target_note: str = ""
+    #: Impedance rows that had a target, before the "failing only" filter.
+    judged: int = 0
+    #: The Checklist's open items (tysa.readiness.Gap.to_dict()).
+    gaps: list[dict[str, Any]] = field(default_factory=list)
 
     def count(self, severity: str) -> int:
         return sum(1 for c in self.impedance if c.status == severity) + \
@@ -163,18 +175,19 @@ class Report:
     def verdict(self) -> tuple[str, str, str]:
         fails = [c for c in self.impedance if c.status == FAIL]
         warns = [f for f in self.findings if f.severity == WARN]
+        note = self.target_note or (
+            f"Target {self.settings.z0_target:g} Ω ± {self.settings.z0_tol_pct:g} %."
+            if self.settings.z0_target is not None else "")
         if fails:
             return (FAIL, f"{len(fails)} trace segment{'s' if len(fails) != 1 else ''} "
-                    "outside the impedance target",
-                    f"Target {self.settings.z0_target:g} Ω ± {self.settings.z0_tol_pct:g} %.")
-        if self.settings.z0_target is None:
+                    "outside the impedance target", note)
+        if not self.judged and not any(c.status == PASS for c in self.impedance):
             return (UNCHECKED, "Impedances not checked",
                     "No target impedance was set; the values are listed for review.")
         if warns:
             return (WARN, "Within target, with warnings",
                     f"{len(warns)} warning{'s' if len(warns) != 1 else ''} below.")
-        return (PASS, "All traces within the impedance target",
-                f"Target {self.settings.z0_target:g} Ω ± {self.settings.z0_tol_pct:g} %.")
+        return (PASS, "All traces with a target are within it", note)
 
 
 def report_to_json(report: Report) -> str:

@@ -141,6 +141,16 @@ class LauncherWindow(QMainWindow):
         act.setToolTip("Open without the extract and copper caches")
         act.triggered.connect(lambda: self.pick_design(clean=True))
         m.addAction(act)
+        from tysa.examples import example_designs
+        examples = example_designs()
+        if examples:
+            ex = m.addMenu("Open &Example")
+            for label, path, desc in examples:
+                a = QAction(label, self)
+                a.setToolTip(desc)
+                a.triggered.connect(lambda _c=False, p=path: self.open_design(p))
+                ex.addAction(a)
+            ex.setToolTipsVisible(True)
         m.addSeparator()
         from tysa.prelayout.templates import TEMPLATES
         new = m.addMenu("&New What-if")
@@ -192,7 +202,9 @@ class LauncherWindow(QMainWindow):
             [("Open Design…", "Ctrl+O: an Altium .PrjPcb / .PcbDoc or a KiCad .kicad_pcb / "
               ".kicad_pro", lambda _b: self.pick_design(clean=False)),
              ("Open (Clean)…", "Ctrl+Shift+L: read the design again, without the caches",
-              lambda _b: self.pick_design(clean=True))]))
+              lambda _b: self.pick_design(clean=True))],
+            more=("Try an example board…", "Open one of the small boards that ship with "
+                  "TYSA", self._example_menu)))
         cards.addSpacing(18)
         cards.addWidget(self._mode_card(
             "What-if", "modes/mark_whatif.svg", "modes/hero_whatif.svg",
@@ -222,10 +234,12 @@ class LauncherWindow(QMainWindow):
         row.addWidget(centre, 1)
         return home
 
-    def _mode_card(self, title: str, mark: str, hero: str, text: str, buttons) -> QFrame:
+    def _mode_card(self, title: str, mark: str, hero: str, text: str, buttons,
+                   more=None) -> QFrame:
         """One mode on the Home tab, as FYPA's mode cards: its mark and name,
         a hero image, one line on what it is for, and its actions. Clicking
-        the image does the first action."""
+        the image does the first action. *more* (label, tip, slot) is a
+        quieter action on a row of its own."""
         from tysa.viewer.assets import svg_pixmap
         t = _T()
         card = QFrame()
@@ -271,7 +285,40 @@ class LauncherWindow(QMainWindow):
             row.addWidget(b)
         row.addStretch(1)
         v.addLayout(row)
+        if more is not None:
+            label, tip, slot = more
+            b = QPushButton(label)
+            b.setObjectName(f"more{title.replace('-', '')}")
+            b.setToolTip(tip)
+            b.setFlat(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setStyleSheet(f"QPushButton {{ color: {t['accent']}; text-align: left; "
+                            "border: none; padding: 2px 0; background: transparent; }"
+                            "QPushButton:hover { text-decoration: underline; }")
+            b.clicked.connect(lambda _c=False, s=slot, btn=b: s(btn))
+            v.addWidget(b)
         return card
+
+    def _example_menu(self, button: QPushButton | None = None) -> None:
+        from tysa.examples import example_designs
+        examples = example_designs()
+        if not examples:
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.information(
+                self, "Examples", "The example designs (the ExampleDesigns folder) are not "
+                "in this copy of TYSA.")
+            return
+        menu = QMenu(self)
+        for label, path, desc in examples:
+            a = menu.addAction(label)
+            a.setToolTip(desc)
+            a.setData(str(path))
+        menu.setToolTipsVisible(True)
+        pos = button.mapToGlobal(button.rect().bottomLeft()) if button is not None else \
+            self.mapToGlobal(self.rect().center())
+        chosen = menu.exec(pos)
+        if chosen is not None:
+            self.open_design(Path(str(chosen.data())))
 
     def _new_whatif_menu(self, button: QPushButton | None = None) -> None:
         from tysa.prelayout.templates import TEMPLATES

@@ -247,6 +247,19 @@ class Board:
         self.stackup_overrides = {k: dict(v) for k, v in overrides.items()}
         self.__dict__.pop("stackup", None)
 
+    def attach_copper(self, shapes: Mapping[tuple[int, str], object]) -> None:
+        """Keep the per-(layer, net) copper shapes
+        (:attr:`tysa.viewer.copper.BoardCopper.shapes`) with the board, for
+        models that read the real copper (a via's antipads,
+        :mod:`tysa.sim.netgraph`). Without them those models fall back to
+        their assumed geometry."""
+        self.__dict__["copper_shapes"] = shapes
+        self.__dict__.pop("_copper_index", None)
+
+    @property
+    def copper_shapes(self) -> Mapping[tuple[int, str], object] | None:
+        return self.__dict__.get("copper_shapes")
+
     @cached_property
     def traces(self) -> dict[tuple[str, int], list[Trace]]:
         """Routed traces keyed by ``(net, layer id)``; see :mod:`tysa.traces`."""

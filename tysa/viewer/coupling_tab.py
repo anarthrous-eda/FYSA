@@ -27,6 +27,7 @@ from tysa.coupling import ScanSettings
 from tysa.scan import Phase1Result, run_phase1
 from tysa.viewer.fypa_copies.table_export import TableCsvExport
 from tysa.viewer.fypa_copies.table_filter import TableColumnFilter
+from tysa.viewer.kpi import KpiStrip
 
 log = logging.getLogger(__name__)
 
@@ -103,6 +104,8 @@ class CouplingTab(QWidget):
                       "aggressors are scanned against every other signal.")
         note.setWordWrap(True)
         lay.addWidget(note)
+        self.kpi = KpiStrip()
+        lay.addWidget(self.kpi)
 
         split = QSplitter(Qt.Orientation.Vertical)
         top = QWidget()
@@ -159,6 +162,23 @@ class CouplingTab(QWidget):
         self.pairs.setRowCount(0)
         self.issues.setRowCount(0)
         self.status.setText("Not run yet.")
+        self.kpi.clear()
+
+    def limit_pct(self) -> float:
+        """The crosstalk estimate above which a pair is a warning (the
+        report's limit)."""
+        from tysa.report.model import ReportSettings
+        proj = self.main.project
+        return ReportSettings.from_dict(proj.report_settings if proj else None).xtalk_limit_pct
+
+    def victim_scores(self) -> dict[str, float]:
+        """Victim signal -> its worst pair's crosstalk estimate, % of the
+        aggressor's swing (for colouring the board); empty before a scan."""
+        out: dict[str, float] = {}
+        if self.result is not None:
+            for p in self.result.coupling.pairs:
+                out[p.victim] = max(out.get(p.victim, 0.0), 100 * p.score)
+        return out
 
     # --- running ---------------------------------------------------------------------
 
@@ -266,6 +286,16 @@ class CouplingTab(QWidget):
         self.issue_label.setText(f"<b>Return paths</b> ({len(res.returns)} on "
                                  f"{len(res.checked)} signals)")
         self.main.show_violations([(s.x, s.y) for s in res.returns])
+        lim = self.limit_pct()
+        over = sum(1 for p in sc.pairs if 100 * p.score > lim)
+        worst = max((100 * p.score for p in sc.pairs), default=0.0)
+        self.kpi.set_tiles([
+            (str(len(sc.pairs)), "coupled pairs", ""),
+            (str(len(sc.pairs) - over), f"at or under {lim:g} %", "pass"),
+            (str(over), f"over {lim:g} % crosstalk", "warn" if over else "pass"),
+            (f"{worst:.1f} %", "worst pair (upper bound)", "warn" if over else ""),
+            (str(len(res.returns)), f"return-path issues on {len(res.checked)} signals",
+             "warn" if res.returns else "pass")])
         self.computed.emit()
         self._apply_filters()
 

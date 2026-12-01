@@ -10,6 +10,11 @@ Every change the user makes (tags, pin roles, stackup edits, rules, variant)
 is saved straight away to the project file beside the design
 (:func:`tysa.project_file.save_beside`).
 
+The board can be coloured by a result instead of by tag (the sidebar's
+*Colour by*: impedance deviation, crosstalk, verdict;
+:mod:`tysa.viewer.board_colours`), and the Checklist tab lists what the
+design still needs (:mod:`tysa.viewer.checklist_tab`).
+
 Hotkeys: Ctrl+O open, Home fit board, F zoom to the selected signal,
 B show / hide the sidebar, A / V tag the selected signal aggressor / victim,
 Esc clear the selection.
@@ -74,8 +79,10 @@ from tysa.project_file import (
 )
 from tysa.tags import ResolvedTags, Suggestion, resolve_tags, suggest_aggressors, tag_xnet
 from tysa.units import parse_si_value
+from tysa.viewer import board_colours as bc
 from tysa.viewer import model
 from tysa.viewer.canvas import BoardCanvas, Marker
+from tysa.viewer.checklist_tab import ChecklistTab
 from tysa.viewer.copper import BoardCopper, load_or_build_copper
 from tysa.viewer.features import BoardFeatures, load_or_build_features
 from tysa.viewer.panels import FeaturesPanel, LayersPanel, style_list
@@ -247,6 +254,16 @@ class TysaWindow(QMainWindow):
         act.setToolTip("Recent designs (the launcher's Recent list)")
         act.triggered.connect(self._on_open_recent)
         m.addAction(act)
+        from tysa.examples import example_designs
+        examples = example_designs()
+        if examples:
+            ex = m.addMenu("Open &Example")
+            for label, path, desc in examples:
+                act = QAction(label, self)
+                act.setToolTip(desc)
+                act.triggered.connect(lambda _c=False, p=path: self.open_design(p))
+                ex.addAction(act)
+            ex.setToolTipsVisible(True)
         self.reload_act = QAction("Re&load Design", self)
         self.reload_act.setToolTip("Read the design again, ignoring the extract cache")
         self.reload_act.triggered.connect(lambda: self._reload(clean=True))
@@ -408,6 +425,11 @@ class TysaWindow(QMainWindow):
         outer.addWidget(plot, 1)
 
         self._tab_board = self.tabs.addTab(self.board_page, "Board")
+        self.checklist = ChecklistTab(self)
+        self.checklist.goTo.connect(self._go_to_tab)
+        self.checklist.dismissedChanged.connect(self._save_project)
+        self.checklist.counted.connect(self._on_checklist_count)
+        self._tab_checklist = self.tabs.addTab(self.checklist, "Checklist")
         self._tab_nets = self.tabs.addTab(self._build_nets_tab(), "Nets")
         self._tab_stackup = self.tabs.addTab(self._build_stackup_tab(), "Stackup")
         self.sim_setup = SimSetupTab(self)
@@ -423,6 +445,8 @@ class TysaWindow(QMainWindow):
             file_stem=lambda: self.design.stem if self.design else "design",
             start_dir=lambda: str(self.design.parent) if self.design else "")
         self.imp_tab.netPicked.connect(self._on_impedance_pick)
+        self.imp_tab.targetsChanged.connect(self._on_targets_changed)
+        self.imp_tab.probe.connect(self._on_probe)
         self._tab_impedance = self.tabs.addTab(self.imp_tab, "Impedance")
         self.coupling_tab = CouplingTab(
             self, notify=lambda m: self.statusBar().showMessage(m, 6000),
@@ -446,6 +470,7 @@ class TysaWindow(QMainWindow):
         self.si_tab.netPicked.connect(self._on_impedance_pick)
         self._tab_si = self.tabs.addTab(self.si_tab, "SI")
         self.channel_tab = ChannelTab(self, *tab_args)
+        self.channel_tab.netPicked.connect(self._on_impedance_pick)
         self._tab_channels = self.tabs.addTab(self.channel_tab, "Channels")
         from tysa.viewer.messages_tab import MessagesTab
         self.messages = MessagesTab(
@@ -463,8 +488,8 @@ class TysaWindow(QMainWindow):
             # are drawn: its bracket shades from setup into the results tone.
             TabGroup([self._tab_board], caption="VIEWS", key="views", tone="accent",
                      tone_end="dim"),
-            TabGroup([self._tab_nets, self._tab_stackup, self._tab_simsetup], caption="SETUP",
-                     key="setup", tone="accent"),
+            TabGroup([self._tab_checklist, self._tab_nets, self._tab_stackup,
+                      self._tab_simsetup], caption="SETUP", key="setup", tone="accent"),
             TabGroup([self._tab_whatif, self._tab_impedance, self._tab_coupling,
                       self._tab_noise, self._tab_si, self._tab_channels],
                      caption="RESULTS", key="results", tone="dim"),
@@ -477,7 +502,15 @@ class TysaWindow(QMainWindow):
         self.noise_tab.computed.connect(lambda: self._mark_result(self._tab_noise))
         self.si_tab.computed.connect(lambda: self._mark_result(self._tab_si))
         self.channel_tab.computed.connect(lambda: self._mark_result(self._tab_channels))
+        # A fresh result repaints the board when a colour mode shows it.
+        for tab in (self.imp_tab, self.coupling_tab, self.noise_tab, self.si_tab,
+                    self.channel_tab):
+            tab.computed.connect(self._refresh_canvas)
         self._refresh_tab_strip_state()
+        self._checklist_timer = QTimer(self)
+        self._checklist_timer.setSingleShot(True)
+        self._checklist_timer.setInterval(150)
+        self._checklist_timer.timeout.connect(self.checklist.refresh)
 
         self._view_save_timer = QTimer(self)
         self._view_save_timer.setSingleShot(True)
@@ -539,6 +572,20 @@ class TysaWindow(QMainWindow):
         self.features_panel = FeaturesPanel()
         self.features_panel.changed.connect(self._on_features_changed)
         side.addWidget(self.features_panel)
+
+        side.addSpacing(8)
+        side.addLayout(self._section_header(
+            "Colour by",
+            "What the copper's colours mean. Tags and selection: aggressors, victims and "
+            "what you picked. Impedance deviation: every net against its target (run "
+            "Impedance first). Crosstalk: each victim's worst coupled pair (run Coupling "
+            "first). Verdict: the worst status any analysis gave each net. The legend on "
+            "the board names every colour; the selection stays highlighted on top."))
+        self.colour_combo = QComboBox()
+        for key, label in bc.MODES:
+            self.colour_combo.addItem(label, key)
+        self.colour_combo.currentIndexChanged.connect(self._refresh_canvas)
+        side.addWidget(self.colour_combo)
 
         side.addSpacing(8)
         side.addLayout(self._section_header(
@@ -634,6 +681,49 @@ class TysaWindow(QMainWindow):
         for k in self._results_state:
             self._results_state[k] = "stale"
         self._refresh_tab_strip_state()
+        self._queue_checklist()
+
+    # --- checklist ------------------------------------------------------------------
+
+    def _queue_checklist(self) -> None:
+        """Rebuild the Checklist shortly (a run of edits rebuilds it once)."""
+        timer = getattr(self, "_checklist_timer", None)
+        if timer is not None:
+            timer.start()
+
+    def _on_checklist_count(self, n: int) -> None:
+        self.tabs.setTabText(self._tab_checklist, f"Checklist ({n})" if n else "Checklist")
+        strip = getattr(self, "_tab_strip", None)
+        if strip is not None:
+            strip.set_tab_state(
+                self._tab_checklist, "",
+                f"{n} item(s) of high or medium priority open: results rest on defaults "
+                "until they are set." if n else "Every analysis has what it needs.")
+
+    def _go_to_tab(self, name: str) -> None:
+        pages = {"Board": self.board_page, "Stackup": self.tabs.widget(self._tab_stackup),
+                 "Simulation": self.sim_setup, "Impedance": self.imp_tab,
+                 "Settings": self.tabs.widget(self._tab_settings),
+                 "Channels": self.channel_tab, "Nets": self.tabs.widget(self._tab_nets)}
+        page = pages.get(name)
+        if page is not None:
+            self.tabs.setCurrentWidget(page)
+
+    def _on_targets_changed(self) -> None:
+        self._save_project()
+        # Channels are judged against the targets; the impedance rows are
+        # re-judged by their own tab without a new solve.
+        for tab in (self._tab_channels,):
+            if tab in self._results_state:
+                self._results_state[tab] = "stale"
+        self._refresh_tab_strip_state()
+        self._queue_checklist()
+        self._refresh_canvas()
+
+    def _on_probe(self, x: float, y: float, _layer: int) -> None:
+        """The Impedance tab's path cursor: mark that point on the board."""
+        self.canvas.probe_point = None if x != x else (x, y)      # NaN: no point
+        self.canvas.update()
 
     def _refresh_tab_strip_state(self) -> None:
         strip = getattr(self, "_tab_strip", None)
@@ -943,7 +1033,7 @@ class TysaWindow(QMainWindow):
         self._recompute_xnets()
         self._fill_layers()
         self._fill_stackup()
-        self.imp_tab.set_board(board)
+        self.imp_tab.set_board(board, project)
         self.whatif_tab.set_board(board, project.what_ifs)
         self.coupling_tab.clear()
         for tab in (self.noise_tab, self.si_tab, self.channel_tab):
@@ -954,6 +1044,7 @@ class TysaWindow(QMainWindow):
         self.coupling_pair = None
         self.canvas.violations = []
         self.canvas.focus_violation = None
+        self.canvas.probe_point = None
         self.canvas.overlay_lines = np.zeros((0, 2), np.float32)
         self._fill_rules()
         self._fill_variants()
@@ -974,6 +1065,11 @@ class TysaWindow(QMainWindow):
         self.statusBar().showMessage(msg, 8000)
         for note in board.stackup.notes:
             log.warning("Stackup: %s", note)
+        self.checklist.refresh()
+        n = self.checklist.open_count()
+        if n:
+            self.notify(f"Checklist: {n} item(s) to set before the results mean much "
+                        "(Checklist tab).", 12000)
         self.loaded.emit()
 
     # ======================================================================
@@ -1095,6 +1191,63 @@ class TysaWindow(QMainWindow):
         self._refresh_selection()
         self._refresh_canvas()
         self._sync_lists_to_selection()
+        self._queue_checklist()
+
+    def colour_mode(self) -> str:
+        combo = getattr(self, "colour_combo", None)
+        return combo.currentData() if combo is not None else bc.MODE_TAGS
+
+    def set_colour_mode(self, mode: str) -> None:
+        idx = self.colour_combo.findData(mode)
+        if idx >= 0:
+            self.colour_combo.setCurrentIndex(idx)
+
+    def net_verdicts(self) -> dict[str, str]:
+        """Net -> the worst status any analysis run so far gave it."""
+        out: dict[str, str] = {}
+        members = {x.name: x.nets for x in self.xnets.xnets} if self.xnets else {}
+
+        def add(name: str, status: str) -> None:
+            for n in members.get(name, (name,)):
+                out[n] = bc.worst_status(out.get(n), status)
+        for net, n in self.imp_tab.net_status().items():
+            if n.status != "UNCHECKED":
+                add(net, n.status)
+        for tab in (self.noise_tab, self.si_tab, self.channel_tab):
+            for name, status in tab.statuses().items():
+                add(name, status)
+        lim = self.coupling_tab.limit_pct()
+        for name, pct in self.coupling_tab.victim_scores().items():
+            add(name, "WARN" if pct > lim else "PASS")
+        return out
+
+    def _result_colours(self) -> tuple[list, list, str] | None:
+        """Highlight groups, legend rows and title of the colour mode, or
+        ``None`` in the tags mode. A mode with no result yet has no groups
+        and a legend row that says what to run."""
+        mode = self.colour_mode()
+        if mode == bc.MODE_IMPEDANCE:
+            nets = self.imp_tab.net_status()
+            if not nets:
+                return [], [(bc.GREY, "Run Impedance > Compute impedances first")], \
+                    "Impedance against target"
+            return bc.impedance_groups(nets)
+        if mode == bc.MODE_CROSSTALK:
+            scores = self.coupling_tab.victim_scores()
+            if not scores:
+                text = ("Run Coupling > Run coupling scan first"
+                        if self.coupling_tab.result is None
+                        else "The scan found no coupled pairs")
+                return [], [(bc.GREY, text)], "Worst crosstalk onto each victim"
+            members = {x.name: x.nets for x in self.xnets.xnets} if self.xnets else {}
+            return bc.crosstalk_groups(scores, members, self.coupling_tab.limit_pct())
+        if mode == bc.MODE_VERDICT:
+            verdicts = self.net_verdicts()
+            if not verdicts:
+                return [], [(bc.GREY, "Run an analysis first (Impedance, Coupling, Noise, "
+                                      "SI or Channels)")], "Worst verdict of the analyses run"
+            return bc.verdict_groups(verdicts)
+        return None
 
     def _tag_colour(self, tag: str) -> str:
         return load_tag_colour(tag)
@@ -1103,14 +1256,21 @@ class TysaWindow(QMainWindow):
         if self.board is None or self.project is None:
             return
         hl: list[tuple[frozenset[str], str]] = []
-        if self.show_tags_box.isChecked() and self.tags is not None and self.xnets is not None:
+        result = self._result_colours()
+        self.canvas.legend_title, self.canvas.legend = ("", []) if result is None else (
+            result[2], result[1])
+        if result is not None:
+            # A result colours the board; tags are not drawn over it.
+            hl += result[0]
+        elif self.show_tags_box.isChecked() and self.tags is not None \
+                and self.xnets is not None:
             members = {x.name: x.nets for x in self.xnets.xnets}
             for tag in (TAG_VICTIM, TAG_AGGRESSOR):
                 nets = frozenset(n for xn, t in self.tags.by_xnet.items() if t == tag
                                  for n in members.get(xn, ()))
                 if nets:
                     hl.append((nets, self._tag_colour(tag)))
-        pair = self.coupling_pair
+        pair = self.coupling_pair if result is None else None
         if pair is not None:
             for name, tag in ((pair[1], TAG_VICTIM), (pair[0], TAG_AGGRESSOR)):
                 x = self._xnet(name)
@@ -1611,6 +1771,7 @@ class TysaWindow(QMainWindow):
         self.imp_tab.set_board(self.board)
         self._save_project()
         self._fill_stackup()
+        self._mark_results_stale()
 
     # --- settings ---------------------------------------------------------------
 

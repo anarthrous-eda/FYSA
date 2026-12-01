@@ -82,3 +82,36 @@ def microstrip_z0_thick(w: float, h: float, t: float, er: float) -> float:
     z_ur = microstrip_z0_air(ur, 1.0)
     eeff = microstrip_eps_eff(ur, 1.0, er) * (z_u1 / z_ur) ** 2
     return z_ur / math.sqrt(eeff)
+
+
+def microstrip_z0_wheeler(w: float, h: float, t: float, er: float) -> float:
+    """Wheeler's 1977 microstrip formula with his strip-thickness correction
+    (the form in IPC-2141A and in Wadell's handbook), an independent
+    published check on a thick strip. Quoted to about 2 %.
+    H. A. Wheeler, "Transmission-line properties of a strip on a dielectric
+    sheet on a plane", IEEE Trans. MTT, 1977."""
+    we = w
+    if t > 0.0:
+        dw = t / math.pi * math.log(4.0 * math.e / math.sqrt(
+            (t / h) ** 2 + ((1.0 / math.pi) / (w / t + 1.1)) ** 2))
+        we = w + dw * (1.0 + 1.0 / er) / 2.0
+    a = (14.0 + 8.0 / er) / 11.0 * (4.0 * h / we)
+    return ETA0 / (2.0 * math.pi * math.sqrt(2.0 * (er + 1.0))) * math.log(
+        1.0 + (4.0 * h / we) * (a + math.sqrt(a * a + (1.0 + 1.0 / er) / 2.0 * math.pi ** 2)))
+
+
+def stripline_z0_thick(w: float, b: float, t: float, er: float) -> float:
+    """Wheeler's 1978 formula for a strip *t* thick centred between planes
+    *b* apart (the form in Pozar's textbook), quoted to 0.5 % for
+    w / (b - t) < 10.
+    H. A. Wheeler, "Transmission-line properties of a strip line between
+    parallel planes", IEEE Trans. MTT, 1978."""
+    x = t / b
+    we = w
+    if t > 0.0:
+        m = 2.0 / (1.0 + 2.0 / 3.0 * x / (1.0 - x))
+        we = w + t / math.pi * (1.0 - 0.5 * math.log(
+            (x / (2.0 - x)) ** 2 + (0.0796 * x / (w / b + 1.1 * x)) ** m))
+    a = 8.0 / math.pi * (b - t) / we
+    return 30.0 / math.sqrt(er) * math.log(
+        1.0 + 4.0 / math.pi * (b - t) / we * (a + math.sqrt(a * a + 6.27)))

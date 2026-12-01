@@ -41,12 +41,16 @@ SECTIONS: tuple[tuple[str, str], ...] = (
     ("Getting started", """
 <ol>
 <li><b>File &gt; Open Design</b> (<kbd>Ctrl</kbd>+<kbd>O</kbd>): an Altium <i>.PrjPcb</i>
-or <i>.PcbDoc</i>, or a KiCad <i>.kicad_pcb</i>.</li>
+or <i>.PcbDoc</i>, or a KiCad <i>.kicad_pcb</i>. No board to hand? <b>File &gt; Open
+Example</b> opens a small one that ships with TYSA.</li>
+<li>Read the <b>Checklist</b> tab: what the design does not say and TYSA has filled
+with a default, most important first, each with a button to the tab that sets it.</li>
 <li>Pick the <b>aggressors</b> (fast switching signals) and <b>victims</b> (sensitive
 signals): tag them on the board or in the Nets tab, or set rules by net class and
 name pattern on the <i>Simulation</i> tab.</li>
 <li>Run <b>Coupling</b> for a quick geometric scan, then <b>Noise</b>, <b>SI</b> and
 <b>Channels</b> for simulations. Each result tab says what it assumed.</li>
+<li>Set <b>Colour by</b> on the Board tab to paint a result onto the copper.</li>
 <li><b>Reports &gt; Generate Report</b> writes HTML or PDF.</li>
 </ol>
 <p class='muted'>Everything you set is saved in a <i>.tysa</i> project file beside the
@@ -82,6 +86,13 @@ design, on every change.</p>
 an eye isolates that layer.</li>
 <li><b>Board features</b>: components, pads, overlay, designators, vias and holes,
 everywhere or on the selected and tagged signals only.</li>
+<li><b>Colour by</b>: what the copper's colours mean. <i>Tags and selection</i> is the
+default. <i>Impedance deviation</i> colours every net by how far it is from its target
+(blue low, green on target, amber and red high, grey with no target); run Impedance
+first. <i>Crosstalk</i> colours each victim by its worst coupled pair against the
+report's limit; run Coupling first. <i>Verdict</i> colours each net by the worst status
+any analysis gave it. A legend on the board names every colour, and the selection stays
+highlighted on top.</li>
 <li><b>Selection</b>: what is selected, the tag buttons, and driver / receiver for a
 pin.</li>
 <li><b>Signals</b>: every signal; <kbd>Ctrl</kbd> or <kbd>Shift</kbd>+click selects several.
@@ -89,6 +100,29 @@ pin.</li>
 </ul>
 <p>The strip under the board reads the cursor's position and the net under it.
 Messages appear as cards in the bottom-right corner.</p>
+"""),
+    ("Checklist", """
+<p>TYSA runs on a board as it is opened and fills whatever the design does not say
+with a default. The Checklist lists those defaults: what is missing or assumed, what
+it affects and where to set it. The tab's title counts the open items of high and
+medium priority.</p>
+<ul>
+<li><b>High</b>: an analysis has nothing to work on, or its results are not meaningful,
+until this is done (no aggressors or victims chosen, no Dk anywhere in the stackup, no
+target impedances).</li>
+<li><b>Medium</b>: results are computed but rest on a default that often matters (a
+default Dk on some layers, an aggressor on the default driver, a target guessed from a
+class name, an assembly variant not chosen).</li>
+<li><b>Low</b>: a refinement (loss tangents, an estimated supply impedance, pair classes
+with no interface profile).</li>
+</ul>
+<p>The tiles say whether each analysis is <b>ready</b>: nothing of high or medium
+priority open for it. <b>Open &lt;tab&gt;</b> goes to where an item is fixed; the panel
+below says what to do there. The list rebuilds itself as you set things. <b>Dismiss</b>
+an item you have looked at and accept (it is kept in the project file); <i>Show
+dismissed</i> brings them back.</p>
+<p class='muted'>The Checklist reports defaults in force. It cannot tell whether a
+value you typed is right.</p>
 """),
     ("Nets", """
 <p>Every signal as a table: its nets (a signal spans nets joined by series parts),
@@ -123,7 +157,42 @@ impedances. Scenarios are saved in the project.</p>
 """),
     ("Impedance", """
 <p>Every routed signal's impedance per layer and width (Z0, effective Dk, delay) from
-the 2D field solver, and a calculator for one trace or a pair on any layer.</p>
+the 2D field solver, judged against the net's <b>target</b>.</p>
+<h3>Targets</h3>
+<p>A net's target comes from its net class, in this order:</p>
+<ol>
+<li>what you set under <b>Class targets&hellip;</b> (a target, a tolerance, differential
+or not, and an interface profile);</li>
+<li>an impedance written in the class's name: <kbd>50Z</kbd>, <kbd>Z50</kbd>,
+<kbd>50_OHM</kbd>, <kbd>90Z_Diff</kbd>, <kbd>DIFF100</kbd>;</li>
+<li>an interface keyword in the name (<kbd>USB</kbd>, <kbd>PCIE3</kbd>, <kbd>LVDS</kbd>
+&hellip;), which gives that interface's impedance. This is an assumption, and the
+Checklist lists it until you confirm it.</li>
+</ol>
+<p>Nets in no class with a target use the <b>fallback target</b> typed beside the
+button (single-ended, &plusmn;10 %), if any. A differential target compares Zdiff of
+the pair's coupled stretches on that layer (twice Z0 where the legs run apart, marked
+<i>uncoupled</i>).</p>
+<h3>Reading the table</h3>
+<ul>
+<li><b>Deviation</b> and <b>Status</b>: against the target. The tiles count nets, and
+a net is off target when more than 5 % of its length is outside the tolerance, so a
+short neck at a pad does not fail it.</li>
+<li><b>Accuracy</b>: how far that kind of cross-section typically is from its reference
+(<i>field solver &plusmn;0.5 %</i> for stripline, <i>&plusmn;1 %</i> for an outer-layer
+trace; an <i>estimate</i> with a wider figure where the design stored no Dk). It covers
+the solve, not what the model leaves out: reference planes are taken as solid and
+traces as rectangles.</li>
+</ul>
+<h3>Along the path</h3>
+<p>Pick a row to plot its net from transmitter to receiver: the impedance of each
+section (a pair's as Zdiff), dotted lines at vias, the target's window, and a
+<b>TDR</b> over it (a 35 ps edge into 50 &Omega;, or 100 &Omega; differential). Move the
+cursor over the plot and a yellow ring marks that position on the board. The TDR sits a
+little above the sections further along the line: series loss does that, as on an
+instrument. Features shorter than about 3 mm blur.</p>
+<h3>Calculator</h3>
+<p>One trace or a pair on any layer of the stackup.</p>
 """),
     ("Coupling", """
 <p>The geometric scan: a ranked table of aggressor &rarr; victim pairs (coupled length,
@@ -155,9 +224,35 @@ a suggested series resistor, bus skew and SPI round-trip timing, via stubs and e
 diagrams.</p>
 """),
     ("Channels", """
-<p>Differential pairs and channels: impedance and skew, loss, and PRBS eyes with
-optional transmit FFE and receive CTLE. <i>sparams</i> (command line) exports a net's
-or pair's S-parameters.</p>
+<p>Differential pairs and channels: impedance and skew, loss, mode conversion and PRBS
+eyes with optional transmit FFE and receive CTLE. <i>sparams</i> (command line) exports
+a net's or pair's S-parameters.</p>
+<h3>Profiles and verdicts</h3>
+<p>A channel whose net class has an <b>interface profile</b> (set under Impedance &gt;
+Class targets, or taken from the class name) runs at that interface's data rate, edge,
+swing and impedance, and gets a verdict against its limits on loss and return loss at
+Nyquist, skew and the eye:</p>
+<ul>
+<li><b>pass</b>: every check inside its limit;</li>
+<li><b>warning</b>: within 10 % of a limit, or the impedance outside its window;</li>
+<li><b>fail</b>: a limit exceeded.</li>
+</ul>
+<p>With no profile a channel runs with the simulation settings and fails only on a
+closed eye. The line under the plots lists each check with its value and limit.</p>
+<p class='muted'>Profile limits are guide values for a first look at one board, not any
+standard's compliance limits. Where the interface's receiver equalises (USB 3, PCIe 3
+and up, HDMI 2.0) the eye is listed and not judged. Edit them in
+<kbd>tysa/data/profiles.json</kbd>, or add your own in
+<kbd>~/.tysa/profiles.json</kbd>.</p>
+<p><b>Mode conversion</b> (Scd21) is how much of the differential signal turns into
+common mode through the pair: skew and asymmetry raise it. It is plotted and listed at
+Nyquist as information, and is not judged.</p>
+"""),
+    ("Result tiles and colours", """
+<p>Each results tab starts with a row of tiles: how many nets, pairs or channels were
+checked and how many passed, were flagged or failed. Green with &#10003; is a pass,
+amber with ! a warning, red with &#10007; a failure; the same three mark a row's status
+and the board's <i>Verdict</i> colours.</p>
 """),
     ("Messages and Settings", """
 <p><b>Messages</b> keeps the log. <b>Settings</b>: theme, the aggressor / victim
@@ -189,6 +284,12 @@ the stackup and widths of the loaded board.</p>
 <table>
   <tr><th>Command</th><th>Does</th></tr>
   <tr><td><kbd>TYSA.py summary &lt;design&gt;</kbd></td><td>Nets, layers and stackup</td></tr>
+  <tr><td><kbd>TYSA.py gaps &lt;design&gt; [--for impedance]</kbd></td><td>The Checklist:
+  what the design still needs</td></tr>
+  <tr><td><kbd>TYSA.py impedance &lt;design&gt;</kbd></td><td>Every trace against its
+  target, with its accuracy</td></tr>
+  <tr><td><kbd>TYSA.py path &lt;design&gt; --net N [--net N2]</kbd></td><td>Impedance along
+  a net (or a pair) and its TDR</td></tr>
   <tr><td><kbd>TYSA.py rules &lt;design&gt; --aggressor-class ...</kbd></td><td>Signal
   rules, saved in the project</td></tr>
   <tr><td><kbd>TYSA.py noise &lt;design&gt; [--pdn FILE]</kbd></td><td>Crosstalk and supply
@@ -205,6 +306,11 @@ the stackup and widths of the loaded board.</p>
 </table>
 <p class='muted'><kbd>--set name=value</kbd> overrides a simulation setting for one run;
 <kbd>--save</kbd> keeps it.</p>
+<p><kbd>impedance</kbd>, <kbd>coupling</kbd>, <kbd>noise</kbd>, <kbd>si</kbd>,
+<kbd>channel</kbd>, <kbd>gaps</kbd> and <kbd>path</kbd> take <kbd>--json</kbd>: the
+whole result as one JSON document on standard output, with the settings and assumptions
+it rests on (progress goes to standard error). With <kbd>--fail-exit</kbd> they exit
+with status 1 when something fails or is flagged, for scripts and CI.</p>
 """),
 )
 

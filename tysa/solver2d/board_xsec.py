@@ -133,17 +133,33 @@ class TraceImpedance:
     delay_ps_per_mm: float
     c_pf_per_mm: float
     l_nh_per_mm: float
+    #: Typical deviation of ``z0`` for this kind of section (tysa.accuracy).
+    accuracy_pct: float = 0.5
+    accuracy_level: str = "field solver"
+    #: Trace's near face to the plane it faces, and its copper thickness.
+    height_mm: float = 0.0
+    thickness_mm: float = 0.0
 
 
 def trace_impedance(st: Stackup, layer_id: int, width_mm: float) -> TraceImpedance:
     """Single-ended impedance of a trace *width_mm* wide on *layer_id*."""
     w = round(width_mm, 5)
     ts, p = _cached(st, layer_id, (w,), ())
+    from tysa.accuracy import impedance_accuracy
+    acc = impedance_accuracy(ts.kind, ts.thickness_mm, ts.height_mm, _dk_assumed(st, layer_id))
     return TraceImpedance(layer_id=layer_id, width_mm=w, kind=ts.kind, refs=ts.refs,
                           z0=p.z0(), eps_eff=p.eps_eff(),
                           delay_ps_per_mm=p.delay_ps_per_mm(),
                           c_pf_per_mm=float(p.C[0, 0]) * 1e12 / 1e3,
-                          l_nh_per_mm=float(p.L[0, 0]) * 1e9 / 1e3)
+                          l_nh_per_mm=float(p.L[0, 0]) * 1e9 / 1e3,
+                          accuracy_pct=acc.pct, accuracy_level=acc.level,
+                          height_mm=ts.height_mm, thickness_mm=ts.thickness_mm)
+
+
+def _dk_assumed(st: Stackup, layer_id: int) -> bool:
+    """Whether a dielectric beside *layer_id* carries a default Dk."""
+    c = st.layer(layer_id)
+    return any(g is not None and g.dk_assumed for g in (c.above, c.below))
 
 
 @dataclass(frozen=True)

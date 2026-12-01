@@ -9,10 +9,11 @@ the adjacent copper layers (see :mod:`tysa.solver2d.board_xsec`).
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from tysa.board import NET_SIGNAL, Board
+from tysa.targets import Target
 from tysa.solver2d.board_xsec import TraceImpedance, trace_impedance
 
 #: Widths closer than this are the same width (mm).
@@ -31,10 +32,17 @@ class ImpedanceRow:
     z0: float
     eps_eff: float
     delay_ps_per_mm: float
+    #: Typical deviation of ``z0`` and what it rests on (tysa.accuracy).
+    accuracy_pct: float = 0.5
+    accuracy_level: str = "field solver"
 
     @property
     def delay_ps(self) -> float:
         return self.delay_ps_per_mm * self.length_mm
+
+    @property
+    def accuracy(self) -> str:
+        return f"{self.accuracy_level} ±{self.accuracy_pct:g} %"
 
 
 def routed_widths(board: Board, nets: Iterable[str] | None = None
@@ -74,5 +82,112 @@ def impedance_rows(board: Board, nets: Iterable[str] | None = None,
         rows.append(ImpedanceRow(net=net, layer_id=lid, layer=names.get(lid, str(lid)),
                                  width_mm=w, length_mm=length, kind=z.kind, refs=z.refs,
                                  z0=z.z0, eps_eff=z.eps_eff,
-                                 delay_ps_per_mm=z.delay_ps_per_mm))
+                                 delay_ps_per_mm=z.delay_ps_per_mm,
+                                 accuracy_pct=z.accuracy_pct,
+                                 accuracy_level=z.accuracy_level))
     return rows
+
+
+# --- against targets ---------------------------------------------------------------
+
+PASS = "PASS"
+FAIL = "FAIL"
+UNCHECKED = "UNCHECKED"
+
+
+@dataclass(frozen=True, slots=True)
+class RowCheck:
+    """One impedance row against its net's target."""
+    target: Target | None
+    #: The impedance compared: Z0, or Zdiff for a differential target.
+    z: float
+    is_diff: bool
+    #: False for a differential target where this layer has no coupled
+    #: stretch (Zdiff is then twice Z0: the legs run apart).
+    coupled: bool
+    dev_pct: float | None
+    status: str
+
+
+def pair_zdiff(board: Board, nets: Iterable[str],
+               progress: Callable[[int, int], None] | None = None
+               ) -> dict[tuple[str, int], float]:
+    """Length-weighted differential impedance per (net, layer) of the
+    coupled stretches of every declared pair with a leg in *nets*, from the
+    field solver at each stretch's measured gap."""
+    from tysa.importers.netclasses import design_classes
+    from tysa.sim.channel import pair_sections, pair_stretches
+    wanted = set(nets)
+    pairs = [p for p in design_classes(board).diff_pairs
+             if (p.positive in wanted or p.negative in wanted)
+             and p.positive in board.nets and p.negative in board.nets]
+    out: dict[tuple[str, int], float] = {}
+    for i, p in enumerate(pairs):
+        try:
+            secs = pair_sections(board, pair_stretches(board, p.positive, p.negative))
+        except Exception:  # noqa: BLE001 - one bad pair must not stop the table
+            secs = []
+        by_layer: dict[int, list[tuple[float, float]]] = defaultdict(list)
+        for sec in secs:
+            by_layer[sec.layer_id].append((sec.length_mm, sec.zdiff))
+        for lid, items in by_layer.items():
+            total = sum(ln for ln, _ in items)
+            if total > 0:
+                z = sum(ln * zd for ln, zd in items) / total
+                out[(p.positive, lid)] = out[(p.negative, lid)] = z
+        if progress is not None:
+            progress(i + 1, len(pairs))
+    return out
+
+
+def evaluate(rows: list[ImpedanceRow], targets: Mapping[str, Target],
+             zdiff: Mapping[tuple[str, int], float] | None = None) -> list[RowCheck]:
+    """Each row against its net's target (``UNCHECKED`` with none)."""
+    zdiff = zdiff or {}
+    out = []
+    for r in rows:
+        t = targets.get(r.net)
+        if t is None:
+            out.append(RowCheck(None, r.z0, False, True, None, UNCHECKED))
+            continue
+        if t.diff:
+            zd = zdiff.get((r.net, r.layer_id))
+            z, coupled = (zd, True) if zd is not None else (2.0 * r.z0, False)
+        else:
+            z, coupled = r.z0, True
+        dev = (z - t.z_ohm) / t.z_ohm * 100.0
+        out.append(RowCheck(t, z, t.diff, coupled, dev,
+                            PASS if abs(dev) <= t.tol_pct else FAIL))
+    return out
+
+
+@dataclass(frozen=True, slots=True)
+class NetCheck:
+    """A net's routing against its target, over all its rows."""
+    net: str
+    length_mm: float
+    #: Length-weighted mean deviation, and the share of length in tolerance.
+    dev_pct: float | None
+    within: float
+    status: str
+
+
+def net_checks(rows: list[ImpedanceRow], checks: list[RowCheck]) -> dict[str, NetCheck]:
+    """Per net: the length-weighted deviation from its target and the share
+    of its length inside the tolerance. A net fails when more than 5 % of
+    its routed length is outside (short necks at pads and vias are let
+    through)."""
+    acc: dict[str, list[tuple[float, RowCheck]]] = defaultdict(list)
+    for r, c in zip(rows, checks, strict=True):
+        acc[r.net].append((r.length_mm, c))
+    out: dict[str, NetCheck] = {}
+    for net, items in acc.items():
+        total = sum(ln for ln, _ in items)
+        judged = [(ln, c) for ln, c in items if c.dev_pct is not None]
+        if not judged or total <= 0:
+            out[net] = NetCheck(net, total, None, 0.0, UNCHECKED)
+            continue
+        dev = sum(ln * (c.dev_pct or 0.0) for ln, c in judged) / sum(ln for ln, _ in judged)
+        within = sum(ln for ln, c in judged if c.status == PASS) / total
+        out[net] = NetCheck(net, total, dev, within, PASS if within >= 0.95 else FAIL)
+    return out

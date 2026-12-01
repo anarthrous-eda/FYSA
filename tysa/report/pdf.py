@@ -100,17 +100,20 @@ def render_pdf(r: Report) -> bytes:
     s = r.settings
     story.append(Paragraph("3 · Trace impedance", st["h2"]))
     story.append(Paragraph(
-        (f"Target {s.z0_target:g} Ω ± {s.z0_tol_pct:g} %." if s.z0_target is not None
-         else "No target set: values are listed, not checked.")
+        (r.target_note or (
+            f"Target {s.z0_target:g} Ω ± {s.z0_tol_pct:g} %." if s.z0_target is not None
+            else "No target set: values are listed, not checked."))
         + " One row per net, layer and width.", st["muted"]))
     story.append(_table(
         ["Net", "Tag", "Layer", "Width (mm)", "Length (mm)", "Z0 (Ω)", "Eff. Dk",
-         "Delay (ps)", "Kind / reference", "Check"],
+         "Delay (ps)", "Kind / reference", "Target", "Dev. (%)", "Check"],
         [[c.net, c.tag, c.layer, f"{c.width_mm:g}", f"{c.length_mm:.1f}", f"{c.z0:.1f}",
-          f"{c.eps_eff:.2f}", f"{c.delay_ps:.0f}", f"{c.kind} / {c.refs}", c.status.lower()]
+          f"{c.eps_eff:.2f}", f"{c.delay_ps:.0f}", f"{c.kind} / {c.refs}", c.target or "-",
+          "-" if c.dev_pct is None else f"{c.dev_pct:+.1f}", c.status.lower()]
          for c in r.impedance],
-        widths=[42 * mm, 18 * mm, 22 * mm, 18 * mm, 20 * mm, 16 * mm, 16 * mm, 18 * mm,
-                66 * mm, 18 * mm], status_col=9, statuses=[c.status for c in r.impedance]))
+        widths=[38 * mm, 16 * mm, 20 * mm, 16 * mm, 18 * mm, 14 * mm, 14 * mm, 16 * mm,
+                44 * mm, 28 * mm, 14 * mm, 16 * mm], status_col=11,
+        statuses=[c.status for c in r.impedance]))
     story.append(Paragraph("4 · Aggressors and victims", st["h2"]))
     if r.signals:
         story.append(_table(["Signal", "Tag", "Nets", "Series parts", "Shunts", "Routed (mm)"],

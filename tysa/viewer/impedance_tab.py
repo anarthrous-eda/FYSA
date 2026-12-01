@@ -1,9 +1,19 @@
-"""The Impedance tab: every routed signal's impedance, and a calculator.
+"""The Impedance tab: every routed signal's impedance against its target,
+its impedance along the path with a TDR, and a calculator.
 
 The table lists each (signal net, layer, width) with Z0, effective Dk and
-delay from the 2D field solver; solving runs in a worker thread (each
-distinct layer and width once, then cached). The calculator solves one
-trace, or a pair, on any layer of the stackup.
+delay from the 2D field solver, the net's **target** (from its net class:
+:mod:`tysa.targets`), the deviation from it, a status and the solver's
+typical accuracy for that kind of section. Solving runs in a worker thread
+(each distinct layer and width once, then cached). Tiles above the table
+count the nets on and off target.
+
+Picking a row draws **Along the path**: the impedance of each section from
+the net's transmitter to its receiver, with the TDR over it
+(:mod:`tysa.sim.tdr`). Moving the cursor over the plot marks that position
+on the board (:attr:`ImpedanceTab.probe`).
+
+The calculator solves one trace, or a pair, on any layer of the stackup.
 """
 from __future__ import annotations
 
@@ -12,7 +22,10 @@ from collections.abc import Callable
 
 from PySide6.QtCore import QObject, Qt, QThread, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -20,23 +33,39 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QProgressBar,
     QPushButton,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from tysa.board import Board
-from tysa.impedance import ImpedanceRow, impedance_rows
+from tysa.impedance import (
+    FAIL,
+    PASS,
+    UNCHECKED,
+    ImpedanceRow,
+    NetCheck,
+    RowCheck,
+    evaluate,
+    impedance_rows,
+    net_checks,
+    pair_zdiff,
+)
 from tysa.solver2d.board_xsec import pair_impedance, trace_impedance
 from tysa.viewer.fypa_copies.table_export import TableCsvExport
 from tysa.viewer.fypa_copies.table_filter import TableColumnFilter
+from tysa.viewer.kpi import KpiStrip, status_item
 
 log = logging.getLogger(__name__)
 
 COLUMNS = ["Net", "Layer", "Width (mm)", "Length (mm)", "Z0 (Ω)", "Eff. Dk",
-           "Delay (ps)", "Kind", "Reference planes"]
-NUMERIC = (2, 3, 4, 5, 6)
+           "Delay (ps)", "Kind", "Reference planes", "Target (Ω)", "Compared (Ω)",
+           "Deviation (%)", "Status", "Accuracy"]
+NUMERIC = (2, 3, 4, 5, 6, 10, 11)
+COL_TARGET, COL_COMPARED, COL_DEV, COL_STATUS, COL_ACCURACY = 9, 10, 11, 12, 13
 
 
 class _Worker(QObject):
@@ -44,14 +73,24 @@ class _Worker(QObject):
     done = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, board: Board) -> None:
+    def __init__(self, board: Board, project) -> None:
         super().__init__()
         self.board = board
+        self.project = project
 
     def run(self) -> None:
         try:
             rows = impedance_rows(self.board, progress=self.progress.emit)
-            self.done.emit(rows)
+            zdiff = {}
+            try:
+                from tysa.targets import net_targets
+                targets = net_targets(self.board, self.project)
+                diff = {r.net for r in rows if r.net in targets and targets[r.net].diff}
+                if diff:
+                    zdiff = pair_zdiff(self.board, diff)
+            except Exception:  # noqa: BLE001 - the table still lists Z0
+                log.exception("Pair impedances failed")
+            self.done.emit((rows, zdiff))
         except Exception as e:  # noqa: BLE001 - shown to the user
             log.exception("Impedance solve failed")
             self.failed.emit(f"{type(e).__name__}: {e}")
@@ -70,6 +109,131 @@ def _txt(text: str) -> QTableWidgetItem:
     return it
 
 
+def _path_job(*, board, project, nets, progress):
+    from tysa.sim.tdr import net_path_profile
+    progress(f"Path of {' / '.join(nets)}…")
+    return net_path_profile(board, project, nets)
+
+
+class _PathOwner(QObject):
+    """Receives the path run's signals for the tab (the tab's own
+    ``_on_...`` slots belong to the impedance solve)."""
+
+    def __init__(self, tab) -> None:
+        super().__init__(tab)
+        self.tab = tab
+
+    def _on_progress(self, _msg: str) -> None:
+        pass
+
+    def _on_done(self, res) -> None:
+        self.tab._show_profile(res)
+
+    def _on_failed(self, msg: str) -> None:
+        self.tab.profile = None
+        self.tab.path_note.setText(f"Path failed: {msg}")
+
+    def _on_finished(self) -> None:
+        self.tab._path_finished()
+
+
+class ClassTargetsDialog(QDialog):
+    """Target impedance and interface profile per net class."""
+
+    def __init__(self, board, project, parent=None) -> None:
+        super().__init__(parent)
+        from tysa import profiles as prof
+        from tysa.importers.netclasses import design_classes
+        from tysa.targets import class_targets
+        self.setWindowTitle("Class targets")
+        self.resize(820, 460)
+        self.project = project
+        lay = QVBoxLayout(self)
+        info = QLabel(
+            "A net class's target impedance comes from the row here, else from its name "
+            "(50Z, 90Z_Diff, DIFF100), else from an interface keyword in its name (an "
+            "assumption). Type a target, or pick a profile to take the interface's "
+            "impedance and, on the Channels tab, its rate and guide limits. Blank the "
+            "target and set the profile to (from the name) to go back to the name.")
+        info.setWordWrap(True)
+        lay.addWidget(info)
+        dc = design_classes(board)
+        current = class_targets(board, project)
+        user = {str(k).lower(): v for k, v in
+                ((project.targets or {}).get("classes") or {}).items()}
+        self.table = QTableWidget(len(dc.net_classes), 6)
+        self.table.setHorizontalHeaderLabels(
+            ["Class", "Nets", "Target (Ω)", "Differential", "Tolerance (%)", "Profile"])
+        self.table.verticalHeader().setVisible(False)
+        self._profiles = [("", "(from the name)")] + [
+            (p.id, p.label) for p in prof.all_profiles().values()]
+        self.rows: list[tuple[str, QLineEdit, QCheckBox, QLineEdit, QComboBox]] = []
+        for i, (cls, members) in enumerate(sorted(dc.net_classes.items())):
+            self.table.setItem(i, 0, _txt(cls))
+            self.table.setItem(i, 1, _num(str(len(members)), len(members)))
+            t = current.get(cls)
+            u = user.get(cls.lower()) or {}
+            z = QLineEdit("" if u.get("z_ohm") is None else f"{float(u['z_ohm']):g}")
+            z.setPlaceholderText("-" if t is None else f"{t.z_ohm:g} ({t.source})")
+            d = QCheckBox()
+            d.setChecked(bool(u["diff"]) if u.get("diff") is not None
+                         else (t.diff if t is not None else False))
+            tol = QLineEdit("" if u.get("tol_pct") is None else f"{float(u['tol_pct']):g}")
+            tol.setPlaceholderText("10" if t is None else f"{t.tol_pct:g}")
+            combo = QComboBox()
+            for k, (pid, label) in enumerate(self._profiles):
+                combo.addItem(label, pid)
+                p = prof.get(pid)
+                if p is not None and (p.note or p.basis):
+                    combo.setItemData(k, f"{p.describe()}. {p.note} {p.basis}".strip(),
+                                      Qt.ItemDataRole.ToolTipRole)
+            combo.setCurrentIndex(max(combo.findData(u.get("profile") or ""), 0))
+            if t is not None and t.profile and not u.get("profile"):
+                combo.setItemText(0, f"(from the name: {t.profile})")
+            self.table.setCellWidget(i, 2, z)
+            self.table.setCellWidget(i, 3, d)
+            self.table.setCellWidget(i, 4, tol)
+            self.table.setCellWidget(i, 5, combo)
+            self.rows.append((cls, z, d, tol, combo))
+        self.table.resizeColumnsToContents()
+        self.table.setColumnWidth(2, 170)
+        lay.addWidget(self.table, 1)
+        if not dc.net_classes:
+            lay.addWidget(QLabel("This design has no net classes. Add them in the design, or "
+                                 "use the fallback target on the Impedance tab."))
+        note = QLabel("Profile limits are guide values for a first look, not a standard's "
+                      "compliance limits. Hover a profile to see which of its numbers were "
+                      "checked against published sources (tysa/data/profiles.json; your own "
+                      "in ~/.tysa/profiles.json).")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
+                              | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def apply(self) -> None:
+        """Write the rows into the project's targets."""
+        classes: dict[str, dict] = {}
+        for cls, z, d, tol, combo in self.rows:
+            entry: dict = {}
+            try:
+                if z.text().strip():
+                    entry["z_ohm"] = float(z.text())
+                if tol.text().strip():
+                    entry["tol_pct"] = float(tol.text())
+            except ValueError:
+                continue
+            pid = combo.currentData()
+            if pid:
+                entry["profile"] = pid
+            if entry:
+                entry["diff"] = d.isChecked()
+                classes[cls] = entry
+        self.project.targets = {**(self.project.targets or {}), "classes": classes}
+
+
 class ImpedanceTab(QWidget):
     """Owned by the main window; ``set_board`` on every load."""
 
@@ -77,14 +241,26 @@ class ImpedanceTab(QWidget):
     netPicked = Signal(str)
     #: The impedances were computed for the current setup.
     computed = Signal()
+    #: The targets changed (the window saves the project).
+    targetsChanged = Signal()
+    #: A position along the profiled path under the plot cursor: x, y (mm)
+    #: and the layer id (-1 on a via); (nan, nan, -1) when the cursor leaves.
+    probe = Signal(float, float, int)
 
     def __init__(self, notify: Callable[[str], None], file_stem: Callable[[], str],
                  start_dir: Callable[[], str], parent=None) -> None:
         super().__init__(parent)
         self.board: Board | None = None
+        self.project = None
         self.rows: list[ImpedanceRow] = []
+        self.checks: list[RowCheck] = []
+        self.nets: dict[str, NetCheck] = {}
+        self.zdiff: dict[tuple[str, int], float] = {}
+        self.profile = None                       # tysa.sim.tdr.PathProfile
+        self._profile_for: tuple[str, ...] = ()
         self._thread: QThread | None = None
         self._worker: _Worker | None = None
+        self.notify = notify
         lay = QVBoxLayout(self)
 
         bar = QHBoxLayout()
@@ -102,11 +278,17 @@ class ImpedanceTab(QWidget):
         self.filter_edit.setClearButtonEnabled(True)
         self.filter_edit.textChanged.connect(self._apply_filter)
         bar.addWidget(self.filter_edit, 1)
+        self.targets_btn = QPushButton("Class targets…")
+        self.targets_btn.setToolTip("Target impedance and interface profile per net class "
+                                    "(read from the class names by default)")
+        self.targets_btn.clicked.connect(self.edit_class_targets)
+        bar.addWidget(self.targets_btn)
         self.target_edit = QLineEdit()
-        self.target_edit.setPlaceholderText("Target Z0, e.g. 50")
-        self.target_edit.setMaximumWidth(140)
-        self.target_edit.setToolTip("Mark rows more than 10 % off this impedance")
-        self.target_edit.textChanged.connect(self._mark_target)
+        self.target_edit.setPlaceholderText("Fallback target, e.g. 50")
+        self.target_edit.setMaximumWidth(170)
+        self.target_edit.setToolTip("Single-ended target (± 10 %) for every net whose class "
+                                    "has none; saved with the project")
+        self.target_edit.textChanged.connect(self._on_fallback)
         bar.addWidget(self.target_edit)
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
@@ -121,11 +303,39 @@ class ImpedanceTab(QWidget):
                                      file_stem=file_stem, start_dir=start_dir, notify=notify)
         bar.addWidget(self.export.make_button())
         lay.addLayout(bar)
-        self.note = QLabel("Reference planes are the adjacent copper layers, taken as solid. "
-                           "Conductor loss is not modelled.")
+        self.kpi = KpiStrip()
+        lay.addWidget(self.kpi)
+        self.note = QLabel("")
         self.note.setWordWrap(True)
         lay.addWidget(self.note)
-        lay.addWidget(self.table, 1)
+        self._set_note()
+
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.addWidget(self.table)
+        self.views = QTabWidget()
+        split.addWidget(self.views)
+        split.setSizes([420, 300])
+        lay.addWidget(split, 1)
+
+        # --- along the path -----------------------------------------------------
+        from tysa.viewer.plotting import PlotCanvas
+        from tysa.viewer.sim_worker import BackgroundRun
+        pw = QWidget()
+        pl = QVBoxLayout(pw)
+        pl.setContentsMargins(0, 0, 0, 0)
+        self.path_plot = PlotCanvas()
+        self.path_plot.clear("Pick a row to see its net's impedance along the path.")
+        self.path_plot.canvas.mpl_connect("motion_notify_event", self._on_plot_move)
+        self.path_plot.canvas.mpl_connect("axes_leave_event", self._on_plot_leave)
+        self.path_plot.canvas.mpl_connect("figure_leave_event", self._on_plot_leave)
+        pl.addWidget(self.path_plot, 1)
+        self.path_note = QLabel("")
+        self.path_note.setWordWrap(True)
+        self.path_note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        pl.addWidget(self.path_note)
+        self.views.addTab(pw, "Along the path")
+        self.path_runner = BackgroundRun(_PathOwner(self))
+        self._path_pending: tuple[str, ...] | None = None
 
         g = QGroupBox("Cross-section calculator")
         f = QFormLayout(g)
@@ -142,18 +352,37 @@ class ImpedanceTab(QWidget):
         f.addRow("Pair gap (mm)", self.calc_gap)
         f.addRow("", btn)
         f.addRow("Result", self.calc_out)
-        lay.addWidget(g)
+        self.views.addTab(g, "Calculator")
 
     # --- data ------------------------------------------------------------------
 
-    def set_board(self, board: Board) -> None:
+    def _set_note(self, extra: str = "") -> None:
+        self.note.setText(
+            "Reference planes are the adjacent copper layers, taken as solid; conductor "
+            "loss is not in the impedance. A net's target comes from its net class "
+            "(Class targets…), else the fallback. A differential target compares Zdiff of "
+            "the coupled stretches (twice Z0 where the legs run apart). Accuracy is the "
+            "solver's typical deviation for that kind of section." + extra)
+
+    def set_board(self, board: Board, project=None) -> None:
         self.board = board
-        self.rows = []
+        if project is not None:
+            self.project = project
+        self.rows, self.checks, self.nets, self.zdiff = [], [], {}, {}
+        self.profile, self._profile_for = None, ()
         self.table.setRowCount(0)
+        self.kpi.clear()
+        self.path_plot.clear("Pick a row to see its net's impedance along the path.")
+        self.path_note.setText("")
         self.calc_layer.clear()
         for c in board.stackup.copper:
             self.calc_layer.addItem(c.name, c.layer_id)
         self.calc_out.setText("")
+        from tysa.targets import fallback_target
+        fb = fallback_target(self.project)
+        self.target_edit.blockSignals(True)
+        self.target_edit.setText("" if fb is None else f"{fb[0]:g}")
+        self.target_edit.blockSignals(False)
 
     def compute(self) -> None:
         if self.board is None or self._thread is not None:
@@ -162,7 +391,7 @@ class ImpedanceTab(QWidget):
         self.progress.setVisible(True)
         self.progress.setValue(0)
         thread = QThread(self)
-        worker = _Worker(self.board)
+        worker = _Worker(self.board, self.project)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.progress.connect(self._on_progress)
@@ -191,7 +420,7 @@ class ImpedanceTab(QWidget):
         self.progress.setFormat(f"Solving {done} / {total}")
 
     def _on_failed(self, msg: str) -> None:
-        self.note.setText(f"Impedance solve failed: {msg}")
+        self._set_note(f" Impedance solve failed: {msg}")
 
     def _on_finished(self) -> None:
         if self._thread is not None:
@@ -202,13 +431,21 @@ class ImpedanceTab(QWidget):
         self.compute_btn.setEnabled(True)
         self.progress.setVisible(False)
 
-    def _on_done(self, rows: list[ImpedanceRow]) -> None:
-        self.rows = rows
+    def _path_finished(self) -> None:
+        pending, self._path_pending = self._path_pending, None
+        if pending is not None and pending != self._profile_for:
+            self._start_path(pending)
+
+    def _on_done(self, res) -> None:
+        rows, zdiff = res
+        self.rows, self.zdiff = rows, zdiff
         t = self.table
         t.setSortingEnabled(False)
         t.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            t.setItem(i, 0, _txt(r.net))
+            name = _txt(r.net)
+            name.setData(Qt.ItemDataRole.UserRole + 1, i)
+            t.setItem(i, 0, name)
             t.setItem(i, 1, _txt(r.layer))
             t.setItem(i, 2, _num(f"{r.width_mm:.4g}", r.width_mm))
             t.setItem(i, 3, _num(f"{r.length_mm:.2f}", r.length_mm))
@@ -217,13 +454,120 @@ class ImpedanceTab(QWidget):
             t.setItem(i, 6, _num(f"{r.delay_ps:.1f}", r.delay_ps))
             t.setItem(i, 7, _txt(r.kind))
             t.setItem(i, 8, _txt(" / ".join(r.refs)))
+            acc = _txt(r.accuracy)
+            acc.setToolTip("How far this kind of cross-section typically is from its "
+                           "reference (docs/validation.md). It covers the solve, not what "
+                           "the model leaves out: solid reference planes, rectangular "
+                           "traces, the stackup's Dk.")
+            t.setItem(i, COL_ACCURACY, acc)
         t.setSortingEnabled(True)
+        self._evaluate()
         t.resizeColumnsToContents()
-        self._mark_target()
         self._apply_filter()
         self.computed.emit()
         log.info("Impedance: %d rows from %d distinct cross-sections", len(rows),
                  len({(r.layer_id, r.width_mm) for r in rows}))
+
+    # --- targets -----------------------------------------------------------------
+
+    def _evaluate(self) -> None:
+        """Judge the rows against the current targets and refresh the status
+        cells and the tiles (no solve)."""
+        if self.board is None or not self.rows:
+            return
+        from PySide6.QtGui import QBrush, QColor
+
+        from tysa.targets import net_targets
+        from tysa.viewer.fypa_copies.theme import _T
+        try:
+            targets = net_targets(self.board, self.project)
+        except Exception:  # noqa: BLE001 - classes are optional
+            log.exception("Targets failed")
+            targets = {}
+        self.checks = evaluate(self.rows, targets, self.zdiff)
+        self.nets = net_checks(self.rows, self.checks)
+        t = self.table
+        sorting = t.isSortingEnabled()
+        t.setSortingEnabled(False)
+        for row in range(t.rowCount()):
+            it = t.item(row, 0)
+            if it is None:
+                continue
+            c = self.checks[it.data(Qt.ItemDataRole.UserRole + 1)]
+            if c.target is None:
+                cells = [_txt("-"), _txt("-"), _txt("-")]
+            else:
+                tgt = _txt(f"{c.target.z_ohm:g}{' diff' if c.is_diff else ''} "
+                           f"± {c.target.tol_pct:g} %")
+                tgt.setToolTip(c.target.describe())
+                comp = _num(f"{c.z:.1f}" + ("" if c.coupled else " (uncoupled)"), c.z)
+                if not c.coupled:
+                    comp.setToolTip("No coupled stretch of the pair on this layer: twice Z0.")
+                cells = [tgt, comp, _num(f"{c.dev_pct:+.1f}", c.dev_pct or 0.0)]
+            for col, cell in zip((COL_TARGET, COL_COMPARED, COL_DEV), cells, strict=True):
+                t.setItem(row, col, cell)
+            t.setItem(row, COL_STATUS, status_item(c.status))
+            z = t.item(row, 4)
+            if z is not None:
+                off = c.status == FAIL
+                z.setBackground(QBrush(QColor(_T()["warn_bg"])) if off else QBrush())
+                z.setForeground(QBrush(QColor(_T()["warn_fg"])) if off else QBrush())
+        t.setSortingEnabled(sorting)
+        judged = [n for n in self.nets.values() if n.status != UNCHECKED]
+        fails = [n for n in judged if n.status == FAIL]
+        total = sum(n.length_mm for n in judged)
+        within = sum(n.length_mm * n.within for n in judged)
+        tiles = [(str(len(self.nets)), "routed nets", ""),
+                 (str(len(judged)), "nets with a target", "")]
+        if judged:
+            tiles.append((f"{within / total:.0%}" if total > 0 else "-",
+                          "of their length in tolerance",
+                          "pass" if not fails else "warn"))
+            tiles.append((str(len(judged) - len(fails)), "nets on target", "pass"))
+            tiles.append((str(len(fails)), "nets off target", "fail" if fails else "pass"))
+        else:
+            tiles.append(("0", "judged: no targets set", "warn"))
+        self.kpi.set_tiles(tiles)
+
+    def _mark_target(self) -> None:
+        """Kept for callers of the old name: re-judge the rows."""
+        self._evaluate()
+
+    def _on_fallback(self) -> None:
+        if self.project is None:
+            self._evaluate()
+            return
+        text = self.target_edit.text().strip()
+        t = dict(self.project.targets or {})
+        try:
+            z = float(text) if text else 0.0
+        except ValueError:
+            return
+        if z > 0:
+            t["fallback_ohm"] = z
+        else:
+            t.pop("fallback_ohm", None)
+        self.project.targets = t
+        self._evaluate()
+        self.targetsChanged.emit()
+
+    def edit_class_targets(self) -> None:
+        if self.board is None or self.project is None:
+            return
+        dlg = ClassTargetsDialog(self.board, self.project, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        dlg.apply()
+        self.targetsChanged.emit()
+        if self.rows:
+            # A class that became differential needs its pair impedances.
+            self.compute()
+
+    def net_status(self) -> dict[str, NetCheck]:
+        """Per net: deviation and status (for colouring the board)."""
+        return dict(self.nets)
+
+    # --- table -------------------------------------------------------------------
 
     def _apply_filter(self) -> None:
         text = self.filter_edit.text().strip().lower()
@@ -232,29 +576,124 @@ class ImpedanceTab(QWidget):
             show = it is not None and (not text or text in it.text().lower())
             self.table.setRowHidden(row, not (show and self.col_filter.accepts(row)))
 
-    def _mark_target(self) -> None:
-        from PySide6.QtGui import QBrush, QColor
-
-        from tysa.viewer.fypa_copies.theme import _T
-        try:
-            target = float(self.target_edit.text())
-        except ValueError:
-            target = None
-        for row in range(self.table.rowCount()):
-            it = self.table.item(row, 4)
-            if it is None:
-                continue
-            z = it.data(Qt.ItemDataRole.UserRole)
-            off = target is not None and z is not None and abs(z - target) > 0.1 * target
-            it.setBackground(QBrush(QColor(_T()["warn_bg"])) if off else QBrush())
-            it.setForeground(QBrush(QColor(_T()["warn_fg"])) if off else QBrush())
-
     def _on_pick(self) -> None:
         rows = self.table.selectionModel().selectedRows()
         if rows:
             it = self.table.item(rows[0].row(), 0)
             if it is not None:
                 self.netPicked.emit(it.text())
+                self.show_path(it.text())
+
+    # --- along the path -------------------------------------------------------------
+
+    def show_path(self, net: str) -> None:
+        """Profile *net* (with its partner, when it is one leg of a pair
+        with a differential target) in the background."""
+        if self.board is None or net not in self.board.nets:
+            return
+        nets: tuple[str, ...] = (net,)
+        try:
+            from tysa.importers.netclasses import design_classes
+            pair = next((p for p in design_classes(self.board).diff_pairs
+                         if net in (p.positive, p.negative)), None)
+            if pair is not None and pair.positive in self.board.nets \
+                    and pair.negative in self.board.nets:
+                nets = (pair.positive, pair.negative)
+        except Exception:  # noqa: BLE001 - classes are optional
+            pass
+        if nets == self._profile_for:
+            return
+        if self.path_runner.busy:
+            self._path_pending = nets
+            return
+        self._start_path(nets)
+
+    def _start_path(self, nets: tuple[str, ...]) -> None:
+        self._profile_for = nets
+        self.path_note.setText(f"Working out the path of {' / '.join(nets)}…")
+        self.path_runner.start(_path_job, board=self.board, project=self.project,
+                               nets=list(nets))
+
+    def wait_path(self, timeout_s: float = 120.0) -> bool:
+        return self.path_runner.wait(timeout_s)
+
+    def _show_profile(self, p) -> None:
+        import numpy as np
+
+        from tysa.viewer.fypa_copies.theme import _T
+        from tysa.viewer.plotting import SERIES
+        self.profile = p
+        self.path_plot.clear()
+        if p is None:
+            self.path_plot.clear("This net has no active pin or connector to start from.")
+            self.path_note.setText("")
+            return
+        if not p.sections:
+            self.path_plot.clear("No routed path joins the net's two ends.")
+            self.path_note.setText(" ".join(p.notes))
+            return
+        ax = self.path_plot.axes()
+        what = "Zdiff" if p.is_pair else "Z0"
+        xs, zs = [], []
+        for s in p.sections:
+            if s.kind == "via":
+                ax.axvline(s.start_mm, color=_T()["fg_dim"], ls=":", lw=1)
+                continue
+            xs += [s.start_mm, s.end_mm, np.nan]
+            zs += [s.z, s.z, np.nan]
+        ax.plot(xs, zs, color=SERIES[0], lw=2.0, label=f"{what} of each section (field solver)")
+        if p.tdr_z.size:
+            sel = (p.tdr_d >= -0.5) & (p.tdr_d <= p.length_mm + 0.5)
+            ax.plot(p.tdr_d[sel], p.tdr_z[sel], color=SERIES[1], lw=1.2,
+                    label=f"TDR, {p.rise_s * 1e12:g} ps edge")
+        target = self._target_of(p.nets[0])
+        if target is not None and target.diff == p.is_pair:
+            lo, hi = target.window
+            ax.axhspan(lo, hi, color=SERIES[2], alpha=0.12,
+                       label=f"target {target.z_ohm:g} Ω ± {target.tol_pct:g} %")
+        ax.set_xlabel(f"Distance from {p.tx} (mm); dotted lines are vias")
+        ax.set_ylabel(f"{what} (Ω)")
+        ax.set_title(f"{p.name}: {p.tx} to {p.rx}")
+        ax.set_xlim(0.0, max(p.length_mm, 1e-3))
+        ax.legend(fontsize=8, loc="best")
+        self.path_plot.draw()
+        zr, tr = p.z_range, p.tdr_range
+        parts = [f"{p.length_mm:.1f} mm, {p.delay_s * 1e12:.0f} ps, "
+                 f"{sum(1 for s in p.sections if s.kind == 'via')} via(s)."]
+        if zr is not None:
+            parts.append(f"{what} of the sections {zr[0]:.1f} to {zr[1]:.1f} Ω.")
+        if tr is not None:
+            parts.append(f"TDR {tr[0]:.1f} to {tr[1]:.1f} Ω (series loss lifts it along the "
+                         "line, as on an instrument).")
+        parts.append("Move the cursor over the plot to mark that position on the board.")
+        self.path_note.setText(" ".join(parts + list(p.notes)))
+
+    def _target_of(self, net: str):
+        try:
+            from tysa.targets import net_targets
+            return net_targets(self.board, self.project).get(net)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _on_plot_move(self, ev) -> None:
+        p = self.profile
+        if p is None or ev.inaxes is None or ev.xdata is None or not p.sections:
+            return
+        self.probe_at(float(ev.xdata))
+
+    def probe_at(self, d_mm: float) -> None:
+        """Mark the position *d_mm* along the profiled path."""
+        p = self.profile
+        if p is None:
+            return
+        pt = p.point_at(d_mm)
+        if pt is None:
+            self.probe.emit(float("nan"), float("nan"), -1)
+        else:
+            self.probe.emit(pt[0], pt[1], -1 if pt[2] is None else int(pt[2]))
+
+    def _on_plot_leave(self, _ev=None) -> None:
+        self.probe.emit(float("nan"), float("nan"), -1)
 
     # --- calculator ---------------------------------------------------------------
 
@@ -272,7 +711,8 @@ class ImpedanceTab(QWidget):
             self.calc_out.setText("Width and gap must be positive.")
             return
         z = trace_impedance(self.board.stackup, lid, w)
-        text = (f"{z.kind}, reference {' / '.join(z.refs)}: Z0 {z.z0:.2f} Ω, "
+        text = (f"{z.kind}, reference {' / '.join(z.refs)}: Z0 {z.z0:.2f} Ω "
+                f"({z.accuracy_level} ±{z.accuracy_pct:g} %), "
                 f"eff. Dk {z.eps_eff:.3f}, {z.delay_ps_per_mm:.3f} ps/mm")
         if gap is not None:
             q = pair_impedance(self.board.stackup, lid, w, gap)
@@ -280,3 +720,6 @@ class ImpedanceTab(QWidget):
                      f"Zeven {q.z_even:.2f} Ω, kL {q.k_l:.4f}, kC {q.k_c:.4f}, "
                      f"NEXT coefficient {q.next_coefficient:.4f}")
         self.calc_out.setText(text)
+
+
+__all__ = ["ImpedanceTab", "ClassTargetsDialog", "COLUMNS", "NUMERIC", "PASS", "FAIL"]

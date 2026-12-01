@@ -1277,16 +1277,24 @@ STOP_RED = "#d63939"
 
 
 def _shape_icon(colour: str, draw) -> QIcon:
-    """A small icon of one filled shape, drawn at 16 and 32 px."""
-    from PySide6.QtGui import QBrush, QColor, QPainter, QPixmap
+    """A small icon of one shape, drawn at 16, 24 and 32 px: shaded from a
+    lighter top to *colour*, with a thin near-black outline."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPixmap
     icon = QIcon()
-    for size in (16, 32):
+    base = QColor(colour)
+    for size in (16, 24, 32):
         pm = QPixmap(size, size)
         pm.fill(Qt.GlobalColor.transparent)
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(QColor(colour)))
+        grad = QLinearGradient(QPointF(0, size * 0.2), QPointF(0, size * 0.8))
+        grad.setColorAt(0.0, base.lighter(135))
+        grad.setColorAt(1.0, base.darker(110))
+        p.setBrush(QBrush(grad))
+        pen = QPen(QColor("#111111"), max(1.0, size / 22))
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
         draw(p, size)
         p.end()
         icon.addPixmap(pm)
@@ -1299,8 +1307,8 @@ def run_icon() -> QIcon:
     from PySide6.QtGui import QPolygonF
 
     def draw(p, n):
-        p.drawPolygon(QPolygonF([QPointF(n * 0.22, n * 0.12), QPointF(n * 0.88, n * 0.5),
-                                 QPointF(n * 0.22, n * 0.88)]))
+        p.drawPolygon(QPolygonF([QPointF(n * 0.28, n * 0.21), QPointF(n * 0.80, n * 0.5),
+                                 QPointF(n * 0.28, n * 0.79)]))
     return _shape_icon(RUN_GREEN, draw)
 
 
@@ -1309,7 +1317,7 @@ def stop_icon() -> QIcon:
     from PySide6.QtCore import QRectF
 
     def draw(p, n):
-        p.drawRoundedRect(QRectF(n * 0.18, n * 0.18, n * 0.64, n * 0.64), n * 0.08, n * 0.08)
+        p.drawRoundedRect(QRectF(n * 0.24, n * 0.24, n * 0.52, n * 0.52), n * 0.07, n * 0.07)
     return _shape_icon(STOP_RED, draw)
 
 

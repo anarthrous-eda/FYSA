@@ -9,10 +9,11 @@
   own icon rather than python.exe's; each window then gets the multi-size
   ``assets/icon.ico`` through Win32 ``WM_SETICON`` and the same ID through
   its property store.
-* **Logo pixmaps** for the launcher: the transparent eye and wordmark
-  (``tools/build_logo_assets.py`` builds them from the drafts). In the dark
-  theme the wordmark's black letters are drawn in the theme's text colour,
-  which they would otherwise disappear against.
+* **Logo pixmaps** for the launcher: the eye and wordmark drawn as vectors
+  (:mod:`tysa.viewer.logo`), so they are smooth at any size with a truly
+  transparent background. In the dark theme the wordmark's black letters
+  are drawn in the theme's text colour, which they would otherwise
+  disappear against.
 """
 from __future__ import annotations
 
@@ -21,13 +22,11 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtGui import QIcon, QPixmap
 
 _ASSETS = Path(__file__).resolve().parents[2] / "assets"
 _ICON_PATH_ICO: Path = _ASSETS / "icon.ico"
 _ICON_PATH_ICO_TITLE: Path = _ASSETS / "icon.ico"
-_EYE_PNG = _ASSETS / "logo" / "tysa_eye_transparent.png"
-_WORDMARK_PNG = _ASSETS / "logo" / "tysa_wordmark_transparent.png"
 _AUMID: str = "cutreedesigns.tysa.viewer"
 
 
@@ -36,7 +35,7 @@ def svg_pixmap(name: str, width: int) -> QPixmap | None:
     sharp on high-DPI screens; ``None`` when the file or Qt's SVG module is
     missing. FYPA's ``fypa.viewer.product_mode.svg_pixmap``, for the
     launcher's mode cards."""
-    from PySide6.QtCore import QRectF, QSize, Qt
+    from PySide6.QtCore import QRectF, QSize
     from PySide6.QtGui import QGuiApplication, QPainter
     try:
         from PySide6.QtSvg import QSvgRenderer
@@ -79,33 +78,17 @@ def apply_window_icon(window) -> None:
 
 
 def eye_pixmap(height: int) -> QPixmap | None:
-    if not _EYE_PNG.is_file():
-        return None
-    pm = QPixmap(str(_EYE_PNG))
-    return None if pm.isNull() else pm.scaledToHeight(height, Qt.TransformationMode.SmoothTransformation)
+    """The eye mark, *height* px high, drawn as vectors (:mod:`tysa.viewer.logo`)."""
+    from tysa.viewer.logo import eye_pixmap as draw
+    return draw(height)
 
 
 def wordmark_pixmap(height: int, dark: bool, text_colour: str = "#e6e6e6") -> QPixmap | None:
-    """The wordmark; with *dark*, its black letters recoloured to
-    *text_colour* (the coloured buffer triangles keep their colours)."""
-    if not _WORDMARK_PNG.is_file():
-        return None
-    pm = QPixmap(str(_WORDMARK_PNG))
-    if pm.isNull():
-        return None
-    pm = pm.scaledToHeight(height, Qt.TransformationMode.SmoothTransformation)
-    if not dark:
-        return pm
-    img = pm.toImage().convertToFormat(pm.toImage().Format.Format_ARGB32)
-    c = QColor(text_colour)
-    for y in range(img.height()):
-        for x in range(img.width()):
-            px = img.pixelColor(x, y)
-            if px.alpha() and max(px.red(), px.green(), px.blue()) < 70:
-                img.setPixelColor(x, y, QColor(c.red(), c.green(), c.blue(), px.alpha()))
-    out = QPixmap.fromImage(img)
-
-    return out
+    """The wordmark, drawn as vectors: black letters on a light theme, the
+    theme's *text_colour* on a dark one (the buffer triangles keep their
+    colours)."""
+    from tysa.viewer.logo import wordmark_pixmap as draw
+    return draw(height, text_colour if dark else "#000000")
 
 
 def _set_windows_app_user_model_id() -> None:

@@ -4,7 +4,9 @@ Channels (Phase 5).
 Each tab runs its analysis in the background (:mod:`tysa.viewer.sim_worker`)
 with the project's simulation settings and models (set on the Simulation
 tab), lists the results worst first in tables with FYPA's column filters
-and CSV export, and plots the selected row.
+and CSV export, and plots the selected row. A strip of summary tiles
+(:mod:`tysa.viewer.kpi`) above each table counts what passed and what was
+flagged.
 """
 from __future__ import annotations
 
@@ -34,6 +36,7 @@ from tysa.sim.settings import SimSettings
 from tysa.viewer.fypa_copies.table_export import TableCsvExport
 from tysa.viewer.fypa_copies.table_filter import TableColumnFilter
 from tysa.viewer.fypa_copies.theme import _T
+from tysa.viewer.kpi import KpiStrip, status_item
 from tysa.viewer.plotting import SERIES, PlotCanvas
 from tysa.viewer.sim_worker import BackgroundRun
 
@@ -126,6 +129,8 @@ class _SimTab(QWidget):
         self.status.setWordWrap(True)
         self.top.addWidget(self.status, 1)
         lay.addLayout(self.top)
+        self.kpi = KpiStrip()
+        lay.addWidget(self.kpi)
         self.body = QVBoxLayout()
         lay.addLayout(self.body, 1)
 
@@ -147,6 +152,12 @@ class _SimTab(QWidget):
     def clear(self) -> None:
         self.result = None
         self.status.setText("Not run yet.")
+        self.kpi.clear()
+
+    def statuses(self) -> dict[str, str]:
+        """Net -> PASS / WARN / FAIL from this tab's last run (for colouring
+        the board); empty before a run."""
+        return {}
 
     def _on_progress(self, msg: str) -> None:
         self.status.setText(msg)
@@ -332,7 +343,30 @@ class NoiseTab(_SimTab):
             + " ".join(sup.notes))
         if self.victims.table.rowCount():
             self.victims.table.selectRow(0)
+        over = [v for v in noise.victims
+                if (budgets[v.victim].peak_v if v.victim in budgets else v.peak_rx_v)
+                > s.noise_limit_v or v.flagged]
+        worst = max(((budgets[v.victim].peak_v if v.victim in budgets else v.peak_rx_v)
+                     for v in noise.victims), default=0.0)
+        self.kpi.set_tiles([
+            (str(len(noise.victims)), "victims simulated", ""),
+            (str(len(noise.victims) - len(over)), "within the noise limit", "pass"),
+            (str(len(over)), f"over {eng(s.noise_limit_v, 'V')} peak",
+             "warn" if over else "pass"),
+            (eng(worst, "V"), "worst total peak", "warn" if over else "")])
         self.computed.emit()
+
+    def statuses(self) -> dict[str, str]:
+        if self.result is None:
+            return {}
+        _p1, noise, sup = self.result
+        budgets = {b.victim: b for b in sup.budgets}
+        lim = noise.settings.noise_limit_v
+        out = {}
+        for v in noise.victims:
+            total = budgets[v.victim].peak_v if v.victim in budgets else v.peak_rx_v
+            out[v.victim] = "WARN" if total > lim or v.flagged else "PASS"
+        return out
 
     def _find(self, victim: str):
         if self.result is None:
@@ -520,7 +554,22 @@ class SITab(_SimTab):
             + (f" {len(res.skipped)} skipped." if res.skipped else ""))
         if self.nets.table.rowCount():
             self.nets.table.selectRow(0)
+        bus_flag = sum(b.flagged for b in res.buses)
+        stub_flag = sum(v.flagged for v in res.stubs)
+        self.kpi.set_tiles([
+            (str(len(res.nets)), "nets checked", ""),
+            (str(len(res.nets) - flagged), "clean edges", "pass"),
+            (str(flagged), "overshoot or non-monotonic", "warn" if flagged else "pass"),
+            (f"{bus_flag} / {len(res.buses)}", "buses over the skew or timing limit",
+             "warn" if bus_flag else "pass"),
+            (f"{stub_flag} / {len(res.stubs)}", "via stubs resonating in band",
+             "warn" if stub_flag else "pass")])
         self.computed.emit()
+
+    def statuses(self) -> dict[str, str]:
+        if self.result is None:
+            return {}
+        return {r.net: ("WARN" if r.flagged else "PASS") for r in self.result.nets}
 
     def _on_pick(self) -> None:
         key = self.nets.selected_key()
@@ -574,13 +623,17 @@ def _channel_job(*, board, project, settings, models, singles, progress):
                         progress=progress)
 
 
-CHANNEL_COLUMNS = ["Channel", "Kind", "Zdiff (Ω)", "Length (mm)", "Uncoupled (mm)",
-                   "Skew (ps)", "IL at Nyquist (dB)", "RL at Nyquist (dB)", "Eye height (V)",
-                   "Eye width (UI)", "PDA height (V)"]
-CHANNEL_NUMERIC = (3, 4, 5, 6, 7, 8, 9, 10)
+CHANNEL_COLUMNS = ["Channel", "Verdict", "Kind", "Profile", "Zdiff (Ω)", "Length (mm)",
+                   "Uncoupled (mm)", "Skew (ps)", "IL at Nyquist (dB)", "RL at Nyquist (dB)",
+                   "Eye height (V)", "Eye width (UI)", "PDA height (V)", "Mode conv. (dB)",
+                   "Why"]
+CHANNEL_NUMERIC = (5, 6, 7, 8, 9, 10, 11, 12, 13)
 
 
 class ChannelTab(_SimTab):
+    #: A net of the picked channel (to select it on the board).
+    netPicked = Signal(str)
+
     def __init__(self, window, notify, file_stem, start_dir, parent=None) -> None:
         super().__init__(window, notify, file_stem, start_dir, "Simulate channels", parent)
         self.top.addWidget(QLabel("Also single-ended:"))
@@ -605,9 +658,23 @@ class ChannelTab(_SimTab):
         self.sp_plot = PlotCanvas()
         plots.addWidget(self.eye_plot)
         plots.addWidget(self.sp_plot)
-        split.addWidget(plots)
+        lower = QWidget()
+        ll = QVBoxLayout(lower)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.addWidget(plots, 1)
+        self.detail = QLabel("")
+        self.detail.setWordWrap(True)
+        self.detail.setTextFormat(Qt.TextFormat.RichText)
+        self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        ll.addWidget(self.detail)
+        split.addWidget(lower)
         split.setSizes([260, 420])
         self.body.addWidget(split)
+
+    def statuses(self) -> dict[str, str]:
+        if self.result is None:
+            return {}
+        return {n: c.verdict for c in self.result.channels for n in c.nets}
 
     def run(self) -> None:
         w = self.main
@@ -623,7 +690,8 @@ class ChannelTab(_SimTab):
         for c in res.channels:
             zr = c.zdiff_range
             rows.append([
-                _item(c.name, flag=c.flagged), _item(c.kind),
+                _item(c.name), status_item(c.verdict), _item(c.kind),
+                _item(c.profile_label or "-"),
                 _item("-" if zr is None else f"{zr[0]:.0f}-{zr[1]:.0f}"),
                 _item(f"{c.length_mm:.1f}", c.length_mm),
                 _item(f"{c.uncoupled_mm:.1f}", c.uncoupled_mm),
@@ -635,12 +703,26 @@ class ChannelTab(_SimTab):
                 _item("-" if c.eye is None else f"{c.eye.width_ui:.2f}",
                       c.eye.width_ui if c.eye else 0.0),
                 _item("-" if c.pda is None else f"{c.pda.height_v:.3g}",
-                      c.pda.height_v if c.pda else 0.0)])
+                      c.pda.height_v if c.pda else 0.0),
+                _item("-" if c.mode_conv_db_nyquist is None
+                      else f"{c.mode_conv_db_nyquist:.0f}",
+                      -200.0 if c.mode_conv_db_nyquist is None else c.mode_conv_db_nyquist),
+                _item(c.reasons)])
             keys.append(c.name)
         self.chans.fill(rows, keys)
         s = res.settings
+        n_pass = sum(c.verdict == "PASS" for c in res.channels)
+        n_warn = sum(c.verdict == "WARN" for c in res.channels)
+        n_fail = sum(c.verdict == "FAIL" for c in res.channels)
+        self.kpi.set_tiles([
+            (str(len(res.channels)), "channels", ""),
+            (str(n_pass), "pass", "pass"),
+            (str(n_warn), "warning", "warn" if n_warn else "pass"),
+            (str(n_fail), "fail", "fail" if n_fail else "pass"),
+            (str(sum(1 for c in res.channels if c.profile)), "judged against a profile", "")])
         self.status.setText(
-            f"{len(res.channels)} channels at {eng(s.data_rate_bps, 'b/s')}, PRBS"
+            f"{len(res.channels)} channels at {eng(s.data_rate_bps, 'b/s')} (a profile sets "
+            f"its own rate), PRBS"
             f"{s.prbs_order}." + (f" {len(res.skipped)} skipped: "
                                   + "; ".join(res.skipped[:3]) if res.skipped else "")
             + ("" if res.channels else " The design declares no differential pairs and none "
@@ -659,6 +741,8 @@ class ChannelTab(_SimTab):
         c = self._selected()
         if c is None:
             return
+        self.netPicked.emit(c.nets[0])
+        self._describe(c)
         self.eye_plot.clear()
         if c.eye_wave.size:
             _draw_eye(self.eye_plot, c.eye_wave, c.eye_spu,
@@ -670,12 +754,40 @@ class ChannelTab(_SimTab):
                     color=SERIES[0], label="insertion (Sdd21)" if c.kind == "pair" else "S21")
             ax.plot(c.freqs / 1e9, 20 * np.log10(np.maximum(np.abs(c.sdd11), 1e-12)),
                     color=SERIES[1], label="return (Sdd11)" if c.kind == "pair" else "S11")
+            if c.scd21.size:
+                ax.plot(c.freqs / 1e9, 20 * np.log10(np.maximum(np.abs(c.scd21), 1e-12)),
+                        color=SERIES[3], lw=1.0, ls="--", label="mode conversion (Scd21)")
             ax.axvline(c.data_rate / 2e9, color=_T()["fg_dim"], ls=":", lw=1)
             ax.set_xlabel("Frequency (GHz)")
             ax.set_ylabel("dB")
             ax.set_title(f"{c.name}: bare interconnect")
             ax.legend(fontsize=8)
         self.sp_plot.draw()
+
+    def _describe(self, c) -> None:
+        """What the channel was run with and each check behind its verdict."""
+        from tysa.viewer.kpi import STATUS_COLOUR, STATUS_GLYPH
+        col = STATUS_COLOUR.get(c.verdict, "")
+        head = (f"<b style='color:{col}'>{STATUS_GLYPH.get(c.verdict, '')} {c.verdict}</b> "
+                f"{c.name}: {c.tx} to {c.rx} at {eng(c.data_rate, 'b/s')}, "
+                f"{eng(c.swing_v, 'V')} swing"
+                + (f", judged as {c.profile_label}" if c.profile_label
+                   else ", no interface profile (simulation settings)") + ".")
+        checks = " &nbsp;·&nbsp; ".join(
+            f"<span style='color:{STATUS_COLOUR.get(k.status, '')}'>"
+            f"{STATUS_GLYPH.get(k.status, '')} {k.name} {k.value}</span> ({k.limit})"
+            for k in c.checks)
+        extra = []
+        if c.mode_conv_db_nyquist is not None:
+            extra.append(f"Mode conversion {c.mode_conv_db_nyquist:.0f} dB at Nyquist "
+                         "(information: skew and asymmetry turn the signal into common "
+                         "mode).")
+        extra += c.verdict_notes + c.notes[:3]
+        self.detail.setText(head + "<br>" + checks + "<br>" + " ".join(extra))
+
+    def clear(self) -> None:
+        super().clear()
+        self.detail.setText("")
 
     def export_sparams(self) -> None:
         c = self._selected()

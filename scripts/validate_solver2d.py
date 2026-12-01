@@ -64,6 +64,24 @@ for u, tn in ((1.0, 0.05), (2.0, 0.1), (1.0, 0.2)):
                   cf.microstrip_z0_thick(u, 1.0, tn, 4.3), "Z0"))
 
 
+def thick_stripline(w, b, t, er):
+    return CrossSection((Strip("s", -w / 2, w / 2, b / 2 - t / 2, b / 2 + t / 2),),
+                        (Slab(0, b, er),), b, 8 * b + w, ground_top=True)
+
+
+# Thick strips against Wheeler's published formulas: an independent check on
+# strip thickness (stripline quoted to 0.5 %, microstrip to about 2 %).
+for wb, tb in ((0.2, 0.05), (0.5, 0.05), (0.5, 0.1), (1.0, 0.1), (0.3, 0.2)):
+    CASES.append((f"Stripline w/b={wb}, t/b={tb}, Dk 4", "Wheeler 1978",
+                  thick_stripline(wb, 1.0, tb, 4.0), lambda p: p.z0(),
+                  cf.stripline_z0_thick(wb, 1.0, tb, 4.0), "Z0"))
+for u, tn, er in ((1.0, 0.05, 4.3), (2.0, 0.1, 4.3), (1.0, 0.2, 4.3), (0.5, 0.2, 4.3),
+                  (2.0, 0.3, 4.3)):
+    CASES.append((f"Microstrip w/h={u}, t/h={tn}, Dk {er}", "Wheeler 1977",
+                  microstrip(u, 1.0, er, tn), lambda p: p.z0(),
+                  cf.microstrip_z0_wheeler(u, 1.0, tn, er), "Z0"))
+
+
 def main() -> None:
     cache: dict[int, LineParams] = {}
     print("| Case | Reference | Quantity | Reference value | TYSA | Error | Nodes | Time |")

@@ -11,7 +11,9 @@ file, and an atomic save. It holds:
 * **pin roles**: which pins drive a signal and which receive it,
 * **stackup overrides** made in the stackup editor, keyed by ply name,
 * the extended-net rules, the viewer's settings, What-If scenarios and
-  report settings.
+  report settings,
+* target impedances and interface profiles per net class, and the Checklist
+  items the user dismissed.
 
 When the design's folder can't be written, :func:`save_beside` falls back to
 the design's per-user cache folder, as FYPA's setup sidecar does.
@@ -93,6 +95,11 @@ class ProjectFile:
     # Part and pin models for simulation (tysa.sim.models.ModelSet.to_dict):
     # pin R/C overrides, IBIS assignments, PSRR, the PDN Touchstone; additive.
     models: dict[str, Any] = field(default_factory=dict)
+    # Target impedances and interface profiles per net class (tysa.targets):
+    # {"classes": {name: {"z_ohm", "diff", "tol_pct", "profile"}}}; additive.
+    targets: dict[str, Any] = field(default_factory=dict)
+    # Checklist items the user dismissed (tysa.readiness gap ids); additive.
+    dismissed_gaps: list[str] = field(default_factory=list)
 
     # --- tags ----------------------------------------------------------------
 
@@ -139,6 +146,8 @@ class ProjectFile:
             "signal_rules": dict(self.signal_rules),
             "sim_settings": dict(self.sim_settings),
             "models": _models_rel(self.models, base),
+            "targets": dict(self.targets),
+            "dismissed_gaps": sorted(self.dismissed_gaps),
         }
 
     def save(self, path: str | Path) -> None:
@@ -176,6 +185,10 @@ class ProjectFile:
             signal_rules=dict(doc.get("signal_rules") or {}),
             sim_settings=dict(doc.get("sim_settings") or {}),
             models=_models_abs(dict(doc.get("models") or {}), path.parent),
+            targets=dict(doc.get("targets") or {}) if isinstance(doc.get("targets"), dict)
+            else {},
+            dismissed_gaps=[str(g) for g in doc.get("dismissed_gaps") or ()
+                            if isinstance(g, str)],
         )
 
 

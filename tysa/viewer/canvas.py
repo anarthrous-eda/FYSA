@@ -191,6 +191,13 @@ class BoardCanvas(NavlibMixin, QOpenGLWidget):
         self.overlay_rgba: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 0.9)
         self.violations: list[tuple[float, float]] = []
         self.focus_violation: tuple[float, float] | None = None
+        #: A position marked from a plot (the Impedance tab's path cursor):
+        #: drawn as a yellow ring with a dot.
+        self.probe_point: tuple[float, float] | None = None
+        #: Legend of the colour mode, drawn in the corner: a title and
+        #: ``(colour, label)`` rows. Empty: no legend.
+        self.legend_title = ""
+        self.legend: list[tuple[str, str]] = []
         self.text_draws: list[TextDraw] = []
         self.dim_others = False
         self.markers: list[Marker] = []
@@ -432,6 +439,7 @@ class BoardCanvas(NavlibMixin, QOpenGLWidget):
             # Text over the GL frame, painted into the same framebuffer (so a
             # grab of the canvas includes it).
             self._paint_texts()
+            self._paint_legend()
             self._paint_message()
         except Exception as e:  # noqa: BLE001 - a draw error must not kill the app
             self.gl_error = f"Drawing failed ({e})"
@@ -620,15 +628,32 @@ class BoardCanvas(NavlibMixin, QOpenGLWidget):
         return (np.asarray(bands, np.float32).reshape(-1, 2),
                 np.asarray(rings, np.float32).reshape(-1, 2))
 
+    def _probe_tris(self) -> np.ndarray:
+        """A ring and a centre dot at the probe point, sized in pixels."""
+        if self.probe_point is None:
+            return np.zeros((0, 2), np.float32)
+        x, y = self.probe_point
+        k = self._mm_per_px()
+        ang = np.linspace(0, 2 * math.pi, 24, endpoint=False)
+        ring = [(x + 11 * k * math.cos(t), y + 11 * k * math.sin(t)) for t in ang]
+        tris = _outline_tris(ring, 3.0 * k)
+        dot = [(x + 3 * k * math.cos(t), y + 3 * k * math.sin(t)) for t in ang]
+        for a, b in zip(dot, dot[1:] + dot[:1], strict=True):
+            tris += [[x, y], list(a), list(b)]
+        return np.asarray(tris, np.float32).reshape(-1, 2)
+
     def _draw_overlay(self, GL) -> None:
-        if self._dyn is None or (not len(self.overlay_lines) and not self.violations):
+        if self._dyn is None or (not len(self.overlay_lines) and not self.violations
+                                 and self.probe_point is None):
             return
         bands, rings = self._overlay_tris()
+        probe = self._probe_tris()
         top = max((self.layer_z.get(lid, 0.0) for lid in self.layer_order), default=0.0)
         GL.glUniform1f(self._uni["z"], top + 0.01 if self.mode == "3d" else 0.0)
         GL.glBindVertexArray(self._dyn.vao)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._dyn.vbo)
-        for v, rgba in ((bands, self.overlay_rgba), (rings, (0.95, 0.12, 0.12, 1.0))):
+        for v, rgba in ((bands, self.overlay_rgba), (rings, (0.95, 0.12, 0.12, 1.0)),
+                        (probe, (1.0, 0.92, 0.2, 1.0))):
             if not len(v):
                 continue
             GL.glBufferData(GL.GL_ARRAY_BUFFER, v.nbytes, v, GL.GL_DYNAMIC_DRAW)
@@ -669,6 +694,43 @@ class BoardCanvas(NavlibMixin, QOpenGLWidget):
             GL.glBufferData(GL.GL_ARRAY_BUFFER, v.nbytes, v, GL.GL_DYNAMIC_DRAW)
             GL.glUniform4f(self._uni["color"], *_rgba(colour))
             GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(v))
+
+    def _paint_legend(self) -> None:
+        """The colour mode's legend, bottom-left: swatches with labels on a
+        panel, so the colours never stand alone."""
+        if not self.legend or self.message:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        f = QFont()
+        f.setPointSize(9)
+        p.setFont(f)
+        fm = p.fontMetrics()
+        row_h = fm.height() + 4
+        bold = QFont(f)
+        bold.setBold(True)
+        w = max([fm.horizontalAdvance(label) for _c, label in self.legend]
+                + [fm.horizontalAdvance(self.legend_title) + 12]) + 44
+        h = row_h * (len(self.legend) + (1 if self.legend_title else 0)) + 14
+        x0, y0 = 12, self.height() - h - 12
+        p.setPen(QColor(120, 120, 120))
+        p.setBrush(QColor(24, 24, 24, 225))
+        p.drawRoundedRect(x0, y0, w, h, 5, 5)
+        y = y0 + 8
+        if self.legend_title:
+            p.setFont(bold)
+            p.setPen(QColor("#f0f0f0"))
+            p.drawText(x0 + 10, y + fm.ascent(), self.legend_title)
+            p.setFont(f)
+            y += row_h
+        for colour, label in self.legend:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(colour))
+            p.drawRoundedRect(x0 + 10, y + 3, 20, row_h - 8, 2, 2)
+            p.setPen(QColor("#e6e6e6"))
+            p.drawText(x0 + 38, y + fm.ascent() + 1, label)
+            y += row_h
+        p.end()
 
     def _paint_message(self) -> None:
         if not self.message:

@@ -157,8 +157,9 @@ def _stackup(r: Report, n: int) -> str:
 
 def _impedance(r: Report, n: int) -> str:
     s = r.settings
-    target = (f"Target {s.z0_target:g} Ω ± {s.z0_tol_pct:g} %." if s.z0_target is not None
-              else "No target set: values are listed, not checked.")
+    target = r.target_note or (
+        f"Target {s.z0_target:g} Ω ± {s.z0_tol_pct:g} %." if s.z0_target is not None
+        else "No target set: values are listed, not checked.")
     scope = "tagged signals" if s.scope == "tagged" else "all routed signals"
     rows = []
     for c in r.impedance:
@@ -169,14 +170,17 @@ def _impedance(r: Report, n: int) -> str:
             f"<td class='num'>{c.width_mm:g}</td><td class='num'>{c.length_mm:.1f}</td>"
             f"<td class='num{zcls}'>{c.z0:.1f}</td><td class='num'>{c.eps_eff:.2f}</td>"
             f"<td class='num'>{c.delay_ps:.0f}</td><td>{esc(c.kind)} / {esc(c.refs)}</td>"
+            f"<td>{esc(c.target or '-')}</td>"
+            f"<td class='num'>{'-' if c.dev_pct is None else f'{c.dev_pct:+.1f}'}</td>"
             f"<td>{chip(c.status, c.status.lower())}</td></tr>")
-    body = "".join(rows) or "<tr><td colspan='10' class='muted'>No routed traces.</td></tr>"
+    body = "".join(rows) or "<tr><td colspan='12' class='muted'>No routed traces.</td></tr>"
     return (f'<h2 id="impedance">{n} · Trace impedance</h2>'
             f'<p class="muted">{esc(target)} Scope: {scope}. One row per net, layer and '
             'width.</p><div class="scroll"><table><thead><tr><th>Net</th><th>Tag</th>'
             "<th>Layer</th><th class='num'>Width (mm)</th><th class='num'>Length (mm)</th>"
             "<th class='num'>Z0 (Ω)</th><th class='num'>Eff. Dk</th>"
-            "<th class='num'>Delay (ps)</th><th>Kind / reference</th><th>Check</th></tr>"
+            "<th class='num'>Delay (ps)</th><th>Kind / reference</th><th>Target</th>"
+            "<th class='num'>Deviation (%)</th><th>Check</th></tr>"
             f"</thead><tbody>{body}</tbody></table></div>")
 
 

@@ -37,9 +37,12 @@ RETURN_ROWS = 50
 ASSUMPTIONS = [
     "Reference planes for every trace are the adjacent copper layers, taken as solid "
     "sheets. A trace over a split or void is not detected yet.",
-    "Impedance is from a quasi-static 2D field solve (validated against closed forms to "
-    "0.3 %; see docs/validation.md). Conductor loss, roughness and Dk dispersion are "
-    "not modelled.",
+    "Impedance is from a quasi-static 2D field solve (within 0.3 % of exact results for "
+    "thin strips and stripline, within 1 % of Wheeler's formula for thick microstrip; see "
+    "docs/validation.md). Conductor loss, roughness and Dk dispersion are not in the "
+    "impedance.",
+    "A net fails its impedance target per row here; TYSA's Impedance tab also counts a "
+    "net as off target only when more than 5 % of its length is outside.",
     "Soldermask is modelled as conformal; an inner trace sits in the resin of the ply "
     "above it.",
     "Traces are rectangles (no etch trapezoid).",
@@ -49,10 +52,33 @@ ASSUMPTIONS = [
 ]
 
 
-def _status(z0: float, s: ReportSettings) -> str:
-    if s.z0_target is None:
-        return UNCHECKED
-    return PASS if abs(z0 - s.z0_target) <= s.z0_tol_pct / 100.0 * s.z0_target else FAIL
+def _targets(board, project, s: ReportSettings, rows):
+    """Each row's check against its net's target: the net class's, else the
+    report's own target (as the fallback), else the project's fallback."""
+    from tysa.impedance import evaluate, pair_zdiff
+    from tysa.targets import net_targets
+    try:
+        if s.z0_target is not None:
+            targets = net_targets(board, project, fallback_ohm=s.z0_target,
+                                  fallback_tol_pct=s.z0_tol_pct)
+        else:
+            targets = net_targets(board, project)
+        diff = {r.net for r in rows if r.net in targets and targets[r.net].diff}
+        zdiff = pair_zdiff(board, diff) if diff else {}
+    except Exception:  # noqa: BLE001 - classes are optional: fall back to the one target
+        targets, zdiff = {}, {}
+    checks = evaluate(rows, targets, zdiff)
+    sources = sorted({c.target.source for c in checks if c.target is not None})
+    n_cls = len({c.target.cls for c in checks if c.target is not None and c.target.cls})
+    if not sources:
+        note = ""
+    else:
+        note = (f"Targets per net: {n_cls} net class(es) with a target"
+                + (f", else {s.z0_target:g} Ω ± {s.z0_tol_pct:g} %"
+                   if s.z0_target is not None else "")
+                + f" (from: {', '.join(sources)}). A differential target compares Zdiff of "
+                "the coupled stretches.")
+    return checks, note
 
 
 def build_report(board: Board, project: ProjectFile, settings: ReportSettings | None = None,
@@ -77,21 +103,28 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
 
     findings: list[Finding] = []
     checks = []
-    for row in rows:
+    row_checks, target_note = _targets(board, project, s, rows)
+    for row, rc in zip(rows, row_checks, strict=True):
         xn = xnet_of.get(row.net, row.net)
+        t = rc.target
         checks.append(ImpedanceCheck(
             net=row.net, xnet=xn, tag=tags.of(xn) or "", layer=row.layer,
             width_mm=row.width_mm, length_mm=row.length_mm, kind=row.kind,
             refs=" / ".join(row.refs), z0=row.z0, eps_eff=row.eps_eff,
-            delay_ps=row.delay_ps, status=_status(row.z0, s)))
+            delay_ps=row.delay_ps, status=rc.status,
+            target="" if t is None else (f"{t.z_ohm:g} Ω{' diff' if t.diff else ''} "
+                                         f"± {t.tol_pct:g} %"),
+            compared=rc.z if t is not None else None, dev_pct=rc.dev_pct,
+            accuracy=row.accuracy))
+    judged = sum(1 for c in checks if c.status != UNCHECKED)
     fails = [c for c in checks if c.status == FAIL]
     if fails:
-        worst = max(fails, key=lambda c: abs(c.z0 - (s.z0_target or 0)))
-        findings.append(Finding(FAIL, f"{len(fails)} trace segments outside "
-                                f"{s.z0_target:g} Ω ± {s.z0_tol_pct:g} %",
+        worst = max(fails, key=lambda c: abs(c.dev_pct or 0.0))
+        findings.append(Finding(FAIL, f"{len(fails)} trace segments outside their target",
                                 f"Furthest: {worst.net} on {worst.layer}, {worst.width_mm:g} mm, "
-                                f"{worst.z0:.1f} Ω."))
-    if s.detail == DETAIL_FAILING and s.z0_target is not None:
+                                f"{worst.compared or worst.z0:.1f} Ω against {worst.target} "
+                                f"({worst.dev_pct:+.0f} %)."))
+    if s.detail == DETAIL_FAILING and any(c.status != UNCHECKED for c in checks):
         checks = [c for c in checks if c.status != PASS]
     checks.sort(key=lambda c: (c.status != FAIL, c.net, c.layer, c.width_mm))
 
@@ -207,6 +240,22 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
     sim_sections, sim_assumptions = _simulation(board, project, s, xnets, phase1, noise,
                                                 supply, si, channels, findings, say)
 
+    gaps: list[dict] = []
+    try:
+        from tysa import readiness as rd
+        open_ = rd.open_gaps(rd.find_gaps(board, project, xnets))
+        gaps = [g.to_dict() for g in open_]
+        need = [g for g in open_ if g.priority in (rd.HIGH, rd.MEDIUM)]
+        if need:
+            # Listed without changing the verdict: the items that matter to a
+            # result (an assumed Dk, say) raise their own warnings above.
+            findings.append(Finding(
+                UNCHECKED, f"{len(need)} checklist item(s) open: results rest on defaults",
+                "; ".join(g.title for g in need) + ". See TYSA's Checklist tab or "
+                "`TYSA gaps`."))
+    except Exception:  # noqa: BLE001 - the checklist must not stop a report
+        pass
+
     roles = {NET_SIGNAL: 0, NET_POWER: 0, NET_GROUND: 0}
     for n in board.nets:
         roles[board.net_role(n)] += 1
@@ -223,7 +272,7 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
         findings=findings,
         assumptions=list(ASSUMPTIONS) + list(st.notes) + sim_assumptions,
         coupling=coupling, coupling_note=coupling_note, returns=returns,
-        sim_sections=sim_sections)
+        sim_sections=sim_sections, target_note=target_note, gaps=gaps, judged=judged)
 
 
 def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply, si,
