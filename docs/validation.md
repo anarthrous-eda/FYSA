@@ -271,6 +271,9 @@ the IBIS buffer handling. Each check below is a test in
 | A quiet IBIS driver held high | its receiver sits at Vcc in both engines | within 10 mV |
 | A board signal sent to What-if (`P1V_TRACE` on the Sandbox) | the line's C per mm and length as board mode solves them | exact; 30 mm |
 | IBIS-AMI flow with a stand-in library | AMI_Init gets the impulse and the parameter string; AMI_GetWave runs past Ignore_Bits; the equalised probe and row appear | as expected (`tests/test_prelayout_extras.py`) |
+| A transmitter model that changes nothing | the signal the AMI chain rebuilds (stimulus through the model and the channel's impulse response) equals the Live pad waveform | within 1 % of the swing |
+| An aggressor on coupled lines into an AMI receiver | AMI_Init gets two impulse rows (channel, aggressor) | 2 |
+| A victim between two clock lines, sent with its aggressors | one 3-line coupled block per section, 42 mm in all, two drivers with their own patterns | as expected |
 
 On Altera's Agilex 5 GPIO models (an LVDS `tds13_out_*` driver over a 150 mm
 pair into `tds13_in_e0t100`, 1.25 Gb/s PRBS7), the two engines agree on the eye
@@ -288,8 +291,12 @@ on (Live 239 mV, Accurate 163 mV). That run is the optional test
   periodic waveform; Accurate: its one pass, so adaptation starts cold). The
   equalised signal is judged about its own mid level: its units and offset
   are the model's, so margins there are half eye openings, not margins to a
-  threshold. A transmitter's algorithmic model (FFE) is not run, nor are
-  crosstalk aggressors passed to `AMI_Init`. On Altera's Agilex 5
+  threshold. A transmitter model (FFE) runs on the stimulus, and the
+  signal at the receiver is then rebuilt by superposition through the
+  channel's (and each aggressor's) impulse response from a Live step run -
+  so with a transmitter model the buffers are linear (Live), whichever
+  engine ran. Crosstalk aggressors are passed to `AMI_Init` as impulse rows,
+  up to the model's `Max_Init_Aggressors`. On Altera's Agilex 5
   `tds13_in_e0t100` (`rx_hcm_ctle_off_win64.dll`) the flow runs in both
   engines (`test_agilex_ami_dll`).
 - **Coupled lines** are uniform along their length; a *simple* block is

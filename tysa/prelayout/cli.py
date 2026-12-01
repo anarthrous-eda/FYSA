@@ -43,12 +43,16 @@ def add_parser(sub) -> None:
     sp.add_argument("--plot", type=Path, help="Write the receivers' waveforms as an image")
     sp.add_argument("--pdf", type=Path, help="Write a PDF report (schematic, results, "
                     "waveforms, eyes)")
+    sp.add_argument("--html", type=Path, help="Write the same report as one HTML file")
     sp = ws.add_parser("from-board", help="A board signal or differential pair as a topology")
     sp.add_argument("design", type=Path, help="Altium .PrjPcb / .PcbDoc or KiCad .kicad_pcb")
     sp.add_argument("file", type=Path, help=f"The {EXTENSION} file to write")
     g = sp.add_mutually_exclusive_group(required=True)
     g.add_argument("--net", help="A net of the signal (its extended net is taken)")
     g.add_argument("--pair", nargs=2, metavar=("POS", "NEG"), help="A differential pair")
+    sp.add_argument("--aggressors", type=int, default=0, metavar="N",
+                    help="With --net: also its N most strongly coupled signals, as "
+                         "aggressors on coupled lines (default 0)")
     sp.add_argument("--force", action="store_true", help="Overwrite an existing file")
     sp = ws.add_parser("ibis", help="List an IBIS file's models (indexes a large file once)")
     sp.add_argument("file", type=Path)
@@ -112,10 +116,13 @@ def run(args: argparse.Namespace) -> int:
     if args.plot:
         plot_result(res, args.plot)
         print(f"Wrote {args.plot}")
-    if args.pdf:
-        from tysa.prelayout.report import block_summary, write_pdf
+    if args.pdf or args.html:
+        from tysa.prelayout.report import block_summary, write_html, write_pdf
         png = _schematic_png(topo, {b.id: block_summary(b, res) for b in topo.blocks})
-        print(f"Wrote {write_pdf(topo, res, args.pdf, schematic_png=png)}")
+        if args.pdf:
+            print(f"Wrote {write_pdf(topo, res, args.pdf, schematic_png=png)}")
+        if args.html:
+            print(f"Wrote {write_html(topo, res, args.html, schematic_png=png)}")
     failed = any(cr.passed is False for cr in res.cases)
     return 1 if failed else 0
 
@@ -201,7 +208,7 @@ def _from_board(args) -> int:
         if args.pair:
             topo = topology_from_pair(board, project, args.pair[0], args.pair[1])
         else:
-            topo = topology_from_net(board, project, args.net)
+            topo = topology_from_net(board, project, args.net, aggressors=args.aggressors)
     except (ValueError, KeyError) as e:
         print(f"TYSA: {str(e).strip(chr(39))}", file=sys.stderr)
         return 2

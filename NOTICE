@@ -40,6 +40,8 @@ FYPA source in its header:
   tysa/viewer/recent_panel.py          <- fypa/viewer/recent_panel.py (adapted)
   tysa/viewer/assets.py (Win32 icon functions) <- fypa/viewer/assets.py (part)
   tysa/report/html.py (stylesheet)     <- fypa/report/html.py (_CSS)
+  tysa/log_buffer.py                   <- fypa/log_buffer.py (at commit e37b443)
+  tysa/viewer/messages_tab.py          <- fypa/viewer/tabs/messages.py (adapted, at commit e37b443)
 
 The report package (tysa/report/), the What-If model (tysa/whatif.py), the
 launcher, the SpaceMouse adapter, and the Physical layers / Board Features

@@ -95,14 +95,18 @@ def _pick(sol, nodes: list[str], names: list[str]) -> np.ndarray:
     return out
 
 
-def run_live(net: Netlist, pattern: Pattern, dt: float, *, main_only: bool = False
+def run_live(net: Netlist, pattern: Pattern, dt: float, *,
+             switching: set[str] | None = None
              ) -> tuple[np.ndarray, dict[str, np.ndarray], list[str]]:
     """``(t, {node: v(t)}, notes)`` over one period of the pattern. With
-    *main_only* every driver not playing the main pattern is held low (for a
-    channel's own step response)."""
+    *switching* (driver block ids) only those drivers play the pattern -
+    whatever their data - and every other driver is held low: a step
+    response from those drivers alone."""
 
-    def data_of(data: str) -> str:
-        return "quiet low" if main_only and data != "main" else data
+    def data_of(block: str, data: str) -> str:
+        if switching is None:
+            return data
+        return "main" if block in switching else "quiet low"
     notes: list[str] = []
     c = Circuit(list(net.circuit.branches), list(net.circuit.blocks),
                 list(net.circuit.sources), dict(net.circuit.nodes))
@@ -132,7 +136,8 @@ def run_live(net: Netlist, pattern: Pattern, dt: float, *, main_only: bool = Fal
 
                 def edge(rising, dts, start, shape=shape, lo=lin.voc_low, span=span):
                     return lo + span * shape(rising, dts, start)
-                waves[name] = edge_train(bits_for(pattern, data_of(d.data)), ui, dt, n, edge,
+                waves[name] = edge_train(bits_for(pattern, data_of(d.block, d.data), d.variant), ui,
+                                         dt, n, edge,
                                          ramp_state(lin.voc_low, lin.voc_high),
                                          delay_s=d.delay_s, invert=d.polarity < 0)[0]
             else:
@@ -154,7 +159,8 @@ def run_live(net: Netlist, pattern: Pattern, dt: float, *, main_only: bool = Fal
         if s.kind == "dc":
             waves[s.name] = np.full(n, s.v_low)
         else:
-            waves[s.name] = edge_train(bits_for(pattern, data_of(s.data)), ui, dt, n,
+            waves[s.name] = edge_train(bits_for(pattern, data_of(s.block, s.data), s.variant),
+                                       ui, dt, n,
                                        ramp_edge(s.v_low, s.v_high, s.rise_s, s.fall_s),
                                        ramp_state(s.v_low, s.v_high), delay_s=s.delay_s,
                                        invert=s.polarity < 0)[0]

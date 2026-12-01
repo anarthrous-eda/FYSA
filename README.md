@@ -52,7 +52,7 @@ and whether your fast signals arrive cleanly and on time.
 - Buffers are ideal or **IBIS**. Large FPGA files (hundreds of MB, a thousand
   models) are indexed once and searched by name, type or pin; a pair's
   on-die termination, threshold and skew come from the file. **IBIS-AMI**
-  receivers run their vendor equaliser library after the pad.
+  transmitters and receivers run their vendor equaliser libraries.
 - Lines are typed in (Z0, delay, loss), solved from a cross-section, given as
   RLGC, or a Touchstone file. **Coupled lines** (2 to 4 side by side) show
   crosstalk from an aggressor onto a quiet victim.
@@ -60,9 +60,10 @@ and whether your fast signals arrive cleanly and on time.
   the full nonlinear IBIS curves and switching waveforms in time.
 - Typical, slow-weak and fast-strong corners, and sweeps of any number:
   waveforms, eyes, and a pass / fail table of margins, overshoot and timing;
-  a **PDF report** of it all.
-- From a board: **Signals > Send to What-if** turns a routed signal or
-  differential pair into a topology to experiment on.
+  a **PDF or HTML report** of it all.
+- From a board: **Signals > Send to What-if** turns a routed signal (with
+  its strongest aggressors, if you like) or differential pair into a
+  topology to experiment on.
 
 Uses [altium_monkey](https://github.com/wavenumber-eng/altium_monkey) to read
 Altium project files. Its design importers and viewer come from
@@ -133,8 +134,9 @@ opens a `.whatif` file. Nothing needs a board.
 4. **Read.** *Table*: pass / fail per receiver, with margins to its
    thresholds, eye height and width, levels, overshoot, flight and rise
    time. Click a row to pick that run out on the plots. *Waveforms*: tick
-   any pin or die pad. *Eye*: one receiver, one run. *File > Export Report
-   (PDF)* (Ctrl+P) writes the schematic, setup, table, waveforms and eyes.
+   any pin or die pad. *Eye*: one receiver, one run. *File > Export Report*
+   (Ctrl+P) writes the schematic, setup, table, waveforms and eyes as PDF or
+   HTML.
 
 More to try:
 
@@ -146,19 +148,27 @@ More to try:
   threshold on its side. See the *Crosstalk* template.
 - **Skew.** A differential driver's *Skew of N after P*; an IBIS pair's
   `[Diff Pin]` tdelay is added at each corner.
-- **IBIS-AMI.** A receiver whose model has an `[Algorithmic Model]` runs its
-  library for this platform (Windows 64-bit `.dll`, Linux `.so`) after the
-  pad: `AMI_Init` on the channel's impulse response, then the pad waveform
-  through `AMI_GetWave`, repeated past the model's `Ignore_Bits`. The
-  equalised signal is the probe `<receiver>.ami` and its own row in the
-  table, judged about its own mid level (the model's output is in its own
-  units). *AMI parameters* overrides the `.ami` defaults (`CTLE.Mode=2`).
-  The library runs inside TYSA: use models from vendors you trust.
+- **IBIS-AMI.** A driver or receiver whose model has an `[Algorithmic
+  Model]` runs its library for this platform (Windows 64-bit `.dll`, Linux
+  `.so`), as IBIS-AMI simulators do: `AMI_Init` of each on the impulse
+  matrix (the channel's own impulse response and one row per crosstalk
+  aggressor); with a transmitter model (FFE) the signal at the receiver is
+  the stimulus through its `AMI_GetWave` and the channel, plus each
+  aggressor's pattern; then the receiver's `AMI_GetWave`, repeated past its
+  `Ignore_Bits`. The result is the probe `<receiver>.ami` and its own row
+  in the table - judged about its own mid level after a receiver model (its
+  output is in the model's units), against the receiver's thresholds after
+  a transmitter model alone. *AMI parameters* overrides the `.ami` defaults
+  (`CTLE.Mode=2`). The library runs inside TYSA: use models from vendors
+  you trust.
 - **From a board.** In board mode select a signal and choose *Signals > Send
   to What-if* (Ctrl+Shift+W): its routing becomes RLGC lines from the field
   solver (vias as barrels, stubs left open), its series and shunt parts come
   along, and its driver and receivers use the IBIS models assigned in the
-  project. One leg of a differential pair can bring the whole pair, its
+  project. It can bring the signal's three strongest aggressors too (found
+  by the coupling scan), each driving its own pattern, with the stretches
+  where they run beside it as coupled lines - a bundle of several as one
+  block. One leg of a differential pair can bring the whole pair, its
   coupled stretches as coupled lines.
 
 The file is JSON and can be written by hand or a script (parameter names
@@ -171,7 +181,9 @@ python TYSA.py whatif run link.whatif --corner all --engine accurate --csv out.c
 python TYSA.py whatif run link.whatif --set "T1.length_mm=10 in" --plot rx.png
 python TYSA.py whatif ibis agilex_5_device_gpio.ibs --search "tds13 out" --drivers
 python TYSA.py whatif run link.whatif --corner all --pdf link.pdf       # a PDF report
+python TYSA.py whatif run link.whatif --html link.html                  # or HTML
 python TYSA.py whatif from-board Board.PrjPcb clk.whatif --net CLK      # a board signal
+python TYSA.py whatif from-board Board.PrjPcb ain.whatif --net AIN --aggressors 3
 python TYSA.py whatif from-board Board.PrjPcb lnk.whatif --pair LNK_P LNK_N
 python TYSA.py gui link.whatif                             # the schematic editor
 ```

@@ -355,6 +355,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         # as FYPA does.
         logging.basicConfig(level=logging.WARNING,
                             format="%(levelname)s %(name)s: %(message)s")
+        from tysa import log_buffer
+        log_buffer.install()
         from tysa.viewer.app import main as gui_main
         return gui_main(None)
     args = build_parser().parse_args(argv)
@@ -369,6 +371,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stdout.reconfigure(encoding="utf-8")
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
+    from tysa import log_buffer
+    log_buffer.install()
     if args.command == "gui":
         from tysa.viewer.app import main as gui_main
         return gui_main(args.design)

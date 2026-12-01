@@ -342,7 +342,7 @@ def _solve_multi(structure: str, n: int, w: float, s: float, t: float, h: float,
 def coupled_line(b: Block) -> LineModel:
     """N coupled single-ended lines (see the ``coupled`` block)."""
     from tysa.sim.circuit import coupled_lc_n
-    n = max(2, min(4, int(b.p("n_lines"))))
+    n = max(2, min(8, int(b.p("n_lines"))))
     length = b.si("length_mm")
     d = b.p("definition")
     r_fn = g_fn = None

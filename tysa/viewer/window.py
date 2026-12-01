@@ -49,7 +49,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -167,26 +166,6 @@ class _LoadWorker(QObject):
             self.failed.emit(f"{type(e).__name__}: {e}")
 
 
-class _LogBridge(QObject):
-    line = Signal(str)
-
-
-class _QtLogHandler(logging.Handler):
-    """Forwards log records to the Messages tab (thread-safe via a signal)."""
-
-    def __init__(self, bridge: _LogBridge) -> None:
-        super().__init__(logging.INFO)
-        self.bridge = bridge
-        self.setFormatter(logging.Formatter("%(asctime)s  %(levelname)-7s %(message)s",
-                                            "%H:%M:%S"))
-
-    def emit(self, record: logging.LogRecord) -> None:
-        try:
-            self.bridge.line.emit(self.format(record))
-        except RuntimeError:     # window gone
-            pass
-
-
 def _swatch(colour: str, size: int = 12) -> QIcon:
     pm = QPixmap(size, size)
     pm.fill(QColor(colour))
@@ -241,15 +220,15 @@ class TysaWindow(QMainWindow):
         self._last_rows: list[model.NetRow] = []
         self.last_report: Path | None = None
 
-        self._log_bridge = _LogBridge()
-        self._log_handler = _QtLogHandler(self._log_bridge)
-        logging.getLogger().addHandler(self._log_handler)
+        # Every log record goes to the Messages tab through the process-wide
+        # buffer (tysa.log_buffer, as FYPA's), info and up.
+        from tysa import log_buffer
+        log_buffer.install()
         if logging.getLogger().level > logging.INFO or logging.getLogger().level == 0:
             logging.getLogger().setLevel(logging.INFO)
 
         self._build_menus()
         self._build_ui()
-        self._log_bridge.line.connect(self.messages.appendPlainText)
         self._install_hotkeys()
         self._show_empty_state()
 
@@ -462,8 +441,11 @@ class TysaWindow(QMainWindow):
         self._tab_si = self.tabs.addTab(self.si_tab, "SI")
         self.channel_tab = ChannelTab(self, *tab_args)
         self._tab_channels = self.tabs.addTab(self.channel_tab, "Channels")
-        self.messages = QPlainTextEdit()
-        self.messages.setReadOnly(True)
+        from tysa.viewer.messages_tab import MessagesTab
+        self.messages = MessagesTab(
+            self, live=True, notify=lambda m: self.statusBar().showMessage(m, 6000),
+            file_stem=lambda: self.design.stem if self.design else "design",
+            start_dir=lambda: str(self.design.parent) if self.design else "")
         self._tab_messages = self.tabs.addTab(self.messages, "Messages")
         self._tab_settings = self.tabs.addTab(self._build_settings_tab(), "Settings")
         from tysa.viewer.help_tab import HelpTab
@@ -816,7 +798,7 @@ class TysaWindow(QMainWindow):
         if self.design is not None:
             self.open_design(self.design, clean=clean)
 
-    def send_to_whatif(self, *, ask: bool = True):
+    def send_to_whatif(self, *, ask: bool = True, aggressors: int = 0):
         """The selected signal (or the differential pair it belongs to) as a
         What-if topology in a new window; returns the window (None when
         nothing is selected or it can't be built)."""
@@ -845,12 +827,23 @@ class TysaWindow(QMainWindow):
             if r == QMessageBox.StandardButton.Cancel:
                 return None
             use_pair = r == QMessageBox.StandardButton.Yes
+        if not use_pair and ask:
+            r = QMessageBox.question(
+                self, "Send to What-if",
+                f"Also bring the signals coupled to {net} (its three strongest aggressors, "
+                "on coupled lines, each with its own pattern)?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.No)
+            if r == QMessageBox.StandardButton.Cancel:
+                return None
+            aggressors = 3 if r == QMessageBox.StandardButton.Yes else 0
         from tysa.prelayout.from_board import topology_from_net, topology_from_pair
         try:
             if use_pair and pair is not None:
                 topo = topology_from_pair(self.board, self.project, pair.positive, pair.negative)
             else:
-                topo = topology_from_net(self.board, self.project, net)
+                topo = topology_from_net(self.board, self.project, net,
+                                         aggressors=aggressors)
         except (ValueError, KeyError) as e:
             QMessageBox.warning(self, "Send to What-if", str(e).strip("'\""))
             return None
@@ -1752,7 +1745,6 @@ class TysaWindow(QMainWindow):
         self.statusBar().notify(text, timeout_ms)
 
     def closeEvent(self, ev) -> None:
-        logging.getLogger().removeHandler(self._log_handler)
         if self.spacemouse is not None:
             self.spacemouse.shutdown()
         if self._thread is not None:

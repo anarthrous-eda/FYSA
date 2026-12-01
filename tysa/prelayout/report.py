@@ -317,3 +317,111 @@ def write_pdf(topo: Topology, res: RunResult, path: str | Path, *,
                             title=f"What-if report: {topo.name}", author="TYSA")
     doc.build(story)
     return out
+
+
+_CSS = """
+body { font-family: Segoe UI, Helvetica, Arial, sans-serif; margin: 24px auto;
+       max-width: 1100px; color: #1d1d1d; font-size: 14px; }
+h1 { font-size: 24px; margin-bottom: 2px; } h2 { font-size: 18px; margin-top: 26px; }
+.muted { color: #5f6670; } .pass { color: #1e6b3a; } .fail { color: #b3261e; }
+table { border-collapse: collapse; margin: 6px 0; font-size: 12px; }
+th { text-align: left; border-bottom: 1.5px solid #222; padding: 3px 6px; }
+td { border-bottom: 1px solid #dde1e6; padding: 3px 6px; vertical-align: top; }
+td.pass { background: #e7f5ec; } td.fail { background: #fdecea; }
+img { max-width: 100%; } .eyes img { width: 49%; }
+"""
+
+
+def write_html(topo: Topology, res: RunResult, path: str | Path, *,
+               schematic_png: bytes | None = None) -> Path:
+    """The report of :func:`write_pdf` as one self-contained HTML file
+    (images embedded)."""
+    import base64
+
+    from tysa import __version__
+
+    def img(png: bytes, alt: str) -> str:
+        data = base64.b64encode(png).decode()
+        return f'<img alt="{esc(alt)}" src="data:image/png;base64,{data}">'
+
+    def table(head: list[str], rows: list[list[str]], status_col: int | None = None) -> str:
+        out = ["<table><tr>" + "".join(f"<th>{esc(h)}</th>" for h in head) + "</tr>"]
+        classes = {"pass": ' class="pass"', "FAIL": ' class="fail"', "error": ' class="fail"'}
+        for r in rows:
+            cells = []
+            for i, v in enumerate(r):
+                cls = classes.get(str(v), "") if i == status_col else ""
+                cells.append(f"<td{cls}>{esc(str(v))}</td>")
+            out.append("<tr>" + "".join(cells) + "</tr>")
+        return "\n".join(out) + "</table>"
+
+    rows = res.rows()
+    n_fail = sum(1 for r in rows if r.get("Result") in ("FAIL", "error"))
+    n_pass = sum(1 for r in rows if r.get("Result") == "pass")
+    verdict = "FAIL" if n_fail else ("PASS" if n_pass else "NOT CHECKED")
+    margins = [float(r["Worst margin mV"]) for r in rows if r.get("Worst margin mV")]
+    worst = f"; worst margin {min(margins):.1f} mV" if margins else ""
+    corner = str(topo.setting("corner"))
+    where = str(topo.path) if topo.path else "unsaved topology"
+    cls = "fail" if n_fail else "pass"
+    parts = [
+        '<!doctype html><html><head><meta charset="utf-8">',
+        f"<title>What-if report: {esc(topo.name)}</title><style>{_CSS}</style></head><body>",
+        f"<h1>What-if report: {esc(topo.name)}</h1>",
+        f'<p class="muted">TYSA {esc(__version__)} &middot; '
+        f"{_dt.datetime.now():%Y-%m-%d %H:%M} &middot; {esc(where)}</p>",
+        f'<p><b class="{cls}">{verdict}</b> - {len(res.cases)} run(s), {n_pass} receiver '
+        f"result(s) pass, {n_fail} fail{worst}. "
+        f"{esc(ENGINE_LABELS.get(res.engine, res.engine))} engine, {res.elapsed_s:.2f} s.</p>"]
+    if topo.notes:
+        parts.append(f'<p class="muted">{esc(topo.notes.splitlines()[0])}</p>')
+    if schematic_png:
+        parts += ["<h2>Schematic</h2>", img(schematic_png, "schematic")]
+    setup = [["Engine", ENGINE_LABELS.get(res.engine, res.engine)],
+             ["Corner", CORNER_LABELS.get(corner, corner)],
+             ["Stimulus", _stimulus_text(topo)]]
+    setup += [[f"Sweep {s.target}", ", ".join(f"{v:g}" for v in s.values)]
+              for s in topo.sweeps]
+    parts += ["<h2>Setup</h2>", table(["", ""], setup)]
+    parts += ["<h2>Blocks</h2>",
+              table(["Block", "Type", "Parameters"],
+                    [[b.id, BLOCK_LABELS.get(b.type, b.type), _params_text(b)]
+                     for b in topo.blocks])]
+    lines: dict[str, str] = {}
+    for cr in res.cases:
+        for k, v in cr.lines.items():
+            lines.setdefault(k, v)
+    if lines:
+        parts += ["<h2>Lines as computed</h2>",
+                  table(["Block", "Line"], [[k, v] for k, v in lines.items()])]
+    cols = ["Case", "Receiver", "Result", "Worst margin mV", "Eye height mV", "Eye width UI",
+            "Overshoot mV", "Undershoot mV", "Flight ps", "Rise 20-80 ps", "Noise p-p mV",
+            "Notes"]
+    parts += ["<h2>Results</h2>",
+              table(cols, [[r.get(c, "") for c in cols] for r in rows], status_col=2)]
+    figs = waveform_figures(res)
+    if figs:
+        parts.append("<h2>Waveforms</h2>")
+        parts += [img(png, label) for label, png in figs]
+    eyes = eye_figures(res)
+    if eyes:
+        parts.append('<h2>Eyes (each receiver at its worst run)</h2><div class="eyes">')
+        parts += [img(png, label) for label, png in eyes]
+        parts.append("</div>")
+    notes = list(res.notes) + [f"{cr.case.label}: {cr.error}" for cr in res.cases if cr.error]
+    if notes:
+        parts.append("<h2>Notes</h2><ul>" + "".join(f"<li>{esc(n)}</li>" for n in notes)
+                     + "</ul>")
+    parts.append('<p class="muted">TYSA is a design-aid tool. Treat its results as guidance '
+                 "and validate against measurement.</p></body></html>")
+    out = Path(path)
+    out.write_text("\n".join(parts), encoding="utf-8")
+    return out
+
+
+def write_report(topo: Topology, res: RunResult, path: str | Path, *,
+                 schematic_png: bytes | None = None) -> Path:
+    """HTML for a ``.html`` / ``.htm`` path, else PDF."""
+    if Path(path).suffix.lower() in (".html", ".htm"):
+        return write_html(topo, res, path, schematic_png=schematic_png)
+    return write_pdf(topo, res, path, schematic_png=schematic_png)

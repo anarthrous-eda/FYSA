@@ -153,6 +153,11 @@ Model_type  Input
 Vinl = 0.6
 Vinh = 1.2
 C_comp  2pF  1.8pF  2.2pF
+[Algorithmic Model]
+Executable  Windows_cl19_64  rx_win64.dll  rx.ami
+Executable  Linux_gcc_x86_64  rx_linux64.so  rx.ami
+Executable  Darwin_clang_64  rx_mac64.dylib  rx.ami
+[End Algorithmic Model]
 [Model Spec]
 Vinh  1.2  1.1  1.3
 Vinl  0.6  0.55  0.65
@@ -166,6 +171,11 @@ Vinl  0.6  0.55  0.65
 Model_type  Output
 C_comp  1pF  1pF  1pF
 [Voltage Range]  {VCC}  {VCC}  {VCC}
+[Algorithmic Model]
+Executable  Windows_cl19_64  tx_win64.dll  tx.ami
+Executable  Linux_gcc_x86_64  tx_linux64.so  tx.ami
+Executable  Darwin_clang_64  tx_mac64.dylib  tx.ami
+[End Algorithmic Model]
 [Pulldown]
 {lv_pd}
 [Pullup]
@@ -204,6 +214,7 @@ AMI_TEXT = """(rx
     (Init_Returns_Impulse (Usage Info) (Type Boolean) (Value True))
     (GetWave_Exists (Usage Info) (Type Boolean) (Value True))
     (Ignore_Bits (Usage Info) (Type Integer) (Value 300))
+    (Max_Init_Aggressors (Usage Info) (Type Integer) (Value 4))
     (Modulation (Usage In) (Type String) (Value "NRZ"))
   )
   (Model_Specific
@@ -218,6 +229,19 @@ AMI_TEXT = """(rx
 """
 
 
+TX_AMI_TEXT = """(tx
+  (Reserved_Parameters
+    (Init_Returns_Impulse (Usage Info) (Type Boolean) (Value True))
+    (GetWave_Exists (Usage Info) (Type Boolean) (Value True))
+    (Max_Init_Aggressors (Usage Info) (Type Integer) (Value 4))
+  )
+  (Model_Specific
+    (Tap_Post (Usage In) (Type Float) (Range 0 -0.3 0))
+  )
+)
+"""
+
+
 def write(path) -> None:
     """The IBIS file, its .ami file and empty stand-ins for the AMI
     libraries (tests load a Python stand-in in their place)."""
@@ -225,5 +249,7 @@ def write(path) -> None:
     p = Path(path)
     p.write_text(text(), encoding="latin-1")
     (p.parent / "rx.ami").write_text(AMI_TEXT, encoding="latin-1")
-    for lib in ("rx_win64.dll", "rx_linux64.so", "rx_mac64.dylib"):
-        (p.parent / lib).write_bytes(b"")
+    (p.parent / "tx.ami").write_text(TX_AMI_TEXT, encoding="latin-1")
+    for n in ("rx", "tx"):
+        for lib in (f"{n}_win64.dll", f"{n}_linux64.so", f"{n}_mac64.dylib"):
+            (p.parent / lib).write_bytes(b"")

@@ -132,6 +132,12 @@ _SPECS: dict[str, tuple[Param, ...]] = {
         Param("ibis_file", "IBIS file", "", "file", when=_ibis),
         Param("ibis_model", "IBIS model", "", "text", when=_ibis),
         *_PACKAGE,
+        Param("ami", "IBIS-AMI equaliser", "auto", "choice", choices=("auto", "off"),
+              when=_ibis, help="auto: run the model's algorithmic part (its transmit "
+              "equaliser, FFE) when the file has a library for this platform. It runs inside "
+              "TYSA: load models from vendors you trust"),
+        Param("ami_params", "AMI parameters", "", "text", when=_ibis,
+              help="Overrides of the .ami defaults: name=value; name=value"),
         Param("enabled", "Driving", True, "bool",
               help="Off: the driver sits in receive mode (an I/O on a multi-drop bus)"),
         Param("invert", "Invert pattern", False, "bool"),
@@ -231,7 +237,7 @@ _SPECS: dict[str, tuple[Param, ...]] = {
     ),
     "coupled": (
         Param("n_lines", "Lines", 2, "int", minimum=2,
-              help="Single-ended conductors side by side (2 to 4). Pins a1..aN at one end, "
+              help="Single-ended conductors side by side (2 to 8). Pins a1..aN at one end, "
               "b1..bN at the other; a pair is two of them (wire its legs)"),
         Param("definition", "Defined by", "simple", "choice",
               choices=("simple", "stackup", "rlgc")),
@@ -434,7 +440,7 @@ class Block:
         if t == "tline":
             return [("a", w), ("b", w)]
         if t == "coupled":
-            n = max(2, min(4, int(self.p("n_lines"))))
+            n = max(2, min(8, int(self.p("n_lines"))))
             return [(f"a{i + 1}", 1) for i in range(n)] + [(f"b{i + 1}", 1) for i in range(n)]
         if t in ("resistor", "capacitor", "inductor"):
             return [("a", 1), ("b", 1)]
@@ -598,8 +604,8 @@ class Topology:
                            f"({float(b.p('zdiff_ohm')) / 4:g} ohm).")
             if b.type == "coupled":
                 n = int(b.p("n_lines"))
-                if not 2 <= n <= 4:
-                    out.append(f"{b.id}: 2 to 4 coupled lines.")
+                if not 2 <= n <= 8:
+                    out.append(f"{b.id}: 2 to 8 coupled lines.")
                 elif b.p("definition") == "rlgc":
                     from tysa.prelayout.lines import parse_matrix
                     for key in ("l_matrix", "c_matrix"):

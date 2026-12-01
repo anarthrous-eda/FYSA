@@ -12,14 +12,22 @@ and each piece becomes a block:
   merged;
 * a via is its barrel (a simple line of its impedance and Dk); a stub past
   the last used layer is left open at its far end;
-* a coupled stretch of a differential pair is a **coupled-lines** block with
-  the stretch's L and C matrices;
+* a coupled stretch (of a differential pair, or of an aggressor beside the
+  signal) is a **coupled-lines** block with the stretch's L and C matrices;
+  where several aggressors run beside it together, the **bundle** of three
+  or more lines is one block of that many lines;
 * series parts between the nets, and parts to a supply or ground (AC
   ground), are resistors, capacitors and inductors;
 * the driver and receivers are the pins board mode picks (tagged roles,
   else IBIS outputs, else by designator): IBIS where the project assigns a
   file to the part (the pin's own model and package), else ideal from the
   simulation settings and pin models.
+
+With *aggressors*, the signal's strongest coupled neighbours (by the
+coupling scan's score, as board mode's noise simulation chooses them) come
+too: their routing, their stretches beside the signal and beside each
+other, and their drivers - each playing its own uncorrelated pattern
+(*Data: other*) - and receivers.
 
 The result is a starting point to experiment on (change a length, swap a
 buffer, add a termination) without touching the design.
@@ -30,11 +38,13 @@ import logging
 import re
 from collections import defaultdict
 
+import numpy as np
+
 from tysa.prelayout.topology import Topology, auto_layout
-from tysa.sim.circuit import coupled_lc
+from tysa.sim.circuit import coupled_lc, coupled_lc_n
 from tysa.sim.models import DRIVER, RECEIVER, ModelSet, part_kind
 from tysa.sim.netcircuit import _layer_loss_params, active_pins
-from tysa.sim.netgraph import BarrelPiece, CoupledPiece, LinePiece, build_graph
+from tysa.sim.netgraph import BarrelPiece, BundlePiece, CoupledPiece, LinePiece, build_graph
 from tysa.sim.settings import SimSettings
 from tysa.solver2d.board_xsec import trace_impedance
 from tysa.xnets import build_extended_nets, part_value, two_terminal_elements
@@ -120,6 +130,32 @@ class _Builder:
             "r_ohm_per_mm": rl["r_ohm_per_mm"], "rs_ohm_per_mm": rl["rs_ohm_per_mm"],
             "tand": rl["tand"]}, block_id=self.unique("X_PAIR"))
         for i in range(2):
+            self.attach(p.near[i], f"{b.id}.a{i + 1}")
+            self.attach(p.far[i], f"{b.id}.b{i + 1}")
+
+    def add_bundle(self, p: BundlePiece) -> None:
+        st = self.board.stackup
+        imp = [trace_impedance(st, lid, w) for lid, w in zip(p.layers, p.widths_mm,
+                                                             strict=True)]
+        L, C, scale = coupled_lc_n([i.z0 for i in imp], [i.eps_eff for i in imp],
+                                   np.array(p.k_l), np.array(p.k_c))
+        if scale < 1.0:
+            self.notes.append(f"Bundle {'/'.join(p.nets)}: coupling scaled by {scale:.2f} "
+                              "to make a physical set")
+        n = len(p.nets)
+        if n > 8:
+            self.notes.append(f"Bundle {'/'.join(p.nets)}: {n} lines; What-if takes 8")
+            return
+
+        def text(m) -> str:
+            return "; ".join(" ".join(f"{v:.6g}" for v in row) for row in m)
+        rl = self.rlgc_params(p.layers[0], p.widths_mm[0])
+        b = self.topo.add_block("coupled", params={
+            "n_lines": n, "definition": "rlgc", "length_mm": round(p.length_mm, 4),
+            "l_matrix": text(L * 1e6), "c_matrix": text(C * 1e9),
+            "r_ohm_per_mm": rl["r_ohm_per_mm"], "rs_ohm_per_mm": rl["rs_ohm_per_mm"],
+            "tand": rl["tand"]}, block_id=self.unique("X_BUNDLE"))
+        for i in range(n):
             self.attach(p.near[i], f"{b.id}.a{i + 1}")
             self.attach(p.far[i], f"{b.id}.b{i + 1}")
 
@@ -218,9 +254,38 @@ class _Builder:
                 self.topo.connect(a, b)
 
 
+def coupled_aggressors(board, project, xnets, victim: str, limit: int) -> tuple[list, list]:
+    """The *limit* signals most strongly coupled to *victim* (the coupling
+    scan's pairs, ranked by score) and the stretches among them: ``(pairs,
+    aggressor-to-aggressor stretches)``."""
+    from tysa.coupling import ScanSettings, _scan_pairs, segments_of, stretches_between
+    from tysa.solver2d.coupling_xsec import load_curves
+    if limit <= 0:
+        return [], []
+    s = ScanSettings.from_dict(project.viewer_settings.get("coupling_scan")) \
+        if project is not None else ScanSettings()
+    try:
+        from tysa.board import project_cache_dir
+        cache = project_cache_dir(board.path)
+    except Exception:  # noqa: BLE001 - solve afresh without a cache
+        cache = None
+    curves = load_curves(board.stackup, cache)
+    others = [x.name for x in xnets.xnets if x.name != victim
+              and any(board.net_role(n) == "signal" for n in x.nets)]
+    pairs = _scan_pairs(board, segments_of(board, xnets, others),
+                        segments_of(board, xnets, [victim]), curves, s, lambda _m: None)
+    ranked = sorted((p for (_a, v), p in pairs.items() if v == victim and p.stretches),
+                    key=lambda p: -p.score)[:limit]
+    aggs = [p.aggressor for p in ranked]
+    between = stretches_between(board, xnets, aggs, settings=s, curves=curves) \
+        if len(aggs) > 1 else []
+    return ranked, between
+
+
 def topology_from_net(board, project, net: str, *, settings: SimSettings | None = None,
-                      models: ModelSet | None = None) -> Topology:
-    """The extended net containing *net* as a What-if topology."""
+                      models: ModelSet | None = None, aggressors: int = 0) -> Topology:
+    """The extended net containing *net* as a What-if topology, with its
+    *aggressors* strongest coupled neighbours (see the module docstring)."""
     s = settings or SimSettings.from_dict(project.sim_settings if project else None)
     mset = models or ModelSet.from_dict(project.models if project else None)
     res = build_extended_nets(board)
@@ -229,28 +294,46 @@ def topology_from_net(board, project, net: str, *, settings: SimSettings | None 
     drv = choose_driver(board, x, project, mset, {})
     if drv is None:
         raise ValueError(f"{x.name} has no active pin to drive it")
-    pins = [(d, p) for n in x.nets for d, p in active_pins(board, n)]
-    g = build_graph(board, x.nets)
+    pairs, between = coupled_aggressors(board, project, res, x.name, aggressors)
+    signals = [(x, drv, "main")]
+    for p in pairs:
+        ax = next((y for y in res.xnets if y.name == p.aggressor), None) \
+            or res.of(p.aggressor)
+        adrv = choose_driver(board, ax, project, mset, {})
+        if adrv is not None:
+            signals.append((ax, adrv, "other"))
+    nets = [n for sx, _d, _k in signals for n in sx.nets]
+    stretches = [st for p in pairs for st in p.stretches]
+    g = build_graph(board, nets, stretches, agg_stretches=between, bundle=len(pairs) > 1)
     bld = _Builder(board, project, s, mset)
     bld.topo.name = f"{x.name} from {board.path.name}"
     bld.topo.notes = (f"Sent from board mode: {board.path.name}, signal {x.name} "
-                      f"({', '.join(x.nets)}).")
-    bld.topo.settings["stimulus"].update(kind="step", window_ns=0.0)
+                      f"({', '.join(x.nets)})"
+                      + (f" with aggressors {', '.join(p.aggressor for p in pairs)}"
+                         if pairs else "") + ".")
+    if pairs:
+        bld.topo.settings["stimulus"].update(kind="prbs", bit_rate_mbps=2 * s.clock_hz / 1e6,
+                                             n_bits=127)
+    else:
+        bld.topo.settings["stimulus"].update(kind="step", window_ns=0.0)
     _build_pieces(bld, g)
 
     def pin_node(d: str, p: str) -> str | None:
         return g.pins.get((d, p))
-    for d, p in pins:
-        node = pin_node(d, p)
-        if node is None:
-            bld.notes.append(f"{d}.{p}: no routed copper reaches it; left out")
-            continue
-        role = DRIVER if (d, p) == drv else RECEIVER
-        btype = "driver" if role == DRIVER else "receiver"
-        b = bld.topo.add_block(btype, params=bld.buffer_params(d, p, role),
-                               block_id=bld.unique(f"{d}_{p}"))
-        bld.attach(node, f"{b.id}.{'out' if btype == 'driver' else 'in'}")
-    bld.add_parts(set(x.nets), pin_node)
+    for sx, sdrv, data in signals:
+        for d, p in [(d, p) for n in sx.nets for d, p in active_pins(board, n)]:
+            node = pin_node(d, p)
+            if node is None:
+                bld.notes.append(f"{d}.{p}: no routed copper reaches it; left out")
+                continue
+            role = DRIVER if (d, p) == sdrv else RECEIVER
+            btype = "driver" if role == DRIVER else "receiver"
+            params = bld.buffer_params(d, p, role)
+            if role == DRIVER and data != "main":
+                params["data"] = data
+            b = bld.topo.add_block(btype, params=params, block_id=bld.unique(f"{d}_{p}"))
+            bld.attach(node, f"{b.id}.{'out' if btype == 'driver' else 'in'}")
+    bld.add_parts(set(nets), pin_node)
     return _finish(bld, g)
 
 
@@ -303,9 +386,8 @@ def _build_pieces(bld: _Builder, g) -> None:
         bld.add_barrel(p)
     for p in g.coupled:
         bld.add_coupled(p)
-    if g.bundles:
-        bld.notes.append(f"{len(g.bundles)} coupled bundle(s) of three or more lines not "
-                         "carried over")
+    for p in g.bundles:
+        bld.add_bundle(p)
 
 
 def _finish(bld: _Builder, g) -> Topology:

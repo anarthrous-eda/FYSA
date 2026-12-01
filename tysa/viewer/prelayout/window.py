@@ -399,10 +399,11 @@ waveforms in time against the interconnect (F5 to run, Esc to stop).</li>
 IBIS temperature is part of each corner.</li>
 <li><b>Sweeps</b>: the ⇄ button beside any number, or Simulate &gt; Sweeps.
 Every combination runs at each corner chosen.</li>
-<li><b>IBIS-AMI</b> receivers run their vendor library after the pad
-(AMI_Init on the channel's impulse response, then AMI_GetWave on the pad
-waveform). The equalised signal is the probe <i>BLOCK.ami</i> and its own
-table row, judged about its own mid level. Set <i>IBIS-AMI equaliser</i> off,
+<li><b>IBIS-AMI</b> transmitters and receivers run their vendor libraries:
+AMI_Init on the impulse matrix (the channel and each aggressor), the
+transmitter's AMI_GetWave on the stimulus, the receiver's on the signal at its
+pad. The result is the probe <i>BLOCK.ami</i> and its own table row (judged
+about its own mid level after a receiver model). Set <i>IBIS-AMI equaliser</i> off,
 or override .ami defaults in <i>AMI parameters</i> (<code>CTLE.Mode=2</code>).
 The library runs inside TYSA: use models from vendors you trust.</li>
 </ul>
@@ -412,10 +413,11 @@ height and width, levels, overshoot, flight time (from the driver's 25 % or
 a pair's zero crossing) and 20-80 % rise. Click a row to pick that run out
 on the plots. <b>Waveforms</b>: tick any pin or die pad.
 <b>Eye</b>: one receiver, one run.</p>
-<p><b>File &gt; Export Report (PDF)</b> (Ctrl+P): the schematic, setup,
-table, waveforms and eyes of the last run.</p>
+<p><b>File &gt; Export Report</b> (Ctrl+P): the schematic, setup, table,
+waveforms and eyes of the last run, as PDF or HTML.</p>
 <p>From board mode, <b>Signals &gt; Send to What-if</b> (Ctrl+Shift+W) opens a
-routed signal or pair here, its routing as RLGC lines from the field solver.</p>
+routed signal or pair here, its routing as RLGC lines from the field solver,
+optionally with its strongest aggressors on coupled lines.</p>
 <p>The file is JSON; it can be written by hand or a script and run from the
 command line: <code>TYSA whatif run link.whatif --corner all --pdf link.pdf</code>.</p>
 """
@@ -520,8 +522,9 @@ class PrelayoutWindow(QMainWindow):
         self._act(f, "Save &As…", self.save_as, QKeySequence("Ctrl+Shift+S"))
         f.addSeparator()
         self._act(f, "Export Results &CSV…", self._export_csv)
-        self._act(f, "Export &Report (PDF)…", self.export_pdf, QKeySequence("Ctrl+P"),
-                  tip="The schematic, setup, results, waveforms and eyes of the last run")
+        self._act(f, "Export &Report…", self.export_pdf, QKeySequence("Ctrl+P"),
+                  tip="The schematic, setup, results, waveforms and eyes of the last run, "
+                  "as PDF or HTML")
         f.addSeparator()
         self._act(f, "Open &Board Design…", self._open_board,
                   tip="Board mode: open an Altium or KiCad design")
@@ -669,24 +672,31 @@ class PrelayoutWindow(QMainWindow):
                                      "- see Messages")
             self.state_label.setStyleSheet(f"color: {t['warn']}; font-weight: 600;")
             self.state_label.setToolTip("\n".join(probs))
-            self.results.set_messages(["Problems:"] + [f"  {p}" for p in probs]
-                                      + self._notes_lines())
         else:
             self.state_label.setToolTip("")
             if self.result is None:
                 self.state_label.setText("Ready")
                 self.state_label.setStyleSheet(f"color: {t['fg_dim']};")
-            self.results.set_messages(self._notes_lines() or ["No problems."])
+        self.results.set_messages(self._message_records(probs))
 
-    def _notes_lines(self) -> list[str]:
-        if self.result is None:
-            return []
-        out = [f"Last run: {len(self.result.cases)} run(s), {self.result.engine} engine, "
-               f"{self.result.elapsed_s:.2f} s"]
-        out += [f"Note: {n}" for n in self.result.notes]
-        for cr in self.result.cases:
-            if cr.error:
-                out.append(f"Error ({cr.case.label}): {cr.error}")
+    def _message_records(self, probs: list[str]) -> list:
+        """The Messages rows: the topology's problems (errors), the last
+        run's errors, its notes (cautions as warnings, the rest as info)
+        and a line about the run."""
+        from tysa.viewer.messages_tab import record
+        out = [record(logging.ERROR, *_split_source(p, "Topology")) for p in probs]
+        if self.result is not None:
+            res = self.result
+            out.append(record(logging.INFO, "Run",
+                              f"{len(res.cases)} run(s), {res.engine} engine, "
+                              f"{res.elapsed_s:.2f} s"))
+            for cr in res.cases:
+                if cr.error:
+                    out.append(record(logging.ERROR, cr.case.label, cr.error))
+            for n in res.notes:
+                out.append(record(_note_level(n), *_split_source(n, "Run")))
+        if not out:
+            out.append(record(logging.INFO, "Topology", "No problems."))
         return out
 
     def _sync_controls(self) -> None:
@@ -1079,7 +1089,8 @@ class PrelayoutWindow(QMainWindow):
 
     def _on_failed(self, msg: str, gen: int) -> None:
         if msg:
-            self.results.set_messages([f"Run failed: {msg}"])
+            from tysa.viewer.messages_tab import record
+            self.results.set_messages([record(logging.ERROR, "Run", f"Run failed: {msg}")])
             self.results.tabs.setCurrentWidget(self.results.messages)
             self.state_label.setText("Run failed - see Messages")
             self.state_label.setStyleSheet(f"color: {_T()['err']}; font-weight: 600;")
@@ -1187,15 +1198,15 @@ class PrelayoutWindow(QMainWindow):
             start = (self.topo.path.with_suffix(".pdf") if self.topo.path
                      else Path(f"{self.topo.name}.pdf"))
             chosen, _ = QFileDialog.getSaveFileName(self, "Export Report", str(start),
-                                                    "PDF (*.pdf)")
+                                                    "PDF (*.pdf);;HTML (*.html)")
             if not chosen:
                 return None
             path = Path(chosen)
-        from tysa.prelayout.report import write_pdf
+        from tysa.prelayout.report import write_report
         from tysa.viewer.prelayout.schematic import render_png
         try:
             png = render_png(self.topo, self.summaries)
-            out = write_pdf(self.topo, self.result, path, schematic_png=png)
+            out = write_report(self.topo, self.result, path, schematic_png=png)
         except OSError as e:
             QMessageBox.warning(self, "Export Report", f"{path}\n\n{e}")
             return None
@@ -1222,6 +1233,26 @@ class PrelayoutWindow(QMainWindow):
             self._thread.quit()
             self._thread.wait(5000)
         super().closeEvent(event)
+
+
+_CAUTION = ("not run", "would conduct", "fewer than", "not found", "left out", "skew",
+            "not modelled", "is not", "held", "scaled", "limited", "cannot", "no library")
+
+
+def _note_level(note: str) -> int:
+    """A run note's level: a caution (something not modelled or not run, a
+    limit that bit) is a warning, the rest information."""
+    low = note.lower()
+    return logging.WARNING if any(c in low for c in _CAUTION) else logging.INFO
+
+
+def _split_source(text: str, default: str) -> tuple[str, str]:
+    """``"U2: the message"`` -> ``("U2", "the message")``; the source is
+    a block name (or a run label) before the first colon."""
+    head, sep, rest = text.partition(": ")
+    if sep and head and len(head) <= 40 and " " not in head.strip():
+        return head.strip(), rest
+    return default, text
 
 
 def _remember(path: Path) -> None:

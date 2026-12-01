@@ -1,4 +1,4 @@
-"""IBIS-AMI: running a receiver model's algorithmic part (the vendor DLL).
+"""IBIS-AMI: running models' algorithmic parts (the vendor libraries).
 
 An IBIS-AMI model is the analog buffer (simulated by the engines like any
 IBIS model) plus an *algorithmic* model - a compiled library and its
@@ -22,13 +22,23 @@ DFE, clock recovery). This module runs that library:
                        char **AMI_parameters_out, void *AMI_memory);
       long AMI_Close(void *AMI_memory);
 
-* :func:`equalise` runs a receiver: ``AMI_Init`` on the channel's impulse
-  response (from the driver to the receiver pad, sampled at the simulation
-  step), then - when the model has ``AMI_GetWave`` - the simulated pad
-  waveform through it, repeated until the model's ``Ignore_Bits`` have
-  passed so any adaptation settles; the last period is the equalised
-  signal. A model with ``AMI_Init`` only gives its equalised impulse
-  response, and the signal is rebuilt from that by superposition.
+* :func:`run_chain` runs a link's transmitter and / or receiver models,
+  as IBIS-AMI simulators do (IBIS 7.x section 10.2):
+
+  - ``AMI_Init`` of the transmitter, then of the receiver, gets the impulse
+    matrix: the channel's own impulse response (from the main driver to the
+    receiver pad, sampled at the simulation step) and one row per crosstalk
+    aggressor (from that aggressor's driver to the same pad), up to the
+    model's ``Max_Init_Aggressors``;
+  - with a transmitter model, the signal at the receiver pad is rebuilt by
+    superposition: the stimulus (+/-0.5 per bit) through the transmitter's
+    ``AMI_GetWave`` (or its equalised impulse), convolved with the channel,
+    plus each aggressor's own pattern through its impulse. Without one, it
+    is the engine's simulated pad waveform (nonlinear buffers included);
+  - the receiver's ``AMI_GetWave`` then takes that signal, repeated until
+    the model's ``Ignore_Bits`` have passed so any adaptation settles; the
+    last period is the equalised signal. A receiver with ``AMI_Init`` only
+    is rebuilt from its equalised impulse rows by superposition.
 
 The library runs inside TYSA's process: only load models from vendors you
 trust. A library for another platform (or 32-bit) can't be loaded; the
@@ -283,11 +293,14 @@ class AmiLibrary:
         self.params_out = ""
 
     def init(self, impulse: np.ndarray, dt: float, ui: float, params: str) -> np.ndarray:
-        arr = np.ascontiguousarray(impulse, dtype=np.float64).copy()
-        n = len(arr)
+        """AMI_Init on an impulse row, or a matrix of rows (the channel, then
+        each aggressor); returns the rows as the model leaves them."""
+        mat = np.atleast_2d(np.asarray(impulse, dtype=np.float64))
+        rows, n = mat.shape
+        arr = np.ascontiguousarray(mat).reshape(-1).copy()
         out, msg = c_char_p(), c_char_p()
         try:
-            rc = self.lib.AMI_Init(arr.ctypes.data_as(POINTER(c_double)), n, 0, dt, ui,
+            rc = self.lib.AMI_Init(arr.ctypes.data_as(POINTER(c_double)), n, rows - 1, dt, ui,
                                    params.encode(), byref(out), byref(self.mem), byref(msg))
         except OSError as e:
             raise AmiError(f"AMI_Init failed in {self.path.name}: {e}") from e
@@ -295,7 +308,8 @@ class AmiLibrary:
         self.params_out = (out.value or b"").decode(errors="replace").strip()
         if rc != 1:
             raise AmiError(f"AMI_Init returned {rc}: {self.message}")
-        return arr
+        out_rows = arr.reshape(rows, n)
+        return out_rows[0].copy() if np.ndim(impulse) == 1 else out_rows.copy()
 
     def getwave(self, wave: np.ndarray) -> np.ndarray:
         arr = np.ascontiguousarray(wave, dtype=np.float64).copy()
@@ -329,44 +343,133 @@ def load_library(path: Path) -> AmiLibrary:
 @dataclass
 class AmiResult:
     wave: np.ndarray               # the equalised signal over one pattern period
-    mode: str                      # "GetWave" or "Init"
-    impulse: np.ndarray            # the equalised impulse response
+    mode: str                      # what ran, e.g. "TX GetWave, RX GetWave"
+    impulse: np.ndarray            # the channel's impulse after the models' Init
     params_in: str
     message: str
     notes: list[str] = field(default_factory=list)
+    rx: bool = True                # a receiver model ran (its output is in its own units)
+
+
+def _circular(x: np.ndarray, h: np.ndarray, n: int) -> np.ndarray:
+    """*x* (one period of n samples) through impulse *h*, periodically."""
+    hh = np.zeros(n)
+    h = np.asarray(h, float)
+    for k in range(0, len(h), n):
+        seg = h[k:k + n]
+        hh[:len(seg)] += seg
+    return np.fft.irfft(np.fft.rfft(np.asarray(x, float), n) * np.fft.rfft(hh, n), n)
+
+
+def _getwave(lib, ami: AmiFile, wave: np.ndarray, n_bits: int, periodic: bool,
+             notes: list[str], who: str) -> np.ndarray:
+    """*wave* (one period) through AMI_GetWave, repeated past Ignore_Bits."""
+    need = ami.ignore_bits
+    reps = 1 + (math.ceil(need / max(n_bits, 1)) if periodic else 0)
+    reps = max(1, min(reps, MAX_GETWAVE_SAMPLES // max(len(wave), 1)))
+    if periodic and reps * n_bits < need + n_bits:
+        notes.append(f"AMI {who}: {reps * n_bits} bits run, fewer than the model's "
+                     f"Ignore_Bits ({need}) plus one pattern")
+    seq = np.tile(np.asarray(wave, float), reps)
+    out = np.empty_like(seq)
+    for i in range(0, len(seq), BLOCK):
+        out[i:i + BLOCK] = lib.getwave(seq[i:i + BLOCK])
+    return out[-len(wave):]
+
+
+def _max_aggressors(ami: AmiFile) -> int:
+    try:
+        return max(0, int(float(ami.reserved_value("Max_Init_Aggressors") or 0)))
+    except ValueError:
+        return 0
+
+
+def run_chain(tx: tuple[Path, Path, dict[str, str]] | None,
+              rx: tuple[Path, Path, dict[str, str]] | None, *,
+              pad_wave: np.ndarray, h_through: np.ndarray,
+              aggressors: list[tuple[np.ndarray, np.ndarray]], bits: np.ndarray,
+              dt: float, ui: float, spu: int, periodic: bool) -> AmiResult:
+    """Run the transmitter (*tx*) and / or receiver (*rx*) models, each
+    ``(library, .ami, overrides)``, on a link (see the module docstring).
+    *aggressors* are ``(impulse at this pad, the aggressor's bits)``."""
+    from tysa.prelayout.stimulus import nrz
+    notes: list[str] = []
+    n = len(pad_wave)
+    mid = float(np.mean(pad_wave))
+    stim = nrz(bits, spu)[:n]
+    files = {k: parse_ami(v[1].read_text(encoding="latin-1"))
+             for k, v in (("tx", tx), ("rx", rx)) if v is not None}
+    params = {k: parameter_string(files[k], v[2])
+              for k, v in (("tx", tx), ("rx", rx)) if v is not None}
+    libs = {}
+    mode: list[str] = []
+    messages = []
+    try:
+        for k, v in (("tx", tx), ("rx", rx)):
+            if v is not None:
+                libs[k] = load_library(v[0])
+        agg_h = [h for h, _ in aggressors]
+        # Transmitter: Init on the matrix; its equalised channel row.
+        h_tx = np.asarray(h_through, float)
+        if "tx" in libs:
+            cap = _max_aggressors(files["tx"])
+            rows = libs["tx"].init(np.vstack([h_through, *agg_h[:cap]]), dt, ui, params["tx"])
+            if files["tx"].init_returns_impulse:
+                h_tx = rows[0]
+            messages.append(libs["tx"].message)
+        # Receiver: Init on the (transmitter-equalised) matrix.
+        rx_rows = None
+        if "rx" in libs:
+            cap = _max_aggressors(files["rx"])
+            if len(agg_h) > cap:
+                notes.append(f"AMI RX: {len(agg_h)} aggressors, the model takes {cap} in "
+                             "AMI_Init")
+            rx_rows = libs["rx"].init(np.vstack([h_tx, *agg_h[:cap]]), dt, ui, params["rx"])
+            messages.append(libs["rx"].message)
+        # The signal at the receiver pad.
+        if "tx" in libs:
+            tx_lib = libs["tx"]
+            if tx_lib.has_getwave and files["tx"].getwave_exists:
+                x = _getwave(tx_lib, files["tx"], stim, len(bits), True, notes, "TX")
+                ac = _circular(x, h_through, n)
+                mode.append("TX GetWave")
+            else:
+                ac = _circular(stim, h_tx, n)
+                mode.append("TX Init")
+            for h_a, bits_a in aggressors:
+                ac = ac + _circular(nrz(bits_a, spu)[:n], h_a, n)
+            # The DC level: the pad's mean (a short PRBS is not balanced, so
+            # its mean is not the midpoint) less what the pattern adds to it.
+            rx_in = ac + (mid - float(np.mean(ac)))
+        else:
+            rx_in = np.asarray(pad_wave, float)
+        if "rx" in libs and rx_rows is not None:
+            rx_lib = libs["rx"]
+            if rx_lib.has_getwave and (files["rx"].getwave_exists
+                                       or not files["rx"].init_returns_impulse):
+                out = _getwave(rx_lib, files["rx"], rx_in, len(bits), periodic, notes, "RX")
+                mode.append("RX GetWave")
+            else:
+                ac = _circular(stim, rx_rows[0], n)
+                for k, (_h, bits_a) in enumerate(aggressors[:len(rx_rows) - 1], start=1):
+                    ac = ac + _circular(nrz(bits_a, spu)[:n], rx_rows[k], n)
+                out = ac + (mid - float(np.mean(ac)))
+                mode.append("RX Init")
+            imp = rx_rows[0]
+        else:
+            out, imp = rx_in, h_tx
+        return AmiResult(out, ", ".join(mode), imp,
+                         " / ".join(params[k] for k in ("tx", "rx") if k in params),
+                         "; ".join(m for m in messages if m), notes, rx="rx" in libs)
+    finally:
+        for lib in libs.values():
+            lib.close()
 
 
 def equalise(lib_path: Path, ami_path: Path, wave: np.ndarray, impulse: np.ndarray,
              bits: np.ndarray, dt: float, ui: float, spu: int, *, periodic: bool,
              overrides: dict[str, str] | None = None) -> AmiResult:
-    """Run a receiver's algorithmic model (see the module docstring)."""
-    ami = parse_ami(ami_path.read_text(encoding="latin-1"))
-    params = parameter_string(ami, overrides)
-    lib = load_library(lib_path)
-    notes: list[str] = []
-    try:
-        h_eq = lib.init(impulse, dt, ui, params)
-        if lib.has_getwave and (ami.getwave_exists or not ami.init_returns_impulse):
-            n_bits = len(bits)
-            need = ami.ignore_bits
-            reps = 1 + (math.ceil(need / max(n_bits, 1)) if periodic else 0)
-            reps = max(1, min(reps, MAX_GETWAVE_SAMPLES // max(len(wave), 1)))
-            if periodic and reps * n_bits < need + n_bits:
-                notes.append(f"AMI: {reps * n_bits} bits run, fewer than the model's "
-                             f"Ignore_Bits ({need}) plus one pattern")
-            seq = np.tile(np.asarray(wave, float), reps)
-            out = np.empty_like(seq)
-            for i in range(0, len(seq), BLOCK):
-                out[i:i + BLOCK] = lib.getwave(seq[i:i + BLOCK])
-            return AmiResult(out[-len(wave):], "GetWave", h_eq, params, lib.message,
-                             notes)
-        # Init only: the signal from the equalised impulse, by superposition.
-        pulse = np.convolve(h_eq, np.ones(spu))[:len(wave)]
-        sym = np.asarray(bits, float) - 0.5
-        train = np.zeros(len(wave))
-        train[::spu][:len(sym)] = sym
-        rebuilt = np.fft.irfft(np.fft.rfft(train) * np.fft.rfft(pulse, len(wave)), len(wave))
-        mid = float(np.mean(wave))
-        return AmiResult(mid + rebuilt, "Init", h_eq, params, lib.message, notes)
-    finally:
-        lib.close()
+    """A receiver model alone on its pad waveform (:func:`run_chain`)."""
+    return run_chain(None, (lib_path, ami_path, dict(overrides or {})), pad_wave=wave,
+                     h_through=impulse, aggressors=[], bits=bits, dt=dt, ui=ui, spu=spu,
+                     periodic=periodic)

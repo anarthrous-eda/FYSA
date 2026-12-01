@@ -54,6 +54,7 @@ class Device:
     polarity: int = 1
     delay_s: float = 0.0
     data: str = "main"
+    variant: int = 0               # which uncorrelated pattern an "other" driver plays
 
 
 @dataclass
@@ -70,6 +71,17 @@ class Source:
     polarity: int = 1
     delay_s: float = 0.0
     data: str = "main"
+    variant: int = 0
+
+
+@dataclass
+class AmiModelRef:
+    """An IBIS-AMI library to run: its block, library, .ami file and the
+    user's parameter overrides."""
+    block: str
+    lib: Path
+    ami: Path
+    overrides: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -97,6 +109,10 @@ class Netlist:
     probes: dict[str, tuple[str, str | None]] = field(default_factory=dict)
     receivers: list[Receiver] = field(default_factory=list)
     drivers: list[str] = field(default_factory=list)     # probe labels of driving pins
+    #: transmitters whose IBIS-AMI library runs (FFE) before the channel
+    tx_ami: list[AmiModelRef] = field(default_factory=list)
+    #: driver block -> its "other" pattern number (aggressors differ)
+    variants: dict[str, int] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     #: fastest edge (10-90 %, s) and longest delay (s), for the time step and window
     edge_min_s: float = 1e-9
@@ -178,6 +194,11 @@ def build(topo: Topology, corner: str = "typ") -> Netlist:
     nodes, widths = _conductors(topo)
     c = Circuit()
     net = Netlist(circuit=c)
+    k = 0
+    for b in topo.blocks:
+        if b.type == "driver" and b.p("data") == "other":
+            net.variants[b.id] = k
+            k += 1
     edges: list[float] = []
 
     def pin_nodes(b: Block, pin: str) -> list[str]:
@@ -312,7 +333,8 @@ def _ideal_driver(b: Block, pins: list[str], c: Circuit, net: Netlist,
         c.add_vsource(name, nd, GROUND, z=r)
         if b.p("enabled"):
             net.sources.append(Source(name, b.id, "pattern", lo, hi, rise, fall, p,
-                                      b.si("delay_ps") + extra, str(b.p("data"))))
+                                      b.si("delay_ps") + extra, str(b.p("data")),
+                                      net.variants.get(b.id, 0)))
         else:
             # An idle ideal driver holds its low level.
             net.sources.append(Source(name, b.id, "dc", lo, lo))
@@ -368,14 +390,15 @@ def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circu
     ami_exe = None
     if model.algorithmic:
         from tysa.prelayout.ami import pick_executable, platform_tags
-        ami_exe = pick_executable(model.executables, path.parent)             if b.type == "receiver" and b.p("ami") == "auto" else None
+        ami_exe = pick_executable(model.executables, path.parent) \
+            if b.p("ami") == "auto" and (b.type == "receiver" or driving) else None
         if ami_exe is not None and not ami_exe[0].exists():
             net.notes.append(f"{b.id}: {ami_exe[0].name} (IBIS-AMI) not found beside the "
                              "IBIS file; the equaliser is not run")
             ami_exe = None
         if ami_exe is None:
             why = "set off" if b.p("ami") == "off" else (
-                "a transmitter's algorithmic model is not run" if b.type == "driver" else
+                "it is not driving" if b.type == "driver" and not driving else
                 f"no library for {'-'.join(map(str, platform_tags()))}")
             net.notes.append(f"{b.id}: {model.name} is an IBIS-AMI model ({model.algorithmic}); "
                              f"its analog buffer is simulated, its equaliser is not ({why})")
@@ -442,7 +465,8 @@ def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circu
         leg = legs[i]
         net.devices.append(Device(b.id, leg, die, buf, driving,
                                   polarity=pol * (-1 if leg == "n" else 1),
-                                  delay_s=delay + (skew if leg == "n" else 0.0), data=data))
+                                  delay_s=delay + (skew if leg == "n" else 0.0), data=data,
+                                  variant=net.variants.get(b.id, 0)))
     probe(f"{b.id}.die", dies)
     if driving:
         e = buf.edge_10_90()
@@ -471,3 +495,6 @@ def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circu
             rx.ami_lib, rx.ami_file = ami_exe
             rx.ami_overrides = parse_overrides(str(b.p("ami_params")))
         net.receivers.append(rx)
+    elif ami_exe is not None and str(b.p("data")) == "main":
+        net.tx_ami.append(AmiModelRef(b.id, ami_exe[0], ami_exe[1],
+                                      parse_overrides(str(b.p("ami_params")))))

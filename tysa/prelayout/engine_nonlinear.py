@@ -102,13 +102,15 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     ku0, kd0 = np.zeros(P), np.zeros(P)
     for i, d in enumerate(devs):
         if d.driving:
-            ku0[i], kd0[i] = d.buffer.state_k(last_high(pattern, d.data, d.polarity))
+            ku0[i], kd0[i] = d.buffer.state_k(last_high(pattern, d.data, d.polarity,
+                                                           d.variant))
     vals0: dict[str, float] = {}
     for s in net.sources:
         if s.kind == "dc":
             vals0[s.name] = s.v_low
         else:
-            vals0[s.name] = s.v_high if last_high(pattern, s.data, s.polarity) else s.v_low
+            vals0[s.name] = s.v_high if last_high(pattern, s.data, s.polarity, s.variant) \
+                else s.v_low
     # Reference conductances: each pad's small-signal conductance at DC,
     # kept between 1/200 and 1/20 S.
     g_ref = np.full(P, 1 / 50.0)
@@ -128,7 +130,7 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     for s in net.sources:
         if s.kind == "dc":
             continue
-        w = edge_train(bits_for(pattern, s.data), ui, dt, n,
+        w = edge_train(bits_for(pattern, s.data, s.variant), ui, dt, n,
                        ramp_edge(s.v_low, s.v_high, s.rise_s, s.fall_s),
                        ramp_state(s.v_low, s.v_high), delay_s=s.delay_s,
                        invert=s.polarity < 0, periodic=False)[0]
@@ -148,7 +150,7 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
                 return np.vstack([k_on, 1 - k_on])
             ku, kd = sw.at(dts)
             return np.vstack([ku, kd])
-        kk = edge_train(bits_for(pattern, d.data), ui, dt, n, edge,
+        kk = edge_train(bits_for(pattern, d.data, d.variant), ui, dt, n, edge,
                         lambda high, buf=buf: np.array(buf.state_k(high)),
                         delay_s=d.delay_s, invert=d.polarity < 0, periodic=False)
         KU[i], KD[i] = kk[0], kk[1]

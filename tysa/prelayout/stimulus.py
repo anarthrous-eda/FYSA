@@ -71,10 +71,14 @@ def make_pattern(stim: dict, *, delay_s: float = 0.0, edge_s: float = 1e-9,
     return Pattern("prbs", bits, 1.0 / rate, order)
 
 
-def bits_for(pattern: Pattern, data: str) -> np.ndarray:
+_OTHER_SEEDS = (0x2D, 0x5A, 0x33, 0x4F, 0x17, 0x69, 0x0B, 0x71)
+
+
+def bits_for(pattern: Pattern, data: str, variant: int = 0) -> np.ndarray:
     """The bits a driver plays: the pattern (``main``), an uncorrelated one
-    of the same length (``other``: a PRBS from another seed, else the
-    pattern rotated by a third), or none (``quiet low`` / ``quiet high``)."""
+    of the same length (``other``: a PRBS from another seed - each
+    aggressor, numbered by *variant*, its own - else the pattern rotated),
+    or none (``quiet low`` / ``quiet high``)."""
     b = pattern.bits
     if data == "quiet low":
         return np.zeros_like(b)
@@ -82,17 +86,24 @@ def bits_for(pattern: Pattern, data: str) -> np.ndarray:
         return np.ones_like(b)
     if data == "other":
         if pattern.kind == "prbs":
-            alt = prbs_bits(pattern.order, len(b), seed=0x2D).astype(np.int8)
+            seed = _OTHER_SEEDS[variant % len(_OTHER_SEEDS)] + 7 * (variant // len(_OTHER_SEEDS))
+            mask = (1 << pattern.order) - 1
+            alt = prbs_bits(pattern.order, len(b), seed=(seed & mask) or 1).astype(np.int8)
             if not np.array_equal(alt, b):
                 return alt
-        return np.roll(b, max(1, len(b) // 3))
+        return np.roll(b, max(1, (variant + 1) * len(b) // (variant + 3)))
     return b
 
 
-def last_high(pattern: Pattern, data: str, polarity: int) -> bool:
+def last_high(pattern: Pattern, data: str, polarity: int, variant: int = 0) -> bool:
     """Whether a driver ends the pattern (so starts the Accurate run) high."""
-    bit = bool(bits_for(pattern, data)[-1])
+    bit = bool(bits_for(pattern, data, variant)[-1])
     return bit if polarity > 0 else not bit
+
+
+def nrz(bits: np.ndarray, spu: int) -> np.ndarray:
+    """An IBIS-AMI stimulus: each bit as +/-0.5 for its UI (spu samples)."""
+    return np.repeat(np.asarray(bits, float) - 0.5, spu)
 
 
 #: edge(rising, dt (array, s from the transition), start (channels,)) -> (channels, len(dt))

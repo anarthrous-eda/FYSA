@@ -209,50 +209,77 @@ def simulate(topo: Topology, *, engine: str | None = None, corner: str | None = 
 CLAMP_WARN_A = 2e-3
 
 
-def step_impulse(net, probe: tuple[str, str | None], pattern, dt: float) -> np.ndarray:
-    """The channel's impulse response at *probe* (a pair: P - N), per
-    sample: the difference of its response to one rising edge of the main
-    pattern (Live engine, other drivers held low), from the edge on."""
+def step_impulse(net, probe: tuple[str, str | None], pattern, dt: float,
+                 blocks: set[str]) -> np.ndarray:
+    """The impulse response at *probe* (a pair: P - N) from the drivers in
+    *blocks*, per sample: the difference of its response to one rising edge
+    of theirs (Live engine, every other driver held low), from the edge on."""
     from tysa.prelayout.stimulus import Pattern
     ui = max(2e-9, 3.0 * net.delay_total_s + 8 * net.edge_min_s, 32 * pattern.ui_s)
     n_ui = int(round(ui / dt))
     step = Pattern("step", np.array([0, 1, 1, 0], dtype=np.int8), n_ui * dt)
-    _t, v, _notes = run_live(net, step, dt, main_only=True)
+    _t, v, _notes = run_live(net, step, dt, switching=blocks)
     a, b = probe
     w = v[a] - (v[b] if b is not None else 0.0)
-    seg = w[n_ui - 1:3 * n_ui]
-    return np.diff(seg)
+    return np.diff(w[n_ui - 1:3 * n_ui])
+
+
+def _driver_blocks(net, data: str) -> list[str]:
+    out = [d.block for d in net.devices if d.driving and d.data == data]
+    out += [s.block for s in net.sources if s.kind == "pattern" and s.data == data]
+    return list(dict.fromkeys(out))
 
 
 def _run_ami(cr: CaseResult, net, r, pattern, dt: float, spu: int, engine: str,
-             skip: int) -> None:
-    """A receiver's IBIS-AMI equaliser: an extra probe ``BLOCK.ami`` and a
-    metrics row judged about the equalised signal's own mid level (the
-    model's output is in its own units and offset)."""
-    from tysa.prelayout.ami import AmiError, equalise
+             skip: int, pad_metrics) -> None:
+    """IBIS-AMI for one receiver: its own model and / or the transmitter's
+    (:func:`tysa.prelayout.ami.run_chain`). Adds the probe ``BLOCK.ami`` and
+    a metrics row. With a receiver model the signal is in the model's own
+    units and offset, so it is judged about its own mid level; with only a
+    transmitter model it is the pad signal and keeps the pad's thresholds."""
+    from tysa.prelayout.ami import AmiError, run_chain
     from tysa.prelayout.stimulus import bits_for
+    tx_ref = net.tx_ami[0] if net.tx_ami else None
+    if len(net.tx_ami) > 1:
+        cr.notes.append(f"IBIS-AMI: {len(net.tx_ami)} transmitters with models; "
+                        f"{net.tx_ami[0].block}'s runs")
     probe = cr.probes[r.probe]
     try:
-        h = step_impulse(net, net.probes[r.probe], pattern, dt)
-        res = equalise(r.ami_lib, r.ami_file, probe.v, h, bits_for(pattern, "main"), dt,
-                       pattern.ui_s, spu, periodic=engine != "accurate",
-                       overrides=r.ami_overrides)
+        main = set(_driver_blocks(net, "main"))
+        h = step_impulse(net, net.probes[r.probe], pattern, dt, main)
+        aggs = [(step_impulse(net, net.probes[r.probe], pattern, dt, {blk}),
+                 bits_for(pattern, "other", net.variants.get(blk, 0)))
+                for blk in _driver_blocks(net, "other")]
+        res = run_chain(
+            (tx_ref.lib, tx_ref.ami, tx_ref.overrides) if tx_ref else None,
+            (r.ami_lib, r.ami_file, r.ami_overrides) if r.ami_lib is not None else None,
+            pad_wave=probe.v, h_through=h, aggressors=aggs, bits=bits_for(pattern, "main"),
+            dt=dt, ui=pattern.ui_s, spu=spu, periodic=engine != "accurate")
     except (AmiError, OSError, ValueError) as e:
         cr.notes.append(f"{r.block}: IBIS-AMI not run: {e}")
         return
     label = f"{r.block}.ami"
     cr.probes[label] = Probe(label, res.wave)
-    mid = float(0.5 * (np.percentile(res.wave, 99) + np.percentile(res.wave, 1)))
+    if res.rx:
+        mid = float(0.5 * (np.percentile(res.wave, 99) + np.percentile(res.wave, 1)))
+        vinh = vinl = mid
+        how = f"judged about its own mid level {mid:.3g} V"
+    else:
+        vinh, vinl = pad_metrics.vinh, pad_metrics.vinl
+        how = "judged against the receiver's thresholds"
     m = receiver_metrics(f"{r.block} (AMI)", r.diff, cr.t, res.wave, kind=pattern.kind,
-                         spu=spu, ui=pattern.ui_s, vinh=mid, vinl=mid, drv=None,
+                         spu=spu, ui=pattern.ui_s, vinh=vinh, vinl=vinl, drv=None,
                          drv_level=0.0, skip_ui=skip)
     m.probe = label
-    m.notes.append(f"after {r.ami_lib.name} ({res.mode}); judged about its own mid level "
-                   f"{mid:.3g} V")
+    names = [x for x in ((tx_ref.lib.name if tx_ref else None),
+                         (r.ami_lib.name if r.ami_lib is not None else None)) if x]
+    m.notes.append(f"after {' and '.join(names)} ({res.mode}); {how}")
+    if aggs:
+        m.notes.append(f"{len(aggs)} aggressor(s) in AMI_Init")
     cr.metrics.append(m)
-    cr.notes.append(f"{r.block}: IBIS-AMI {r.ami_lib.name} run ({res.mode}); parameters "
-                    f"{res.params_in}" + (f"; model says: {res.message}" if res.message
-                                          else ""))
+    cr.notes.append(f"{r.block}: IBIS-AMI {' and '.join(names)} run ({res.mode}); "
+                    f"parameters {res.params_in}"
+                    + (f"; model says: {res.message}" if res.message else ""))
     cr.notes += [f"{r.block}: {n}" for n in res.notes]
 
 
@@ -322,8 +349,8 @@ def run_case(topo: Topology, case: Case, engine: str,
                 drv_level=drv_level, skip_ui=skip, vcm=p.vcm)
             m.probe = r.probe
             cr.metrics.append(m)
-            if r.ami_lib is not None and r.ami_file is not None:
-                _run_ami(cr, net, r, pattern, dt, spu, engine, skip)
+            if (r.ami_lib is not None or net.tx_ami) and not m.quiet:
+                _run_ami(cr, net, r, pattern, dt, spu, engine, skip, m)
     except Exception as e:  # noqa: BLE001 - one bad case must not stop a sweep
         if type(e).__name__ == "Cancelled":
             raise

@@ -182,7 +182,8 @@ class _FakeAmi:
         self.state = 0.0
 
     def init(self, impulse, dt, ui, params):
-        self.log.append(("init", params, len(impulse), dt, ui))
+        m = np.atleast_2d(impulse)
+        self.log.append(("init", params, m.shape[1], dt, ui, m.shape[0]))
         return 2.0 * np.asarray(impulse)
 
     def getwave(self, wave):
@@ -222,14 +223,15 @@ def test_ami_runs_after_the_pad(synth, monkeypatch):
     assert "U2.ami" in cr.probes
     rows = {r["Receiver"]: r for r in res.rows()}
     assert rows["U2 (AMI) (pair)"]["Result"] == "pass"
-    init = next(x for x in log if x[0] == "init")
+    init = next(x for x in log if x[0] == "init" and x[1].startswith("(rx"))
     assert "(Mode 1)" in init[1] and init[2] > 10
     fed = sum(x[1] for x in log if x[0] == "getwave")
     assert fed >= (300 // 63 + 1) * len(cr.probes["U2.die"].v)   # past Ignore_Bits
     assert ("close",) in log
     assert np.mean(cr.probes["U2.ami"].v) == pytest.approx(0.5, abs=0.05)
-    assert any("run (GetWave)" in n for n in res.notes)
+    assert any("RX GetWave)" in n and "TX GetWave" in n for n in res.notes)
     t.block("U2").params["ami"] = "off"
+    t.block("U1").params["ami"] = "off"
     res2 = simulate(t, engine="live")
     assert "U2.ami" not in res2.cases[0].probes
     assert any("its equaliser is not (set off)" in n for n in res2.notes)
@@ -255,7 +257,7 @@ def test_agilex_ami_dll():
     res = simulate(t)
     rows = {r["Receiver"]: r for r in res.rows()}
     assert "U2 (AMI) (pair)" in rows
-    assert any("rx_hcm_ctle_off_win64.dll run (GetWave)" in n for n in res.notes)
+    assert any("rx_hcm_ctle_off_win64.dll run (RX GetWave)" in n for n in res.notes)
 
 
 # --- PDF report -------------------------------------------------------------------------------
@@ -284,3 +286,116 @@ def test_cli_pdf_and_from_board(tmp_path):
     assert main(["whatif", "from-board", str(SANDBOX), str(out), "--net", "P1V_TRACE"]) == 0
     assert Topology.load(out).blocks
     assert main(["whatif", "from-board", str(SANDBOX), str(out), "--net", "P1V_TRACE"]) == 2
+
+
+class _Identity(_FakeAmi):
+    """A model that changes nothing: Init and GetWave pass their input."""
+
+    def init(self, impulse, dt, ui, params):
+        m = np.atleast_2d(impulse)
+        self.log.append(("init", str(self.path.name), m.shape[0]))
+        return np.asarray(impulse).copy()
+
+    def getwave(self, wave):
+        self.log.append(("getwave", str(self.path.name), len(wave)))
+        return np.asarray(wave).copy()
+
+
+def test_tx_ami_chain_rebuilds_the_pad_signal(synth, monkeypatch):
+    """With a transmitter model that changes nothing, the superposition the
+    chain builds (stimulus through the TX model, then the channel's impulse
+    response) is the pad waveform the Live engine simulates."""
+    from tysa.prelayout import ami as amimod
+    log: list = []
+    monkeypatch.setattr(amimod, "load_library", lambda p: _Identity(p, log))
+    t = _link(_ibis(synth, "lvds_out", diff=True),
+              _ibis(synth, "lvds_in", diff=True, ami="off"),
+              {"diff": True, "zdiff_ohm": 100, "length_mm": 100},
+              stim={"kind": "prbs", "bit_rate_mbps": 800, "n_bits": 63})
+    res = simulate(t, engine="live")
+    cr = res.cases[0]
+    assert any(x[0] == "getwave" and x[1].startswith("tx") for x in log)
+    pad, rebuilt = cr.probes["U2.die"].v, cr.probes["U2.ami"].v
+    assert np.max(np.abs(rebuilt - pad)) < 0.01 * np.ptp(pad) + 1e-3
+    m = next(x for x in cr.metrics if x.block == "U2 (AMI)")
+    assert "judged against the receiver's thresholds" in " ".join(m.notes)
+    assert m.vinh == pytest.approx(0.1)                     # the pad's +/-vdiff
+
+
+def test_aggressors_go_to_ami_init(synth, monkeypatch):
+    from tysa.prelayout import ami as amimod
+    log: list = []
+    monkeypatch.setattr(amimod, "load_library", lambda p: _Identity(p, log))
+    t = Topology.from_dict({
+        "settings": {"stimulus": {"kind": "prbs", "bit_rate_mbps": 200, "n_bits": 31}},
+        "blocks": [
+            {"id": "A", "type": "driver", "params": {"data": "other", "v_high_v": 1.8,
+                                                     "rise_ps": 300, "fall_ps": 300}},
+            {"id": "V", "type": "driver", "params": _ibis(synth, "drv")},
+            {"id": "X", "type": "coupled", "params": {"next_pct": 5.0, "length_mm": 150}},
+            {"id": "RA", "type": "receiver", "params": {"c_in_pf": 2}},
+            {"id": "RV", "type": "receiver", "params": _ibis(synth, "rcv")}],
+        "wires": [["A.out", "X.a1"], ["V.out", "X.a2"], ["X.b1", "RA.in"], ["X.b2", "RV.in"]]})
+    res = simulate(t)
+    rows = [x for x in log if x[0] == "init"]
+    assert rows and rows[0][2] == 2                       # the channel and one aggressor
+    m = next(x for x in res.cases[0].metrics if x.block == "RV (AMI)")
+    assert "1 aggressor(s) in AMI_Init" in " ".join(m.notes)
+
+
+def test_aggressors_play_their_own_patterns():
+    from tysa.prelayout.stimulus import bits_for, make_pattern
+    p = make_pattern({"kind": "prbs", "prbs_order": 7, "n_bits": 127, "bit_rate_mbps": 100})
+    a, b = bits_for(p, "other", 0), bits_for(p, "other", 1)
+    assert not np.array_equal(a, b) and not np.array_equal(a, p.bits)
+
+
+# --- aggressors and bundles from a board --------------------------------------------------------
+
+def test_from_board_with_aggressors_as_a_bundle(tmp_path):
+    """The victim between two clock lines (the noise tests' sandwich): its
+    aggressors come too, the three lines side by side as one 3-line coupled
+    block, each aggressor driver with its own pattern."""
+    from tysa.prelayout.from_board import topology_from_net
+    from tysa.project_file import ProjectFile
+
+    from .test_bundles import sandwich
+    board = sandwich().board()
+    t = topology_from_net(board, ProjectFile(), "AIN", aggressors=2)
+    assert not t.problems(), t.problems()
+    bundles = [b for b in t.blocks if b.type == "coupled"]
+    assert bundles and all(int(b.p("n_lines")) == 3 for b in bundles)
+    assert sum(b.p("length_mm") for b in bundles) == pytest.approx(42.0, rel=0.05)
+    others = [b for b in t.blocks if b.type == "driver" and b.p("data") == "other"]
+    assert len(others) == 2
+    assert "with aggressors" in t.notes
+    res = simulate(t)
+    assert not res.cases[0].error and len(res.cases[0].metrics) == 3
+    # Without aggressors: the victim alone.
+    alone = topology_from_net(board, ProjectFile(), "AIN")
+    assert not any(b.type == "coupled" for b in alone.blocks)
+
+
+# --- HTML report --------------------------------------------------------------------------------
+
+def test_html_report(tmp_path):
+    from tysa.prelayout.report import write_report
+    from tysa.prelayout.templates import make
+    t = make("lvds")
+    res = simulate(t)
+    html = write_report(t, res, tmp_path / "r.html", schematic_png=b"\x89PNG fake").read_text(
+        encoding="utf-8")
+    assert html.startswith("<!doctype html>")
+    assert "<h2>Results</h2>" in html and html.count("data:image/png;base64,") >= 3
+    assert 'class="pass"' in html
+    pdf = write_report(t, res, tmp_path / "r.pdf")
+    assert pdf.read_bytes().startswith(b"%PDF")
+
+
+def test_cli_html_and_aggressors(tmp_path):
+    from tysa.cli import main
+    f = tmp_path / "x.whatif"
+    assert main(["whatif", "new", str(f), "--template", "lvds"]) == 0
+    out = tmp_path / "x.html"
+    assert main(["whatif", "run", str(f), "--html", str(out)]) == 0
+    assert "<h2>Waveforms</h2>" in out.read_text(encoding="utf-8")
