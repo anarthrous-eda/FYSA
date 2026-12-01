@@ -30,9 +30,16 @@ import math
 import numpy as np
 
 from tysa.sim.circuit import GROUND, Circuit
-from tysa.prelayout.dc import device_k, operating_point, source_values
+from tysa.prelayout.dc import operating_point
 from tysa.prelayout.netlist import Netlist
-from tysa.prelayout.stimulus import Pattern, edge_train, ramp_edge, ramp_state
+from tysa.prelayout.stimulus import (
+    Pattern,
+    bits_for,
+    edge_train,
+    last_high,
+    ramp_edge,
+    ramp_state,
+)
 
 _V_POINTS = 4001
 _HEAD = 1024
@@ -85,18 +92,27 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
                  progress=None) -> tuple[np.ndarray, dict[str, np.ndarray], list[str]]:
     """``(t, {node: v(t)}, notes)`` over one pass of the pattern."""
     notes: list[str] = []
-    bits, ui = pattern.bits, pattern.ui_s
+    ui = pattern.ui_s
     n = int(round(pattern.period_s / dt))
     devs = net.devices
     P = len(devs)
     probe_nodes = sorted({nd for a, b in net.probes.values() for nd in (a, b)
                           if nd is not None and nd != GROUND})
-    high0 = bool(bits[-1])
+    # The DC state the run starts from: each driver at its own last bit.
+    ku0, kd0 = np.zeros(P), np.zeros(P)
+    for i, d in enumerate(devs):
+        if d.driving:
+            ku0[i], kd0[i] = d.buffer.state_k(last_high(pattern, d.data, d.polarity))
+    vals0: dict[str, float] = {}
+    for s in net.sources:
+        if s.kind == "dc":
+            vals0[s.name] = s.v_low
+        else:
+            vals0[s.name] = s.v_high if last_high(pattern, s.data, s.polarity) else s.v_low
     # Reference conductances: each pad's small-signal conductance at DC,
     # kept between 1/200 and 1/20 S.
     g_ref = np.full(P, 1 / 50.0)
-    op0 = operating_point(net, high0) if P else {}
-    ku0, kd0 = device_k(net, high0)
+    op0 = operating_point(net, True, values=vals0, k=(ku0, kd0)) if P else {}
     for i, d in enumerate(devs):
         _, g = d.buffer.current(op0[d.node], ku0[i], kd0[i])
         g_ref[i] = min(max(float(g), 1 / 200.0), 1 / 20.0)
@@ -106,14 +122,14 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
         c.add_g(d.node, GROUND, float(g_ref[i]))
         c.add_isource(f"port{i}", d.node, GROUND)
     # DC with the reference conductances in (same solution).
-    vals0 = source_values(net, high0)
-    op = operating_point(net, high0, circuit=c, values=vals0, k=(ku0, kd0), g_ref=g_ref)
+    op = operating_point(net, True, circuit=c, values=vals0, k=(ku0, kd0), g_ref=g_ref)
     # Source waveforms and device switching.
     src_waves: dict[str, np.ndarray] = {}
     for s in net.sources:
         if s.kind == "dc":
             continue
-        w = edge_train(bits, ui, dt, n, ramp_edge(s.v_low, s.v_high, s.rise_s, s.fall_s),
+        w = edge_train(bits_for(pattern, s.data), ui, dt, n,
+                       ramp_edge(s.v_low, s.v_high, s.rise_s, s.fall_s),
                        ramp_state(s.v_low, s.v_high), delay_s=s.delay_s,
                        invert=s.polarity < 0, periodic=False)[0]
         src_waves[s.name] = w - vals0[s.name]
@@ -132,7 +148,7 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
                 return np.vstack([k_on, 1 - k_on])
             ku, kd = sw.at(dts)
             return np.vstack([ku, kd])
-        kk = edge_train(bits, ui, dt, n, edge,
+        kk = edge_train(bits_for(pattern, d.data), ui, dt, n, edge,
                         lambda high, buf=buf: np.array(buf.state_k(high)),
                         delay_s=d.delay_s, invert=d.polarity < 0, periodic=False)
         KU[i], KD[i] = kk[0], kk[1]

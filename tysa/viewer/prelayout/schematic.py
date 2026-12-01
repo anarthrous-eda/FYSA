@@ -65,6 +65,9 @@ def body_rect(block_type: str, n_ports: int = 2) -> QRectF:
         return QRectF(0, 0, 60, 60)
     if block_type == "tline":
         return QRectF(0, 10, 100, 40)
+    if block_type == "coupled":
+        n = max(2, n_ports // 2)
+        return QRectF(0, 0, 100, 30 * n)
     if block_type in ("resistor", "capacitor", "inductor"):
         return QRectF(0, 10, 60, 40)
     if block_type == "termination":
@@ -83,6 +86,16 @@ def pin_points(block_type: str, pins: list[tuple[str, int]]) -> dict[str, tuple[
         return {"in": (QPointF(-20, 30), QPointF(0, 30))}
     if block_type == "tline":
         return {"a": (QPointF(-20, 30), QPointF(0, 30)), "b": (QPointF(120, 30), QPointF(100, 30))}
+    if block_type == "coupled":
+        out = {}
+        for name, _w in pins:
+            i = int(name[1:]) - 1
+            y = 15 + 30 * i
+            if name.startswith("a"):
+                out[name] = (QPointF(-20, y), QPointF(0, y))
+            else:
+                out[name] = (QPointF(120, y), QPointF(100, y))
+        return out
     if block_type in ("resistor", "capacitor", "inductor"):
         return {"a": (QPointF(-20, 30), QPointF(0, 30)), "b": (QPointF(80, 30), QPointF(60, 30))}
     if block_type == "termination":
@@ -168,6 +181,24 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
             p.drawText(QRectF(r.left() + 14, r.top() + 2, r.width() - 30, 12),
                        Qt.AlignmentFlag.AlignCenter,
                        {"stackup": "X-SECTION", "rlgc": "RLGC", "touchstone": "S-PARAM"}[defn])
+    elif block_type == "coupled":
+        n = max(2, n_ports // 2)
+        for i in range(n):
+            y0 = 4 + 30 * i
+            tube = QRectF(r.left(), y0, r.width(), 22)
+            path = QPainterPath()
+            path.moveTo(tube.left() + 6, tube.top())
+            path.lineTo(tube.right() - 6, tube.top())
+            path.arcTo(QRectF(tube.right() - 12, tube.top(), 12, tube.height()), 90, -180)
+            path.lineTo(tube.left() + 6, tube.bottom())
+            path.arcTo(QRectF(tube.left(), tube.top(), 12, tube.height()), 270, -180)
+            p.setPen(pen)
+            p.setBrush(QBrush(col["fill"]))
+            p.drawPath(path)
+            if i < n - 1:
+                p.setPen(QPen(col["warn"], 1.0, Qt.PenStyle.DotLine))
+                for x in range(16, 90, 12):
+                    p.drawLine(QPointF(r.left() + x, y0 + 23), QPointF(r.left() + x + 6, y0 + 29))
     elif block_type == "resistor":
         y = r.center().y()
         pts = [QPointF(r.left(), y)]
@@ -236,8 +267,9 @@ def symbol_pixmap(block_type: str, size: int = 40) -> QPixmap:
     """A palette icon of a block type."""
     from tysa.prelayout.topology import Block as _B
     col = _colours()
-    r = body_rect(block_type, 2)
-    pins = pin_points(block_type, [("p1", 1), ("p2", 1)])
+    demo = [("a1", 1), ("a2", 1), ("b1", 1), ("b2", 1)] if block_type == "coupled"         else [("p1", 1), ("p2", 1)]
+    r = body_rect(block_type, len(demo))
+    pins = pin_points(block_type, demo)
     xs = [r.left(), r.right()] + [pt.x() for pt, _ in pins.values()]
     ys = [r.top(), r.bottom()] + [pt.y() for pt, _ in pins.values()]
     box = QRectF(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
@@ -250,7 +282,7 @@ def symbol_pixmap(block_type: str, size: int = 40) -> QPixmap:
                 2 + (size - 4 - box.height() * s) / 2 - box.top() * s)
     p.scale(s, s)
     blk = _B("x", block_type)
-    paint_symbol(p, block_type, blk, 2, col)
+    paint_symbol(p, block_type, blk, len(demo), col)
     p.setPen(QPen(col["fg"], 1.6))
     for pt, base in pins.values():
         p.drawLine(pt, base)
@@ -318,12 +350,12 @@ class BlockItem(QGraphicsObject):
             p.setBrush(QBrush(col["accent"] if hot else col["bg"]))
             rad = PIN_R + (1.5 if hot else 0.0)
             p.drawEllipse(pt, rad, rad)
-            if self.block.type == "nport":
+            if self.block.type in ("nport", "coupled"):
                 f = QFont(p.font())
                 f.setPointSizeF(6.5)
                 p.setFont(f)
                 p.setPen(QPen(col["dim"]))
-                left = pt.x() < 40
+                left = pt.x() < base.x()
                 p.drawText(QRectF(base.x() + (3 if left else -27), base.y() - 14, 24, 12),
                            (Qt.AlignmentFlag.AlignLeft if left else Qt.AlignmentFlag.AlignRight),
                            name[1:])
@@ -401,12 +433,27 @@ class WireItem(QGraphicsPathItem):
         self.setZValue(0)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-    def route(self, pa: QPointF, pb: QPointF, out_a: float = 1.0, out_b: float = -1.0) -> None:
+    def route(self, pa: QPointF, pb: QPointF, out_a: float = 1.0, out_b: float = -1.0,
+              taken: dict[float, list[tuple[float, float]]] | None = None) -> None:
+        """Route from *pa* to *pb*; *taken* holds the vertical runs already
+        placed (x -> y spans), and this one moves aside rather than overlap
+        one of them (which would look like a junction)."""
         path = QPainterPath(pa)
         xa = pa.x() + 10 * out_a
         xb = pb.x() + 10 * out_b
         if (out_a > 0 and xb >= xa) or (out_a < 0 and xb <= xa):
             xm = snap((xa + xb) / 2)
+            if taken is not None:
+                y0, y1 = sorted((pa.y(), pb.y()))
+                lo, hi = sorted((xa, xb))
+                for step in (0, 10, -10, 20, -20, 30, -30, 40, -40):
+                    x = xm + step
+                    if not lo <= x <= hi:
+                        continue
+                    if all(e1 < y0 or e0 > y1 for e0, e1 in taken.get(x, ())):
+                        xm = x
+                        break
+                taken.setdefault(xm, []).append((y0, y1))
             path.lineTo(xm, pa.y())
             path.lineTo(xm, pb.y())
         else:
@@ -522,6 +569,7 @@ class SchematicScene(QGraphicsScene):
 
     def reroute(self, block_id: str | None = None) -> None:
         dots: dict[tuple[str, str], int] = {}
+        taken: dict[float, list[tuple[float, float]]] = {}
         for w in self.wires:
             ra, rc = self._resolve(w.a), self._resolve(w.b)
             if ra is None or rc is None:
@@ -530,7 +578,7 @@ class SchematicScene(QGraphicsScene):
                 continue
             pa = ra[0].pin_scene_pos(ra[1])
             pc = rc[0].pin_scene_pos(rc[1])
-            w.route(pa, pc, _out_dir(ra[0], ra[1]), _out_dir(rc[0], rc[1]))
+            w.route(pa, pc, _out_dir(ra[0], ra[1]), _out_dir(rc[0], rc[1]), taken)
         for w in self.wires:
             for ref in (w.a, w.b):
                 r = self._resolve(ref)
@@ -661,8 +709,8 @@ class SchematicScene(QGraphicsScene):
             return
         menu = QMenu()
         sp = event.scenePos()
-        for t in ("driver", "receiver", "tline", "termination", "resistor", "capacitor",
-                  "inductor", "nport", "ground"):
+        for t in ("driver", "receiver", "tline", "coupled", "termination", "resistor",
+                  "capacitor", "inductor", "nport", "ground"):
             a = menu.addAction(f"Add {BLOCK_LABELS[t].lower()}")
             a.setData(t)
         chosen = menu.exec(event.screenPos())
@@ -769,3 +817,26 @@ class SchematicView(QGraphicsView):
             self.resetTransform()
             self.scale(1.6, 1.6)
             self.centerOn(rect.center())
+
+
+def render_png(topo: Topology, summaries: dict[str, str] | None = None,
+               scale: float = 2.0) -> bytes:
+    """The schematic of *topo* as a PNG (for reports); needs a QApplication."""
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QImage
+    scene = SchematicScene()
+    scene.sync(topo, summaries)
+    rect = scene.itemsBoundingRect().adjusted(-30, -40, 30, 30)
+    w = max(1, int(rect.width() * scale))
+    h = max(1, int(rect.height() * scale))
+    img = QImage(w, h, QImage.Format.Format_ARGB32)
+    img.fill(QColor(_T()["bg"]))
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+    scene.render(p, QRectF(0, 0, w, h), rect)
+    p.end()
+    buf = QBuffer()
+    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+    img.save(buf, "PNG")  # ty: ignore[no-matching-overload] - the stubs say bytes, Qt wants str
+    return bytes(buf.data().data())

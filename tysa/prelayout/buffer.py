@@ -356,6 +356,18 @@ def linearise_driver(buf: Buffer, v_low: float, v_high: float) -> Linearised:
     return Linearised(r, vl - r * il, vh - r * ih)
 
 
+def linearise_held(buf: Buffer, v: float, high: bool) -> Linearised:
+    """A driver that never switches (a quiet victim), held *high* or low with
+    its pad at *v*: its small-signal resistance there and the open-circuit
+    voltage that keeps the pad at *v*."""
+    ku, kd = buf.state_k(high)
+    i, g = buf.current(v, ku, kd)
+    r = 1.0 / float(g) if float(g) > 1e-9 else 50.0
+    r = min(max(r, 0.1), 1e6)
+    voc = float(v) - r * float(i)
+    return Linearised(r, voc, voc)
+
+
 def linearise_receiver(buf: Buffer, v_a: float, v_b: float) -> Linearised:
     """A receiver (or an idle driver) at pad voltages *v_a*, *v_b*: the
     chord through its clamp curve, so both states' currents are right."""

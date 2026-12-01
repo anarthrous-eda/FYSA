@@ -120,7 +120,7 @@ C_pkg  0.3pF  0.2pF  0.4pF
 6  RXN  lvds_in
 7  SEL  drv_sel
 [Diff Pin]  inv_pin  vdiff  tdelay_typ  tdelay_min  tdelay_max
-3  4  0.1  NA  NA  NA
+3  4  0.1  20p  30p  10p
 5  6  0.1  NA  NA  NA
 [Series Pin Mapping]  pin_2  model_name
 5  6  R_odt_100
@@ -183,7 +183,9 @@ C_comp  1.5pF  1.5pF  1.5pF
 [POWER Clamp]
 {pc}
 [Algorithmic Model]
-Executable  Windows_x64  rx.dll  rx.ami
+Executable  Windows_cl19_64  rx_win64.dll  rx.ami
+Executable  Linux_gcc_x86_64  rx_linux64.so  rx.ami
+Executable  Darwin_clang_64  rx_mac64.dylib  rx.ami
 [End Algorithmic Model]
 |
 [Model]  R_odt_100
@@ -196,6 +198,32 @@ C_comp  0  0  0
 """
 
 
+AMI_TEXT = """(rx
+  (Reserved_Parameters
+    (AMI_Version (Usage Info) (Type String) (Value "7.1"))
+    (Init_Returns_Impulse (Usage Info) (Type Boolean) (Value True))
+    (GetWave_Exists (Usage Info) (Type Boolean) (Value True))
+    (Ignore_Bits (Usage Info) (Type Integer) (Value 300))
+    (Modulation (Usage In) (Type String) (Value "NRZ"))
+  )
+  (Model_Specific
+    (CTLE
+      (Mode (Usage In) (Type Integer) (List 1 2 3) (Default 2)
+        (Description "Peaking"))
+      (Gain_dB (Usage InOut) (Type Float) (Range 0 -3 6))
+    )
+    (Debug (Usage Info) (Type Boolean) (Default False))
+  )
+)
+"""
+
+
 def write(path) -> None:
+    """The IBIS file, its .ami file and empty stand-ins for the AMI
+    libraries (tests load a Python stand-in in their place)."""
     from pathlib import Path
-    Path(path).write_text(text(), encoding="latin-1")
+    p = Path(path)
+    p.write_text(text(), encoding="latin-1")
+    (p.parent / "rx.ami").write_text(AMI_TEXT, encoding="latin-1")
+    for lib in ("rx_win64.dll", "rx_linux64.so", "rx_mac64.dylib"):
+        (p.parent / lib).write_bytes(b"")

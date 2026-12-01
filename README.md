@@ -32,7 +32,7 @@ and whether your fast signals arrive cleanly and on time.
   you have one.
 - Return-path noise where an aggressor changes layer and its return has to
   cross between reference planes.
-- A noise budget per victim, by path, in its own signal band, with what-ifs:
+- A noise budget per victim, by path, in its own signal band, with scenarios:
   wider spacing, guard traces, a series resistor, slower edges.
 
 **Signal integrity**
@@ -51,13 +51,18 @@ and whether your fast signals arrive cleanly and on time.
   multi-drop, single-ended or differential.
 - Buffers are ideal or **IBIS**. Large FPGA files (hundreds of MB, a thousand
   models) are indexed once and searched by name, type or pin; a pair's
-  on-die termination and threshold come from the file.
+  on-die termination, threshold and skew come from the file. **IBIS-AMI**
+  receivers run their vendor equaliser library after the pad.
 - Lines are typed in (Z0, delay, loss), solved from a cross-section, given as
-  RLGC, or a Touchstone file.
+  RLGC, or a Touchstone file. **Coupled lines** (2 to 4 side by side) show
+  crosstalk from an aggressor onto a quiet victim.
 - **Live** engine (IBIS linearised) re-runs as you edit; **Accurate** runs
   the full nonlinear IBIS curves and switching waveforms in time.
 - Typical, slow-weak and fast-strong corners, and sweeps of any number:
-  waveforms, eyes, and a pass / fail table of margins, overshoot and timing.
+  waveforms, eyes, and a pass / fail table of margins, overshoot and timing;
+  a **PDF report** of it all.
+- From a board: **Signals > Send to What-if** turns a routed signal or
+  differential pair into a topology to experiment on.
 
 Uses [altium_monkey](https://github.com/wavenumber-eng/altium_monkey) to read
 Altium project files. Its design importers and viewer come from
@@ -128,7 +133,33 @@ opens a `.whatif` file. Nothing needs a board.
 4. **Read.** *Table*: pass / fail per receiver, with margins to its
    thresholds, eye height and width, levels, overshoot, flight and rise
    time. Click a row to pick that run out on the plots. *Waveforms*: tick
-   any pin or die pad. *Eye*: one receiver, one run.
+   any pin or die pad. *Eye*: one receiver, one run. *File > Export Report
+   (PDF)* (Ctrl+P) writes the schematic, setup, table, waveforms and eyes.
+
+More to try:
+
+- **Crosstalk.** A *Coupled lines* block holds 2 to 4 lines side by side
+  (typed in as Z0 and a near-end coefficient, solved from a cross-section,
+  or as L and C matrices). Set each driver's *Data*: *main* (the stimulus),
+  *other* (an uncorrelated pattern: an aggressor) or *quiet* (a victim held
+  low or high). A quiet receiver is judged on its noise against the
+  threshold on its side. See the *Crosstalk* template.
+- **Skew.** A differential driver's *Skew of N after P*; an IBIS pair's
+  `[Diff Pin]` tdelay is added at each corner.
+- **IBIS-AMI.** A receiver whose model has an `[Algorithmic Model]` runs its
+  library for this platform (Windows 64-bit `.dll`, Linux `.so`) after the
+  pad: `AMI_Init` on the channel's impulse response, then the pad waveform
+  through `AMI_GetWave`, repeated past the model's `Ignore_Bits`. The
+  equalised signal is the probe `<receiver>.ami` and its own row in the
+  table, judged about its own mid level (the model's output is in its own
+  units). *AMI parameters* overrides the `.ami` defaults (`CTLE.Mode=2`).
+  The library runs inside TYSA: use models from vendors you trust.
+- **From a board.** In board mode select a signal and choose *Signals > Send
+  to What-if* (Ctrl+Shift+W): its routing becomes RLGC lines from the field
+  solver (vias as barrels, stubs left open), its series and shunt parts come
+  along, and its driver and receivers use the IBIS models assigned in the
+  project. One leg of a differential pair can bring the whole pair, its
+  coupled stretches as coupled lines.
 
 The file is JSON and can be written by hand or a script (parameter names
 carry their unit: `length_mm`, `rise_ps`):
@@ -139,6 +170,9 @@ python TYSA.py whatif check link.whatif                    # what stops it runni
 python TYSA.py whatif run link.whatif --corner all --engine accurate --csv out.csv
 python TYSA.py whatif run link.whatif --set "T1.length_mm=10 in" --plot rx.png
 python TYSA.py whatif ibis agilex_5_device_gpio.ibs --search "tds13 out" --drivers
+python TYSA.py whatif run link.whatif --corner all --pdf link.pdf       # a PDF report
+python TYSA.py whatif from-board Board.PrjPcb clk.whatif --net CLK      # a board signal
+python TYSA.py whatif from-board Board.PrjPcb lnk.whatif --pair LNK_P LNK_N
 python TYSA.py gui link.whatif                             # the schematic editor
 ```
 
@@ -285,7 +319,7 @@ project; use the `.PrjPcb` whenever you have it.
 ## Project file and cache
 
 Everything you set up - tags, rules, settings, models, stackup overrides,
-what-ifs - is saved on every change in a small `<design>.tysa` JSON file
+scenarios - is saved on every change in a small `<design>.tysa` JSON file
 beside the design. It never modifies the Altium or KiCad files.
 
 Reading a large Altium board takes a while, so TYSA keeps the extracted

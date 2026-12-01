@@ -1,0 +1,286 @@
+"""What-if mode, second round: intra-pair skew, per-driver data and quiet
+victims, coupled-line crosstalk, sending a board signal to What-if, running
+IBIS-AMI libraries, and the PDF report."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from tysa.prelayout.run import simulate
+from tysa.prelayout.topology import Topology
+
+from . import prelayout_ibis
+from .test_prelayout import _ibis, _link
+
+
+@pytest.fixture(scope="module")
+def synth(tmp_path_factory) -> Path:
+    p = tmp_path_factory.mktemp("ibis") / "synth.ibs"
+    prelayout_ibis.write(p)
+    return p
+
+
+# --- skew, data patterns, quiet lines --------------------------------------------------------
+
+def _rising(t, v, level):
+    s = v - level
+    i = np.nonzero((s[:-1] < 0) & (s[1:] >= 0))[0]
+    return t[i] + s[i] / (s[i] - s[i + 1]) * (t[i + 1] - t[i])
+
+
+def test_skew_on_the_n_leg(synth):
+    t = _link({"diff": True, "skew_ps": 100.0, "rise_ps": 100, "fall_ps": 100,
+               "r_out_ohm": 50}, {"diff": True},
+              {"diff": True, "zdiff_ohm": 100, "length_mm": 50})
+    cr = simulate(t).cases[0]
+    pr = cr.probes["U1.out"]
+    assert pr.vp is not None and pr.vn is not None
+    p_up = _rising(cr.t, pr.vp, float(np.mean(pr.vp)))
+    n_dn = _rising(cr.t, -pr.vn, float(np.mean(-pr.vn)))
+    assert n_dn[0] - p_up[0] == pytest.approx(100e-12, abs=15e-12)
+    # An IBIS pair's [Diff Pin] tdelay (20 ps typ) is added on its own.
+    t2 = _link(_ibis(synth, "lvds_out", diff=True), _ibis(synth, "lvds_in", diff=True),
+               {"diff": True, "zdiff_ohm": 100, "length_mm": 50},
+               stim={"kind": "prbs", "bit_rate_mbps": 400, "n_bits": 31})
+    res = simulate(t2)
+    assert any("[Diff Pin] skew 20 ps" in n for n in res.notes)
+
+
+def test_other_and_quiet_data():
+    from tysa.prelayout.stimulus import bits_for, make_pattern
+    p = make_pattern({"kind": "prbs", "prbs_order": 7, "n_bits": 127, "bit_rate_mbps": 100})
+    assert not np.array_equal(bits_for(p, "other"), p.bits)
+    assert bits_for(p, "quiet low").sum() == 0 and bits_for(p, "quiet high").all()
+    t = _link({"data": "quiet low"}, {"c_in_pf": 2},
+              stim={"kind": "prbs", "bit_rate_mbps": 200, "n_bits": 31})
+    m = simulate(t).cases[0].metrics[0]
+    assert m.quiet and m.passed and np.isnan(m.high_margin_v)
+    assert m.low_margin_v == pytest.approx(0.8, abs=1e-3)        # Vinl - 0 V
+
+
+def test_quiet_ibis_driver_holds_its_level(synth):
+    for engine in ("live", "accurate"):
+        t = _link(_ibis(synth, "drv", data="quiet high"), _ibis(synth, "rcv"),
+                  stim={"kind": "prbs", "bit_rate_mbps": 200, "n_bits": 31})
+        v = simulate(t, engine=engine).cases[0].probes["U2.die"].v
+        assert np.allclose(v, prelayout_ibis.VCC, atol=0.01), engine
+
+
+# --- coupled lines ----------------------------------------------------------------------------
+
+def _xtalk(next_pct: float, **cpl) -> Topology:
+    """An aggressor and a quiet victim on matched coupled lines (every end
+    in Z0)."""
+    return Topology.from_dict({
+        "settings": {"stimulus": {"kind": "step", "window_ns": 40}},
+        "blocks": [
+            {"id": "A", "type": "driver", "params": {"r_out_ohm": 50, "v_high_v": 1.0,
+                                                     "rise_ps": 100, "fall_ps": 100}},
+            {"id": "V", "type": "driver", "params": {"r_out_ohm": 50, "data": "quiet low"}},
+            {"id": "X", "type": "coupled", "params": {"z0_ohm": 50, "eps_eff": 4.0,
+                                                      "next_pct": next_pct,
+                                                      "length_mm": 300, **cpl}},
+            {"id": "RA", "type": "termination", "params": {"r_ohm": 50}},
+            {"id": "RV", "type": "termination", "params": {"r_ohm": 50}}],
+        "wires": [["A.out", "X.a1"], ["V.out", "X.a2"], ["X.b1", "RA.a"], ["X.b2", "RV.a"]]})
+
+
+def test_coupled_next_closed_form():
+    """Homogeneous coupled lines, matched: the victim's near end sees Kb times
+    the incident step once the line is longer than half the edge; the far
+    end sees almost nothing."""
+    t = _xtalk(3.0)
+    cr = simulate(t, engine="live").cases[0]
+    near = cr.probes["X.a2"].v
+    far = cr.probes["X.b2"].v
+    assert np.max(near) == pytest.approx(0.03 * 0.5, rel=0.08)
+    assert np.max(np.abs(far)) < 0.1 * np.max(near)
+    assert "Kb 3 %" in cr.lines["X"]
+    acc = simulate(t, engine="accurate").cases[0]
+    assert np.max(np.abs(acc.probes["X.a2"].v - near)) < 2e-3
+
+
+def test_coupled_stackup_and_rlgc():
+    from tysa.prelayout.lines import coupled_line, parse_matrix
+    t = Topology.from_dict({"blocks": [{"id": "X", "type": "coupled", "params": {
+        "definition": "stackup", "n_lines": 3, "width_mm": 0.15, "spacing_mm": 0.15,
+        "height_mm": 0.1}}]})
+    lm = coupled_line(t.block("X"))
+    assert lm.L is not None and lm.L.shape == (3, 3)
+    assert lm.L[0, 1] > lm.L[0, 2] > 0                       # nearer lines couple more
+    assert "FEXT" in lm.summary
+    with pytest.raises(ValueError):
+        parse_matrix("1 2; 3 4", 2)                            # not symmetric
+    with pytest.raises(ValueError):
+        parse_matrix("1 2 3", 2)
+    t2 = Topology.from_dict({"blocks": [{"id": "X", "type": "coupled", "params": {
+        "definition": "rlgc", "l_matrix": "0.33 0.04; 0.04 0.33",
+        "c_matrix": "0.13 0.01; 0.01 0.13"}}]})
+    lm2 = coupled_line(t2.block("X"))
+    assert lm2.C is not None and lm2.C[0, 1] < 0               # mutual taken as Maxwell
+    bad = Topology.from_dict({"blocks": [{"id": "X", "type": "coupled", "params": {
+        "definition": "rlgc", "l_matrix": "0.33"}}]})
+    assert any("L matrix" in p for p in bad.problems())
+
+
+def test_crosstalk_template_runs():
+    from tysa.prelayout.templates import make
+    res = simulate(make("crosstalk"))
+    rows = {r["Receiver"]: r for r in res.rows()}
+    assert rows["VIC_RX"]["Noise p-p mV"]
+    assert rows["AGG_RX"]["Result"] == "pass"
+
+
+# --- from a board -----------------------------------------------------------------------------
+
+def test_from_board_net(sandbox):
+    from tysa.prelayout.from_board import topology_from_net
+    from tysa.project_file import ProjectFile
+    from tysa.solver2d.board_xsec import trace_impedance
+    t = topology_from_net(sandbox, ProjectFile(), "P1V_TRACE")
+    assert not t.problems()
+    types = sorted(b.type for b in t.blocks)
+    assert types.count("driver") == 1 and "receiver" in types and "tline" in types
+    line = next(b for b in t.blocks if b.type == "tline")
+    ti = trace_impedance(sandbox.stackup, 1, 1.0)
+    assert line.p("definition") == "rlgc"
+    assert line.p("c_pf_per_mm") == pytest.approx(ti.c_pf_per_mm, rel=1e-3)
+    assert line.p("length_mm") == pytest.approx(30.0, rel=0.05)
+    assert not simulate(t).cases[0].error
+
+
+def test_from_board_pair():
+    from tysa.prelayout.from_board import topology_from_pair
+    from tysa.project_file import ProjectFile
+
+    from .test_sim_channel import pair_board
+    board = pair_board().board()
+    t = topology_from_pair(board, ProjectFile(), "LNK_P", "LNK_N")
+    assert not t.problems(), t.problems()
+    kinds = {b.type for b in t.blocks}
+    assert {"driver", "receiver", "coupled"} <= kinds
+    assert next(b for b in t.blocks if b.type == "driver").is_diff
+    m = simulate(t).cases[0].metrics[0]
+    assert m.diff and m.passed and m.eye_height_v > 0.2
+
+
+# --- IBIS-AMI ---------------------------------------------------------------------------------
+
+class _FakeAmi:
+    """Stands in for a vendor library: a first-order peaking filter (a
+    CTLE) with an output offset, through both entry points."""
+    has_getwave = True
+
+    def __init__(self, path, log):
+        self.path = path
+        self.log = log
+        self.message = "fake"
+        self.params_out = ""
+        self.state = 0.0
+
+    def init(self, impulse, dt, ui, params):
+        self.log.append(("init", params, len(impulse), dt, ui))
+        return 2.0 * np.asarray(impulse)
+
+    def getwave(self, wave):
+        self.log.append(("getwave", len(wave)))
+        out = np.empty_like(wave)
+        for i, x in enumerate(wave):
+            out[i] = 0.5 + x + 0.3 * (x - self.state)
+            self.state = x
+        return out
+
+    def close(self):
+        self.log.append(("close",))
+
+
+def test_ami_file_and_parameter_string():
+    from tysa.prelayout.ami import parameter_string, parse_ami
+    from tysa.prelayout.netlist import parse_overrides
+    a = parse_ami(prelayout_ibis.AMI_TEXT)
+    assert a.root == "rx" and a.getwave_exists and a.init_returns_impulse
+    assert a.ignore_bits == 300
+    assert parameter_string(a) == '(rx (Modulation "NRZ") (CTLE (Mode 2) (Gain_dB 0)))'
+    s2 = parameter_string(a, {"CTLE.Mode": "3", "gain_db": "4"})
+    assert "(Mode 3)" in s2 and "(Gain_dB 4)" in s2
+    assert parse_overrides("CTLE.Mode=3; Gain_dB = 4") == {"CTLE.Mode": "3", "Gain_dB": "4"}
+
+
+def test_ami_runs_after_the_pad(synth, monkeypatch):
+    from tysa.prelayout import ami as amimod
+    log: list = []
+    monkeypatch.setattr(amimod, "load_library", lambda p: _FakeAmi(p, log))
+    t = _link(_ibis(synth, "lvds_out", diff=True),
+              _ibis(synth, "lvds_in", diff=True, ami_params="CTLE.Mode=1"),
+              {"diff": True, "zdiff_ohm": 100, "length_mm": 100},
+              stim={"kind": "prbs", "bit_rate_mbps": 800, "n_bits": 63})
+    res = simulate(t, engine="live")
+    cr = res.cases[0]
+    assert "U2.ami" in cr.probes
+    rows = {r["Receiver"]: r for r in res.rows()}
+    assert rows["U2 (AMI) (pair)"]["Result"] == "pass"
+    init = next(x for x in log if x[0] == "init")
+    assert "(Mode 1)" in init[1] and init[2] > 10
+    fed = sum(x[1] for x in log if x[0] == "getwave")
+    assert fed >= (300 // 63 + 1) * len(cr.probes["U2.die"].v)   # past Ignore_Bits
+    assert ("close",) in log
+    assert np.mean(cr.probes["U2.ami"].v) == pytest.approx(0.5, abs=0.05)
+    assert any("run (GetWave)" in n for n in res.notes)
+    t.block("U2").params["ami"] = "off"
+    res2 = simulate(t, engine="live")
+    assert "U2.ami" not in res2.cases[0].probes
+    assert any("its equaliser is not (set off)" in n for n in res2.notes)
+
+
+def test_ami_unloadable_library_is_a_note(synth):
+    t = _link(_ibis(synth, "lvds_out", diff=True), _ibis(synth, "lvds_in", diff=True),
+              {"diff": True, "zdiff_ohm": 100, "length_mm": 100},
+              stim={"kind": "prbs", "bit_rate_mbps": 800, "n_bits": 31})
+    res = simulate(t)
+    assert not res.cases[0].error
+    assert any("IBIS-AMI not run" in n for n in res.notes)        # the empty stand-in
+
+
+@pytest.mark.skipif(not os.environ.get("TYSA_AGILEX_IBIS"),
+                    reason="set TYSA_AGILEX_IBIS to Altera's agilex_5_device_gpio.ibs")
+def test_agilex_ami_dll():
+    f = Path(os.environ["TYSA_AGILEX_IBIS"])
+    t = _link(_ibis(f, "tds13_out_poff_vhigh", diff=True, package="ibis"),
+              _ibis(f, "tds13_in_e0t100", diff=True, package="ibis"),
+              {"diff": True, "zdiff_ohm": 100, "length_mm": 300, "loss_db_per_mm": 0.03},
+              stim={"kind": "prbs", "bit_rate_mbps": 1250, "n_bits": 63})
+    res = simulate(t)
+    rows = {r["Receiver"]: r for r in res.rows()}
+    assert "U2 (AMI) (pair)" in rows
+    assert any("rx_hcm_ctle_off_win64.dll run (GetWave)" in n for n in res.notes)
+
+
+# --- PDF report -------------------------------------------------------------------------------
+
+def test_pdf_report(tmp_path):
+    from tysa.prelayout.report import write_pdf
+    from tysa.prelayout.templates import make
+    t = make("lvds")
+    t.settings["corner"] = "all"
+    res = simulate(t)
+    data = write_pdf(t, res, tmp_path / "r.pdf").read_bytes()
+    assert data.startswith(b"%PDF") and len(data) > 20000
+    assert data.count(b"/Subtype /Image") >= 2              # waveform and eye figures
+
+
+def test_cli_pdf_and_from_board(tmp_path):
+    from tysa.cli import main
+
+    from .conftest import SANDBOX
+    f = tmp_path / "x.whatif"
+    assert main(["whatif", "new", str(f), "--template", "crosstalk"]) == 0
+    pdf = tmp_path / "x.pdf"
+    assert main(["whatif", "run", str(f), "--pdf", str(pdf)]) in (0, 1)
+    assert pdf.read_bytes().startswith(b"%PDF")
+    out = tmp_path / "net.whatif"
+    assert main(["whatif", "from-board", str(SANDBOX), str(out), "--net", "P1V_TRACE"]) == 0
+    assert Topology.load(out).blocks
+    assert main(["whatif", "from-board", str(SANDBOX), str(out), "--net", "P1V_TRACE"]) == 2

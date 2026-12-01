@@ -23,10 +23,10 @@ from __future__ import annotations
 import numpy as np
 
 from tysa.sim.circuit import GROUND, Circuit
-from tysa.prelayout.buffer import Buffer, linearise_driver, linearise_receiver
-from tysa.prelayout.dc import operating_point
+from tysa.prelayout.buffer import Buffer, linearise_driver, linearise_held, linearise_receiver
+from tysa.prelayout.dc import element_high, operating_point
 from tysa.prelayout.netlist import Netlist, Source
-from tysa.prelayout.stimulus import Pattern, edge_train, ramp_edge, ramp_state
+from tysa.prelayout.stimulus import Pattern, bits_for, edge_train, ramp_edge, ramp_state
 
 MAX_DIRECT = 6000
 
@@ -95,16 +95,21 @@ def _pick(sol, nodes: list[str], names: list[str]) -> np.ndarray:
     return out
 
 
-def run_live(net: Netlist, pattern: Pattern, dt: float) -> tuple[np.ndarray, dict[str, np.ndarray],
-                                                                 list[str]]:
-    """``(t, {node: v(t)}, notes)`` over one period of the pattern."""
+def run_live(net: Netlist, pattern: Pattern, dt: float, *, main_only: bool = False
+             ) -> tuple[np.ndarray, dict[str, np.ndarray], list[str]]:
+    """``(t, {node: v(t)}, notes)`` over one period of the pattern. With
+    *main_only* every driver not playing the main pattern is held low (for a
+    channel's own step response)."""
+
+    def data_of(data: str) -> str:
+        return "quiet low" if main_only and data != "main" else data
     notes: list[str] = []
     c = Circuit(list(net.circuit.branches), list(net.circuit.blocks),
                 list(net.circuit.sources), dict(net.circuit.nodes))
     sources: list[Source] = list(net.sources)
     waves: dict[str, np.ndarray] = {}
     n = int(round(pattern.period_s / dt))
-    bits, ui = pattern.bits, pattern.ui_s
+    ui = pattern.ui_s
     if net.devices:
         op_hi = operating_point(net, True)
         op_lo = operating_point(net, False)
@@ -115,14 +120,19 @@ def run_live(net: Netlist, pattern: Pattern, dt: float) -> tuple[np.ndarray, dic
             name = f"dev:{d.node}"
             if d.driving:
                 hi_state, lo_state = (v_hi, v_lo) if d.polarity > 0 else (v_lo, v_hi)
-                lin = linearise_driver(buf, lo_state, hi_state)
+                if d.data.startswith("quiet"):
+                    # It holds one level in both DC solves: linearise there.
+                    hold = element_high(d.data, d.polarity, True)
+                    lin = linearise_held(buf, v_hi, hold)
+                else:
+                    lin = linearise_driver(buf, lo_state, hi_state)
                 c.add_vsource(name, d.node, GROUND, z=lin.r_out)
                 shape = k_shape(buf)
                 span = lin.voc_high - lin.voc_low
 
                 def edge(rising, dts, start, shape=shape, lo=lin.voc_low, span=span):
                     return lo + span * shape(rising, dts, start)
-                waves[name] = edge_train(bits, ui, dt, n, edge,
+                waves[name] = edge_train(bits_for(pattern, data_of(d.data)), ui, dt, n, edge,
                                          ramp_state(lin.voc_low, lin.voc_high),
                                          delay_s=d.delay_s, invert=d.polarity < 0)[0]
             else:
@@ -144,8 +154,8 @@ def run_live(net: Netlist, pattern: Pattern, dt: float) -> tuple[np.ndarray, dic
         if s.kind == "dc":
             waves[s.name] = np.full(n, s.v_low)
         else:
-            waves[s.name] = edge_train(bits, ui, dt, n, ramp_edge(s.v_low, s.v_high, s.rise_s,
-                                                                    s.fall_s),
+            waves[s.name] = edge_train(bits_for(pattern, data_of(s.data)), ui, dt, n,
+                                       ramp_edge(s.v_low, s.v_high, s.rise_s, s.fall_s),
                                        ramp_state(s.v_low, s.v_high), delay_s=s.delay_s,
                                        invert=s.polarity < 0)[0]
     probe_nodes = sorted({nd for a, b in net.probes.values() for nd in (a, b)

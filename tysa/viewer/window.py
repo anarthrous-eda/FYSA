@@ -317,6 +317,13 @@ class TysaWindow(QMainWindow):
         act = QAction("&Clear All Tags", self)
         act.triggered.connect(self._on_clear_tags)
         s.addAction(act)
+        s.addSeparator()
+        act = QAction("Send to &What-if…", self)
+        act.setShortcut("Ctrl+Shift+W")
+        act.setToolTip("Open the selected signal (or its differential pair) as a What-if "
+                       "topology: its routing as lines, its parts and buffers, to experiment on")
+        act.triggered.connect(self.send_to_whatif)
+        s.addAction(act)
 
         r = mb.addMenu("&Reports")
         self.report_act = QAction("&Generate Report…", self)
@@ -425,7 +432,7 @@ class TysaWindow(QMainWindow):
             notify=lambda m: self.statusBar().showMessage(m, 6000),
             file_stem=lambda: self.design.stem if self.design else "design",
             start_dir=lambda: str(self.design.parent) if self.design else "")
-        self._tab_whatif = self.tabs.addTab(self.whatif_tab, "What-If")
+        self._tab_whatif = self.tabs.addTab(self.whatif_tab, "Scenarios")
         self.imp_tab = ImpedanceTab(
             notify=lambda m: self.statusBar().showMessage(m, 6000),
             file_stem=lambda: self.design.stem if self.design else "design",
@@ -808,6 +815,50 @@ class TysaWindow(QMainWindow):
     def _reload(self, clean: bool) -> None:
         if self.design is not None:
             self.open_design(self.design, clean=clean)
+
+    def send_to_whatif(self, *, ask: bool = True):
+        """The selected signal (or the differential pair it belongs to) as a
+        What-if topology in a new window; returns the window (None when
+        nothing is selected or it can't be built)."""
+        if self.board is None or self.project is None:
+            return None
+        net = self.selected_net
+        if net is None and self.selected is not None:
+            x = self._xnet(self.selected)
+            net = x.nets[0] if x is not None else None
+        if net is None:
+            QMessageBox.information(self, "Send to What-if",
+                                    "Select a signal on the board or in a list first.")
+            return None
+        from tysa.importers.netclasses import design_classes
+        pair = next((p for p in design_classes(self.board).diff_pairs
+                     if net in (p.positive, p.negative)), None)
+        use_pair = pair is not None
+        if pair is not None and ask:
+            r = QMessageBox.question(
+                self, "Send to What-if",
+                f"{net} is one leg of the pair {pair.name}. Send the pair?\n\n"
+                "Yes: both legs, with their coupled stretches, a differential driver and "
+                "receiver. No: this net alone.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                | QMessageBox.StandardButton.Cancel)
+            if r == QMessageBox.StandardButton.Cancel:
+                return None
+            use_pair = r == QMessageBox.StandardButton.Yes
+        from tysa.prelayout.from_board import topology_from_net, topology_from_pair
+        try:
+            if use_pair and pair is not None:
+                topo = topology_from_pair(self.board, self.project, pair.positive, pair.negative)
+            else:
+                topo = topology_from_net(self.board, self.project, net)
+        except (ValueError, KeyError) as e:
+            QMessageBox.warning(self, "Send to What-if", str(e).strip("'\""))
+            return None
+        from tysa.viewer.prelayout.window import open_whatif_window
+        win = open_whatif_window(topology=topo)
+        self.statusBar().showMessage(f"Sent {topo.name} to What-if ({len(topo.blocks)} blocks)",
+                                     8000)
+        return win
 
     def open_design(self, path: Path, clean: bool = False) -> None:
         if path.suffix.lower() == ".whatif":

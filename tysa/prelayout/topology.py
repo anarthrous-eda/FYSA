@@ -101,6 +101,8 @@ _PACKAGE = (
     Param("package", "Package", "ibis", "choice", choices=("ibis", "none", "touchstone"),
           when=_ibis, help="ibis: the file's [Package] R/L/C (per pin where given); "
           "touchstone: a package S-parameter file (die ports first)"),
+    Param("ibis_pin", "Package of pin", "", "text", when=_all(_ibis, _is("package", "ibis")),
+          help="The [Pin] whose R/L/C to use. Blank: the first pin that uses the model"),
     Param("pkg_file", "Package Touchstone", "", "file",
           when=_all(_ibis, _is("package", "touchstone")),
           help="Typical-corner package model (.s2p single-ended, .s4p a pair)"),
@@ -133,7 +135,14 @@ _SPECS: dict[str, tuple[Param, ...]] = {
         Param("enabled", "Driving", True, "bool",
               help="Off: the driver sits in receive mode (an I/O on a multi-drop bus)"),
         Param("invert", "Invert pattern", False, "bool"),
-        Param("delay_ps", "Start delay", 0.0, unit="ps", scale=1e-12),
+        Param("data", "Data", "main", "choice", choices=("main", "other", "quiet low",
+                                                         "quiet high"),
+              help="main: the stimulus pattern; other: an uncorrelated pattern of the same "
+              "kind (an aggressor); quiet: held low or high (a victim)"),
+        Param("delay_ps", "Start delay", 0.0, unit="ps", scale=1e-12, minimum=None),
+        Param("skew_ps", "Skew of N after P", 0.0, unit="ps", scale=1e-12, when=_diff,
+              minimum=None, help="Intra-pair skew: the N leg switches this much later. An "
+              "IBIS pair's [Diff Pin] tdelay at the corner is added to it"),
     ),
     "receiver": (
         Param("diff", "Differential", False, "bool"),
@@ -153,6 +162,13 @@ _SPECS: dict[str, tuple[Param, ...]] = {
               help="auto: the series model the file maps between the pair's pins"),
         Param("odt_ohm", "Termination across the pair", 100.0, unit="ohm",
               when=_all(_ibis, _diff, _is("odt", "custom"))),
+        Param("ami", "IBIS-AMI equaliser", "auto", "choice", choices=("auto", "off"),
+              when=_ibis, help="auto: run the model's algorithmic part (its DLL / shared "
+              "library) after the pad, when the file has one for this platform. It runs "
+              "inside TYSA: load models from vendors you trust"),
+        Param("ami_params", "AMI parameters", "", "text", when=_ibis,
+              help="Overrides of the .ami defaults: name=value; name=value (a name may be "
+              "a dotted path, e.g. CTLE.Mode=2)"),
         *_PACKAGE,
     ),
     "tline": (
@@ -213,6 +229,56 @@ _SPECS: dict[str, tuple[Param, ...]] = {
               help="Touchstone port numbers for a, b (single) or a.p, a.n, b.p, b.n "
               "(pair). Blank: 1,2 / 1,2,3,4 (ports 1, 2 at end a)"),
     ),
+    "coupled": (
+        Param("n_lines", "Lines", 2, "int", minimum=2,
+              help="Single-ended conductors side by side (2 to 4). Pins a1..aN at one end, "
+              "b1..bN at the other; a pair is two of them (wire its legs)"),
+        Param("definition", "Defined by", "simple", "choice",
+              choices=("simple", "stackup", "rlgc")),
+        Param("length_mm", "Coupled length", 100.0, unit="mm", scale=1e-3),
+        Param("z0_ohm", "Impedance Z0 (each)", 50.0, unit="ohm",
+              when=_is("definition", "simple")),
+        Param("eps_eff", "Effective Dk", 3.6, when=_is("definition", "simple")),
+        Param("next_pct", "Near-end crosstalk Kb", 3.0, unit="%",
+              when=_is("definition", "simple"),
+              help="Backward (NEXT) coefficient between neighbours, (kL + kC) / 4: the "
+              "share of an aggressor's step seen at the victim's near end on a long, "
+              "matched line. Homogeneous (stripline-like): no far-end crosstalk"),
+        Param("loss_db_per_mm", "Loss", 0.0, unit="dB/mm", when=_is("definition", "simple")),
+        Param("loss_at_ghz", "Loss quoted at", 1.0, unit="GHz", scale=1e9,
+              when=_is("definition", "simple")),
+        Param("structure", "Structure", "microstrip", "choice",
+              choices=("microstrip", "stripline"), when=_is("definition", "stackup")),
+        Param("width_mm", "Trace width", 0.15, unit="mm", when=_is("definition", "stackup")),
+        Param("spacing_mm", "Spacing (edge to edge)", 0.2, unit="mm",
+              when=_is("definition", "stackup")),
+        Param("thickness_um", "Copper thickness", 35.0, unit="um",
+              when=_is("definition", "stackup")),
+        Param("height_mm", "Dielectric to the plane", 0.1, unit="mm",
+              when=_is("definition", "stackup")),
+        Param("height2_mm", "Dielectric to the other plane", 0.1, unit="mm",
+              when=_all(_is("definition", "stackup"), _is("structure", "stripline"))),
+        Param("er", "Dk", 4.2, when=_is("definition", "stackup")),
+        Param("df", "Df (loss tangent)", 0.02, when=_is("definition", "stackup")),
+        Param("mask_um", "Soldermask thickness", 0.0, unit="um",
+              when=_all(_is("definition", "stackup"), _is("structure", "microstrip"))),
+        Param("mask_er", "Soldermask Dk", 3.5,
+              when=_all(_is("definition", "stackup"), _is("structure", "microstrip"))),
+        Param("roughness_um", "Copper roughness (rms)", 1.0, unit="um",
+              when=_is("definition", "stackup")),
+        Param("l_matrix", "L matrix (nH/mm)", "0.33 0.03; 0.03 0.33", "text",
+              when=_is("definition", "rlgc"),
+              help="Rows separated by ';', N x N, symmetric"),
+        Param("c_matrix", "C matrix (pF/mm)", "0.13 -0.01; -0.01 0.13", "text",
+              when=_is("definition", "rlgc"),
+              help="Maxwell form (off-diagonals negative); positive off-diagonals are "
+              "taken as mutual capacitances"),
+        Param("r_ohm_per_mm", "R (DC, each)", 0.005, unit="ohm/mm", scale=1e3,
+              when=_is("definition", "rlgc")),
+        Param("rs_ohm_per_mm", "Rs (skin, at 1 GHz)", 0.02, unit="ohm/mm", scale=1e3,
+              when=_is("definition", "rlgc")),
+        Param("tand", "Loss tangent", 0.0, when=_is("definition", "rlgc")),
+    ),
     "resistor": (Param("r_ohm", "Resistance", 33.0, unit="ohm"),),
     "capacitor": (
         Param("c_pf", "Capacitance", 100000.0, unit="pF", scale=1e-12),
@@ -244,10 +310,11 @@ _SPECS: dict[str, tuple[Param, ...]] = {
 
 BLOCK_TYPES = tuple(_SPECS)
 BLOCK_LABELS = {"driver": "Driver", "receiver": "Receiver", "tline": "Transmission line",
+                "coupled": "Coupled lines",
                 "resistor": "Resistor", "capacitor": "Capacitor", "inductor": "Inductor",
                 "termination": "Termination", "nport": "S-parameter block",
                 "ground": "Ground"}
-_ID_PREFIX = {"driver": "U", "receiver": "U", "tline": "T", "resistor": "R",
+_ID_PREFIX = {"driver": "U", "receiver": "U", "tline": "T", "coupled": "X", "resistor": "R",
               "capacitor": "C", "inductor": "L", "termination": "RT", "nport": "S",
               "ground": "GND"}
 
@@ -366,6 +433,9 @@ class Block:
             return [("in", w)]
         if t == "tline":
             return [("a", w), ("b", w)]
+        if t == "coupled":
+            n = max(2, min(4, int(self.p("n_lines"))))
+            return [(f"a{i + 1}", 1) for i in range(n)] + [(f"b{i + 1}", 1) for i in range(n)]
         if t in ("resistor", "capacitor", "inductor"):
             return [("a", 1), ("b", 1)]
         if t == "termination":
@@ -526,6 +596,19 @@ class Topology:
                     and float(b.p("zcomm_ohm")) <= float(b.p("zdiff_ohm")) / 4):
                 out.append(f"{b.id}: common-mode impedance must exceed Zdiff / 4 "
                            f"({float(b.p('zdiff_ohm')) / 4:g} ohm).")
+            if b.type == "coupled":
+                n = int(b.p("n_lines"))
+                if not 2 <= n <= 4:
+                    out.append(f"{b.id}: 2 to 4 coupled lines.")
+                elif b.p("definition") == "rlgc":
+                    from tysa.prelayout.lines import parse_matrix
+                    for key in ("l_matrix", "c_matrix"):
+                        try:
+                            parse_matrix(str(b.p(key)), n)
+                        except ValueError as e:
+                            out.append(f"{b.id}: {spec(b.type, key).label}: {e}")
+                elif b.p("definition") == "simple" and not 0 <= float(b.p("next_pct")) < 25:
+                    out.append(f"{b.id}: Kb must be between 0 and 25 %.")
             if b.type == "nport":
                 f = self.resolve(b.p("sparam_file"))
                 if f is None or not f.exists():
@@ -780,17 +863,23 @@ def auto_layout(topo: Topology, *, only_missing: bool = False) -> None:
     # A spanning tree by breadth-first search from the drivers, then any
     # blocks not reached (each its own root).
     parent: dict[str, str | None] = {}
-    for start in [*roots, *[b.id for b in topo.blocks]]:
-        if start in parent or is_gnd[start]:
-            continue
-        parent[start] = None
-        queue = [start]
+
+    def grow(starts: list[str]) -> None:
+        queue = list(starts)
+        for s0 in starts:
+            parent[s0] = None
         while queue:
             cur = queue.pop(0)
             for nb in adj[cur]:
                 if nb not in parent and not is_gnd[nb]:
                     parent[nb] = cur
                     queue.append(nb)
+    # Every driver is a root (column 0), grown together; then anything not
+    # reached from a driver.
+    grow([r for r in roots if not is_gnd[r]])
+    for b in topo.blocks:
+        if b.id not in parent and not is_gnd[b.id]:
+            grow([b.id])
     children: dict[str, list[str]] = {k: [] for k in parent}
     for k, p in parent.items():
         if p is not None:

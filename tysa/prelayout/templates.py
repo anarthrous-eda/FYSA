@@ -67,6 +67,29 @@ def multidrop() -> Topology:
     return t
 
 
+def crosstalk() -> Topology:
+    t = Topology(name="Crosstalk between two lines")
+    t.settings["stimulus"].update(kind="prbs", bit_rate_mbps=400.0, prbs_order=7, n_bits=127)
+    t.add_block("driver", params={"v_high_v": 3.3, "r_out_ohm": 30.0, "rise_ps": 500.0,
+                                  "fall_ps": 500.0}, block_id="AGG")
+    t.add_block("driver", params={"v_high_v": 3.3, "r_out_ohm": 30.0, "rise_ps": 500.0,
+                                  "fall_ps": 500.0, "data": "quiet low"}, block_id="VIC")
+    t.add_block("coupled", params={"n_lines": 2, "definition": "stackup",
+                                   "structure": "microstrip", "width_mm": 0.15,
+                                   "spacing_mm": 0.15, "height_mm": 0.1, "length_mm": 150.0},
+                block_id="X1")
+    t.add_block("receiver", params={"c_in_pf": 3.0, "vinh_v": 2.0, "vinl_v": 0.8},
+                block_id="AGG_RX")
+    t.add_block("receiver", params={"c_in_pf": 3.0, "vinh_v": 2.0, "vinl_v": 0.8},
+                block_id="VIC_RX")
+    t.connect("AGG.out", "X1.a1")
+    t.connect("VIC.out", "X1.a2")
+    t.connect("X1.b1", "AGG_RX.in")
+    t.connect("X1.b2", "VIC_RX.in")
+    auto_layout(t)
+    return t
+
+
 def blank() -> Topology:
     return Topology(name="Untitled")
 
@@ -78,6 +101,8 @@ TEMPLATES: dict[str, tuple[str, str, Callable[[], Topology]]] = {
              "CMOS driver, series resistor, 50 ohm line, receiver; step response", cmos),
     "multidrop": ("Multi-drop bus",
                   "One driver, three receivers on stubs, Thevenin end termination", multidrop),
+    "crosstalk": ("Crosstalk", "An aggressor beside a quiet victim on coupled microstrip; "
+                  "near- and far-end noise", crosstalk),
     "blank": ("Blank", "An empty schematic", blank),
 }
 

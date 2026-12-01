@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from tysa.prelayout.report import block_summary
 from tysa.prelayout.run import Cancelled, RunResult, simulate
 from tysa.prelayout.templates import TEMPLATES
 from tysa.prelayout.templates import make as make_template
@@ -58,7 +59,6 @@ from tysa.prelayout.topology import (
     CORNER_LABELS,
     ENGINE_LABELS,
     EXTENSION,
-    Block,
     Sweep,
     Topology,
     auto_layout,
@@ -88,12 +88,16 @@ LIVE_DELAY_MS = 350
 _open_windows: list[QMainWindow] = []
 
 
-def open_whatif_window(path: Path | None = None, *, template: str | None = None
-                       ) -> PrelayoutWindow:
-    """Open *path* (or a new topology from *template*) in a new window."""
+def open_whatif_window(path: Path | None = None, *, template: str | None = None,
+                       topology: Topology | None = None) -> PrelayoutWindow:
+    """Open *path*, a *topology* (unsaved, e.g. sent from a board) or a new
+    one from *template*, in a new window."""
     win = PrelayoutWindow()
     if path is not None:
         win.open_file(path)
+    elif topology is not None:
+        win.set_topology(topology, path=None)
+        win.setWindowModified(True)
     else:
         win.set_topology(make_template(template or "lvds"), path=None)
     win.show()
@@ -157,8 +161,8 @@ class _Palette(QListWidget):
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
         self.setIconSize(symbol_pixmap("driver", 34).size())
         self.setSpacing(2)
-        for t in ("driver", "receiver", "tline", "termination", "resistor", "capacitor",
-                  "inductor", "nport", "ground"):
+        for t in ("driver", "receiver", "tline", "coupled", "termination", "resistor",
+                  "capacitor", "inductor", "nport", "ground"):
             it = QListWidgetItem(QIcon(symbol_pixmap(t, 34)), BLOCK_LABELS[t])
             it.setData(Qt.ItemDataRole.UserRole, t)
             it.setToolTip(f"Drag onto the schematic, or double-click to add a "
@@ -376,6 +380,13 @@ figure), <i>stackup</i> (a microstrip or stripline cross-section, field
 solved), <i>RLGC</i>, or a <i>Touchstone</i> file with its ports mapped.</li>
 <li><b>Termination</b> - to ground, to Vtt, Thevenin, RC, across a pair, or
 split with a centre-tap capacitor. <b>S-parameter block</b> - any N-port.</li>
+<li><b>Coupled lines</b> - 2 to 4 lines side by side, for crosstalk: Z0 and a
+near-end coefficient, a cross-section, or L and C matrices. Wire one leg of a
+pair to a single-ended pin by dragging onto it (you choose P or N).</li>
+<li>A driver's <b>Data</b>: <i>main</i> (the stimulus), <i>other</i> (an
+uncorrelated pattern, for an aggressor) or <i>quiet</i> (a victim held low or
+high; its receiver is judged on noise). A differential driver has a
+<i>skew</i>; an IBIS pair's [Diff Pin] tdelay is added.</li>
 </ul>
 <h3>Running</h3>
 <ul>
@@ -388,8 +399,12 @@ waveforms in time against the interconnect (F5 to run, Esc to stop).</li>
 IBIS temperature is part of each corner.</li>
 <li><b>Sweeps</b>: the ⇄ button beside any number, or Simulate &gt; Sweeps.
 Every combination runs at each corner chosen.</li>
-<li>IBIS-AMI models run as their analog buffer; the equaliser DLL is not
-used (a note says so).</li>
+<li><b>IBIS-AMI</b> receivers run their vendor library after the pad
+(AMI_Init on the channel's impulse response, then AMI_GetWave on the pad
+waveform). The equalised signal is the probe <i>BLOCK.ami</i> and its own
+table row, judged about its own mid level. Set <i>IBIS-AMI equaliser</i> off,
+or override .ami defaults in <i>AMI parameters</i> (<code>CTLE.Mode=2</code>).
+The library runs inside TYSA: use models from vendors you trust.</li>
 </ul>
 <h3>Results</h3>
 <p><b>Table</b>: pass / fail per receiver - margins to its thresholds, eye
@@ -397,8 +412,12 @@ height and width, levels, overshoot, flight time (from the driver's 25 % or
 a pair's zero crossing) and 20-80 % rise. Click a row to pick that run out
 on the plots. <b>Waveforms</b>: tick any pin or die pad.
 <b>Eye</b>: one receiver, one run.</p>
+<p><b>File &gt; Export Report (PDF)</b> (Ctrl+P): the schematic, setup,
+table, waveforms and eyes of the last run.</p>
+<p>From board mode, <b>Signals &gt; Send to What-if</b> (Ctrl+Shift+W) opens a
+routed signal or pair here, its routing as RLGC lines from the field solver.</p>
 <p>The file is JSON; it can be written by hand or a script and run from the
-command line: <code>TYSA whatif run link.whatif --corner all</code>.</p>
+command line: <code>TYSA whatif run link.whatif --corner all --pdf link.pdf</code>.</p>
 """
 
 
@@ -501,6 +520,8 @@ class PrelayoutWindow(QMainWindow):
         self._act(f, "Save &As…", self.save_as, QKeySequence("Ctrl+Shift+S"))
         f.addSeparator()
         self._act(f, "Export Results &CSV…", self._export_csv)
+        self._act(f, "Export &Report (PDF)…", self.export_pdf, QKeySequence("Ctrl+P"),
+                  tip="The schematic, setup, results, waveforms and eyes of the last run")
         f.addSeparator()
         self._act(f, "Open &Board Design…", self._open_board,
                   tip="Board mode: open an Altium or KiCad design")
@@ -1157,6 +1178,30 @@ class PrelayoutWindow(QMainWindow):
     def _export_csv(self) -> None:
         self.results._export_csv()
 
+    def export_pdf(self, path: Path | None = None) -> Path | None:
+        """The last run as a PDF report (asks where, unless *path*)."""
+        if self.result is None:
+            QMessageBox.information(self, "Export Report", "Run the topology first (F5).")
+            return None
+        if path is None:
+            start = (self.topo.path.with_suffix(".pdf") if self.topo.path
+                     else Path(f"{self.topo.name}.pdf"))
+            chosen, _ = QFileDialog.getSaveFileName(self, "Export Report", str(start),
+                                                    "PDF (*.pdf)")
+            if not chosen:
+                return None
+            path = Path(chosen)
+        from tysa.prelayout.report import write_pdf
+        from tysa.viewer.prelayout.schematic import render_png
+        try:
+            png = render_png(self.topo, self.summaries)
+            out = write_pdf(self.topo, self.result, path, schematic_png=png)
+        except OSError as e:
+            QMessageBox.warning(self, "Export Report", f"{path}\n\n{e}")
+            return None
+        self.statusBar().showMessage(f"Wrote {out}", 6000)
+        return out
+
     def _open_board(self) -> None:
         from tysa.viewer.launcher import DESIGN_FILTER
         path, _ = QFileDialog.getOpenFileName(self, "Open Design", "", DESIGN_FILTER)
@@ -1201,43 +1246,4 @@ def result_probes(topo: Topology, res: RunResult
         if b.type == "driver" and b.p("enabled"):
             defaults.append(f"{b.id}.out")
     return thresholds, defaults
-
-
-def block_summary(b: Block, res: RunResult | None) -> str:
-    """The line under a block's symbol."""
-    if res is not None and res.cases and b.id in res.cases[0].lines:
-        return res.cases[0].lines[b.id]
-    t = b.type
-    if t in ("driver", "receiver"):
-        if b.p("source") == "ibis":
-            name = b.p("ibis_model") or "(choose a model)"
-            return f"IBIS {name}" + ("" if t == "receiver" or b.p("enabled") else ", idle")
-        if t == "driver":
-            if b.is_diff:
-                return (f"{b.p('vod_v'):g} V o/c, {b.p('r_out_ohm'):g} Ω/leg, "
-                        f"{b.p('rise_ps'):g} ps")
-            return f"{b.p('v_high_v'):g} V, {b.p('r_out_ohm'):g} Ω, {b.p('rise_ps'):g} ps"
-        txt = f"{b.p('c_in_pf'):g} pF"
-        if b.is_diff and float(b.p("r_diff_ohm")) > 0:
-            txt += f", {b.p('r_diff_ohm'):g} Ω across"
-        return txt
-    if t == "tline":
-        d = b.p("definition")
-        if d == "simple":
-            z = f"Zdiff {b.p('zdiff_ohm'):g} Ω" if b.is_diff else f"{b.p('z0_ohm'):g} Ω"
-            return f"{z}, {b.p('length_mm'):g} mm"
-        if d == "touchstone":
-            return Path(str(b.p("sparam_file"))).name or "(choose a file)"
-        return f"{d}, {b.p('length_mm'):g} mm"
-    if t == "resistor":
-        return f"{b.p('r_ohm'):g} Ω"
-    if t == "capacitor":
-        return f"{b.p('c_pf'):g} pF"
-    if t == "inductor":
-        return f"{b.p('l_nh'):g} nH"
-    if t == "termination":
-        return f"{b.p('r_ohm'):g} Ω"
-    if t == "nport":
-        return Path(str(b.p("sparam_file"))).name or "(choose a file)"
-    return ""
 

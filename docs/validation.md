@@ -187,7 +187,7 @@ The other modules are checked the same way:
 
 - Each aggressor switches with its own driver's edge rate: set on the pin or
   the part (Simulation > Models), else the IBIS ramp, else the global edge
-  rate; the what-if's edge, when set, replaces them all.
+  rate; a scenario's edge, when set, replaces them all.
 - Drivers are **linear** (an output resistance and an edge rate, from IBIS
   where given); the nonlinear I-V curve is not simulated. **Receiver
   clamps** are an estimate (*Receiver clamp estimate*, on by default): each
@@ -267,6 +267,10 @@ the IBIS buffer handling. Each check below is a test in
 | Current-mode LVDS pair (3.5 mA, 1 kΩ to 1.2 V) into 100 Ω on-die termination | 2 x 3.5 mA / (2/100 + 1/1000) = 0.333 V; ODT 110 / 90 Ω at min / max | within 1 %; levels ordered by corner |
 | Ideal 50 Ω, 800 ps line as an `.s2p` vs the simple line | the same receiver waveform | within 30 mV |
 | Microstrip cross-section (0.3 mm on 0.17 mm, Dk 4.2) | Hammerstad and Jensen | within 2 % |
+| Coupled lines, homogeneous, Kb = 3 %, every end matched, 1 V aggressor into 50 Ω | near-end crosstalk Kb x 0.5 V = 15 mV; far-end none | within 8 %; far end under a tenth of it; Live and Accurate within 2 mV |
+| A quiet IBIS driver held high | its receiver sits at Vcc in both engines | within 10 mV |
+| A board signal sent to What-if (`P1V_TRACE` on the Sandbox) | the line's C per mm and length as board mode solves them | exact; 30 mm |
+| IBIS-AMI flow with a stand-in library | AMI_Init gets the impulse and the parameter string; AMI_GetWave runs past Ignore_Bits; the equalised probe and row appear | as expected (`tests/test_prelayout_extras.py`) |
 
 On Altera's Agilex 5 GPIO models (an LVDS `tds13_out_*` driver over a 150 mm
 pair into `tds13_in_e0t100`, 1.25 Gb/s PRBS7), the two engines agree on the eye
@@ -276,9 +280,21 @@ on (Live 239 mV, Accurate 163 mV). That run is the optional test
 
 ### What What-if mode leaves out
 
-- **IBIS-AMI**: an AMI model's analog buffer is simulated; its algorithmic
-  part (the vendor's equaliser DLL) is not run. Every run that uses one says
-  so. TYSA's own CTLE and FFE (board mode's channels) are not applied here.
+- **IBIS-AMI**: a receiver's algorithmic library runs after its pad (in
+  TYSA's process, through ctypes) when the file has one for this platform.
+  `AMI_Init` gets the channel's impulse response from a Live step run (the
+  main drivers switching, the others held low) at the simulation step;
+  `AMI_GetWave` gets the pad waveform, repeated past `Ignore_Bits` (Live: the
+  periodic waveform; Accurate: its one pass, so adaptation starts cold). The
+  equalised signal is judged about its own mid level: its units and offset
+  are the model's, so margins there are half eye openings, not margins to a
+  threshold. A transmitter's algorithmic model (FFE) is not run, nor are
+  crosstalk aggressors passed to `AMI_Init`. On Altera's Agilex 5
+  `tds13_in_e0t100` (`rx_hcm_ctle_off_win64.dll`) the flow runs in both
+  engines (`test_agilex_ami_dll`).
+- **Coupled lines** are uniform along their length; a *simple* block is
+  homogeneous (no far-end crosstalk) - use a cross-section or matrices for
+  microstrip, whose far-end coupling the field solver gives.
 - **Power-aware IBIS**: `[Composite Current]`, ISSO tables and supply noise
   are not modelled - the rails are ideal. `[Add Submodel]` (dynamic clamps,
   bus hold) is named in a note and left out; so are `[Driver Schedule]` and

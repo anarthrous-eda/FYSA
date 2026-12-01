@@ -298,3 +298,117 @@ def line_model(b: Block, resolve) -> LineModel:
     if path is None or not path.exists():
         raise ValueError(f"{b.id}: Touchstone file not found")
     return touchstone_line(b, path)
+
+
+# --- coupled lines (crosstalk) ------------------------------------------------------------
+
+def parse_matrix(text: str, n: int) -> np.ndarray:
+    """``"a b; c d"`` -> an n x n symmetric matrix. Raises ValueError."""
+    rows = [r for r in text.replace(",", " ").split(";") if r.strip()]
+    try:
+        m = np.array([[float(x) for x in r.split()] for r in rows], dtype=float)
+    except ValueError:
+        raise ValueError("use numbers, rows separated by ';'") from None
+    if m.shape != (n, n):
+        raise ValueError(f"needs {n} rows of {n} numbers")
+    if not np.allclose(m, m.T, rtol=1e-6, atol=1e-12):
+        raise ValueError("must be symmetric")
+    return m
+
+
+@lru_cache(maxsize=128)
+def _solve_multi(structure: str, n: int, w: float, s: float, t: float, h: float, h2: float,
+                 er: float, df: float, mask_t: float, mask_er: float) -> LineParams:
+    span = n * w + (n - 1) * s
+    if structure == "stripline":
+        top = h + t + h2
+        slabs = [Slab(0.0, top, er, df)]
+        half, ground_top = 8.0 * top + span, True
+    else:
+        slabs = [Slab(0.0, h, er, df)]
+        if mask_t > 0:
+            slabs.append(Slab(h, h + t + mask_t, mask_er, 0.0))
+        top = 60.0 * max(h + t, span / 4)
+        half, ground_top = top + span, False
+    x = -span / 2
+    strips = []
+    for i in range(n):
+        strips.append(Strip(f"t{i}", x, x + w, h, h + t))
+        x += w + s
+    return solve_lines(CrossSection(strips=tuple(strips), slabs=tuple(slabs), top=top,
+                                    half_width=half, ground_top=ground_top))
+
+
+def coupled_line(b: Block) -> LineModel:
+    """N coupled single-ended lines (see the ``coupled`` block)."""
+    from tysa.sim.circuit import coupled_lc_n
+    n = max(2, min(4, int(b.p("n_lines"))))
+    length = b.si("length_mm")
+    d = b.p("definition")
+    r_fn = g_fn = None
+    if d == "simple":
+        z0, eps = float(b.p("z0_ohm")), float(b.p("eps_eff"))
+        kb = float(b.p("next_pct")) / 100.0
+        k = np.zeros((n, n))
+        for i in range(n - 1):
+            k[i, i + 1] = k[i + 1, i] = 2.0 * kb        # kL = kC: homogeneous
+        L, C, scale = coupled_lc_n([z0] * n, [eps] * n, k, k)
+        alpha = float(b.p("loss_db_per_mm")) * 1e3 * NP_PER_DB
+        f0 = b.si("loss_at_ghz")
+        if alpha > 0:
+            r_fn = _skin_r(np.zeros((n, n)), np.eye(n) * z0 * alpha, f0)
+            tand = (alpha / 2) * C_LIGHT / (math.pi * f0 * math.sqrt(eps))
+            g_fn = _ds_g(C, eps, tand, f0)
+        summary = f"{n} x Z0 {z0:g} ohm, Kb {b.p('next_pct'):g} %"
+        if scale < 1.0:
+            summary += f" (coupling scaled {scale:.2f} to be physical)"
+    elif d == "stackup":
+        w, s = float(b.p("width_mm")), float(b.p("spacing_mm"))
+        t = float(b.p("thickness_um")) * 1e-3
+        h, h2 = float(b.p("height_mm")), float(b.p("height2_mm"))
+        er, df = float(b.p("er")), float(b.p("df"))
+        structure = str(b.p("structure"))
+        mask_t = float(b.p("mask_um")) * 1e-3 if structure == "microstrip" else 0.0
+        lp = _solve_multi(structure, n, round(w, 6), round(s, 6), round(t, 6), round(h, 6),
+                          round(h2, 6), er, df, round(mask_t, 6), float(b.p("mask_er")))
+        L, C = lp.L.copy(), lp.C.copy()
+        eps_eff = float(lp.C[0, 0] / lp.C0[0, 0])
+        tan_eff = float(lp.G_per_omega[0, 0] / lp.C[0, 0]) if lp.C[0, 0] else df
+        rough = lossmod.Hammerstad(float(b.p("roughness_um")) * 1e-6) \
+            if float(b.p("roughness_um")) > 0 else None
+        w_m, t_m, h_m = w * 1e-3, t * 1e-3, h * 1e-3
+
+        def r_fn(f: np.ndarray) -> np.ndarray:
+            fr = np.maximum(np.asarray(f, float), 1.0)
+            rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m)
+            rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m)
+            li = lossmod.internal_inductance(fr, rac)
+            return (rr + 1j * 2 * np.pi * fr * li)[:, None, None] * np.eye(n)[None]
+        g_fn = _ds_g(C, eps_eff, max(tan_eff, 0.0), 1e9) if tan_eff > 0 else None
+        kb = lp.next_coefficient(0, 1)
+        summary = (f"{n} x Z0 {lp.z0(0):.1f} ohm, Kb {kb * 100:.2f} %, "
+                   f"FEXT {lp.fext_per_m(0, 1) * 1e12 / 1e3:.3f} ps/mm")
+    else:
+        L = parse_matrix(str(b.p("l_matrix")), n) * 1e-6       # nH/mm -> H/m
+        C = parse_matrix(str(b.p("c_matrix")), n) * 1e-9       # pF/mm -> F/m
+        off = ~np.eye(n, dtype=bool)
+        C[off] = -np.abs(C[off])                               # Maxwell form
+        r0, rs = b.si("r_ohm_per_mm"), b.si("rs_ohm_per_mm")
+        if r0 > 0 or rs > 0:
+            r_fn = _skin_r(np.eye(n) * r0, np.eye(n) * rs, 1e9)
+        tand = float(b.p("tand"))
+        if tand > 0:
+            def g_fn(f: np.ndarray, C=C, tand=tand) -> np.ndarray:
+                w_ = 2 * np.pi * np.maximum(np.asarray(f, float), 1.0)
+                return (w_ * tand)[:, None, None] * C[None]
+        if np.min(np.linalg.eigvalsh(L)) <= 0 or np.min(np.linalg.eigvalsh(C)) <= 0:
+            raise ValueError(f"{b.id}: the L and C matrices must be positive definite")
+        z = math.sqrt(L[0, 0] / C[0, 0])
+        kl = L[0, 1] / math.sqrt(L[0, 0] * L[1, 1])
+        kc = -C[0, 1] / math.sqrt(C[0, 0] * C[1, 1])
+        summary = f"{n} x Z0 {z:.1f} ohm, Kb {(kl + kc) / 4 * 100:.2f} %"
+    v = 1.0 / math.sqrt(L[0, 0] * C[0, 0])
+    delay = length / v
+    summary += f", {delay * 1e12:.0f} ps"
+    return LineModel(n, length, L, C, r_fn, g_fn, summary=summary, delay_s=delay,
+                     impedance=math.sqrt(L[0, 0] / C[0, 0]))

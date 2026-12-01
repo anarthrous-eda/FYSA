@@ -195,7 +195,7 @@ def _signals(r: Report, n: int) -> str:
 
 
 def _whatifs(r: Report, n: int) -> str:
-    out = [f'<h2 id="whatif">{n} · What-If scenarios</h2>']
+    out = [f'<h2 id="whatif">{n} · Scenarios</h2>']
     for w in r.whatifs:
         rows = "".join(
             f"<tr><td>{esc(a)}</td><td>{esc(b)}</td><td class='num'>{c:g}</td>"
@@ -204,7 +204,7 @@ def _whatifs(r: Report, n: int) -> str:
         out.append(f"<h3>{esc(w.name)}</h3><p class='muted'>{esc(w.changes)}</p>"
                    f"<p>{esc(w.summary)}</p><div class='scroll'><table><thead><tr>"
                    "<th>Net</th><th>Layer</th><th class='num'>Width (mm)</th>"
-                   "<th class='num'>Base Z0</th><th class='num'>What-If Z0</th>"
+                   "<th class='num'>Base Z0</th><th class='num'>Scenario Z0</th>"
                    "<th class='num'>Change (%)</th></tr></thead>"
                    f"<tbody>{rows}</tbody></table></div>"
                    "<p class='note'>The largest changes, up to 15 rows.</p>")

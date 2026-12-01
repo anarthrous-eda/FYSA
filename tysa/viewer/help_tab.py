@@ -117,7 +117,7 @@ exported from FYPA, one per rail.</li>
 <p>An aggressor switches with its own driver's edges: set on the pin, else the part,
 else its IBIS ramp, else the global edge rate.</p>
 """),
-    ("What-If", """
+    ("Scenarios", """
 <p>Scenarios that change the stackup or trace widths, compared against the design's
 impedances. Scenarios are saved in the project.</p>
 """),
@@ -147,7 +147,7 @@ coupled bundle (Settings: <i>Coupling between aggressors</i>). Return-path lines
 aggressor changing layer, crossing a void or a split) are warnings unless
 <i>Count return-path noise in totals</i> is on; a layer change is modelled through the
 cavity between its two reference planes.</p>
-<p>What-ifs: wider spacing, guard traces, a series resistor, slower edges.</p>
+<p>Scenarios: wider spacing, guard traces, a series resistor, slower edges.</p>
 """),
     ("SI", """
 <p>Each signal from its driver to every receiver: overshoot, ringing, monotonic edges,
@@ -179,8 +179,11 @@ searched); lines are typed in, field-solved from a cross-section, RLGC or Touchs
 nonlinear IBIS. Run at one corner or all three, and sweep any number. Saved as a
 <kbd>.whatif</kbd> JSON file; <kbd>TYSA.py whatif run file.whatif</kbd> runs it from
 the command line. F1 in its window has the details.</p>
-<p class='muted'>Not to be confused with the <b>What-If</b> tab here, which changes
-spacing, guards and edges on the loaded board.</p>
+<p><b>Signals &gt; Send to What-if</b> (Ctrl+Shift+W) opens the selected signal there
+(or its differential pair): its routing as lines from the field solver, its parts and
+its IBIS buffers, to try changes without touching the design.</p>
+<p class='muted'>The <b>Scenarios</b> tab here is the board-mode counterpart: it changes
+the stackup and widths of the loaded board.</p>
 """),
     ("Command line", """
 <table>

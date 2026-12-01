@@ -33,6 +33,7 @@ class Pattern:
     kind: str
     bits: np.ndarray               # 0 / 1
     ui_s: float
+    order: int = 7                 # PRBS order (for an uncorrelated copy)
 
     @property
     def period_s(self) -> float:
@@ -67,7 +68,31 @@ def make_pattern(stim: dict, *, delay_s: float = 0.0, edge_s: float = 1e-9,
     n = int(stim.get("n_bits", 127) or 127)
     n = max(8, min(n, max_bits))
     bits = prbs_bits(order, n).astype(np.int8)
-    return Pattern("prbs", bits, 1.0 / rate)
+    return Pattern("prbs", bits, 1.0 / rate, order)
+
+
+def bits_for(pattern: Pattern, data: str) -> np.ndarray:
+    """The bits a driver plays: the pattern (``main``), an uncorrelated one
+    of the same length (``other``: a PRBS from another seed, else the
+    pattern rotated by a third), or none (``quiet low`` / ``quiet high``)."""
+    b = pattern.bits
+    if data == "quiet low":
+        return np.zeros_like(b)
+    if data == "quiet high":
+        return np.ones_like(b)
+    if data == "other":
+        if pattern.kind == "prbs":
+            alt = prbs_bits(pattern.order, len(b), seed=0x2D).astype(np.int8)
+            if not np.array_equal(alt, b):
+                return alt
+        return np.roll(b, max(1, len(b) // 3))
+    return b
+
+
+def last_high(pattern: Pattern, data: str, polarity: int) -> bool:
+    """Whether a driver ends the pattern (so starts the Accurate run) high."""
+    bit = bool(bits_for(pattern, data)[-1])
+    return bit if polarity > 0 else not bit
 
 
 #: edge(rising, dt (array, s from the transition), start (channels,)) -> (channels, len(dt))

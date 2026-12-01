@@ -5,6 +5,7 @@
     python TYSA.py whatif run  LINK.whatif [--engine live|accurate] [--corner typ|min|max|all]
                                [--set BLOCK.key=VALUE ...] [--csv OUT.csv] [--plot OUT.png]
     python TYSA.py whatif ibis FILE.ibs [--search TEXT] [--drivers | --receivers]
+    python TYSA.py whatif from-board DESIGN OUT.whatif (--net NET | --pair POS NEG)
     python TYSA.py gui LINK.whatif                     the schematic editor
 
 ``run`` exits with status 1 when a receiver fails a margin, so it can gate a
@@ -40,6 +41,15 @@ def add_parser(sub) -> None:
     sp.add_argument("--save", action="store_true", help="Save --set changes into the file")
     sp.add_argument("--csv", type=Path, help="Write the results table as CSV")
     sp.add_argument("--plot", type=Path, help="Write the receivers' waveforms as an image")
+    sp.add_argument("--pdf", type=Path, help="Write a PDF report (schematic, results, "
+                    "waveforms, eyes)")
+    sp = ws.add_parser("from-board", help="A board signal or differential pair as a topology")
+    sp.add_argument("design", type=Path, help="Altium .PrjPcb / .PcbDoc or KiCad .kicad_pcb")
+    sp.add_argument("file", type=Path, help=f"The {EXTENSION} file to write")
+    g = sp.add_mutually_exclusive_group(required=True)
+    g.add_argument("--net", help="A net of the signal (its extended net is taken)")
+    g.add_argument("--pair", nargs=2, metavar=("POS", "NEG"), help="A differential pair")
+    sp.add_argument("--force", action="store_true", help="Overwrite an existing file")
     sp = ws.add_parser("ibis", help="List an IBIS file's models (indexes a large file once)")
     sp.add_argument("file", type=Path)
     sp.add_argument("--search", default="", help="Words the model name, type or pin "
@@ -62,6 +72,8 @@ def run(args: argparse.Namespace) -> int:
         return 0
     if cmd == "ibis":
         return _ibis(args)
+    if cmd == "from-board":
+        return _from_board(args)
     if not args.file.exists():
         print(f"TYSA: file not found: {args.file}", file=sys.stderr)
         return 2
@@ -100,6 +112,10 @@ def run(args: argparse.Namespace) -> int:
     if args.plot:
         plot_result(res, args.plot)
         print(f"Wrote {args.plot}")
+    if args.pdf:
+        from tysa.prelayout.report import block_summary, write_pdf
+        png = _schematic_png(topo, {b.id: block_summary(b, res) for b in topo.blocks})
+        print(f"Wrote {write_pdf(topo, res, args.pdf, schematic_png=png)}")
     failed = any(cr.passed is False for cr in res.cases)
     return 1 if failed else 0
 
@@ -147,6 +163,52 @@ def plot_result(res, path: Path) -> None:
     if ax.get_legend_handles_labels()[0]:
         ax.legend(fontsize=7)
     fig.savefig(path, dpi=130)
+
+
+def _schematic_png(topo: Topology, summaries: dict[str, str]) -> bytes | None:
+    """The schematic as a PNG, drawn by Qt without a window (None when Qt
+    can't start here)."""
+    import os
+    try:
+        if sys.platform != "win32" and not os.environ.get("DISPLAY")                 and not os.environ.get("WAYLAND_DISPLAY"):
+            os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        _app = QApplication.instance() or QApplication([])
+        from tysa.viewer.fypa_copies.theme import apply_app_theme
+        if isinstance(_app, QApplication):
+            apply_app_theme(_app, "light")
+        from tysa.viewer.prelayout.schematic import render_png
+        return render_png(topo, summaries)
+    except Exception as e:  # noqa: BLE001 - the report goes out without it
+        print(f"TYSA: schematic not drawn ({e})", file=sys.stderr)
+        return None
+
+
+def _from_board(args) -> int:
+    from tysa.board import load_board
+    from tysa.prelayout.from_board import topology_from_net, topology_from_pair
+    from tysa.project_file import load_beside
+    if args.file.exists() and not args.force:
+        print(f"TYSA: {args.file} exists; --force to overwrite", file=sys.stderr)
+        return 2
+    if not args.design.exists():
+        print(f"TYSA: design not found: {args.design}", file=sys.stderr)
+        return 2
+    project = load_beside(args.design)
+    board = load_board(args.design, variant=project.variant)
+    board.set_stackup_overrides(project.stackup_overrides)
+    try:
+        if args.pair:
+            topo = topology_from_pair(board, project, args.pair[0], args.pair[1])
+        else:
+            topo = topology_from_net(board, project, args.net)
+    except (ValueError, KeyError) as e:
+        print(f"TYSA: {str(e).strip(chr(39))}", file=sys.stderr)
+        return 2
+    print(f"Wrote {topo.save(args.file)}: {len(topo.blocks)} blocks, {len(topo.wires)} wires")
+    for line in topo.notes.splitlines()[1:]:
+        print(f"Note: {line}")
+    return 0
 
 
 def _ibis(args) -> int:

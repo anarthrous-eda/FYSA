@@ -214,8 +214,10 @@ class Model:
     temperature_range: TypMinMax | None = None
     #: [R Series] of a Series model (ohm)
     r_series: TypMinMax | None = None
-    #: the .ami file of an [Algorithmic Model] (IBIS-AMI), not used here
+    #: the .ami file of an [Algorithmic Model] (IBIS-AMI)
     algorithmic: str | None = None
+    #: its Executable lines: (platform, library, .ami)
+    executables: tuple[tuple[str, str, str], ...] = ()
     #: [Add Submodel] names (dynamic clamps, bus hold ...), not modelled
     submodels: tuple[str, ...] = ()
 
@@ -408,6 +410,7 @@ def _model(name: str, sections: list[_Section]) -> Model:
     temperature: TypMinMax | None = None
     r_series: TypMinMax | None = None
     algorithmic: str | None = None
+    executables: list[tuple[str, str, str]] = []
     submodels: list[str] = []
     for sec in sections:
         k = sec.keyword
@@ -440,8 +443,8 @@ def _model(name: str, sections: list[_Section]) -> Model:
             for line in sec.lines:
                 tok = line.split()
                 if tok and tok[0].lower() == "executable" and len(tok) >= 4:
-                    algorithmic = tok[3]
-                    break
+                    executables.append((tok[1], tok[2], tok[3]))
+                    algorithmic = algorithmic or tok[3]
         elif k == "add submodel":
             submodels += [line.split()[0] for line in sec.lines if line.split()]
 
@@ -483,6 +486,7 @@ def _model(name: str, sections: list[_Section]) -> Model:
         rising=tuple(rising), falling=tuple(falling),
         model_spec={key: _safe_triple(tok) for key, tok in spec.items() if tok},
         temperature_range=temperature, r_series=r_series, algorithmic=algorithmic,
+        executables=tuple(executables),
         submodels=tuple(submodels),
     )
 

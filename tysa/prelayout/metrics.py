@@ -48,6 +48,9 @@ class ReceiverMetrics:
     vinl: float = float("nan")
     #: the probe measured (an IBIS receiver's die pad, else its pin)
     probe: str = ""
+    noise_pp_v: float = float("nan")
+    #: the line never crossed the threshold (judged as a quiet victim)
+    quiet: bool = False
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -115,6 +118,20 @@ def receiver_metrics(block: str, diff: bool, t: np.ndarray, v: np.ndarray, *,
     m.v_max, m.v_min = float(np.max(v)), float(np.min(v))
     if vcm is not None:
         m.vcm_v = float(np.mean(vcm))
+    m.noise_pp_v = m.v_max - m.v_min
+    if m.v_max < thr or m.v_min > thr:
+        # A quiet line (its driver held, or switching too little to cross):
+        # judge the noise on it against the threshold on its own side.
+        level = float(np.median(v))
+        m.quiet = True
+        if m.v_max < thr:
+            m.low_level_v = level
+            m.low_margin_v = vinl - m.v_max
+        else:
+            m.high_level_v = level
+            m.high_margin_v = m.v_min - vinh
+        m.notes.append(f"quiet line: {m.noise_pp_v * 1e3:.1f} mV peak to peak of noise")
+        return m
     if kind == "step":
         # 0110: the driver rises at 1 UI and falls at 3 UI. The high plateau
         # runs from the receiver's first rise through Vinh to the falling

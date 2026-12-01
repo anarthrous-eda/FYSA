@@ -48,10 +48,10 @@ def add_parsers(sub, design_cmd) -> None:
                     help="A rail's PDN Touchstone file from FYPA (FYPA.py export-z); its "
                          ".ports.json maps the ports to parts. Repeatable; added to the "
                          "project's files for this run (--save keeps them)")
-    sp.add_argument("--spacing", type=float, help="What-if: scale every coupled gap")
-    sp.add_argument("--guard", action="store_true", help="What-if: grounded guard traces")
-    sp.add_argument("--series-r", type=float, help="What-if: series R at aggressor drivers")
-    sp.add_argument("--edge", type=float, help="What-if: aggressor edge time, ns")
+    sp.add_argument("--spacing", type=float, help="Scenario: scale every coupled gap")
+    sp.add_argument("--guard", action="store_true", help="Scenario: grounded guard traces")
+    sp.add_argument("--series-r", type=float, help="Scenario: series R at aggressor drivers")
+    sp.add_argument("--edge", type=float, help="Scenario: aggressor edge time, ns")
     sp = design_cmd("si", "Reflections, termination, bus timing and via stubs (Phase 4)")
     sim_opts(sp)
     sp.add_argument("--net", action="append", default=[], metavar="PATTERN",
@@ -165,7 +165,7 @@ def cmd_noise(board, project: ProjectFile, args) -> str:
                              args.victim)
     w = None
     if any(v is not None for v in (args.spacing, args.series_r, args.edge)) or args.guard:
-        w = NoiseWhatIf("what-if", spacing_scale=args.spacing or 1.0, guard=args.guard,
+        w = NoiseWhatIf("scenario", spacing_scale=args.spacing or 1.0, guard=args.guard,
                         series_r_ohm=args.series_r or 0.0,
                         rise_s=args.edge * 1e-9 if args.edge else None)
     noise = run_noise(board, project, x, p1.coupling, settings=s, victims=victims, whatif=w,
@@ -173,7 +173,7 @@ def cmd_noise(board, project: ProjectFile, args) -> str:
     lines = [f"Victims simulated: {len(noise.victims)} (aggressors {p1.coupling.aggressors_from}"
              f", victims {p1.coupling.victims_from}); {s.clock_hz / 1e6:g} MHz, "
              f"{s.rise_s * 1e9:g} ns edges, {s.pattern} activity"
-             + (f"; what-if: {w}" if w else "")]
+             + (f"; scenario: {w}" if w else "")]
     budgets = {}
     if not args.no_supply:
         from tysa.board import project_cache_dir

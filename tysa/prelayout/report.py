@@ -1,0 +1,319 @@
+"""A What-if run as a PDF report.
+
+One document per run: a summary (pass / fail per receiver, the worst
+margin), the schematic (when an image of it is given - the window renders
+its scene; the command line draws one offscreen), the setup (engine,
+corners, stimulus, sweeps), every block with its parameters, the lines as
+computed, the results table, each receiver's waveforms (every run
+overlaid) and its eye at the worst run, and the notes. Written with
+reportlab, as board mode's report is.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+import io
+from html import escape as esc
+from pathlib import Path
+
+import numpy as np
+
+from tysa.prelayout.metrics import ReceiverMetrics
+from tysa.prelayout.run import RunResult
+from tysa.prelayout.topology import (
+    BLOCK_LABELS,
+    CORNER_LABELS,
+    ENGINE_LABELS,
+    Block,
+    Topology,
+    default_params,
+    param_specs,
+)
+
+
+def block_summary(b: Block, res: RunResult | None = None) -> str:
+    """One line about a block (the schematic's label under it)."""
+    if res is not None and res.cases and b.id in res.cases[0].lines:
+        return res.cases[0].lines[b.id]
+    t = b.type
+    if t in ("driver", "receiver"):
+        if b.p("source") == "ibis":
+            name = b.p("ibis_model") or "(choose a model)"
+            return f"IBIS {name}" + ("" if t == "receiver" or b.p("enabled") else ", idle")
+        if t == "driver":
+            if b.is_diff:
+                return (f"{b.p('vod_v'):g} V o/c, {b.p('r_out_ohm'):g} Ω/leg, "
+                        f"{b.p('rise_ps'):g} ps")
+            return f"{b.p('v_high_v'):g} V, {b.p('r_out_ohm'):g} Ω, {b.p('rise_ps'):g} ps"
+        txt = f"{b.p('c_in_pf'):g} pF"
+        if b.is_diff and float(b.p("r_diff_ohm")) > 0:
+            txt += f", {b.p('r_diff_ohm'):g} Ω across"
+        return txt
+    if t == "tline":
+        d = b.p("definition")
+        if d == "simple":
+            z = f"Zdiff {b.p('zdiff_ohm'):g} Ω" if b.is_diff else f"{b.p('z0_ohm'):g} Ω"
+            return f"{z}, {b.p('length_mm'):g} mm"
+        if d == "touchstone":
+            return Path(str(b.p("sparam_file"))).name or "(choose a file)"
+        return f"{d}, {b.p('length_mm'):g} mm"
+    if t == "coupled":
+        if b.p("definition") == "simple":
+            return (f"{int(b.p('n_lines'))} x {b.p('z0_ohm'):g} Ω, Kb {b.p('next_pct'):g} %, "
+                    f"{b.p('length_mm'):g} mm")
+        return f"{int(b.p('n_lines'))} lines, {b.p('definition')}, {b.p('length_mm'):g} mm"
+    if t == "resistor":
+        return f"{b.p('r_ohm'):g} Ω"
+    if t == "capacitor":
+        return f"{b.p('c_pf'):g} pF"
+    if t == "inductor":
+        return f"{b.p('l_nh'):g} nH"
+    if t == "termination":
+        return f"{b.p('r_ohm'):g} Ω"
+    if t == "nport":
+        return Path(str(b.p("sparam_file"))).name or "(choose a file)"
+    return ""
+
+
+def _stimulus_text(topo: Topology) -> str:
+    st = topo.stimulus()
+    k = st["kind"]
+    if k == "prbs":
+        return (f"PRBS{int(st['prbs_order'])} at {float(st['bit_rate_mbps']):g} Mb/s, "
+                f"{int(st['n_bits'])} bits")
+    if k == "clock":
+        return f"Clock {float(st['clock_mhz']):g} MHz"
+    if k == "pattern":
+        return f"Pattern {st['pattern']} at {float(st['bit_rate_mbps']):g} Mb/s"
+    w = float(st["window_ns"])
+    return f"Step ({'automatic window' if w <= 0 else f'{w:g} ns window'})"
+
+
+def _params_text(b: Block) -> str:
+    params = {**default_params(b.type), **b.params}
+    out = []
+    for p in param_specs(b.type):
+        if not p.applies(params):
+            continue
+        v = b.p(p.key)
+        if p.kind == "file" and v:
+            v = Path(str(v)).name
+        if v in ("", None):
+            continue
+        val = f"{v:g}" if isinstance(v, float) else str(v)
+        out.append(f"{p.label} {val}{(' ' + p.unit) if p.unit and p.kind in ('float', 'int') else ''}")
+    return "; ".join(out)
+
+
+def _figure_png(fig) -> bytes:
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=130)
+    return buf.getvalue()
+
+
+def waveform_figures(res: RunResult) -> list[tuple[str, bytes]]:
+    """One overlay figure per receiver probe (all runs)."""
+    import matplotlib
+    matplotlib.use("Agg", force=False)
+    from matplotlib.figure import Figure
+    probes: list[tuple[str, str, float, float]] = []
+    for cr in res.cases:
+        for m in cr.metrics:
+            if m.probe and m.probe not in [p[0] for p in probes]:
+                probes.append((m.probe, m.block, m.vinh, m.vinl))
+    out = []
+    for label, block, vinh, vinl in probes:
+        fig = Figure(figsize=(9, 3.2), layout="constrained")
+        ax = fig.add_subplot(1, 1, 1)
+        for i, cr in enumerate(res.cases):
+            pr = cr.probes.get(label)
+            if pr is None or cr.error:
+                continue
+            ax.plot(cr.t * 1e9, pr.v, lw=0.8, label=cr.case.label, color=f"C{i % 10}")
+        for y in {vinh, vinl}:
+            if np.isfinite(y):
+                ax.axhline(y, color="#c77700", lw=0.8, ls="--")
+        ax.set_xlabel("Time (ns)")
+        ax.set_ylabel("V (Vp - Vn)" if any(cr.probes.get(label) is not None
+                                            and cr.probes[label].diff for cr in res.cases)
+                      else "V")
+        ax.set_title(f"{block} ({label})", fontsize=9)
+        ax.grid(True, alpha=0.4)
+        if len(res.cases) <= 12:
+            ax.legend(fontsize=6, loc="best")
+        out.append((label, _figure_png(fig)))
+    return out
+
+
+def eye_figures(res: RunResult) -> list[tuple[str, bytes]]:
+    """Each receiver's eye at its worst run (data patterns only)."""
+    if res.kind == "step":
+        return []
+    from matplotlib.figure import Figure
+
+    from tysa.sim.eye import eye_diagram
+    worst: dict[str, tuple[float, int, ReceiverMetrics]] = {}
+    for ci, cr in enumerate(res.cases):
+        for m in cr.metrics:
+            if not m.probe or cr.error:
+                continue
+            w = m.worst_margin_v if np.isfinite(m.worst_margin_v) else np.inf
+            if m.probe not in worst or w < worst[m.probe][0]:
+                worst[m.probe] = (w, ci, m)
+    out = []
+    for label, (_w, ci, m) in worst.items():
+        cr = res.cases[ci]
+        pr = cr.probes.get(label)
+        if pr is None or cr.spu < 2:
+            continue
+        try:
+            skip = 0 if res.engine == "live" else min(16, len(pr.v) // cr.spu // 4)
+            ed = eye_diagram(pr.v, cr.spu, skip_ui=skip, ui_span=2, max_traces=300)
+        except ValueError:
+            continue
+        fig = Figure(figsize=(4.6, 3.2), layout="constrained")
+        ax = fig.add_subplot(1, 1, 1)
+        x0, x1, y0, y1 = ed.extent
+        ax.imshow(np.log1p(ed.counts.astype(float)), origin="lower", aspect="auto",
+                  extent=(x0, x1, y0, y1), cmap="inferno", interpolation="nearest")
+        for y in {m.vinh, m.vinl}:
+            if np.isfinite(y):
+                ax.axhline(y, color="#ffb84d", lw=0.8, ls="--")
+        ax.set_xlabel("UI")
+        ax.set_ylabel("V")
+        ax.set_title(f"{m.block} - {cr.case.label}", fontsize=8)
+        out.append((label, _figure_png(fig)))
+    return out
+
+
+def write_pdf(topo: Topology, res: RunResult, path: str | Path, *,
+              schematic_png: bytes | None = None) -> Path:
+    """Write the report (see the module docstring); returns the path."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import (
+        Image,
+        KeepTogether,
+        LongTable,
+        Paragraph,
+        SimpleDocTemplate,
+        Spacer,
+        Table,
+        TableStyle,
+    )
+
+    from tysa import __version__
+    ss = getSampleStyleSheet()
+    body = ParagraphStyle("b", parent=ss["BodyText"], fontSize=8.5, leading=11)
+    cell = ParagraphStyle("c", parent=body, fontSize=7, leading=8.5)
+    h1 = ParagraphStyle("h1", parent=ss["Heading1"], fontSize=17, spaceAfter=2)
+    h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=12, spaceBefore=8)
+    muted = ParagraphStyle("m", parent=body, textColor=colors.HexColor("#5f6670"))
+    width = A4[0] - 30 * mm
+
+    def table(head: list[str], rows: list[list[str]], widths=None, status_col=None):
+        data = [[Paragraph(f"<b>{esc(h)}</b>", cell) for h in head]]
+        data += [[Paragraph(esc(str(v)), cell) for v in r] for r in rows]
+        t = LongTable(data, colWidths=widths, repeatRows=1)
+        style = [("LINEBELOW", (0, 0), (-1, 0), 0.8, colors.black),
+                 ("LINEBELOW", (0, 1), (-1, -1), 0.25, colors.HexColor("#dde1e6")),
+                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                 ("LEFTPADDING", (0, 0), (-1, -1), 2), ("RIGHTPADDING", (0, 0), (-1, -1), 2)]
+        if status_col is not None:
+            for i, r in enumerate(rows, start=1):
+                v = r[status_col]
+                bg = {"pass": "#e7f5ec", "FAIL": "#fdecea", "error": "#fdecea"}.get(v)
+                if bg:
+                    style.append(("BACKGROUND", (status_col, i), (status_col, i),
+                                  colors.HexColor(bg)))
+        t.setStyle(TableStyle(style))
+        return t
+
+    def image(png: bytes, w: float):
+        from reportlab.lib.utils import ImageReader
+        ir = ImageReader(io.BytesIO(png))
+        iw, ih = ir.getSize()
+        return Image(io.BytesIO(png), width=w, height=w * ih / iw)
+
+    story: list = []
+    story.append(Paragraph(f"What-if report: {esc(topo.name)}", h1))
+    story.append(Paragraph(
+        f"TYSA {esc(__version__)} &middot; {_dt.datetime.now():%Y-%m-%d %H:%M} &middot; "
+        f"{esc(str(topo.path) if topo.path else 'unsaved topology')}", muted))
+    rows = res.rows()
+    n_fail = sum(1 for r in rows if r.get("Result") in ("FAIL", "error"))
+    n_pass = sum(1 for r in rows if r.get("Result") == "pass")
+    verdict = "FAIL" if n_fail else ("PASS" if n_pass else "NOT CHECKED")
+    colour = {"FAIL": "#b3261e", "PASS": "#1e6b3a"}.get(verdict, "#5f6670")
+    margins = [float(r["Worst margin mV"]) for r in rows if r.get("Worst margin mV")]
+    worst = f"; worst margin {min(margins):.1f} mV" if margins else ""
+    story.append(Spacer(1, 4))
+    story.append(Paragraph(
+        f"<font color='{colour}'><b>{verdict}</b></font> - {len(res.cases)} run(s), "
+        f"{n_pass} receiver result(s) pass, {n_fail} fail{worst}. "
+        f"{esc(ENGINE_LABELS.get(res.engine, res.engine))} engine, {res.elapsed_s:.2f} s.",
+        body))
+    if topo.notes:
+        story.append(Paragraph(esc(topo.notes.splitlines()[0]), muted))
+    if schematic_png:
+        story.append(Paragraph("Schematic", h2))
+        story.append(image(schematic_png, width))
+    story.append(Paragraph("Setup", h2))
+    corner = str(topo.setting("corner"))
+    setup = [["Engine", ENGINE_LABELS.get(res.engine, res.engine)],
+             ["Corner", CORNER_LABELS.get(corner, corner)],
+             ["Stimulus", _stimulus_text(topo)]]
+    for s in topo.sweeps:
+        setup.append([f"Sweep {s.target}", ", ".join(f"{v:g}" for v in s.values)])
+    t = Table([[Paragraph(f"<b>{esc(a)}</b>", cell), Paragraph(esc(b), cell)]
+               for a, b in setup], colWidths=[35 * mm, width - 35 * mm])
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    story.append(t)
+    story.append(Paragraph("Blocks", h2))
+    story.append(table(["Block", "Type", "Parameters"],
+                       [[b.id, BLOCK_LABELS.get(b.type, b.type), _params_text(b)]
+                        for b in topo.blocks],
+                       [22 * mm, 28 * mm, width - 50 * mm]))
+    lines = {}
+    for cr in res.cases:
+        for k, v in cr.lines.items():
+            lines.setdefault(k, v)
+    if lines:
+        story.append(Paragraph("Lines as computed", h2))
+        story.append(table(["Block", "Line"], [[k, v] for k, v in lines.items()],
+                           [22 * mm, width - 22 * mm]))
+    story.append(Paragraph("Results", h2))
+    cols = ["Case", "Receiver", "Result", "Worst margin mV", "Eye height mV", "Eye width UI",
+            "Overshoot mV", "Undershoot mV", "Flight ps", "Rise 20-80 ps", "Noise p-p mV"]
+    story.append(table(cols, [[r.get(c, "") for c in cols] for r in rows],
+                       status_col=2))
+    figs = waveform_figures(res)
+    if figs:
+        story.append(Paragraph("Waveforms", h2))
+        for _label, png in figs:
+            story.append(KeepTogether([image(png, width), Spacer(1, 3)]))
+    eyes = eye_figures(res)
+    if eyes:
+        story.append(Paragraph("Eyes (each receiver at its worst run)", h2))
+        cells = [image(png, width / 2 - 3 * mm) for _l, png in eyes]
+        grid = [cells[i:i + 2] + ([""] if len(cells[i:i + 2]) == 1 else [])
+                for i in range(0, len(cells), 2)]
+        story.append(Table(grid, colWidths=[width / 2, width / 2]))
+    notes = list(res.notes)
+    for cr in res.cases:
+        if cr.error:
+            notes.append(f"{cr.case.label}: {cr.error}")
+    if notes:
+        story.append(Paragraph("Notes", h2))
+        for n in notes:
+            story.append(Paragraph(esc(n), body))
+    story.append(Spacer(1, 6))
+    story.append(Paragraph("TYSA is a design-aid tool. Treat its results as guidance and "
+                           "validate against measurement.", muted))
+    out = Path(path)
+    doc = SimpleDocTemplate(str(out), pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
+                            topMargin=14 * mm, bottomMargin=14 * mm,
+                            title=f"What-if report: {topo.name}", author="TYSA")
+    doc.build(story)
+    return out

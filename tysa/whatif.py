@@ -98,7 +98,7 @@ class WhatIf:
                 ovs[str(ply)] = clean
         widths = [w for w in (WidthChange.from_dict(x) for x in d.get("width_changes") or ()
                               if isinstance(x, dict)) if w is not None]
-        return cls(name=str(d.get("name") or "What-If"), stackup_overrides=ovs,
+        return cls(name=str(d.get("name") or "Scenario"), stackup_overrides=ovs,
                    width_changes=widths, id=str(d.get("id") or uuid.uuid4().hex[:12]))
 
 

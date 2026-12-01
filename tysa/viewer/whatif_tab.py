@@ -1,4 +1,4 @@
-"""The What-If tab: scenarios that change the stackup or trace widths,
+"""The Scenarios tab: scenarios that change the stackup or trace widths,
 compared against the base design's impedances.
 
 Scenarios live in the project file (:attr:`ProjectFile.what_ifs`); every
@@ -37,7 +37,7 @@ from tysa.whatif import WhatIf, WhatIfResult, WidthChange, run_whatif
 log = logging.getLogger(__name__)
 
 RESULT_COLUMNS = ["Net", "Layer", "Width (mm)", "New width (mm)", "Base Z0 (Ω)",
-                  "What-If Z0 (Ω)", "ΔZ0 (%)", "Base delay (ps)", "What-If delay (ps)"]
+                  "Scenario Z0 (Ω)", "ΔZ0 (%)", "Base delay (ps)", "Scenario delay (ps)"]
 RESULT_NUMERIC = (2, 3, 4, 5, 6, 7, 8)
 
 
@@ -54,7 +54,7 @@ class _Worker(QObject):
         try:
             self.done.emit(run_whatif(self.board, self.scenario, progress=self.progress.emit))
         except Exception as e:  # noqa: BLE001 - shown to the user
-            log.exception("What-If failed")
+            log.exception("Scenario failed")
             self.failed.emit(f"{type(e).__name__}: {e}")
 
 
@@ -134,7 +134,7 @@ class WhatIfTab(QWidget):
         rem.clicked.connect(self._remove_width)
         rl.addWidget(rem, 0, Qt.AlignmentFlag.AlignLeft)
         bar = QHBoxLayout()
-        self.run_btn = QPushButton("Run What-If")
+        self.run_btn = QPushButton("Run Scenario")
         self.run_btn.clicked.connect(self.run)
         bar.addWidget(self.run_btn)
         self.progress = QProgressBar()
@@ -150,7 +150,7 @@ class WhatIfTab(QWidget):
         self.col_filter = TableColumnFilter(self.table, numeric_cols=RESULT_NUMERIC)
         self.col_filter.changed.connect(self._apply_filter)
         bar.addWidget(self.col_filter.make_clear_button())
-        self.export = TableCsvExport(self.table, name="What-If", numeric_cols=RESULT_NUMERIC,
+        self.export = TableCsvExport(self.table, name="Scenarios", numeric_cols=RESULT_NUMERIC,
                                      file_stem=file_stem, start_dir=start_dir, notify=notify)
         bar.addWidget(self.export.make_button())
         rl.addLayout(bar)
@@ -254,7 +254,7 @@ class WhatIfTab(QWidget):
                 if v < 0:
                     raise ValueError
             except ValueError:
-                QMessageBox.warning(self, "What-If", f"{text!r} is not a positive number.")
+                QMessageBox.warning(self, "Scenarios", f"{text!r} is not a positive number.")
                 self._fill_stack(s)
                 return
             ov[key] = v
@@ -300,7 +300,7 @@ class WhatIfTab(QWidget):
             if f <= 0 or t <= 0:
                 raise ValueError
         except ValueError:
-            QMessageBox.warning(self, "What-If", "Widths must be positive numbers (mm).")
+            QMessageBox.warning(self, "Scenarios", "Widths must be positive numbers (mm).")
             return
         self.add_width_change(self.w_layer.currentText(), f, t)
 
@@ -317,7 +317,7 @@ class WhatIfTab(QWidget):
     # --- scenario list -----------------------------------------------------------
 
     def new_scenario(self, name: str | None = None) -> WhatIf:
-        s = WhatIf(name=name or f"What-If {len(self.scenarios) + 1}")
+        s = WhatIf(name=name or f"Scenario {len(self.scenarios) + 1}")
         self.scenarios.append(s)
         self._save()
         self._fill_list(len(self.scenarios) - 1)
@@ -338,7 +338,7 @@ class WhatIfTab(QWidget):
         s = self.current()
         if s is None:
             return
-        name, ok = QInputDialog.getText(self, "Rename What-If", "Name:", text=s.name)
+        name, ok = QInputDialog.getText(self, "Rename Scenario", "Name:", text=s.name)
         if ok and name.strip():
             s.name = name.strip()
             self._save()
@@ -382,7 +382,7 @@ class WhatIfTab(QWidget):
         self.progress.setValue(done)
 
     def _on_failed(self, msg: str) -> None:
-        self.summary.setText(f"What-If failed: {msg}")
+        self.summary.setText(f"Scenario failed: {msg}")
 
     def wait(self, timeout_s: float = 600.0) -> bool:
         import time
@@ -406,7 +406,7 @@ class WhatIfTab(QWidget):
     def _on_done(self, res: WhatIfResult) -> None:
         self.results[res.scenario.id] = res
         self.computed.emit()
-        log.info("What-If %s: %s", res.scenario.name, res.summary())
+        log.info("Scenario %s: %s", res.scenario.name, res.summary())
         if self.current() is res.scenario:
             self._show_result(res)
 

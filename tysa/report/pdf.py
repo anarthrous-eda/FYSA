@@ -153,12 +153,12 @@ def render_pdf(r: Report) -> bytes:
             story.append(Paragraph("Nothing to list.", st["muted"]))
         n += 1
     if r.whatifs:
-        story.append(Paragraph(f"{n} · What-If scenarios", st["h2"]))
+        story.append(Paragraph(f"{n} · Scenarios", st["h2"]))
         for w in r.whatifs:
             story.append(KeepTogether([
                 Paragraph(esc(w.name), st["h3"]), Paragraph(esc(w.changes), st["muted"]),
                 Paragraph(esc(w.summary), st["body"])]))
-            story.append(_table(["Net", "Layer", "Width (mm)", "Base Z0", "What-If Z0",
+            story.append(_table(["Net", "Layer", "Width (mm)", "Base Z0", "Scenario Z0",
                                  "Change (%)"],
                                 [[a, b, f"{c:g}", f"{d:.1f}", f"{e:.1f}", f"{f:+.1f}"]
                                  for a, b, c, d, e, f in w.rows]))

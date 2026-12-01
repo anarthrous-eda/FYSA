@@ -53,6 +53,7 @@ class Device:
     driving: bool
     polarity: int = 1
     delay_s: float = 0.0
+    data: str = "main"
 
 
 @dataclass
@@ -68,6 +69,7 @@ class Source:
     fall_s: float = 0.0
     polarity: int = 1
     delay_s: float = 0.0
+    data: str = "main"
 
 
 @dataclass
@@ -80,6 +82,10 @@ class Receiver:
     vinh: float | None = None
     vinl: float | None = None
     vth_diff: float | None = None
+    #: IBIS-AMI: the algorithmic library and .ami file to run after the pad
+    ami_lib: Path | None = None
+    ami_file: Path | None = None
+    ami_overrides: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -246,6 +252,19 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
             assert lm.L is not None and lm.C is not None
             c.add_mtl(a, bb, lm.L, lm.C, lm.length_m, r_per_m=lm.r_fn, g_per_m=lm.g_fn,
                       label=b.id)
+    elif t == "coupled":
+        from tysa.prelayout.lines import coupled_line
+        lm = coupled_line(b)
+        near = [pin_nodes(b, f"a{i + 1}")[0] for i in range(lm.n)]
+        far = [pin_nodes(b, f"b{i + 1}")[0] for i in range(lm.n)]
+        for i in range(lm.n):
+            probe(f"{b.id}.a{i + 1}", [near[i]])
+            probe(f"{b.id}.b{i + 1}", [far[i]])
+        net.line_summaries[b.id] = lm.summary
+        net.delay_total_s += lm.delay_s
+        assert lm.L is not None and lm.C is not None
+        c.add_mtl(near, far, lm.L, lm.C, lm.length_m, r_per_m=lm.r_fn, g_per_m=lm.g_fn,
+                  label=b.id)
     elif t in ("resistor", "capacitor", "inductor"):
         (na,), (nb,) = pin_nodes(b, "a"), pin_nodes(b, "b")
         probe(f"{b.id}.a", [na])
@@ -281,18 +300,19 @@ def _ideal_driver(b: Block, pins: list[str], c: Circuit, net: Netlist,
     rise, fall = b.si("rise_ps"), b.si("fall_ps")
     edges += [rise, fall]
     pol = -1 if b.p("invert") else 1
+    skew = b.si("skew_ps") if b.is_diff else 0.0
     if b.is_diff:
         vcm, vod = float(b.p("vcm_v")), float(b.p("vod_v"))
-        legs = [("p", pins[0], vcm - vod / 2, vcm + vod / 2, pol),
-                ("n", pins[1], vcm - vod / 2, vcm + vod / 2, -pol)]
+        legs = [("p", pins[0], vcm - vod / 2, vcm + vod / 2, pol, 0.0),
+                ("n", pins[1], vcm - vod / 2, vcm + vod / 2, -pol, skew)]
     else:
-        legs = [("", pins[0], float(b.p("v_low_v")), float(b.p("v_high_v")), pol)]
-    for leg, nd, lo, hi, p in legs:
+        legs = [("", pins[0], float(b.p("v_low_v")), float(b.p("v_high_v")), pol, 0.0)]
+    for leg, nd, lo, hi, p, extra in legs:
         name = f"{b.id}{'.' + leg if leg else ''}"
         c.add_vsource(name, nd, GROUND, z=r)
         if b.p("enabled"):
             net.sources.append(Source(name, b.id, "pattern", lo, hi, rise, fall, p,
-                                      b.si("delay_ps")))
+                                      b.si("delay_ps") + extra, str(b.p("data"))))
         else:
             # An idle ideal driver holds its low level.
             net.sources.append(Source(name, b.id, "dc", lo, lo))
@@ -325,6 +345,16 @@ def _termination(b: Block, ns: list[str], c: Circuit, net: Netlist) -> None:
         c.add_c(ct, GROUND, b.si("c_pf"))
 
 
+def parse_overrides(text: str) -> dict[str, str]:
+    """``"a=1; CTLE.Mode=2"`` -> ``{"a": "1", "CTLE.Mode": "2"}``."""
+    out = {}
+    for part in text.replace(",", ";").split(";"):
+        k, sep, v = part.partition("=")
+        if sep and k.strip():
+            out[k.strip()] = v.strip()
+    return out
+
+
 def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circuit,
                 net: Netlist, probe, edges: list[float], *, driving: bool) -> None:
     path = topo.resolve(b.p("ibis_file"))
@@ -335,10 +365,20 @@ def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circu
         if n not in net.notes:
             net.notes.append(n)
     model = lib.model(str(b.p("ibis_model")))
+    ami_exe = None
     if model.algorithmic:
-        msg = (f"{b.id}: {model.name} is an IBIS-AMI model ({model.algorithmic}); its "
-               "analog buffer is simulated, the algorithmic (equaliser) part is not")
-        net.notes.append(msg)
+        from tysa.prelayout.ami import pick_executable, platform_tags
+        ami_exe = pick_executable(model.executables, path.parent)             if b.type == "receiver" and b.p("ami") == "auto" else None
+        if ami_exe is not None and not ami_exe[0].exists():
+            net.notes.append(f"{b.id}: {ami_exe[0].name} (IBIS-AMI) not found beside the "
+                             "IBIS file; the equaliser is not run")
+            ami_exe = None
+        if ami_exe is None:
+            why = "set off" if b.p("ami") == "off" else (
+                "a transmitter's algorithmic model is not run" if b.type == "driver" else
+                f"no library for {'-'.join(map(str, platform_tags()))}")
+            net.notes.append(f"{b.id}: {model.name} is an IBIS-AMI model ({model.algorithmic}); "
+                             f"its analog buffer is simulated, its equaliser is not ({why})")
     if driving and not buf.can_drive:
         raise ValueError(f"{model.name} ({model.model_type}) cannot drive; use it in a "
                          "receiver, or pick an output model")
@@ -364,6 +404,10 @@ def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circu
         c.add_block(by_port, network_admittance(nw, network_delay(nw)), f"{b.id}.pkg")
     elif pkg == "ibis":
         users = lib.pins_of(model.name)
+        want = str(b.p("ibis_pin")).strip()
+        if want:
+            users = [(cp, pn) for cp in lib.components.values() for pn in cp.pins
+                     if pn == want] or users
         if users:
             comp, pin = users[0]
             r, l_, cp = pin_parasitics(comp, pin, cast(Corner, corner))
@@ -383,13 +427,22 @@ def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circu
             c.add_r(die, nd, 1e-3)
     pair = lib.pair_info(model.name) if b.is_diff else None
     delay = b.si("delay_ps") if b.type == "driver" else 0.0
+    skew = 0.0
+    if b.type == "driver" and b.is_diff:
+        skew = b.si("skew_ps")
+        tdelay = pair.tdelay.get(cast(Corner, corner)) if pair is not None else None
+        if tdelay:
+            skew += tdelay
+            net.notes.append(f"{b.id}: [Diff Pin] skew {tdelay * 1e12:g} ps on the N leg")
     pol = -1 if (b.type == "driver" and b.p("invert")) else 1
+    data = str(b.p("data")) if b.type == "driver" else "main"
     for i, die in enumerate(dies):
         if buf.c_comp > 0:
             c.add_c(die, GROUND, buf.c_comp)
         leg = legs[i]
         net.devices.append(Device(b.id, leg, die, buf, driving,
-                                  polarity=pol * (-1 if leg == "n" else 1), delay_s=delay))
+                                  polarity=pol * (-1 if leg == "n" else 1),
+                                  delay_s=delay + (skew if leg == "n" else 0.0), data=data))
     probe(f"{b.id}.die", dies)
     if driving:
         e = buf.edge_10_90()
@@ -408,9 +461,13 @@ def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circu
                              + (f" ({pair.series_model})" if odt == "auto" and pair else ""))
     if b.type == "receiver" or not driving:
         vth = pair.vdiff if pair is not None and pair.vdiff else None
-        net.receivers.append(Receiver(
+        rx = Receiver(
             b.id, f"{b.id}.die", f"{b.id}.{'in' if b.type == 'receiver' else 'out'}",
             b.is_diff,
             vinh=buf.vinh if buf.vinh is not None else 0.7 * buf.vcc,
             vinl=buf.vinl if buf.vinl is not None else 0.3 * buf.vcc,
-            vth_diff=vth if vth is not None else 0.1))
+            vth_diff=vth if vth is not None else 0.1)
+        if ami_exe is not None:
+            rx.ami_lib, rx.ami_file = ami_exe
+            rx.ami_overrides = parse_overrides(str(b.p("ami_params")))
+        net.receivers.append(rx)

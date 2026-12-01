@@ -37,7 +37,7 @@ class ReportDialog(QDialog):
         self.detail = QComboBox()
         self.detail.addItems(["Every trace", "Failing traces only"])
         self.detail.setCurrentIndex(1 if settings.detail == "failing" else 0)
-        self.whatifs = QCheckBox("Include What-If scenarios")
+        self.whatifs = QCheckBox("Include scenarios")
         self.whatifs.setChecked(settings.include_whatifs)
         self.noise = QCheckBox("Include crosstalk and supply noise (Noise tab)")
         self.noise.setChecked(settings.include_noise)

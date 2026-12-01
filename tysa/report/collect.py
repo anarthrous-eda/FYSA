@@ -147,7 +147,7 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
             w = WhatIf.from_dict(d)
             res = results.get(w.id)
             if res is None and run_missing_whatifs and not w.is_empty:
-                say(f"Running What-If {w.name}…")
+                say(f"Running scenario {w.name}…")
                 res = run_whatif(board, w, base_rows=list(base_rows))
             if res is None:
                 continue

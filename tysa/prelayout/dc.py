@@ -25,13 +25,25 @@ class ConvergenceError(RuntimeError):
     pass
 
 
+def element_high(data: str, polarity: int, high: bool) -> bool:
+    """Whether a driver (or leg) is high when the main pattern is *high*: a
+    quiet driver holds its level; an inverting leg is the opposite."""
+    if data == "quiet low":
+        level = False
+    elif data == "quiet high":
+        level = True
+    else:
+        level = high
+    return level if polarity > 0 else not level
+
+
 def device_k(net: Netlist, high: bool) -> tuple[np.ndarray, np.ndarray]:
     """(Ku, Kd) of every device with the pattern in state *high*."""
     ku = np.zeros(len(net.devices))
     kd = np.zeros(len(net.devices))
     for i, d in enumerate(net.devices):
         if d.driving:
-            ku[i], kd[i] = d.buffer.state_k(high if d.polarity > 0 else not high)
+            ku[i], kd[i] = d.buffer.state_k(element_high(d.data, d.polarity, high))
     return ku, kd
 
 
@@ -41,7 +53,7 @@ def source_values(net: Netlist, high: bool) -> dict[str, float]:
         if s.kind == "dc":
             out[s.name] = s.v_low
         else:
-            on = high if s.polarity > 0 else not high
+            on = element_high(s.data, s.polarity, high)
             out[s.name] = s.v_high if on else s.v_low
     return out
 

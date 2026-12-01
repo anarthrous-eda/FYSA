@@ -120,6 +120,7 @@ class RunResult:
                     "Flight ps": _num(m.flight_s * 1e12, 4),
                     "Rise 20-80 ps": _num(m.rise_s * 1e12, 4),
                     "Vcm V": _num(m.vcm_v, 4),
+                    "Noise p-p mV": _mv(m.noise_pp_v) if m.quiet else "",
                     "Notes": "; ".join(m.notes),
                 })
         return out
@@ -208,6 +209,53 @@ def simulate(topo: Topology, *, engine: str | None = None, corner: str | None = 
 CLAMP_WARN_A = 2e-3
 
 
+def step_impulse(net, probe: tuple[str, str | None], pattern, dt: float) -> np.ndarray:
+    """The channel's impulse response at *probe* (a pair: P - N), per
+    sample: the difference of its response to one rising edge of the main
+    pattern (Live engine, other drivers held low), from the edge on."""
+    from tysa.prelayout.stimulus import Pattern
+    ui = max(2e-9, 3.0 * net.delay_total_s + 8 * net.edge_min_s, 32 * pattern.ui_s)
+    n_ui = int(round(ui / dt))
+    step = Pattern("step", np.array([0, 1, 1, 0], dtype=np.int8), n_ui * dt)
+    _t, v, _notes = run_live(net, step, dt, main_only=True)
+    a, b = probe
+    w = v[a] - (v[b] if b is not None else 0.0)
+    seg = w[n_ui - 1:3 * n_ui]
+    return np.diff(seg)
+
+
+def _run_ami(cr: CaseResult, net, r, pattern, dt: float, spu: int, engine: str,
+             skip: int) -> None:
+    """A receiver's IBIS-AMI equaliser: an extra probe ``BLOCK.ami`` and a
+    metrics row judged about the equalised signal's own mid level (the
+    model's output is in its own units and offset)."""
+    from tysa.prelayout.ami import AmiError, equalise
+    from tysa.prelayout.stimulus import bits_for
+    probe = cr.probes[r.probe]
+    try:
+        h = step_impulse(net, net.probes[r.probe], pattern, dt)
+        res = equalise(r.ami_lib, r.ami_file, probe.v, h, bits_for(pattern, "main"), dt,
+                       pattern.ui_s, spu, periodic=engine != "accurate",
+                       overrides=r.ami_overrides)
+    except (AmiError, OSError, ValueError) as e:
+        cr.notes.append(f"{r.block}: IBIS-AMI not run: {e}")
+        return
+    label = f"{r.block}.ami"
+    cr.probes[label] = Probe(label, res.wave)
+    mid = float(0.5 * (np.percentile(res.wave, 99) + np.percentile(res.wave, 1)))
+    m = receiver_metrics(f"{r.block} (AMI)", r.diff, cr.t, res.wave, kind=pattern.kind,
+                         spu=spu, ui=pattern.ui_s, vinh=mid, vinl=mid, drv=None,
+                         drv_level=0.0, skip_ui=skip)
+    m.probe = label
+    m.notes.append(f"after {r.ami_lib.name} ({res.mode}); judged about its own mid level "
+                   f"{mid:.3g} V")
+    cr.metrics.append(m)
+    cr.notes.append(f"{r.block}: IBIS-AMI {r.ami_lib.name} run ({res.mode}); parameters "
+                    f"{res.params_in}" + (f"; model says: {res.message}" if res.message
+                                          else ""))
+    cr.notes += [f"{r.block}: {n}" for n in res.notes]
+
+
 def _clamp_warnings(net, v: dict[str, np.ndarray]) -> list[str]:
     """Pads where a Live waveform goes where the clamps would conduct: the
     linear model doesn't clip there, so it overstates the overshoot."""
@@ -274,6 +322,8 @@ def run_case(topo: Topology, case: Case, engine: str,
                 drv_level=drv_level, skip_ui=skip, vcm=p.vcm)
             m.probe = r.probe
             cr.metrics.append(m)
+            if r.ami_lib is not None and r.ami_file is not None:
+                _run_ami(cr, net, r, pattern, dt, spu, engine, skip)
     except Exception as e:  # noqa: BLE001 - one bad case must not stop a sweep
         if type(e).__name__ == "Cancelled":
             raise
