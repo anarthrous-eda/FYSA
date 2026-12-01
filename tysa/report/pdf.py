@@ -141,6 +141,17 @@ def render_pdf(r: Report) -> bytes:
                                  for i in r.returns[:RETURN_ROWS]],
                                 widths=[26 * mm, 36 * mm, 22 * mm, 26 * mm, 150 * mm]))
         n += 1
+    for sec in r.sim_sections:
+        story.append(Paragraph(f"{n} · {esc(sec.title)}", st["h2"]))
+        story.append(Paragraph(esc(sec.note), st["muted"]))
+        if sec.rows:
+            story.append(_table([*sec.columns, "Check"],
+                                [[*cells, stt.lower()] for cells, stt in
+                                 zip(sec.rows, sec.statuses, strict=False)],
+                                status_col=len(sec.columns), statuses=sec.statuses))
+        else:
+            story.append(Paragraph("Nothing to list.", st["muted"]))
+        n += 1
     if r.whatifs:
         story.append(Paragraph(f"{n} · What-If scenarios", st["h2"]))
         for w in r.whatifs:

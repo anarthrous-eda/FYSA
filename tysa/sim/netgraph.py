@@ -1,0 +1,483 @@
+"""A net's routed copper as a graph of line sections, for simulation.
+
+Each routed run (:class:`tysa.traces.Trace`) becomes a chain of line
+sections between **nodes**. Nodes are where something attaches: the run's
+ends, a T-junction, a pad, a via, a change of width, and the ends of every
+stretch coupled to another net. Runs that meet at a point share its node;
+a run end inside a pad joins that pin; a run end on a via joins the via's
+barrel at that layer.
+
+**Vias** are modelled as their barrel: a short coaxial line from layer to
+layer through the stackup, from the via's top layer to its bottom layer.
+The layers the net actually uses split it into sections; whatever runs on
+past the last used layer is an open **stub** (:mod:`tysa.sim.si` reports
+its quarter-wave resonance). Through-hole pins are taken as one node.
+
+**Coupled stretches** (:class:`tysa.coupling.Stretch`) are spliced in: the
+victim's and the aggressor's runs are split at the stretch ends, and the
+two pieces between become one coupled pair of lines. Stretches that
+overlap one already spliced on either run are skipped (the stronger is
+kept) and counted.
+
+Where a pin has no routed copper reaching it (a pour connection, or an
+unrouted net), it is joined to the net's nearest node with an ideal short
+and a note says so.
+"""
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+
+#: Points closer than this are one node (mm).
+JOIN_MM = 0.01
+#: Pieces shorter than this are shorts (mm).
+MIN_PIECE_MM = 1e-3
+#: Layer id of Altium's Multi-Layer (through-hole pads).
+MULTI_LAYER = 74
+#: Extra annular clearance assumed for a via's antipad (mm), for its impedance.
+ANTIPAD_EXTRA_MM = 0.3
+
+
+@dataclass
+class _Run:
+    net: str
+    layer_id: int
+    pts: np.ndarray           # (K, 2) polyline
+    cum: np.ndarray           # (K,) arc length at each point (mm)
+    widths: np.ndarray        # (K-1,) width of each polyline segment
+    splits: set[float] = field(default_factory=set)
+    coupled: list[tuple[float, float]] = field(default_factory=list)
+
+    @property
+    def length(self) -> float:
+        return float(self.cum[-1])
+
+    def point_at(self, s: float) -> tuple[float, float]:
+        s = min(max(s, 0.0), self.length)
+        i = int(np.searchsorted(self.cum, s, side="right") - 1)
+        i = min(max(i, 0), len(self.pts) - 2)
+        seg = self.cum[i + 1] - self.cum[i]
+        t = 0.0 if seg <= 0 else (s - self.cum[i]) / seg
+        p = self.pts[i] + t * (self.pts[i + 1] - self.pts[i])
+        return float(p[0]), float(p[1])
+
+    def width_at(self, s: float) -> float:
+        i = int(np.searchsorted(self.cum, s, side="right") - 1)
+        return float(self.widths[min(max(i, 0), len(self.widths) - 1)])
+
+    def project(self, x: float, y: float) -> tuple[float, float]:
+        """``(arc position, distance)`` of the closest point on the run."""
+        a = self.pts[:-1]
+        b = self.pts[1:]
+        ab = b - a
+        L2 = np.einsum("ij,ij->i", ab, ab)
+        p = np.array([x, y])
+        t = np.where(L2 > 0, np.einsum("ij,ij->i", p - a, ab) / np.where(L2 > 0, L2, 1), 0.0)
+        t = np.clip(t, 0.0, 1.0)
+        q = a + ab * t[:, None]
+        d = np.hypot(q[:, 0] - x, q[:, 1] - y)
+        i = int(np.argmin(d))
+        return float(self.cum[i] + t[i] * math.sqrt(L2[i])), float(d[i])
+
+
+@dataclass(frozen=True, slots=True)
+class LinePiece:
+    a: str
+    b: str
+    net: str
+    layer_id: int
+    width_mm: float
+    length_mm: float
+
+
+@dataclass(frozen=True, slots=True)
+class CoupledPiece:
+    """Two lines side by side: conductor 0 is the aggressor, 1 the victim."""
+    near: tuple[str, str]
+    far: tuple[str, str]
+    nets: tuple[str, str]
+    layers: tuple[int, int]
+    widths_mm: tuple[float, float]
+    length_mm: float
+    k_l: float
+    k_c: float
+
+
+@dataclass(frozen=True, slots=True)
+class BarrelPiece:
+    a: str
+    b: str
+    net: str
+    length_mm: float
+    z0: float
+    dk: float
+    stub: bool                 # ends open (past the last used layer)
+
+
+@dataclass
+class NetGraph:
+    lines: list[LinePiece] = field(default_factory=list)
+    coupled: list[CoupledPiece] = field(default_factory=list)
+    barrels: list[BarrelPiece] = field(default_factory=list)
+    pins: dict[tuple[str, str], str] = field(default_factory=dict)
+    pin_nets: dict[tuple[str, str], str] = field(default_factory=dict)
+    node_xy: dict[str, tuple[float, float, int]] = field(default_factory=dict)
+    vias: list[dict] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    skipped_stretches: int = 0
+    nets: tuple[str, ...] = ()
+
+    def routed_length_mm(self, net: str) -> float:
+        return sum(p.length_mm for p in self.lines if p.net == net) + sum(
+            p.length_mm for p in self.coupled for i in (0, 1) if p.nets[i] == net)
+
+
+class _UF:
+    def __init__(self) -> None:
+        self.parent: dict[str, str] = {}
+
+    def find(self, a: str) -> str:
+        self.parent.setdefault(a, a)
+        while self.parent[a] != a:
+            self.parent[a] = self.parent[self.parent[a]]
+            a = self.parent[a]
+        return a
+
+    def union(self, a: str, b: str) -> None:
+        ra, rb = self.find(a), self.find(b)
+        if ra != rb:
+            # Keep pin names as the representative: they read better.
+            if "." in rb and "|" not in rb:
+                ra, rb = rb, ra
+            self.parent[rb] = ra
+
+
+def _run_from_trace(tr) -> _Run | None:
+    pts: list[tuple[float, float]] = []
+    widths: list[float] = []
+    for seg in tr.segments:
+        sp = seg.points()
+        if not pts:
+            pts.append((sp[0].x, sp[0].y))
+        for p in sp[1:]:
+            pts.append((p.x, p.y))
+            widths.append(seg.width_mm)
+    if len(pts) < 2:
+        return None
+    arr = np.array(pts, float)
+    d = np.hypot(np.diff(arr[:, 0]), np.diff(arr[:, 1]))
+    cum = np.concatenate([[0.0], np.cumsum(d)])
+    if cum[-1] <= 0:
+        return None
+    return _Run(tr.net, tr.layer_id, arr, cum, np.array(widths, float))
+
+
+def _pad_lookup(board) -> dict[tuple[str, str], object]:
+    ex = board.extract
+    out: dict[tuple[str, str], object] = {}
+    for pad in ex.pads:
+        if pad.component_index < 0:
+            continue
+        des = ex.pcb_components[pad.component_index].designator
+        out.setdefault((des, pad.designator), pad)
+    return out
+
+
+def _inside_pad(pad, x: float, y: float, margin: float) -> bool:
+    if pad is None:
+        return False
+    dx, dy = x - pad.center.x, y - pad.center.y
+    r = math.radians(-getattr(pad, "rotation_deg", 0.0))
+    lx = dx * math.cos(r) - dy * math.sin(r)
+    ly = dx * math.sin(r) + dy * math.cos(r)
+    return (abs(lx) <= pad.width_mm / 2 + margin) and (abs(ly) <= pad.height_mm / 2 + margin)
+
+
+def _node(net: str, layer: int, x: float, y: float) -> str:
+    return f"{net}|{layer}|{x:.4f},{y:.4f}"
+
+
+def _layer_matches(pin_layer: int, layer: int) -> bool:
+    return pin_layer == layer or pin_layer == MULTI_LAYER
+
+
+def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
+                via_dk: float | None = None) -> NetGraph:
+    """The graph of *nets* (their routed copper, pins and vias), with
+    *stretches* (aggressor-victim coupled stretches between these nets)
+    spliced in."""
+    nets = list(dict.fromkeys(nets))
+    g = NetGraph(nets=tuple(nets))
+    uf = _UF()
+    st = board.stackup
+    copper_ids = {c.layer_id for c in st.copper}
+    runs: list[_Run] = []
+    for net in nets:
+        for lid in sorted(copper_ids):
+            for tr in board.traces.get((net, lid), ()):
+                r = _run_from_trace(tr)
+                if r is not None:
+                    runs.append(r)
+    by_net_layer: dict[tuple[str, int], list[_Run]] = defaultdict(list)
+    for r in runs:
+        by_net_layer[(r.net, r.layer_id)].append(r)
+
+    # --- coupled stretches -----------------------------------------------------
+    def locate(net: str, layer: int, p0, p1) -> tuple[_Run, float, float] | None:
+        best = None
+        for r in by_net_layer.get((net, layer), ()):
+            s0, d0 = r.project(*p0)
+            s1, d1 = r.project(*p1)
+            if d0 < 0.02 and d1 < 0.02 and (best is None or d0 + d1 < best[3]):
+                best = (r, s0, s1, d0 + d1)
+        return None if best is None else best[:3]
+
+    def overlaps(r: _Run, a: float, b: float) -> bool:
+        lo, hi = min(a, b), max(a, b)
+        return any(lo < y - 1e-4 and hi > x + 1e-4 for x, y in r.coupled)
+
+    pending: list[tuple] = []
+    for s in sorted(stretches, key=lambda s: -(s.k_l + s.k_c) * s.length_mm):
+        if s.agg_net not in nets or s.vic_net not in nets:
+            continue
+        va = locate(s.vic_net, s.vic_layer, s.v0, s.v1)
+        aa = locate(s.agg_net, s.agg_layer, s.a0, s.a1)
+        if va is None or aa is None:
+            g.skipped_stretches += 1
+            continue
+        vr, v0, v1 = va
+        ar, a0, a1 = aa
+        if abs(v1 - v0) < MIN_PIECE_MM or overlaps(vr, v0, v1) or overlaps(ar, a0, a1) \
+                or (vr is ar):
+            g.skipped_stretches += 1
+            continue
+        vr.coupled.append((min(v0, v1), max(v0, v1)))
+        ar.coupled.append((min(a0, a1), max(a0, a1)))
+        vr.splits.update((v0, v1))
+        ar.splits.update((a0, a1))
+        pending.append((s, vr, v0, v1, ar, a0, a1))
+    if g.skipped_stretches:
+        g.notes.append(f"{g.skipped_stretches} coupled stretch(es) overlapped a stronger one "
+                       "or could not be placed on the routing, and were left out.")
+
+    # --- junctions: run ends, T-junctions, pads, vias ---------------------------------
+    pads = _pad_lookup(board)
+    comp_pins = []
+    for c in board.components:
+        if not c.fitted:
+            continue
+        for p in c.pins:
+            if p.net in nets:
+                comp_pins.append((c.designator, p))
+    vias = [v for v in board.extract.vias
+            if v.net_index >= 0 and board.net_name(v.net_index) in nets]
+
+    end_label: dict[tuple[int, int], str] = {}
+    for ri, r in enumerate(runs):
+        for e, s in ((0, 0.0), (1, r.length)):
+            x, y = r.point_at(s)
+            lab = _node(r.net, r.layer_id, x, y)
+            end_label[(ri, e)] = lab
+            g.node_xy[lab] = (x, y, r.layer_id)
+    # Ends that meet.
+    for (net, lid) in list(by_net_layer):
+        idx = [i for i, r in enumerate(runs) if r.net == net and r.layer_id == lid]
+        ends = [(i, e, *runs[i].point_at(0.0 if e == 0 else runs[i].length))
+                for i in idx for e in (0, 1)]
+        for k in range(len(ends)):
+            for m in range(k + 1, len(ends)):
+                if math.hypot(ends[k][2] - ends[m][2], ends[k][3] - ends[m][3]) <= JOIN_MM:
+                    uf.union(end_label[ends[k][:2]], end_label[ends[m][:2]])
+        # T-junctions: an end landing on another run's interior.
+        for i, e, x, y in ends:
+            for j in idx:
+                if j == i:
+                    continue
+                s, d = runs[j].project(x, y)
+                if d <= runs[j].width_at(s) / 2 + 1e-3 and 1e-3 < s < runs[j].length - 1e-3:
+                    runs[j].splits.add(s)
+                    lab = _node(runs[j].net, lid, *runs[j].point_at(s))
+                    g.node_xy[lab] = (*runs[j].point_at(s), lid)
+                    uf.union(lab, end_label[(i, e)])
+    # Pins.
+    for des, p in comp_pins:
+        pin_lab = f"{des}.{p.designator}"
+        g.pins[(des, p.designator)] = pin_lab
+        g.pin_nets[(des, p.designator)] = p.net
+        g.node_xy[pin_lab] = (p.center.x, p.center.y, p.layer_id)
+        uf.find(pin_lab)
+        pad = pads.get((des, p.designator))
+        joined = False
+        for ri, r in enumerate(runs):
+            if r.net != p.net or not _layer_matches(p.layer_id, r.layer_id):
+                continue
+            for e, s in ((0, 0.0), (1, r.length)):
+                x, y = r.point_at(s)
+                if _inside_pad(pad, x, y, r.width_at(s) / 2) or math.hypot(
+                        x - p.center.x, y - p.center.y) <= JOIN_MM:
+                    uf.union(pin_lab, end_label[(ri, e)])
+                    joined = True
+            if not joined:
+                s, d = r.project(p.center.x, p.center.y)
+                if d <= r.width_at(s) / 2 + 1e-3:
+                    r.splits.add(s)
+                    lab = _node(r.net, r.layer_id, *r.point_at(s))
+                    g.node_xy[lab] = (*r.point_at(s), r.layer_id)
+                    uf.union(pin_lab, lab)
+                    joined = True
+    # Vias.
+    dk_default = via_dk or _mean_dk(st)
+    z_of = {c.layer_id: c.z_top_mm + c.thickness_mm / 2 for c in st.copper}
+    for vi, v in enumerate(vias):
+        net = board.net_name(v.net_index)
+        span = sorted((lid for lid in z_of if _between(lid, v, z_of)), key=lambda k: z_of[k])
+        used: dict[int, str] = {}
+        for ri, r in enumerate(runs):
+            if r.net != net or r.layer_id not in span:
+                continue
+            reach = v.diameter_mm / 2
+            for e, s in ((0, 0.0), (1, r.length)):
+                x, y = r.point_at(s)
+                if math.hypot(x - v.center.x, y - v.center.y) <= reach + r.width_at(s) / 2:
+                    lab = used.setdefault(r.layer_id, f"{net}|via{vi}|{r.layer_id}")
+                    uf.union(lab, end_label[(ri, e)])
+            if r.layer_id not in used:
+                s, d = r.project(v.center.x, v.center.y)
+                if d <= reach and 1e-3 < s < r.length - 1e-3:
+                    r.splits.add(s)
+                    lab = used.setdefault(r.layer_id, f"{net}|via{vi}|{r.layer_id}")
+                    seg_lab = _node(r.net, r.layer_id, *r.point_at(s))
+                    g.node_xy[seg_lab] = (*r.point_at(s), r.layer_id)
+                    uf.union(lab, seg_lab)
+        for des, p in comp_pins:
+            if p.net == net and p.layer_id in span and math.hypot(
+                    p.center.x - v.center.x, p.center.y - v.center.y) <= v.diameter_mm / 2:
+                lab = used.setdefault(p.layer_id, f"{net}|via{vi}|{p.layer_id}")
+                uf.union(lab, g.pins[(des, p.designator)])
+        if not used or not span:
+            continue
+        # Barrel from top to bottom of its span; the used layers split it.
+        stops = [span[0], *[lid for lid in span if lid in used], span[-1]]
+        stops = list(dict.fromkeys(stops))
+        lab_of = {lid: used.get(lid, f"{net}|via{vi}|{lid}") for lid in stops}
+        for lid in stops:
+            g.node_xy[lab_of[lid]] = (v.center.x, v.center.y, lid)
+        used_ids = [lid for lid in span if lid in used]
+        z0 = 60.0 / math.sqrt(dk_default) * math.log(
+            (v.diameter_mm + ANTIPAD_EXTRA_MM) / max(v.hole_diameter_mm, 0.05))
+        for a, b in zip(stops, stops[1:], strict=False):
+            ln = abs(z_of[b] - z_of[a])
+            stub = (a not in used and z_of[a] < z_of[used_ids[0]]) or (
+                b not in used and z_of[b] > z_of[used_ids[-1]])
+            g.barrels.append(BarrelPiece(lab_of[a], lab_of[b], net, ln, max(z0, 10.0),
+                                         dk_default, stub))
+        top_stub = z_of[used_ids[0]] - z_of[span[0]]
+        bot_stub = z_of[span[-1]] - z_of[used_ids[-1]]
+        g.vias.append({"index": vi, "net": net, "x": v.center.x, "y": v.center.y,
+                       "layers": used_ids, "span": (span[0], span[-1]),
+                       "stub_mm": max(top_stub, bot_stub), "z0": z0, "dk": dk_default,
+                       "drill_mm": v.hole_diameter_mm})
+
+    # --- pieces ---------------------------------------------------------------------
+    def node_at(r: _Run, s: float) -> str:
+        if s <= 1e-6:
+            return _node(r.net, r.layer_id, *r.point_at(0.0))
+        if s >= r.length - 1e-6:
+            return _node(r.net, r.layer_id, *r.point_at(r.length))
+        x, y = r.point_at(s)
+        lab = _node(r.net, r.layer_id, x, y)
+        g.node_xy.setdefault(lab, (x, y, r.layer_id))
+        return lab
+
+    # Coupled sections, split where either run is split inside the stretch.
+    for s, vr, v0, v1, ar, a0, a1 in pending:
+        us = {0.0, 1.0}
+        for r, p0, p1 in ((vr, v0, v1), (ar, a0, a1)):
+            for x in r.splits:
+                u = (x - p0) / (p1 - p0)
+                if 1e-6 < u < 1 - 1e-6:
+                    us.add(u)
+        ul = sorted(us)
+        for ua, ub in zip(ul, ul[1:], strict=False):
+            sv_a, sv_b = v0 + ua * (v1 - v0), v0 + ub * (v1 - v0)
+            sa_a, sa_b = a0 + ua * (a1 - a0), a0 + ub * (a1 - a0)
+            vr.splits.update((sv_a, sv_b))
+            ar.splits.update((sa_a, sa_b))
+            length = abs(sv_b - sv_a)
+            g.coupled.append(CoupledPiece(
+                near=(node_at(ar, sa_a), node_at(vr, sv_a)),
+                far=(node_at(ar, sa_b), node_at(vr, sv_b)),
+                nets=(ar.net, vr.net), layers=(ar.layer_id, vr.layer_id),
+                widths_mm=(ar.width_at((sa_a + sa_b) / 2), vr.width_at((sv_a + sv_b) / 2)),
+                length_mm=length, k_l=s.k_l, k_c=s.k_c))
+
+    for r in runs:
+        # Width changes split too.
+        for i in range(1, len(r.widths)):
+            if abs(r.widths[i] - r.widths[i - 1]) > 1e-4:
+                r.splits.add(float(r.cum[i]))
+        cuts = sorted({0.0, r.length, *(x for x in r.splits if 0 < x < r.length)})
+        for sa, sb in zip(cuts, cuts[1:], strict=False):
+            mid = (sa + sb) / 2
+            if any(lo - 1e-6 <= mid <= hi + 1e-6 for lo, hi in r.coupled):
+                continue
+            na, nb = node_at(r, sa), node_at(r, sb)
+            if sb - sa < MIN_PIECE_MM:
+                uf.union(na, nb)
+                continue
+            g.lines.append(LinePiece(na, nb, r.net, r.layer_id, r.width_at(mid), sb - sa))
+
+    # --- unreached pins: join to the nearest node -------------------------------------
+    for key, pin_lab in g.pins.items():
+        root = uf.find(pin_lab)
+        attached = any(uf.find(x) == root for x in g.node_xy if x != pin_lab and "|" in x)
+        if attached:
+            continue
+        net = g.pin_nets[key]
+        if any(r.net == net for r in runs):
+            g.notes.append(f"{pin_lab} ({net}): no routed track reaches it; joined to the "
+                           "nearest point of the net.")
+        px, py, _ = g.node_xy[pin_lab]
+        cands = [(math.hypot(x - px, y - py), lab) for lab, (x, y, _l) in g.node_xy.items()
+                 if "|" in lab and lab.startswith(net + "|")]
+        if cands:
+            uf.union(pin_lab, min(cands)[1])
+        else:
+            others = [lab for k, lab in g.pins.items() if g.pin_nets[k] == net and lab != pin_lab]
+            if others:
+                uf.union(pin_lab, others[0])
+
+    # --- canonical names ------------------------------------------------------------
+    def c(lab: str) -> str:
+        return uf.find(lab)
+    g.lines = [LinePiece(c(p.a), c(p.b), p.net, p.layer_id, p.width_mm, p.length_mm)
+               for p in g.lines if c(p.a) != c(p.b)]
+    g.coupled = [CoupledPiece((c(p.near[0]), c(p.near[1])), (c(p.far[0]), c(p.far[1])),
+                              p.nets, p.layers, p.widths_mm, p.length_mm, p.k_l, p.k_c)
+                 for p in g.coupled]
+    g.barrels = [BarrelPiece(c(p.a), c(p.b), p.net, p.length_mm, p.z0, p.dk, p.stub)
+                 for p in g.barrels if c(p.a) != c(p.b)]
+    g.pins = {k: c(v) for k, v in g.pins.items()}
+    xy: dict[str, tuple[float, float, int]] = {}
+    for lab, v in g.node_xy.items():
+        xy.setdefault(c(lab), v)
+    g.node_xy = xy
+    return g
+
+
+def _between(lid: int, v, z_of: dict[int, float]) -> bool:
+    za, zb = z_of.get(v.layer_start), z_of.get(v.layer_end)
+    if za is None or zb is None:
+        return lid in (v.layer_start, v.layer_end)
+    lo, hi = min(za, zb), max(za, zb)
+    return lo - 1e-6 <= z_of[lid] <= hi + 1e-6
+
+
+def _mean_dk(st) -> float:
+    vals = [(c.below.thickness_mm, c.below.dk) for c in st.copper if c.below is not None]
+    h = sum(t for t, _ in vals)
+    return sum(t * d for t, d in vals) / h if h > 0 else 4.0

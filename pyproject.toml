@@ -22,30 +22,25 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     # --- Altium project parser (same release as FYPA) ---
     "altium-monkey==2026.8.1",
-
     # --- Geometry tests in the KiCad reader (via-layer and pad-touch checks) ---
     "shapely==2.1.2",
     # shapely's array dependency, pinned to FYPA's version.
     "numpy==2.2.3",
-
     # --- Per-(layer, net) copper polygons (tysa/geometry, from FYPA) ---
     # In-process Clipper2 union, the fast path of the copper fuse; shapely
     # is the fallback.
     "pyclipr==0.1.8",
-
     # --- 2D field solver (tysa/solver2d): mesher and sparse solve, FYPA's pins ---
     "triangle==20250106",
     "scipy==1.17.1",
-
     # --- Design report PDF (Reports > Generate Report..., and `TYSA report`) ---
     "reportlab==4.4.4",
-
     # --- Qt + GUI (same releases as FYPA) ---
     "PySide6==6.11.1",
-
     # --- OpenGL board canvas ---
     "PyOpenGL==3.1.10",
     "PyOpenGL_accelerate==3.1.10",
+    "matplotlib==3.10.9",
 ]
 
 [project.optional-dependencies]

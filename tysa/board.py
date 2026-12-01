@@ -105,9 +105,9 @@ def net_role(name: str, power_nets: frozenset[str] = frozenset()) -> str:
 def unique_net_names(proj: ExtractedProject) -> tuple[str, ...]:
     """A display name per net index, unique across the design.
 
-    A design can hold two different nets with the same name (seen on a real
-    Altium board: two unrelated nets both called ``EN``). TYSA keys nets by
-    name, so the second and later ones are called ``EN#2``, ``EN#3`` ... in
+    A design can hold two different nets with the same name (Altium allows
+    it: two unrelated nets both called ``NRST``). TYSA keys nets by name, so
+    the second and later ones are called ``NRST#2``, ``NRST#3`` ... in
     net-index order. The "no net" entry stays ``""``."""
     seen: dict[str, int] = {}
     out: list[str] = []

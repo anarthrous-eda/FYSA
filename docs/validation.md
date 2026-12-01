@@ -107,8 +107,69 @@ interpolated in log(k) against gap or offset.
 ### What the crosstalk estimate leaves out
 
 The near- and far-end estimates use the weak-coupling formulas with matched
-terminations and add every coupled stretch (an upper bound). They are not
-yet checked against a simulation or a measurement: that is Phase 2 (coupled
-line simulation with the victim's real source and load). Coupling between
-crossing (non-parallel) traces and between non-adjacent layers is not
-counted.
+terminations and add every coupled stretch (an upper bound). Phase 2 replaces
+them with a simulation of the victim's real source and load (below); the
+scan still ranks pairs. Coupling between crossing (non-parallel) traces and
+between non-adjacent layers is not counted.
+
+## Circuit simulation (`tysa/sim`)
+
+Phases 2 to 5 share one frequency-domain engine (`tysa/sim/circuit.py`):
+lumped parts, multiconductor transmission lines and N-port blocks in a nodal
+matrix, solved per frequency, with waveforms from exact Fourier series of
+piecewise-linear periodic sources (`tysa/sim/waveform.py`). Tests in
+`tests/test_sim_circuit.py` check it against closed forms:
+
+| Case | Expected | Result |
+|---|---|---|
+| RC low-pass transfer | 1 / (1 + jωRC) | within 1e-6 |
+| Matched 50 Ω line, 1 ns | 0.5 e^(-jωτ) | within 1e-9 |
+| 25 Ω source, 50 Ω open line, step | 4/3 after one delay, 1 when settled | within 0.02 |
+| MTL with one conductor | Y11 = 1/(Z0 tanh γl), Y12 = -1/(Z0 sinh γl) | exact |
+| Weakly coupled matched pair (k = 0.1, homogeneous) | backward crosstalk saturates at (kL + kC)/4; no forward crosstalk | within 5 %; forward < 1 % |
+| Square-wave PWL coefficients | c0 = 0.5, \|c1\| = 1/π, even harmonics 0 | within 1e-4 |
+
+The other modules are checked the same way:
+
+- **Losses** (`tysa/sim/loss.py`, `tests/test_loss.py`): copper skin depth
+  at 1 GHz (2.09 µm) and 60 Hz (8.5 mm); DC resistance of a 0.1 mm × 35 µm
+  trace (4.93 Ω/m); the Hammerstad roughness factor's limits (1 and 2); the
+  Djordjevic-Sarkar model matching Dk and Df at its reference frequency and
+  staying causal; dielectric attenuation against Pozar's π f √εr tanδ / c to
+  0.1 %; conductor loss growing as √f and dielectric loss as f.
+- **Touchstone and network parameters** (`tests/test_touchstone.py`): round
+  trips of 1- to 4-port files in every format to 1e-12; a series 50 Ω
+  resistor reading S11 = 1/3, S21 = 2/3; mixed-mode conversion of an ideal
+  uncoupled pair; passivity of a thru and of a gain block.
+- **IBIS** (`tests/test_ibis.py`): a synthetic model whose pull-down and
+  pull-up tables are 25 Ω and 30 Ω linearises to those within 2 %, and a
+  20-80 % ramp of 0.6 ns gives a 0.8 ns 10-90 % edge.
+- **Eyes** (`tests/test_eye.py`): an ideal channel's eye is the full swing
+  and 1 UI wide; peak-distortion analysis bounds a simulated PRBS eye from
+  below; FFE de-emphasis opens an eye closed by a long RC tail.
+- **S-parameter export** (`tests/test_sim_channel.py`): exported networks
+  are reciprocal and passive to 1e-6, and a short thru has |S21| > 0.95 at
+  low frequency.
+
+### What the simulation leaves out
+
+- Drivers are **linear** (an output resistance and an edge rate, from IBIS
+  where given). Clamp diodes and the nonlinear I-V curve are not
+  simulated, so overshoot on an unterminated line is pessimistic where a
+  receiver's clamps would conduct.
+- An active pin with no model is a resistance to AC ground (1 kΩ unless
+  set). Amplifier outputs are not given their closed-loop output
+  impedance; set it per pin (Simulation > Models) where it matters.
+- Aggressors are simulated **one victim at a time**, each with its
+  strongest aggressors; coupling between aggressors is not included, and
+  stretches that overlap on a victim's track keep only the strongest.
+- The **supply path** uses an estimated rail impedance (regulator R + L,
+  each decoupling capacitor with mounted ESR and ESL, the rail's plane
+  capacitance) unless FYPA's PDN Touchstone file is given. The estimate has
+  no spreading inductance. Device PSRR is a single-pole model unless set
+  per part.
+- **Return-path** noise is an order-of-magnitude estimate (about 1 nH per
+  mm of detour times the edge's dI/dt) and is reported as a warning, not
+  added into a victim's totals.
+- The rectified-offset figure follows the EMIRR definition with one value
+  per part; it is a screening number, not a prediction.

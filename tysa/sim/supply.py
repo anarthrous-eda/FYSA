@@ -1,0 +1,508 @@
+"""Phase 3: the supply path, and each victim's combined noise budget.
+
+Crosstalk is one way an aggressor reaches a victim. The other common way
+is through the supplies: every edge an aggressor driver makes pulls charge
+from its rail, the rail's impedance turns that current into ripple, the
+ripple travels to the rails that power the victim's parts (through the
+regulators and filters between rails) and those parts pass a share of it
+to their outputs (their PSRR). This module follows that chain and adds the
+return-path estimates, giving every victim a noise budget by path.
+
+**Switching current.** A driver charging its line and receivers draws
+I = C dV/dt from its supply on each rising edge (falling edges discharge
+to ground). C is the routed line's capacitance (field solver) plus the
+receivers' input capacitance. Drivers sharing a rail add up, edges
+aligned. The current's line spectrum comes from the activity pattern
+(clock, or a burst of N cycles every frame).
+
+**Rail impedance.** From FYPA when its PDN Touchstone file is given
+(``models.pdn``: the file and a map from its ports to ``U5.12`` pins or
+``rail:NAME``): the transfer impedance from the aggressor driver's port to
+the victim part's port. Otherwise an **estimate** per rail: the
+regulator's output (R + jwL) in parallel with every decoupling capacitor
+on the rail (value, mounted ESR and ESL) and the rail's plane capacitance
+(its copper area against the nearest layer). The estimate has no
+spreading inductance, so it is optimistic above a few hundred MHz.
+
+**Between rails.** A regulator (an active part powered from one rail with
+an output on another) passes 10^(-PSRR/20), rising 20 dB/decade above
+its corner; a ferrite bead or inductor between rails forms an LC filter
+with the downstream rail's capacitors. The path is the cheapest chain of
+hops from the aggressor's rail to the victim part's rail.
+
+**Victim parts.** The victim's source (an amplifier) and receiver (a
+converter) each pass their rail ripple with their PSRR (per part in the
+models, else the defaults). The source's share then goes through the
+victim's own filter to the receiver. A converter's PSRR is specified in
+its signal band, so only the in-band ripple counts for the receiver.
+
+**Return paths** (an estimate). A Phase 1 return-path issue on an
+aggressor within a few millimetres of the victim's copper forces the
+return current round a detour; its inductance (about 1 nH/mm of detour)
+times the edge's dI/dt is a voltage between the reference planes there.
+How much of it a victim picks up depends on where its source and receiver
+are referenced, which the layout alone does not say, so these lines are
+listed as warnings beside the budget, not added into its totals. Each is
+scaled to the receiver by the victim's own filter at the edge's knee
+frequency (0.35 / rise time).
+"""
+from __future__ import annotations
+
+import logging
+import math
+import re
+from collections import deque
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from tysa.sim import waveform as wf
+from tysa.sim.models import ModelSet, part_kind
+from tysa.sim.settings import SimSettings
+
+log = logging.getLogger(__name__)
+
+EPS0 = 8.854e-12
+#: Return-detour inductance per mm (H/mm), and the reach of an issue (mm).
+DETOUR_H_PER_MM = 1e-9
+RETURN_REACH_MM = 5.0
+#: Pins on a regulator-like part, at most.
+_MAX_REG_PINS = 24
+
+
+@dataclass
+class RailModel:
+    name: str
+    caps: list[tuple[str, float]]
+    plane_c_f: float
+    source: str                    # "estimate" or the Touchstone file
+
+    def z(self, f: np.ndarray, s: SimSettings) -> np.ndarray:
+        w = 2 * np.pi * np.maximum(np.asarray(f, float), 1.0)
+        y = 1.0 / (s.vrm_r_ohm + 1j * w * s.vrm_l_h)
+        for _d, c in self.caps:
+            y = y + 1.0 / (s.cap_esr_ohm + 1j * w * s.cap_esl_h + 1.0 / (1j * w * c))
+        y = y + 1j * w * self.plane_c_f
+        return 1.0 / y
+
+
+@dataclass
+class Hop:
+    kind: str                      # "regulator" | "filter"
+    part: str
+    from_rail: str
+    to_rail: str
+
+
+@dataclass
+class BudgetLine:
+    path: str                      # "crosstalk" | "supply" | "return path"
+    source: str                    # aggressor, rail chain or issue
+    detail: str
+    peak_v: float                  # at the victim's receiver
+    inband_rms_v: float
+    estimate: bool = False
+    in_total: bool = True
+
+
+@dataclass
+class VictimBudget:
+    victim: str
+    receiver_pin: str | None
+    lines: list[BudgetLine]
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def peak_v(self) -> float:
+        """Worst case at the receiver: the paths' peaks added, edges aligned."""
+        return sum(b.peak_v for b in self.lines if b.in_total)
+
+    @property
+    def inband_rms_v(self) -> float:
+        return math.sqrt(sum(b.inband_rms_v ** 2 for b in self.lines if b.in_total))
+
+    @property
+    def warning_peak_v(self) -> float:
+        return max((b.peak_v for b in self.lines if not b.in_total), default=0.0)
+
+    def by_path(self) -> dict[str, float]:
+        """Peak at the receiver per path (the paths in the total)."""
+        out: dict[str, float] = {}
+        for b in self.lines:
+            if b.in_total:
+                out[b.path] = out.get(b.path, 0.0) + b.peak_v
+        return out
+
+
+@dataclass
+class SupplyResult:
+    budgets: list[VictimBudget]
+    rails: dict[str, RailModel]
+    hops: list[Hop]
+    rail_current: dict[str, float]          # peak switching current per rail (A)
+    settings: SimSettings
+    notes: list[str] = field(default_factory=list)
+
+
+# --- rails -------------------------------------------------------------------------
+
+def power_pins(board, designator: str) -> list[tuple[str, str]]:
+    """``(pin, net)`` of a part's supply pins (power nets, not ground)."""
+    for c in board.components:
+        if c.designator == designator:
+            return [(p.designator, p.net) for p in c.pins
+                    if p.net and board.net_role(p.net) == "power"]
+    return []
+
+
+def rail_model(board, rail: str, copper=None) -> RailModel:
+    caps: list[tuple[str, float]] = []
+    from tysa.xnets import part_value
+    for c in board.components:
+        if not c.fitted or c.prefix != "C" or len(c.pins) != 2:
+            continue
+        nets = [p.net for p in c.pins]
+        if rail in nets and any(board.net_role(n) == "ground" for n in nets):
+            v = part_value(c)
+            if v and v > 0:
+                caps.append((c.designator, v))
+    plane = 0.0
+    if copper is not None:
+        st = board.stackup
+        for (lid, net), shape in copper.shapes.items():
+            if net != rail or not st.has_layer(lid):
+                continue
+            layer = st.layer(lid)
+            gaps = [g for g in (layer.above, layer.below) if g is not None]
+            if not gaps:
+                continue
+            g = min(gaps, key=lambda q: q.thickness_mm)
+            area_m2 = float(shape.area) * 1e-6
+            plane += EPS0 * g.dk * area_m2 / max(g.thickness_mm * 1e-3, 1e-6)
+    return RailModel(rail, caps, plane, "estimate")
+
+
+#: Words in a part's value or description that mark a regulator.
+_REG_WORDS = re.compile(
+    r"regulator|\bldo\b|\bvreg|buck|boost|dc[-/ ]?dc|switcher|step[- ]?(down|up)|"
+    r"\b(lt30|lt31|lt17|lt19|ltm4|ltc3|lt86|adp1|adp3|adp7|tps6|tps7|tlv7|lm11|lm317|lm337|"
+    r"mic5|ncp1|ap21|max16|max88|max389|mcp17|rt9)", re.IGNORECASE)
+
+
+def _negative(rail: str) -> bool:
+    return rail.lstrip().startswith(("-", "N", "VN", "VEE", "V-")) and not rail.upper(
+        ).startswith(("NET",))
+
+
+def is_regulator(c, models: ModelSet | None = None) -> bool:
+    """A regulator: declared in the models (``parts[X].regulator``), or a
+    part whose value or description says so."""
+    if models is not None and models.part(c.designator).get("regulator"):
+        return True
+    text = " ".join([c.value_text, *(str(v) for k, v in c.parameters.items()
+                                     if str(k).lower() in ("description", "comment",
+                                                           "part number", "mpn",
+                                                           "manufacturer part number"))])
+    return bool(_REG_WORDS.search(text))
+
+
+def find_hops(board, models: ModelSet | None = None) -> list[Hop]:
+    """Regulators and series filters between supply rails. Rails of
+    opposite polarity are never joined (a dual-supply amplifier is not a
+    regulator between them)."""
+    hops: list[Hop] = []
+    for c in board.components:
+        if not c.fitted:
+            continue
+        rails = sorted({p.net for p in c.pins if p.net and board.net_role(p.net) == "power"})
+        if len(rails) < 2:
+            continue
+        kind = part_kind(c.designator)
+        if c.prefix in ("FB", "L") and len(c.pins) == 2:
+            hops.append(Hop("filter", c.designator, rails[0], rails[1]))
+            hops.append(Hop("filter", c.designator, rails[1], rails[0]))
+        elif (kind == "active" and len(c.pins) <= _MAX_REG_PINS and len(rails) <= 3
+              and is_regulator(c, models)):
+            for a in rails:
+                for b in rails:
+                    if a != b and _negative(a) == _negative(b):
+                        hops.append(Hop("regulator", c.designator, a, b))
+    return hops
+
+
+def rail_chain(hops: Sequence[Hop], start: str, goal: str) -> list[Hop] | None:
+    if start == goal:
+        return []
+    prev: dict[str, Hop] = {}
+    q = deque([start])
+    seen = {start}
+    while q:
+        r = q.popleft()
+        for h in hops:
+            if h.from_rail == r and h.to_rail not in seen:
+                seen.add(h.to_rail)
+                prev[h.to_rail] = h
+                if h.to_rail == goal:
+                    out = [h]
+                    while out[0].from_rail != start:
+                        out.insert(0, prev[out[0].from_rail])
+                    return out
+                q.append(h.to_rail)
+    return None
+
+
+def _attenuation(f: np.ndarray, rej_db: float, corner_hz: float) -> np.ndarray:
+    a = 10 ** (-rej_db / 20.0) * np.sqrt(1.0 + (np.asarray(f) / corner_hz) ** 2)
+    return np.minimum(a, 1.0)
+
+
+def hop_transfer(f: np.ndarray, hop: Hop, rails: dict[str, RailModel], models: ModelSet,
+                 s: SimSettings, board) -> np.ndarray:
+    if hop.kind == "regulator":
+        psrr = models.psrr_db(hop.part)
+        return _attenuation(f, s.ldo_psrr_db if psrr is None else psrr, s.ldo_corner_hz)
+    comp = next((c for c in board.components if c.designator == hop.part), None)
+    from tysa.xnets import part_value
+    from tysa.sim.netcircuit import _bead
+    w = 2 * np.pi * np.maximum(f, 1.0)
+    z_ser: np.ndarray
+    bead = _bead(comp.value_text) if comp is not None else None
+    if bead is not None:
+        z100, fz = bead
+        lh = z100 / (2 * math.pi * fz)
+        z_ser = 1.0 / (1.0 / (0.05 + 1j * w * lh) + 1.0 / z100)
+    else:
+        lv = part_value(comp) if comp is not None else None
+        z_ser = 0.05 + 1j * w * (lv or 1e-6)
+    zr = rails[hop.to_rail].z(f, s)
+    return np.abs(zr / (zr + z_ser))
+
+
+# --- switching current ---------------------------------------------------------------
+
+def supply_current_coeffs(stim: wf.Pwl, c_load: float, n: int) -> np.ndarray:
+    """Harmonics 0..n of the supply current C dV/dt on rising edges."""
+    rise = max(float(np.min(np.diff(np.concatenate([stim.times, [stim.times[0] +
+                                                                    stim.period]])))), 1e-12)
+    m = int(min(max(4 * n + 4, stim.period / (rise / 16)), 2 ** 22))
+    t = np.arange(m) * stim.period / m
+    v = stim.sample(t)
+    i = c_load * np.maximum(np.gradient(v, t), 0.0)
+    spec = np.fft.rfft(i) / m
+    out = np.zeros(n + 1, complex)
+    k = min(n + 1, len(spec))
+    out[:k] = spec[:k]
+    return out
+
+
+def line_capacitance(board, nets: Sequence[str]) -> float:
+    from tysa.solver2d.board_xsec import trace_impedance
+    total = 0.0
+    for (net, lid), runs in board.traces.items():
+        if net not in nets:
+            continue
+        for tr in runs:
+            for w in tr.widths_mm[:1]:
+                ti = trace_impedance(board.stackup, lid, w)
+                total += ti.c_pf_per_mm * 1e-12 * tr.length_mm
+    return total
+
+
+# --- budget -------------------------------------------------------------------------
+
+def _pin_key(text: str | None) -> tuple[str, str] | None:
+    if not text or "." not in text:
+        return None
+    d, p = text.rsplit(".", 1)
+    return d, p
+
+
+def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | None = None,
+               models: ModelSet | None = None, returns: Sequence = (), copper=None,
+               progress: Callable[[str], None] | None = None) -> SupplyResult:
+    """Phase 3 for every victim in *noise* (a
+    :class:`tysa.sim.crosstalk.NoiseResult`), adding the supply and
+    return-path lines to each victim's crosstalk lines."""
+    from tysa.sim.crosstalk import _bus_parts, _xnet, choose_driver
+    from tysa.sim.netcircuit import build_net_circuit
+    s = settings or SimSettings.from_dict(project.sim_settings if project else None)
+    mset = models or ModelSet.from_dict(project.models if project else None)
+    say = progress or (lambda _m: None)
+    notes: list[str] = []
+    hops = find_hops(board, mset)
+    rails: dict[str, RailModel] = {}
+
+    def rail(name: str) -> RailModel:
+        if name not in rails:
+            rails[name] = rail_model(board, name, copper)
+        return rails[name]
+
+    # Switching current per rail.
+    say("Supply path: aggressor switching currents…")
+    bus = _bus_parts(board, xnets, scan.aggressors)
+    clk = wf.clock(s.clock_hz, s.rise_s, v_high=s.v_io)
+    frame = wf.burst(s.clock_hz, s.rise_s, s.burst_cycles, s.frame_s, v_high=s.v_io)
+    n_h = max(1, int(s.fmax() / s.clock_hz))
+    f_clk = clk.freqs(n_h)
+    rail_load: dict[str, float] = {}
+    rail_drivers: dict[str, list[str]] = {}
+    for a in scan.aggressors:
+        ax = _xnet(xnets, a)
+        drv = choose_driver(board, ax, project, mset, bus)
+        if drv is None:
+            continue
+        pp = power_pins(board, drv[0])
+        if not pp:
+            continue
+        c_line = line_capacitance(board, ax.nets)
+        n_rx = sum(1 for n in ax.nets for c in board.components if c.fitted
+                   and c.designator != drv[0] and part_kind(c.designator) == "active"
+                   and any(p.net == n for p in c.pins))
+        c_load = c_line + n_rx * s.receiver_c_f
+        # Shared between the part's supply rails in proportion to their pins.
+        for _pin, net in pp:
+            rail_load[net] = rail_load.get(net, 0.0) + c_load / len(pp)
+            drv_list = rail_drivers.setdefault(net, [])
+            if a not in drv_list:
+                drv_list.append(a)
+    rail_current = {r: c * s.v_io / s.rise_s for r, c in rail_load.items()}
+
+    budgets: list[VictimBudget] = []
+    for i, v in enumerate(noise.victims):
+        say(f"Supply path: victim {i + 1} of {len(noise.victims)} ({v.victim})")
+        lines = [BudgetLine("crosstalk", a.aggressor, f"{a.coupled_mm:.1f} mm coupled, driver "
+                            f"{a.driver}", a.peak_rx_v, a.inband_rms_v) for a in v.aggressors]
+        vnotes: list[str] = []
+        src = _pin_key(v.source_pin)
+        rx = _pin_key(v.receiver_pin)
+        # Victim circuit: source-to-receiver voltage transfer.
+        vx = _xnet(xnets, v.victim)
+        nc = build_net_circuit(board, vx.nets, settings=s, models=mset)
+        h_v = None
+        stim_band = frame if s.pattern == "burst" else clk
+        n_b = max(1, int(v.band_hz * stim_band.period))
+        f_b = stim_band.freqs(n_b)
+        f_all = np.concatenate([f_clk, f_b])
+        if src and rx and src in nc.pin_nodes and rx in nc.pin_nodes:
+            nc.circuit.add_isource("inj", nc.pin_nodes[src])
+            sol = nc.circuit.solve(f_all)
+            vs = sol.transfer(nc.pin_nodes[src], "inj")
+            vr = sol.transfer(nc.pin_nodes[rx], "inj")
+            h_v = np.where(np.abs(vs) > 0, vr / np.where(np.abs(vs) > 0, vs, 1), 0)
+        parts = [(src, "source", h_v), (rx, "receiver", None)]
+        for key, role, h in parts:
+            if key is None:
+                continue
+            pp = power_pins(board, key[0])
+            if not pp:
+                vnotes.append(f"{key[0]}: no supply pins found; no supply path.")
+                continue
+            psrr = mset.psrr_db(key[0])
+            psrr = s.psrr_dc_db if psrr is None else psrr
+            for _pin, vrail in sorted({(p, n) for p, n in pp}, key=lambda x: x[1])[:4]:
+                best: BudgetLine | None = None
+                for arail, i_amp in rail_current.items():
+                    chain = rail_chain(hops, arail, vrail)
+                    if chain is None:
+                        continue
+                    coeff_clk = supply_current_coeffs(clk, rail_load[arail], n_h)
+                    coeff_b = supply_current_coeffs(stim_band, rail_load[arail], n_b)
+                    z_a = _rail_impedance(mset, rail(arail), arail, key, f_all, s)
+                    t_chain = np.ones(len(f_all))
+                    for hp in chain:
+                        rail(hp.to_rail)
+                        t_chain = t_chain * hop_transfer(f_all, hp, rails, mset, s, board)
+                    dev = _attenuation(f_all, psrr, s.psrr_corner_hz)
+                    tf = z_a * t_chain * dev
+                    if h is not None:
+                        tf = tf * h
+                    nk = len(f_clk)
+                    if role == "receiver":
+                        # A converter's PSRR is in its signal band; only that counts.
+                        _t, wave = wf.synthesize(coeff_b * tf[nk:], stim_band.period, 4096)
+                    else:
+                        _t, wave = wf.synthesize(coeff_clk * tf[:nk], clk.period, 2048)
+                    peak = float(np.max(np.abs(wave - wave.mean())))
+                    ib = wf.band_rms(f_b, coeff_b * tf[nk:], 1.0, v.band_hz)
+                    route = " → ".join([arail, *[f"{hp.part} → {hp.to_rail}" for hp in chain]])
+                    line = BudgetLine(
+                        "supply", route,
+                        f"{len(rail_drivers.get(arail, []))} driver(s), {i_amp:.3g} A peak; "
+                        f"{key[0]} ({role}) PSRR {psrr:g} dB; {rail(arail).source} PDN",
+                        peak, ib, estimate=rail(arail).source == "estimate")
+                    if best is None or line.peak_v > best.peak_v:
+                        best = line
+                if best is not None:
+                    lines.append(best)
+        # Return-path estimates near this victim (the aggressors' issues),
+        # through the victim's filter at the edge's knee frequency.
+        agg_set = set(scan.aggressors)
+        filt = 1.0
+        if h_v is not None:
+            knee = 0.35 / s.rise_s
+            k = int(np.argmin(np.abs(f_all[: len(f_clk)] - knee)))
+            filt = float(min(abs(h_v[k]), 1.0))
+        lines += _return_lines(board, v, [r for r in returns if r.xnet in agg_set], s, filt)
+        budgets.append(VictimBudget(v.victim, v.receiver_pin, lines, vnotes))
+    if not rail_current:
+        notes.append("No aggressor driver's supply pins were found; no supply path.")
+    return SupplyResult(budgets=budgets, rails=rails, hops=hops, rail_current=rail_current,
+                        settings=s, notes=notes)
+
+
+def _rail_impedance(models: ModelSet, r: RailModel, rail: str, victim_key, f: np.ndarray,
+                    s: SimSettings) -> np.ndarray:
+    """|Z| of *rail* (the Touchstone transfer impedance when the PDN file
+    maps both ends, else the estimate)."""
+    pdn = models.pdn or {}
+    path = pdn.get("touchstone")
+    ports = pdn.get("ports") or {}
+    if path:
+        try:
+            from tysa.sim.netparams import interpolate
+            from tysa.sim.touchstone import read_touchstone
+            net = read_touchstone(path)
+            idx = {str(v): i for i, v in enumerate(net.ports)}
+            by_map = {str(v): idx.get(str(k), None) for k, v in ports.items()}
+            a = by_map.get(f"rail:{rail}")
+            b = by_map.get(f"{victim_key[0]}.{victim_key[1]}") if victim_key else None
+            b = by_map.get(f"rail:{rail}") if b is None else b
+            if a is not None and b is not None:
+                z = interpolate(net.freqs_hz, net.z(), np.asarray(f, float))
+                r.source = f"Touchstone {path}"
+                return np.abs(z[:, a, b])
+        except Exception as e:  # noqa: BLE001 - fall back to the estimate
+            log.warning("PDN Touchstone not used: %s", e)
+    return np.abs(r.z(f, s))
+
+
+def _return_lines(board, v, returns: Sequence, s: SimSettings, filt: float = 1.0
+                  ) -> list[BudgetLine]:
+    """Return-path estimates for issues near the victim's copper."""
+    if not returns:
+        return []
+    pts = []
+    for (net, _lid), runs in board.traces.items():
+        if net in v.nets:
+            for tr in runs:
+                for seg in tr.segments:
+                    pts.append((seg.a.x, seg.a.y))
+                    pts.append((seg.b.x, seg.b.y))
+    if not pts:
+        return []
+    arr = np.array(pts)
+    out: list[BudgetLine] = []
+    di_dt = (s.v_io / 50.0) / s.rise_s
+    for iss in returns:
+        d = float(np.min(np.hypot(arr[:, 0] - iss.x, arr[:, 1] - iss.y)))
+        if d > RETURN_REACH_MM:
+            continue
+        detour = max(iss.length_mm, 1.0)
+        vb = DETOUR_H_PER_MM * detour * di_dt
+        out.append(BudgetLine("return path", iss.xnet,
+                              f"{iss.kind} at ({iss.x:.1f}, {iss.y:.1f}), {d:.1f} mm from the "
+                              f"victim; {vb * 1e3:.3g} mV across the detour",
+                              vb * min(filt, 1.0), 0.0, estimate=True, in_total=False))
+    out.sort(key=lambda b: -b.peak_v)
+    return out[:5]

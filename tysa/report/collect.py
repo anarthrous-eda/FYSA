@@ -59,7 +59,7 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
                  *, rows: list[ImpedanceRow] | None = None,
                  whatif_results: dict[str, WhatIfResult] | None = None,
                  run_missing_whatifs: bool = True,
-                 phase1=None,
+                 phase1=None, noise=None, supply=None, si=None, channels=None,
                  progress: Callable[[str], None] | None = None) -> Report:
     s = settings or ReportSettings.from_dict(project.report_settings)
     say = progress or (lambda _m: None)
@@ -204,6 +204,9 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
                 WARN, f"{len(returns)} return-path issues on {len(phase1.checked)} signals",
                 ", ".join(f"{n} {k}" for k, n in kinds.most_common())))
 
+    sim_sections, sim_assumptions = _simulation(board, project, s, xnets, phase1, noise,
+                                                supply, si, channels, findings, say)
+
     roles = {NET_SIGNAL: 0, NET_POWER: 0, NET_GROUND: 0}
     for n in board.nets:
         roles[board.net_role(n)] += 1
@@ -217,8 +220,54 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
         net_counts=roles, part_count=len(board.components),
         extended_count=sum(1 for x in xnets.xnets if x.is_extended),
         plies=plies, impedance=checks, signals=signals, whatifs=whatifs,
-        findings=findings, assumptions=list(ASSUMPTIONS) + list(st.notes),
-        coupling=coupling, coupling_note=coupling_note, returns=returns)
+        findings=findings,
+        assumptions=list(ASSUMPTIONS) + list(st.notes) + sim_assumptions,
+        coupling=coupling, coupling_note=coupling_note, returns=returns,
+        sim_sections=sim_sections)
+
+
+def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply, si,
+                channels, findings: list[Finding], say):
+    """The simulation sections: from results passed in, else run when the
+    report settings ask for them."""
+    from tysa.report import sim_sections as ss
+    from tysa.sim.settings import SimSettings
+    sections = []
+    want_noise = noise is not None or s.include_noise
+    if want_noise and noise is None:
+        from tysa.coupling import ScanSettings
+        from tysa.scan import run_phase1
+        from tysa.sim.crosstalk import run_noise
+        from tysa.sim.supply import run_supply
+        if phase1 is None:
+            phase1 = run_phase1(board, project, settings=ScanSettings.from_dict(
+                project.viewer_settings.get("coupling_scan")), progress=say)
+        noise = run_noise(board, project, xnets, phase1.coupling, progress=say)
+        supply = run_supply(board, project, xnets, phase1.coupling, noise,
+                            returns=phase1.returns, progress=say)
+    if noise is not None:
+        sec, f = ss.noise_section(noise, supply)
+        sections.append(sec)
+        findings += f
+    if si is None and s.include_si:
+        from tysa.coupling import choose_signals
+        from tysa.sim.si import run_si
+        names, *_ = choose_signals(board, project, xnets)
+        si = run_si(board, project, xnets, names, progress=say)
+    if si is not None:
+        secs, f = ss.si_sections(si)
+        sections += secs
+        findings += f
+    if channels is None and s.include_channels:
+        from tysa.sim.channel import run_channels
+        channels = run_channels(board, project, progress=say)
+    if channels is not None:
+        sec, f = ss.channel_section(channels)
+        sections.append(sec)
+        findings += f
+    assumptions = (ss.settings_assumptions(SimSettings.from_dict(project.sim_settings))
+                   if sections else [])
+    return sections, assumptions
 
 
 def impedance_rows_lengths(rows: list[ImpedanceRow]) -> list[tuple[str, float]]:

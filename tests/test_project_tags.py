@@ -102,7 +102,7 @@ def test_board_stackup_overrides_rebuild(sandbox):
 
 
 @pytest.mark.parametrize("name", [
-    "SCLK31", "MOSIA7", "MISOD6", "CS24", "CS1_DAC", "QSPI_IO3", "SPI1_SCK",
+    "SCLKZ9", "MOSI_B2", "MISO4", "CS7", "CS5_FLASH", "QSPI_DQ2", "SPI1_SCK",
     "nCS_ADC", "ADC_SDO", "FPGA_CLK", "MCLK",
 ])
 def test_aggressor_names(name):
@@ -110,7 +110,7 @@ def test_aggressor_names(name):
 
 
 @pytest.mark.parametrize("name", [
-    "CSENSE", "VOSNS1", "SDA", "SCL", "AIN_P", "SS", "SYNC", "COMP0A", "OUT0_RAMP1",
+    "CSENSE", "VSENSE2", "SDA", "SCL", "AIN_P", "SS", "SYNC", "COMP_K1", "OUT2_TRIM",
 ])
 def test_not_aggressor_names(name):
     assert aggressor_reason(name) is None

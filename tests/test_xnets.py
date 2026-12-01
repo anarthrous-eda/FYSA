@@ -119,9 +119,9 @@ def test_three_pin_part_is_ignored():
 def test_name_prefers_a_designer_net_name():
     b = DesignBuilder()
     b.part("U1", "A", {"1": "NetR1_1"})
-    b.part("U2", "B", {"1": "MOSI_ADC"})
-    b.part("R1", "22R", {"1": "NetR1_1", "2": "MOSI_ADC"})
-    assert build_extended_nets(b.board()).of("NetR1_1").name == "MOSI_ADC"
+    b.part("U2", "B", {"1": "MOSI_FLASH"})
+    b.part("R1", "22R", {"1": "NetR1_1", "2": "MOSI_FLASH"})
+    assert build_extended_nets(b.board()).of("NetR1_1").name == "MOSI_FLASH"
 
 
 def test_every_signal_net_in_exactly_one_xnet(sandbox):

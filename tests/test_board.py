@@ -27,7 +27,7 @@ def test_value_text_order_and_redirect():
 
 @pytest.mark.parametrize("name,role", [
     ("GND", NET_GROUND), ("AGND", NET_GROUND), ("+3V3", NET_POWER),
-    ("VDD_IO", NET_POWER), ("SCLK_DAC", NET_SIGNAL), ("MOSI_ADC", NET_SIGNAL),
+    ("VDD_IO", NET_POWER), ("SCLK_CODEC", NET_SIGNAL), ("MOSI_FLASH", NET_SIGNAL),
     ("SW_P3V3", NET_SIGNAL),
 ])
 def test_net_roles(name, role):
@@ -55,19 +55,19 @@ def test_sandbox_components(sandbox):
 
 def test_duplicate_net_names_stay_separate():
     b = DesignBuilder()
-    b.part("U1", "X", {"1": "EN"})
-    b.nets.append("EN")          # a second, different net with the same name
+    b.part("U1", "X", {"1": "NRST"})
+    b.nets.append("NRST")        # a second, different net with the same name
     b.part("U2", "X", {"1": "OTHER"})
     board = b.board()
-    # Re-point U2's pad at the second EN net.
+    # Re-point U2's pad at the second NRST net.
     from dataclasses import replace
     pads = list(board.extract.pads)
     pads[-1] = replace(pads[-1], net_index=len(b.nets) - 2)
     board = type(board)(path=board.path, kind=board.kind,
                         extract=replace(board.extract, pads=tuple(pads)))
-    assert board.nets == ("EN", "EN#2", "OTHER")
-    assert board.component("U1").pins[0].net == "EN"
-    assert board.component("U2").pins[0].net == "EN#2"
+    assert board.nets == ("NRST", "NRST#2", "OTHER")
+    assert board.component("U1").pins[0].net == "NRST"
+    assert board.component("U2").pins[0].net == "NRST#2"
 
 
 def test_variant_not_fitted_parts():
@@ -87,13 +87,13 @@ def test_altium_power_ports_from_compiled_netlist():
     from types import SimpleNamespace as NS
 
     b = DesignBuilder()
-    b.part("U1", "X", {"1": "MPD_BIAS", "2": "SIG"})
+    b.part("U1", "X", {"1": "BIAS_A", "2": "SIG"})
     board = b.board()
-    netlist = NS(nets=[NS(name="mpd_bias", graphical=NS(power_ports=[object()])),
+    netlist = NS(nets=[NS(name="bias_a", graphical=NS(power_ports=[object()])),
                        NS(name="SIG", graphical=NS(power_ports=[]))])
     board = type(board)(path=board.path, kind=board.kind,
                         extract=replace(board.extract, compiled_netlist=netlist))
-    assert board.net_role("MPD_BIAS") == NET_POWER
+    assert board.net_role("BIAS_A") == NET_POWER
     assert board.net_role("SIG") == NET_SIGNAL
 
 

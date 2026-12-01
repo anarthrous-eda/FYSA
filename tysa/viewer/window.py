@@ -81,6 +81,8 @@ from tysa.viewer.panels import FeaturesPanel, LayersPanel, style_list
 from tysa.viewer.fypa_copies.table_export import TableCsvExport
 from tysa.viewer.assets import apply_window_icon
 from tysa.viewer.coupling_tab import CouplingTab
+from tysa.viewer.sim_setup_tab import SimSetupTab
+from tysa.viewer.sim_tabs import ChannelTab, NoiseTab, SITab
 from tysa.viewer.fypa_copies.tab_strip import GroupedTabWidget, TabGroup, TabStrip
 from tysa.viewer.fypa_copies.widgets import HelpBadge, SidebarToggleButton
 from tysa.viewer.recent_panel import RecentDialog
@@ -384,6 +386,8 @@ class TysaWindow(QMainWindow):
         self._tab_board = self.tabs.addTab(self.board_page, "Board")
         self._tab_nets = self.tabs.addTab(self._build_nets_tab(), "Nets")
         self._tab_stackup = self.tabs.addTab(self._build_stackup_tab(), "Stackup")
+        self.sim_setup = SimSetupTab(self)
+        self._tab_simsetup = self.tabs.addTab(self.sim_setup, "Simulation")
         self.whatif_tab = WhatIfTab(
             on_change=self._on_whatifs_changed,
             notify=lambda m: self.statusBar().showMessage(m, 6000),
@@ -407,6 +411,18 @@ class TysaWindow(QMainWindow):
         self.coupling_tab.issues.cellDoubleClicked.connect(
             lambda _r, _c: self.tabs.setCurrentWidget(self.board_page))
         self._tab_coupling = self.tabs.addTab(self.coupling_tab, "Coupling")
+        notify = self.statusBar().showMessage
+        tab_args = (lambda m: notify(m, 6000),
+                    lambda: self.design.stem if self.design else "design",
+                    lambda: str(self.design.parent) if self.design else "")
+        self.noise_tab = NoiseTab(self, *tab_args)
+        self.noise_tab.pairPicked.connect(self._on_coupling_pair)
+        self._tab_noise = self.tabs.addTab(self.noise_tab, "Noise")
+        self.si_tab = SITab(self, *tab_args)
+        self.si_tab.netPicked.connect(self._on_impedance_pick)
+        self._tab_si = self.tabs.addTab(self.si_tab, "SI")
+        self.channel_tab = ChannelTab(self, *tab_args)
+        self._tab_channels = self.tabs.addTab(self.channel_tab, "Channels")
         self.messages = QPlainTextEdit()
         self.messages.setReadOnly(True)
         self._tab_messages = self.tabs.addTab(self.messages, "Messages")
@@ -417,9 +433,10 @@ class TysaWindow(QMainWindow):
             # are drawn: its bracket shades from setup into the results tone.
             TabGroup([self._tab_board], caption="VIEWS", key="views", tone="accent",
                      tone_end="dim"),
-            TabGroup([self._tab_nets, self._tab_stackup], caption="SETUP", key="setup",
-                     tone="accent"),
-            TabGroup([self._tab_whatif, self._tab_impedance, self._tab_coupling],
+            TabGroup([self._tab_nets, self._tab_stackup, self._tab_simsetup], caption="SETUP",
+                     key="setup", tone="accent"),
+            TabGroup([self._tab_whatif, self._tab_impedance, self._tab_coupling,
+                      self._tab_noise, self._tab_si, self._tab_channels],
                      caption="RESULTS", key="results", tone="dim"),
             TabGroup([self._tab_messages, self._tab_settings], caption="APP", key="app",
                      tone="neutral"),
@@ -427,6 +444,9 @@ class TysaWindow(QMainWindow):
         self.imp_tab.computed.connect(lambda: self._mark_result(self._tab_impedance))
         self.coupling_tab.computed.connect(lambda: self._mark_result(self._tab_coupling))
         self.whatif_tab.computed.connect(lambda: self._mark_result(self._tab_whatif))
+        self.noise_tab.computed.connect(lambda: self._mark_result(self._tab_noise))
+        self.si_tab.computed.connect(lambda: self._mark_result(self._tab_si))
+        self.channel_tab.computed.connect(lambda: self._mark_result(self._tab_channels))
         self._refresh_tab_strip_state()
 
         self.pos_label = QLabel("")
@@ -589,7 +609,8 @@ class TysaWindow(QMainWindow):
         strip = getattr(self, "_tab_strip", None)
         if strip is None:
             return
-        tabs = (self._tab_whatif, self._tab_impedance, self._tab_coupling)
+        tabs = (self._tab_whatif, self._tab_impedance, self._tab_coupling, self._tab_noise,
+                self._tab_si, self._tab_channels)
         has = bool(self._results_state)
         stale = any(v == "stale" for v in self._results_state.values())
         if not has:
@@ -608,7 +629,7 @@ class TysaWindow(QMainWindow):
                                            "and run it.")
             elif state == "stale":
                 strip.set_tab_state(t, "stale", "Shows results from before a setup change "
-                                                "(tags, stackup or rules) - run it again.")
+                                                "(tags, stackup, rules or simulation setup) - run it again.")
             else:
                 strip.set_tab_state(t, "")
 
@@ -830,6 +851,9 @@ class TysaWindow(QMainWindow):
         self.imp_tab.set_board(board)
         self.whatif_tab.set_board(board, project.what_ifs)
         self.coupling_tab.clear()
+        for tab in (self.noise_tab, self.si_tab, self.channel_tab):
+            tab.clear()
+        self.sim_setup.set_board(board, project)
         self._results_state = {}
         self._refresh_tab_strip_state()
         self.coupling_pair = None

@@ -1,0 +1,705 @@
+"""The simulation result tabs: Noise (Phases 2 and 3), SI (Phase 4) and
+Channels (Phase 5).
+
+Each tab runs its analysis in the background (:mod:`tysa.viewer.sim_worker`)
+with the project's simulation settings and models (set on the Simulation
+tab), lists the results worst first in tables with FYPA's column filters
+and CSV export, and plots the selected row.
+"""
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+
+import numpy as np
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from tysa.sim.fmt import eng
+from tysa.sim.models import ModelSet
+from tysa.sim.settings import SimSettings
+from tysa.viewer.fypa_copies.table_export import TableCsvExport
+from tysa.viewer.fypa_copies.table_filter import TableColumnFilter
+from tysa.viewer.fypa_copies.theme import _T
+from tysa.viewer.plotting import SERIES, PlotCanvas
+from tysa.viewer.sim_worker import BackgroundRun
+
+log = logging.getLogger(__name__)
+
+
+def _item(text: str, value: float | None = None, flag: bool = False) -> QTableWidgetItem:
+    it = QTableWidgetItem(text)
+    if value is not None:
+        it.setData(Qt.ItemDataRole.UserRole, float(value))
+    it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+    if flag:
+        from PySide6.QtGui import QBrush, QColor
+        it.setBackground(QBrush(QColor(_T()["warn_bg"])))
+        it.setForeground(QBrush(QColor(_T()["warn_fg"])))
+    return it
+
+
+class _Table:
+    """A sortable read-only table with FYPA's column filter and CSV export."""
+
+    def __init__(self, columns: list[str], numeric: tuple[int, ...], name: str, tab) -> None:
+        self.table = QTableWidget(0, len(columns))
+        self.table.setHorizontalHeaderLabels(columns)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.setSortingEnabled(True)
+        self.filter = TableColumnFilter(self.table, numeric_cols=numeric)
+        self.filter.changed.connect(self.apply_filter)
+        self.export = TableCsvExport(self.table, name=name, numeric_cols=numeric,
+                                     file_stem=tab.file_stem, start_dir=tab.start_dir,
+                                     notify=tab.notify)
+
+    def bar(self, title: str) -> QHBoxLayout:
+        hb = QHBoxLayout()
+        lab = QLabel(f"<b>{title}</b>")
+        hb.addWidget(lab)
+        hb.addStretch(1)
+        hb.addWidget(self.filter.make_clear_button())
+        hb.addWidget(self.export.make_button())
+        return hb
+
+    def apply_filter(self) -> None:
+        for r in range(self.table.rowCount()):
+            self.table.setRowHidden(r, not self.filter.accepts(r))
+
+    def fill(self, rows: list[list[QTableWidgetItem]], keys: list[str]) -> None:
+        t = self.table
+        t.setSortingEnabled(False)
+        t.setRowCount(len(rows))
+        for i, (cells, key) in enumerate(zip(rows, keys, strict=True)):
+            cells[0].setData(Qt.ItemDataRole.UserRole + 1, key)
+            for j, c in enumerate(cells):
+                t.setItem(i, j, c)
+        # Keep the analysis's order (worst first) until a header is clicked.
+        t.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        t.setSortingEnabled(True)
+        t.resizeColumnsToContents()
+        self.apply_filter()
+
+    def selected_key(self) -> str | None:
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            return None
+        it = self.table.item(rows[0].row(), 0)
+        return None if it is None else it.data(Qt.ItemDataRole.UserRole + 1)
+
+
+class _SimTab(QWidget):
+    """Run button, status line and background run, shared by the tabs."""
+
+    computed = Signal()
+
+    def __init__(self, window, notify: Callable[[str], None], file_stem: Callable[[], str],
+                 start_dir: Callable[[], str], run_label: str, parent=None) -> None:
+        super().__init__(parent)
+        self.main = window
+        self.notify = notify
+        self.file_stem = file_stem
+        self.start_dir = start_dir
+        self.runner = BackgroundRun(self)
+        self.result = None
+        lay = QVBoxLayout(self)
+        self.top = QHBoxLayout()
+        self.run_btn = QPushButton(run_label)
+        self.run_btn.clicked.connect(self.run)
+        self.top.addWidget(self.run_btn)
+        self.status = QLabel("Not run yet.")
+        self.status.setWordWrap(True)
+        self.top.addWidget(self.status, 1)
+        lay.addLayout(self.top)
+        self.body = QVBoxLayout()
+        lay.addLayout(self.body, 1)
+
+    def settings(self) -> SimSettings:
+        p = self.main.project
+        return SimSettings.from_dict(p.sim_settings if p else None)
+
+    def models(self) -> ModelSet:
+        p = self.main.project
+        return ModelSet.from_dict(p.models if p else None)
+
+    def ready(self) -> bool:
+        return self.main.board is not None and self.main.project is not None \
+            and not self.runner.busy
+
+    def wait(self, timeout_s: float = 900.0) -> bool:
+        return self.runner.wait(timeout_s)
+
+    def clear(self) -> None:
+        self.result = None
+        self.status.setText("Not run yet.")
+
+    def _on_progress(self, msg: str) -> None:
+        self.status.setText(msg)
+
+    def _on_failed(self, msg: str) -> None:
+        self.status.setText(f"Failed: {msg}")
+
+    def _on_finished(self) -> None:
+        self.run_btn.setEnabled(True)
+
+    def _start(self, fn, **kwargs) -> None:
+        self.run_btn.setEnabled(False)
+        self.runner.start(fn, **kwargs)
+
+    def run(self) -> None:  # pragma: no cover - overridden
+        raise NotImplementedError
+
+    def _on_done(self, res) -> None:  # pragma: no cover - overridden
+        raise NotImplementedError
+
+
+# --- Noise (Phases 2 and 3) -----------------------------------------------------------
+
+def _noise_job(*, board, project, copper, xnets, settings, models, whatif, victim,
+               base, progress):
+    from tysa.scan import run_phase1
+    from tysa.sim.crosstalk import run_noise, simulate_victim
+    from tysa.sim.supply import run_supply
+    if victim is not None and base is not None:
+        p1 = base[0]
+        pairs = [p for p in p1.coupling.pairs if p.victim == victim]
+        progress(f"What-if on {victim}…")
+        return ("whatif", simulate_victim(board, project, xnets, victim, pairs,
+                                          settings=settings, models=models, whatif=whatif))
+    p1 = run_phase1(board, project, copper=copper, progress=progress)
+    noise = run_noise(board, project, xnets, p1.coupling, settings=settings, models=models,
+                      progress=progress)
+    sup = run_supply(board, project, xnets, p1.coupling, noise, settings=settings,
+                     models=models, returns=p1.returns, copper=copper, progress=progress)
+    return ("all", (p1, noise, sup))
+
+
+NOISE_COLUMNS = ["Victim", "Source", "Receiver", "Band (kHz)", "Crosstalk peak (µV)",
+                 "Supply peak (µV)", "Total peak (µV)", "In-band (µV rms)",
+                 "Rectified (µV)", "Worst aggressor"]
+NOISE_NUMERIC = (3, 4, 5, 6, 7, 8)
+BUDGET_COLUMNS = ["Path", "From", "Peak at receiver (µV)", "In-band (µV rms)", "Detail"]
+
+
+class NoiseTab(_SimTab):
+    #: (aggressor, victim) to show on the board.
+    pairPicked = Signal(str, str)
+
+    def __init__(self, window, notify, file_stem, start_dir, parent=None) -> None:
+        super().__init__(window, notify, file_stem, start_dir, "Simulate noise", parent)
+        self.top.addWidget(QLabel("What-if on the selected victim:"))
+        self.w_spacing = QLineEdit()
+        self.w_spacing.setPlaceholderText("gap ×")
+        self.w_spacing.setMaximumWidth(60)
+        self.w_spacing.setToolTip("Scale every coupled gap by this factor")
+        self.w_guard = QCheckBox("guard")
+        self.w_guard.setToolTip("A grounded guard trace in every same-layer gap")
+        self.w_series = QLineEdit()
+        self.w_series.setPlaceholderText("series Ω")
+        self.w_series.setMaximumWidth(70)
+        self.w_series.setToolTip("A series resistor at every aggressor driver")
+        self.w_edge = QLineEdit()
+        self.w_edge.setPlaceholderText("edge ns")
+        self.w_edge.setMaximumWidth(60)
+        self.w_edge.setToolTip("Aggressor edge time")
+        self.w_btn = QPushButton("Run what-if")
+        self.w_btn.clicked.connect(self.run_whatif)
+        for x in (self.w_spacing, self.w_guard, self.w_series, self.w_edge, self.w_btn):
+            self.top.addWidget(x)
+        split = QSplitter(Qt.Orientation.Vertical)
+        top = QWidget()
+        tl = QVBoxLayout(top)
+        tl.setContentsMargins(0, 0, 0, 0)
+        self.victims = _Table(NOISE_COLUMNS, NOISE_NUMERIC, "Noise", self)
+        tl.addLayout(self.victims.bar("Victims, worst first"))
+        tl.addWidget(self.victims.table)
+        self.victims.table.itemSelectionChanged.connect(self._on_pick)
+        split.addWidget(top)
+        self.views = QTabWidget()
+        self.wave_plot = PlotCanvas()
+        self.spec_plot = PlotCanvas()
+        self.budget = _Table(BUDGET_COLUMNS, (2, 3), "Noise budget", self)
+        bw = QWidget()
+        bl = QVBoxLayout(bw)
+        bl.addLayout(self.budget.bar("Noise budget at the receiver"))
+        bl.addWidget(self.budget.table)
+        self.budget_note = QLabel("")
+        self.budget_note.setWordWrap(True)
+        bl.addWidget(self.budget_note)
+        self.pins = QTableWidget(0, 2)
+        self.pins.setHorizontalHeaderLabels(["Pin", "Model"])
+        self.pins.verticalHeader().setVisible(False)
+        self.whatif_plot = PlotCanvas()
+        self.views.addTab(self.wave_plot, "Waveform")
+        self.views.addTab(self.spec_plot, "Spectrum")
+        self.views.addTab(bw, "Budget")
+        self.views.addTab(self.pins, "Terminations")
+        self.views.addTab(self.whatif_plot, "What-if")
+        split.addWidget(self.views)
+        split.setSizes([300, 400])
+        self.body.addWidget(split)
+        self.whatif_result = None
+
+    def run(self) -> None:
+        w = self.main
+        if not self.ready():
+            return
+        self._start(_noise_job, board=w.board, project=w.project, copper=w.copper,
+                    xnets=w.xnets, settings=self.settings(), models=self.models(),
+                    whatif=None, victim=None, base=None)
+
+    def _whatif(self):
+        from tysa.sim.crosstalk import NoiseWhatIf
+
+        def num(e: QLineEdit) -> float | None:
+            try:
+                return float(e.text())
+            except ValueError:
+                return None
+        sp, sr, ed = num(self.w_spacing), num(self.w_series), num(self.w_edge)
+        label = ", ".join(x for x in (
+            f"gap ×{sp:g}" if sp else "", "guard" if self.w_guard.isChecked() else "",
+            f"{sr:g} Ω series" if sr else "", f"{ed:g} ns edges" if ed else "") if x)
+        return NoiseWhatIf(label or "base", spacing_scale=sp or 1.0,
+                           guard=self.w_guard.isChecked(), series_r_ohm=sr or 0.0,
+                           rise_s=ed * 1e-9 if ed else None)
+
+    def run_whatif(self) -> None:
+        key = self.victims.selected_key()
+        w = self.main
+        if key is None or self.result is None or not self.ready():
+            self.notify("Run the noise simulation and pick a victim first.")
+            return
+        self._start(_noise_job, board=w.board, project=w.project, copper=w.copper,
+                    xnets=w.xnets, settings=self.settings(), models=self.models(),
+                    whatif=self._whatif(), victim=key, base=self.result)
+
+    def _on_done(self, res) -> None:
+        kind, data = res
+        if kind == "whatif":
+            self.whatif_result = data
+            self._plot_whatif()
+            self.views.setCurrentWidget(self.whatif_plot)
+            self.status.setText(f"What-if ({data.whatif}) on {data.victim}: peak at the "
+                                f"receiver {eng(data.peak_rx_v, 'V')}, on the victim "
+                                f"{eng(data.peak_victim_v, 'V')}.")
+            return
+        self.result = data
+        p1, noise, sup = data
+        # The noise run made a fresh Phase 1 scan: the Coupling tab shows it too.
+        self.main.coupling_tab._on_done(p1)
+        budgets = {b.victim: b for b in sup.budgets}
+        rows, keys = [], []
+        for v in noise.victims:
+            b = budgets.get(v.victim)
+            paths = b.by_path() if b else {}
+            total = b.peak_v if b else v.peak_rx_v
+            inband = b.inband_rms_v if b else v.inband_rms_v
+            worst = v.aggressors[0].aggressor if v.aggressors else ""
+            rows.append([
+                _item(v.victim, flag=v.flagged), _item(v.source_pin or "-"),
+                _item(v.receiver_pin or "-"), _item(f"{v.band_hz / 1e3:.3g}", v.band_hz / 1e3),
+                _item(f"{v.peak_rx_v * 1e6:.3g}", v.peak_rx_v * 1e6),
+                _item(f"{paths.get('supply', 0.0) * 1e6:.3g}", paths.get("supply", 0.0) * 1e6),
+                _item(f"{total * 1e6:.3g}", total * 1e6),
+                _item(f"{inband * 1e6:.3g}", inband * 1e6),
+                _item(f"{v.rectified_v * 1e6:.3g}", v.rectified_v * 1e6), _item(worst)])
+            keys.append(v.victim)
+        self.victims.fill(rows, keys)
+        self.victims.table.sortItems(6, Qt.SortOrder.DescendingOrder)
+        self.victims.table.selectRow(0)
+        s = noise.settings
+        self.status.setText(
+            f"{len(noise.victims)} victims (aggressors {p1.coupling.aggressors_from}, victims "
+            f"{p1.coupling.victims_from}); {s.clock_hz / 1e6:g} MHz, {s.rise_s * 1e9:g} ns "
+            f"edges, {s.pattern} activity. "
+            + (f"{len(noise.skipped)} skipped. " if noise.skipped else "")
+            + " ".join(sup.notes))
+        if self.victims.table.rowCount():
+            self.victims.table.selectRow(0)
+        self.computed.emit()
+
+    def _find(self, victim: str):
+        if self.result is None:
+            return None, None
+        _p1, noise, sup = self.result
+        v = next((x for x in noise.victims if x.victim == victim), None)
+        b = next((x for x in sup.budgets if x.victim == victim), None)
+        return v, b
+
+    def _on_pick(self) -> None:
+        key = self.victims.selected_key()
+        if key is None:
+            return
+        v, b = self._find(key)
+        if v is None:
+            return
+        if v.aggressors:
+            self.pairPicked.emit(v.aggressors[0].aggressor, v.victim)
+        ax = self.wave_plot.axes()
+        self.wave_plot.clear()
+        ax = self.wave_plot.axes()
+        if v.t.size:
+            ax.plot(v.t * 1e9, v.v_victim * 1e3, color=SERIES[1], lw=1.0,
+                    label="worst pin on the victim")
+            ax.plot(v.t * 1e9, v.v_rx * 1e3, color=SERIES[0], lw=1.4,
+                    label=f"receiver {v.receiver_pin or ''}")
+            ax.set_xlabel("Time (ns), one clock period")
+            ax.set_ylabel("Crosstalk (mV)")
+            ax.set_title(f"{v.victim}: every aggressor's edges aligned")
+            ax.legend(loc="upper right", fontsize=8)
+        self.wave_plot.draw()
+        self.spec_plot.clear()
+        ax = self.spec_plot.axes()
+        if v.spec_f.size > 1:
+            ax.semilogy(v.spec_f[1:] / 1e6, np.maximum(2 * v.spec_v[1:], 1e-15) * 1e6,
+                        color=SERIES[0], marker=".", lw=0.8)
+            ax.set_xlabel("Frequency (MHz)")
+            ax.set_ylabel("Amplitude at the receiver (µV)")
+            ax.set_title("Crosstalk spectrum (clock harmonics)")
+        self.spec_plot.draw()
+        rows, keys = [], []
+        if b is not None:
+            for i, ln in enumerate(b.lines):
+                detail = ln.detail + (" (estimate)" if ln.estimate else "") + (
+                    " (warning; not in the total)" if not ln.in_total else "")
+                rows.append([_item(ln.path), _item(ln.source),
+                             _item(f"{ln.peak_v * 1e6:.3g}", ln.peak_v * 1e6),
+                             _item(f"{ln.inband_rms_v * 1e6:.3g}", ln.inband_rms_v * 1e6),
+                             _item(detail)])
+                keys.append(str(i))
+            self.budget_note.setText(
+                f"Total at the receiver: {eng(b.peak_v, 'V')} peak (paths added, edges "
+                f"aligned), {eng(b.inband_rms_v, 'V')} rms in band (to "
+                f"{eng(v.band_hz, 'Hz')}, {v.band_from}). Rectified-offset estimate "
+                f"{eng(v.rectified_v, 'V')}. " + " ".join(b.notes + v.notes[:3]))
+        self.budget.fill(rows, keys)
+        self.pins.setRowCount(len(v.pins))
+        for i, (pin, desc) in enumerate(v.pins):
+            self.pins.setItem(i, 0, _item(pin))
+            self.pins.setItem(i, 1, _item(desc))
+        self.pins.resizeColumnsToContents()
+
+    def _plot_whatif(self) -> None:
+        r = self.whatif_result
+        if r is None:
+            return
+        base, _b = self._find(r.victim)
+        self.whatif_plot.clear()
+        ax = self.whatif_plot.axes()
+        if base is not None and base.t.size:
+            ax.plot(base.t * 1e9, base.v_rx * 1e3, color=SERIES[1], lw=1.0, label="base")
+        if r.t.size:
+            ax.plot(r.t * 1e9, r.v_rx * 1e3, color=SERIES[2], lw=1.4, label=r.whatif)
+        ax.set_xlabel("Time (ns)")
+        ax.set_ylabel("Crosstalk at the receiver (mV)")
+        ax.set_title(r.victim)
+        ax.legend(loc="upper right", fontsize=8)
+        self.whatif_plot.draw()
+
+
+# --- SI (Phase 4) -------------------------------------------------------------------
+
+def _si_job(*, board, project, xnets, settings, models, names, progress):
+    from tysa.sim.si import run_si
+    return run_si(board, project, xnets, names, settings=settings, models=models,
+                  progress=progress)
+
+
+SI_COLUMNS = ["Net", "Driver", "Z0 (Ω)", "Length (mm)", "Delay (ps)", "Overshoot (%)",
+              "Monotonic", "Series R (Ω)", "Overshoot with R (%)", "Eye height (V)"]
+SI_NUMERIC = (2, 3, 4, 5, 7, 8, 9)
+BUS_COLUMNS = ["Bus", "Nets", "Skew (ps)", "Round-trip margin (ns)", "Detail"]
+STUB_COLUMNS = ["Net", "X (mm)", "Y (mm)", "Stub (mm)", "Resonance (GHz)"]
+
+
+class SITab(_SimTab):
+    netPicked = Signal(str)
+
+    def __init__(self, window, notify, file_stem, start_dir, parent=None) -> None:
+        super().__init__(window, notify, file_stem, start_dir, "Check signal integrity",
+                         parent)
+        self.top.addWidget(QLabel("Nets:"))
+        self.patterns = QLineEdit()
+        self.patterns.setPlaceholderText("blank: the aggressors; or patterns, e.g. SCLK*, CS?")
+        self.patterns.setMinimumWidth(260)
+        self.top.addWidget(self.patterns)
+        split = QSplitter(Qt.Orientation.Vertical)
+        self.nets = _Table(SI_COLUMNS, SI_NUMERIC, "SI nets", self)
+        self.buses = _Table(BUS_COLUMNS, (2, 3), "SI buses", self)
+        self.stubs = _Table(STUB_COLUMNS, (1, 2, 3, 4), "Via stubs", self)
+        tables = QTabWidget()
+        for tbl, title in ((self.nets, "Nets, worst first"), (self.buses, "Bus timing"),
+                           (self.stubs, "Via stubs")):
+            w = QWidget()
+            wl = QVBoxLayout(w)
+            wl.addLayout(tbl.bar(title))
+            wl.addWidget(tbl.table)
+            tables.addTab(w, title.split(",")[0])
+        self.nets.table.itemSelectionChanged.connect(self._on_pick)
+        split.addWidget(tables)
+        plots = QSplitter(Qt.Orientation.Horizontal)
+        self.wave_plot = PlotCanvas()
+        self.eye_plot = PlotCanvas()
+        plots.addWidget(self.wave_plot)
+        plots.addWidget(self.eye_plot)
+        split.addWidget(plots)
+        split.setSizes([300, 400])
+        self.body.addWidget(split)
+
+    def run(self) -> None:
+        w = self.main
+        if not self.ready() or w.xnets is None:
+            return
+        from tysa.coupling import choose_signals
+        from tysa.signals import match_nets
+        pats = [p.strip() for p in self.patterns.text().split(",") if p.strip()]
+        if pats:
+            names = list(dict.fromkeys(w.xnets.of(n).name
+                                       for n in match_nets(w.board.nets, pats)))
+        else:
+            names, *_ = choose_signals(w.board, w.project, w.xnets)
+        self._start(_si_job, board=w.board, project=w.project, xnets=w.xnets,
+                    settings=self.settings(), models=self.models(), names=names)
+
+    def _on_done(self, res) -> None:
+        self.result = res
+        rows, keys = [], []
+        for r in res.nets:
+            mono = all(q.monotonic for q in r.receivers)
+            rows.append([
+                _item(r.net, flag=r.flagged), _item(r.driver), _item(f"{r.z0:.1f}", r.z0),
+                _item(f"{r.length_mm:.1f}", r.length_mm),
+                _item(f"{r.delay_s * 1e12:.0f}", r.delay_s * 1e12),
+                _item(f"{r.worst_overshoot * 100:.1f}", r.worst_overshoot * 100),
+                _item("yes" if mono else "NO", flag=not mono),
+                _item(f"{r.suggested_r:g}" if r.suggested_r else "-", r.suggested_r or 0.0),
+                _item("-" if r.overshoot_terminated is None
+                      else f"{r.overshoot_terminated * 100:.1f}",
+                      (r.overshoot_terminated or 0.0) * 100),
+                _item("-" if r.eye is None else f"{r.eye.height_v:.3g}",
+                      r.eye.height_v if r.eye else 0.0)])
+            keys.append(r.net)
+        self.nets.fill(rows, keys)
+        rows, keys = [], []
+        for b in res.buses:
+            m = b.round_trip_margin_s
+            rows.append([_item(b.name, flag=b.flagged), _item(", ".join(b.nets)),
+                         _item(f"{b.skew_s * 1e12:.0f}", b.skew_s * 1e12),
+                         _item("-" if m is None else f"{m * 1e9:.2f}", 0.0 if m is None
+                               else m * 1e9),
+                         _item(b.detail)])
+            keys.append(b.name)
+        self.buses.fill(rows, keys)
+        rows, keys = [], []
+        for i, v in enumerate(res.stubs):
+            rows.append([_item(v.net, flag=v.flagged), _item(f"{v.x:.2f}", v.x),
+                         _item(f"{v.y:.2f}", v.y), _item(f"{v.stub_mm:.2f}", v.stub_mm),
+                         _item(f"{v.f_res_hz / 1e9:.1f}", v.f_res_hz / 1e9)])
+            keys.append(str(i))
+        self.stubs.fill(rows, keys)
+        flagged = sum(r.flagged for r in res.nets)
+        self.status.setText(
+            f"{len(res.nets)} nets ({flagged} flagged), {len(res.buses)} buses, "
+            f"{len(res.stubs)} via stubs ({sum(v.flagged for v in res.stubs)} flagged)."
+            + (f" {len(res.skipped)} skipped." if res.skipped else ""))
+        if self.nets.table.rowCount():
+            self.nets.table.selectRow(0)
+        self.computed.emit()
+
+    def _on_pick(self) -> None:
+        key = self.nets.selected_key()
+        if key is None or self.result is None:
+            return
+        r = next((x for x in self.result.nets if x.net == key), None)
+        if r is None:
+            return
+        self.netPicked.emit(r.nets[0])
+        self.wave_plot.clear()
+        ax = self.wave_plot.axes()
+        for i, (pin, v) in enumerate(r.waves.items()):
+            n = len(r.t) // 2
+            ax.plot(r.t[:n] * 1e9, v[:n], color=SERIES[i % len(SERIES)], lw=1.2, label=pin)
+            if pin in r.waves_terminated:
+                ax.plot(r.t[:n] * 1e9, r.waves_terminated[pin][:n],
+                        color=SERIES[i % len(SERIES)], lw=1.0, ls="--",
+                        label=f"{pin}, {r.suggested_r:g} Ω series")
+        ax.set_xlabel("Time (ns)")
+        ax.set_ylabel("Receiver (V)")
+        ax.set_title(f"{r.net}: rising edge from {r.driver}")
+        if r.waves:
+            ax.legend(fontsize=8)
+        self.wave_plot.draw()
+        self.eye_plot.clear("" if r.eye_wave.size else
+                            "Eyes are drawn for the 20 nets with the most overshoot.")
+        if r.eye_wave.size:
+            _draw_eye(self.eye_plot, r.eye_wave, r.eye_spu, f"{r.net} at the clock rate")
+
+
+def _draw_eye(plot: PlotCanvas, wave: np.ndarray, spu: int, title: str) -> None:
+    from tysa.sim.eye import eye_diagram
+    ed = eye_diagram(wave, spu, max_traces=150)
+    ax = plot.axes()
+    ax.imshow(np.log1p(ed.counts), origin="lower", aspect="auto", extent=ed.extent,
+              cmap="magma", alpha=0.6)
+    # The folded traces over the density, so fast edges read as lines.
+    for tr in ed.traces:
+        ax.plot(ed.t_ui[: len(tr)], tr, color=SERIES[0], lw=0.4, alpha=0.35)
+    ax.set_xlabel("Time (UI)")
+    ax.set_ylabel("Voltage (V)")
+    ax.set_title(title)
+    plot.draw()
+
+
+# --- Channels (Phase 5) ---------------------------------------------------------------
+
+def _channel_job(*, board, project, settings, models, singles, progress):
+    from tysa.sim.channel import run_channels
+    return run_channels(board, project, singles=singles, settings=settings, models=models,
+                        progress=progress)
+
+
+CHANNEL_COLUMNS = ["Channel", "Kind", "Zdiff (Ω)", "Length (mm)", "Uncoupled (mm)",
+                   "Skew (ps)", "IL at Nyquist (dB)", "RL at Nyquist (dB)", "Eye height (V)",
+                   "Eye width (UI)", "PDA height (V)"]
+CHANNEL_NUMERIC = (3, 4, 5, 6, 7, 8, 9, 10)
+
+
+class ChannelTab(_SimTab):
+    def __init__(self, window, notify, file_stem, start_dir, parent=None) -> None:
+        super().__init__(window, notify, file_stem, start_dir, "Simulate channels", parent)
+        self.top.addWidget(QLabel("Also single-ended:"))
+        self.singles = QLineEdit()
+        self.singles.setPlaceholderText("net names, comma-separated")
+        self.singles.setMinimumWidth(200)
+        self.top.addWidget(self.singles)
+        self.export_btn = QPushButton("Export S-parameters…")
+        self.export_btn.setToolTip("Touchstone file of the selected channel's interconnect")
+        self.export_btn.clicked.connect(self.export_sparams)
+        self.top.addWidget(self.export_btn)
+        split = QSplitter(Qt.Orientation.Vertical)
+        self.chans = _Table(CHANNEL_COLUMNS, CHANNEL_NUMERIC, "Channels", self)
+        w = QWidget()
+        wl = QVBoxLayout(w)
+        wl.addLayout(self.chans.bar("Differential pairs and channels, worst first"))
+        wl.addWidget(self.chans.table)
+        self.chans.table.itemSelectionChanged.connect(self._on_pick)
+        split.addWidget(w)
+        plots = QSplitter(Qt.Orientation.Horizontal)
+        self.eye_plot = PlotCanvas()
+        self.sp_plot = PlotCanvas()
+        plots.addWidget(self.eye_plot)
+        plots.addWidget(self.sp_plot)
+        split.addWidget(plots)
+        split.setSizes([260, 420])
+        self.body.addWidget(split)
+
+    def run(self) -> None:
+        w = self.main
+        if not self.ready():
+            return
+        singles = [s.strip() for s in self.singles.text().split(",") if s.strip()]
+        self._start(_channel_job, board=w.board, project=w.project, settings=self.settings(),
+                    models=self.models(), singles=singles)
+
+    def _on_done(self, res) -> None:
+        self.result = res
+        rows, keys = [], []
+        for c in res.channels:
+            zr = c.zdiff_range
+            rows.append([
+                _item(c.name, flag=c.flagged), _item(c.kind),
+                _item("-" if zr is None else f"{zr[0]:.0f}-{zr[1]:.0f}"),
+                _item(f"{c.length_mm:.1f}", c.length_mm),
+                _item(f"{c.uncoupled_mm:.1f}", c.uncoupled_mm),
+                _item(f"{c.skew_s * 1e12:.1f}", c.skew_s * 1e12),
+                _item(f"{c.il_db_nyquist:.2f}", c.il_db_nyquist),
+                _item(f"{c.rl_db_nyquist:.1f}", c.rl_db_nyquist),
+                _item("-" if c.eye is None else f"{c.eye.height_v:.3g}",
+                      c.eye.height_v if c.eye else 0.0),
+                _item("-" if c.eye is None else f"{c.eye.width_ui:.2f}",
+                      c.eye.width_ui if c.eye else 0.0),
+                _item("-" if c.pda is None else f"{c.pda.height_v:.3g}",
+                      c.pda.height_v if c.pda else 0.0)])
+            keys.append(c.name)
+        self.chans.fill(rows, keys)
+        s = res.settings
+        self.status.setText(
+            f"{len(res.channels)} channels at {eng(s.data_rate_bps, 'b/s')}, PRBS"
+            f"{s.prbs_order}." + (f" {len(res.skipped)} skipped: "
+                                  + "; ".join(res.skipped[:3]) if res.skipped else "")
+            + ("" if res.channels else " The design declares no differential pairs and none "
+               "are named _P/_N or +/-; add single-ended nets above."))
+        if self.chans.table.rowCount():
+            self.chans.table.selectRow(0)
+        self.computed.emit()
+
+    def _selected(self):
+        key = self.chans.selected_key()
+        if key is None or self.result is None:
+            return None
+        return next((c for c in self.result.channels if c.name == key), None)
+
+    def _on_pick(self) -> None:
+        c = self._selected()
+        if c is None:
+            return
+        self.eye_plot.clear()
+        if c.eye_wave.size:
+            _draw_eye(self.eye_plot, c.eye_wave, c.eye_spu,
+                      f"{c.name} at {eng(c.data_rate, 'b/s')}")
+        self.sp_plot.clear()
+        ax = self.sp_plot.axes()
+        if c.freqs.size:
+            ax.plot(c.freqs / 1e9, 20 * np.log10(np.maximum(np.abs(c.sdd21), 1e-12)),
+                    color=SERIES[0], label="insertion (Sdd21)" if c.kind == "pair" else "S21")
+            ax.plot(c.freqs / 1e9, 20 * np.log10(np.maximum(np.abs(c.sdd11), 1e-12)),
+                    color=SERIES[1], label="return (Sdd11)" if c.kind == "pair" else "S11")
+            ax.axvline(c.data_rate / 2e9, color=_T()["fg_dim"], ls=":", lw=1)
+            ax.set_xlabel("Frequency (GHz)")
+            ax.set_ylabel("dB")
+            ax.set_title(f"{c.name}: bare interconnect")
+            ax.legend(fontsize=8)
+        self.sp_plot.draw()
+
+    def export_sparams(self) -> None:
+        c = self._selected()
+        w = self.main
+        if c is None or w.board is None:
+            self.notify("Run the channels and pick one first.")
+            return
+        n = 4 if c.kind == "pair" else 2
+        start = str(w.design.parent / f"{c.name}.s{n}p") if w.design else f"{c.name}.s{n}p"
+        path, _ = QFileDialog.getSaveFileName(self, "Export S-parameters", start,
+                                              f"Touchstone (*.s{n}p)")
+        if not path:
+            return
+        from tysa.sim.channel import export_sparams, pair_stretches
+        ports = []
+        for side in (c.tx, c.rx):
+            for pin in side.split(", "):
+                d, _, p = pin.rpartition(".")
+                ports.append((d, p))
+        stretches = pair_stretches(w.board, c.nets[0], c.nets[1]) if c.kind == "pair" else []
+        f = np.linspace(10e6, max(4 * c.data_rate, 10e9), 1000)
+        try:
+            export_sparams(w.board, c.nets, ports, path, freqs=f, stretches=stretches)
+        except Exception as e:  # noqa: BLE001 - shown to the user
+            self.notify(f"Export failed: {e}")
+            return
+        self.notify(f"Wrote {path}")

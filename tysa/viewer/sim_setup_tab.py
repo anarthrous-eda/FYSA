@@ -1,0 +1,521 @@
+"""The Simulation tab (SETUP): what to simulate and with which models.
+
+Three pages:
+
+* **Signals** - the signal rules (:mod:`tysa.signals`): aggressor and
+  victim net classes, picked from the design's classes, and name patterns
+  (wildcards with ranges, or ``re:`` regular expressions), with a live
+  count of the nets they match. Tags set on the board still apply too.
+* **Settings** - every :class:`tysa.sim.settings.SimSettings` value, in
+  groups, with units and help.
+* **Models** - per part: an IBIS file and component, PSRR, EMIRR, and
+  whether it is a regulator; per pin: a resistance / capacitance override
+  and a role; the PDN Touchstone file from FYPA with its port map.
+
+Every change is saved to the project file and marks the results out of
+date.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import fields
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from tysa.signals import SignalRules, rule_nets
+from tysa.sim.models import ModelSet
+from tysa.sim.settings import SimSettings, settings_fields
+
+log = logging.getLogger(__name__)
+
+PART_COLUMNS = ["Part", "IBIS file", "IBIS component", "PSRR (dB)", "EMIRR (dB)", "Regulator"]
+PIN_COLUMNS = ["Pin (PART.PIN)", "R to ground (Ω)", "C to ground (pF)", "Role"]
+PIN_ROLES = ("", "driver", "receiver", "source")
+
+
+def _float_or_none(text: str) -> float | None:
+    try:
+        return float(text.strip())
+    except ValueError:
+        return None
+
+
+class SimSetupTab(QWidget):
+    def __init__(self, window, parent=None) -> None:
+        super().__init__(parent)
+        self.main = window
+        self._loading = False
+        lay = QVBoxLayout(self)
+        self.pages = QTabWidget()
+        lay.addWidget(self.pages)
+        self.pages.addTab(self._build_signals(), "Signals")
+        self.pages.addTab(self._build_settings(), "Settings")
+        self.pages.addTab(self._build_models(), "Models")
+
+    # --- signals ------------------------------------------------------------------
+
+    def _class_list(self) -> QListWidget:
+        lst = QListWidget()
+        lst.itemChanged.connect(self._on_rules_changed)
+        return lst
+
+    def _build_signals(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        intro = QLabel(
+            "Choose aggressors and victims by rule: the design's net classes and net-name "
+            "patterns. Patterns are wildcards with ranges, e.g. <code>SIG_[0-3]?_*</code>, "
+            "or regular expressions written <code>re:...</code>; separate several with "
+            "commas. Nets tagged on the board are used as well.")
+        intro.setWordWrap(True)
+        intro.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(intro)
+        row = QHBoxLayout()
+        self.agg_classes = self._class_list()
+        self.vic_classes = self._class_list()
+        self.agg_patterns = QLineEdit()
+        self.vic_patterns = QLineEdit()
+        for title, lst, pat in (("Aggressors", self.agg_classes, self.agg_patterns),
+                                ("Victims", self.vic_classes, self.vic_patterns)):
+            g = QGroupBox(title)
+            gl = QVBoxLayout(g)
+            gl.addWidget(QLabel("Net classes"))
+            gl.addWidget(lst, 1)
+            gl.addWidget(QLabel("Name patterns"))
+            pat.setPlaceholderText("e.g. SCLK*, re:CS\\d+")
+            pat.editingFinished.connect(self._on_rules_changed)
+            gl.addWidget(pat)
+            row.addWidget(g, 1)
+        lay.addLayout(row, 1)
+        self.rules_count = QLabel("")
+        lay.addWidget(self.rules_count)
+        return w
+
+    def _rules(self) -> SignalRules:
+        def checked(lst: QListWidget) -> tuple[str, ...]:
+            return tuple(lst.item(i).text() for i in range(lst.count())
+                         if lst.item(i).checkState() == Qt.CheckState.Checked)
+
+        def pats(e: QLineEdit) -> tuple[str, ...]:
+            return tuple(p.strip() for p in e.text().split(",") if p.strip())
+        return SignalRules(checked(self.agg_classes), pats(self.agg_patterns),
+                           checked(self.vic_classes), pats(self.vic_patterns))
+
+    def _on_rules_changed(self, *_a) -> None:
+        if self._loading or self.main.project is None:
+            return
+        rules = self._rules()
+        if rules.to_dict() == SignalRules.from_dict(self.main.project.signal_rules).to_dict():
+            self._count_rules(rules)
+            return
+        self.main.project.signal_rules = rules.to_dict()
+        self._count_rules(rules)
+        self._changed()
+
+    def _count_rules(self, rules: SignalRules) -> None:
+        if self.main.board is None:
+            return
+        a, v = rule_nets(self.main.board, rules)
+        self.rules_count.setText(f"The rules match {len(a)} aggressor nets and {len(v)} "
+                                 "victim nets.")
+
+    # --- settings --------------------------------------------------------------------
+
+    def _build_settings(self) -> QWidget:
+        outer = QWidget()
+        ol = QVBoxLayout(outer)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        inner = QWidget()
+        grid = QHBoxLayout(inner)
+        self.setting_widgets: dict[str, QWidget] = {}
+        groups: dict[str, QFormLayout] = {}
+        cols = [QVBoxLayout(), QVBoxLayout()]
+        for c in cols:
+            grid.addLayout(c, 1)
+        for name, meta, default in settings_fields():
+            group = meta.get("group", "")
+            if group not in groups:
+                box = QGroupBox(group)
+                groups[group] = QFormLayout(box)
+                cols[len(groups) % 2 == 0].addWidget(box)
+            unit = meta.get("unit", "")
+            label = meta["label"] + (f" ({unit})" if unit else "")
+            if isinstance(default, bool):
+                wdg: QWidget = QCheckBox()
+                wdg.toggled.connect(self._on_settings_changed)
+            elif meta.get("choices"):
+                wdg = QComboBox()
+                wdg.addItems(list(meta["choices"]))
+                wdg.currentIndexChanged.connect(self._on_settings_changed)
+            else:
+                wdg = QLineEdit()
+                wdg.setMaximumWidth(160)
+                wdg.editingFinished.connect(self._on_settings_changed)
+            wdg.setToolTip(meta.get("help", ""))
+            lab = QLabel(label)
+            lab.setToolTip(meta.get("help", ""))
+            groups[group].addRow(lab, wdg)
+            self.setting_widgets[name] = wdg
+        for c in cols:
+            c.addStretch(1)
+        scroll.setWidget(inner)
+        ol.addWidget(scroll, 1)
+        bar = QHBoxLayout()
+        reset = QPushButton("Reset to defaults")
+        reset.clicked.connect(self._reset_settings)
+        bar.addStretch(1)
+        bar.addWidget(reset)
+        ol.addLayout(bar)
+        return outer
+
+    def _show_settings(self, s: SimSettings) -> None:
+        meta = {name: m for name, m, _ in settings_fields()}
+        for f in fields(SimSettings):
+            w = self.setting_widgets[f.name]
+            v = getattr(s, f.name)
+            scale = meta[f.name].get("scale", 1.0) or 1.0
+            if isinstance(w, QCheckBox):
+                w.setChecked(bool(v))
+            elif isinstance(w, QComboBox):
+                w.setCurrentText(str(v))
+            elif isinstance(w, QLineEdit):
+                w.setText(f"{v / scale:g}" if isinstance(v, (int, float)) else str(v))
+
+    def settings(self) -> SimSettings:
+        meta = {name: m for name, m, _ in settings_fields()}
+        base = SimSettings.from_dict(self.main.project.sim_settings if self.main.project
+                                     else None)
+        d = base.to_dict()
+        for f in fields(SimSettings):
+            w = self.setting_widgets[f.name]
+            scale = meta[f.name].get("scale", 1.0) or 1.0
+            if isinstance(w, QCheckBox):
+                d[f.name] = w.isChecked()
+            elif isinstance(w, QComboBox):
+                d[f.name] = w.currentText()
+            elif isinstance(w, QLineEdit):
+                cur = getattr(base, f.name)
+                if isinstance(cur, (int, float)) and not isinstance(cur, bool):
+                    v = _float_or_none(w.text())
+                    if v is not None:
+                        lo = meta[f.name].get("minimum")
+                        val = float(f"{v * scale:.12g}")
+                        if lo is not None:
+                            val = max(val, lo)
+                        if abs(val - cur) <= 1e-9 * max(abs(cur), 1e-30):
+                            val = cur          # unchanged (the display rounds)
+                        d[f.name] = int(round(val)) if isinstance(cur, int) else val
+                else:
+                    d[f.name] = w.text()
+        return SimSettings.from_dict(d)
+
+    def _on_settings_changed(self, *_a) -> None:
+        if self._loading or self.main.project is None:
+            return
+        s = self.settings()
+        new = s.changed()
+        self._loading = True
+        self._show_settings(s)
+        self._loading = False
+        if new != self.main.project.sim_settings:
+            self.main.project.sim_settings = new
+            self._changed()
+
+    def _reset_settings(self) -> None:
+        if self.main.project is None:
+            return
+        self.main.project.sim_settings = {}
+        self._loading = True
+        self._show_settings(SimSettings())
+        self._loading = False
+        self._changed()
+
+    # --- models ------------------------------------------------------------------------
+
+    def _build_models(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        g = QGroupBox("Parts")
+        gl = QVBoxLayout(g)
+        self.parts = QTableWidget(0, len(PART_COLUMNS))
+        self.parts.setHorizontalHeaderLabels(PART_COLUMNS)
+        self.parts.verticalHeader().setVisible(False)
+        self.parts.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.parts.itemChanged.connect(self._on_models_changed)
+        gl.addWidget(self.parts)
+        hb = QHBoxLayout()
+        self.part_edit = QLineEdit()
+        self.part_edit.setPlaceholderText("Designator, e.g. U3")
+        self.part_edit.setMaximumWidth(200)
+        add = QPushButton("Add part")
+        add.clicked.connect(self._add_part)
+        ibis = QPushButton("IBIS file for selected…")
+        ibis.clicked.connect(self._browse_ibis)
+        rm = QPushButton("Remove selected")
+        rm.clicked.connect(lambda: self._remove_selected(self.parts))
+        for x in (self.part_edit, add, ibis, rm):
+            hb.addWidget(x)
+        hb.addStretch(1)
+        gl.addLayout(hb)
+        lay.addWidget(g, 2)
+
+        g = QGroupBox("Pin overrides")
+        gl = QVBoxLayout(g)
+        self.pins = QTableWidget(0, len(PIN_COLUMNS))
+        self.pins.setHorizontalHeaderLabels(PIN_COLUMNS)
+        self.pins.verticalHeader().setVisible(False)
+        self.pins.itemChanged.connect(self._on_models_changed)
+        gl.addWidget(self.pins)
+        hb = QHBoxLayout()
+        self.pin_edit = QLineEdit()
+        self.pin_edit.setPlaceholderText("PART.PIN, e.g. U3.7")
+        self.pin_edit.setMaximumWidth(200)
+        add = QPushButton("Add pin")
+        add.clicked.connect(self._add_pin)
+        rm = QPushButton("Remove selected")
+        rm.clicked.connect(lambda: self._remove_selected(self.pins))
+        for x in (self.pin_edit, add, rm):
+            hb.addWidget(x)
+        hb.addStretch(1)
+        gl.addLayout(hb)
+        lay.addWidget(g, 1)
+
+        g = QGroupBox("Power distribution (FYPA Touchstone)")
+        gl = QVBoxLayout(g)
+        hb = QHBoxLayout()
+        self.pdn_path = QLineEdit()
+        self.pdn_path.setPlaceholderText("No file: each rail's impedance is estimated")
+        self.pdn_path.editingFinished.connect(self._on_models_changed)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse_pdn)
+        hb.addWidget(self.pdn_path, 1)
+        hb.addWidget(browse)
+        gl.addLayout(hb)
+        self.pdn_ports = QTableWidget(0, 2)
+        self.pdn_ports.setHorizontalHeaderLabels(["Touchstone port", "Maps to (PART.PIN or "
+                                                  "rail:NAME)"])
+        self.pdn_ports.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.pdn_ports.verticalHeader().setVisible(False)
+        self.pdn_ports.itemChanged.connect(self._on_models_changed)
+        gl.addWidget(self.pdn_ports)
+        lay.addWidget(g, 1)
+        return w
+
+    def _remove_selected(self, table: QTableWidget) -> None:
+        rows = sorted({i.row() for i in table.selectedIndexes()}, reverse=True)
+        for r in rows:
+            table.removeRow(r)
+        self._on_models_changed()
+
+    def _add_part(self) -> None:
+        des = self.part_edit.text().strip()
+        if not des:
+            return
+        self._loading = True
+        r = self.parts.rowCount()
+        self.parts.insertRow(r)
+        self._fill_part_row(r, des, {})
+        self._loading = False
+        self.part_edit.clear()
+        self._on_models_changed()
+
+    def _fill_part_row(self, r: int, des: str, spec: dict) -> None:
+        self.parts.setItem(r, 0, QTableWidgetItem(des))
+        self.parts.setItem(r, 1, QTableWidgetItem(str(spec.get("ibis") or "")))
+        self.parts.setItem(r, 2, QTableWidgetItem(str(spec.get("component") or "")))
+        self.parts.setItem(r, 3, QTableWidgetItem("" if spec.get("psrr_db") is None
+                                                  else f"{spec['psrr_db']:g}"))
+        self.parts.setItem(r, 4, QTableWidgetItem("" if spec.get("emirr_db") is None
+                                                  else f"{spec['emirr_db']:g}"))
+        reg = QTableWidgetItem("")
+        reg.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+        reg.setCheckState(Qt.CheckState.Checked if spec.get("regulator")
+                          else Qt.CheckState.Unchecked)
+        self.parts.setItem(r, 5, reg)
+
+    def _add_pin(self) -> None:
+        key = self.pin_edit.text().strip()
+        if "." not in key:
+            return
+        self._loading = True
+        r = self.pins.rowCount()
+        self.pins.insertRow(r)
+        self._fill_pin_row(r, key, {})
+        self._loading = False
+        self.pin_edit.clear()
+        self._on_models_changed()
+
+    def _fill_pin_row(self, r: int, key: str, spec: dict) -> None:
+        self.pins.setItem(r, 0, QTableWidgetItem(key))
+        self.pins.setItem(r, 1, QTableWidgetItem("" if spec.get("r") is None
+                                                 else f"{spec['r']:g}"))
+        self.pins.setItem(r, 2, QTableWidgetItem("" if spec.get("c") is None
+                                                 else f"{spec['c'] * 1e12:g}"))
+        combo = QComboBox()
+        combo.addItems(list(PIN_ROLES))
+        combo.setCurrentText(str(spec.get("role") or ""))
+        combo.currentIndexChanged.connect(self._on_models_changed)
+        self.pins.setCellWidget(r, 3, combo)
+
+    def _browse_ibis(self) -> None:
+        rows = sorted({i.row() for i in self.parts.selectedIndexes()})
+        if not rows:
+            return
+        start = str(self.main.design.parent) if self.main.design else ""
+        path, _ = QFileDialog.getOpenFileName(self, "IBIS model", start,
+                                              "IBIS (*.ibs *.IBS);;All files (*)")
+        if path:
+            item = self.parts.item(rows[0], 1)
+            if item is not None:
+                item.setText(path)
+
+    def _browse_pdn(self) -> None:
+        start = str(self.main.design.parent) if self.main.design else ""
+        path, _ = QFileDialog.getOpenFileName(self, "PDN Touchstone (from FYPA)", start,
+                                              "Touchstone (*.s*p *.ts);;All files (*)")
+        if path:
+            self.pdn_path.setText(path)
+            self._load_pdn_ports(path, {})
+            self._on_models_changed()
+
+    def _load_pdn_ports(self, path: str, mapping: dict) -> None:
+        names: list[str] = list(mapping)
+        try:
+            from tysa.sim.touchstone import read_touchstone
+            names = list(dict.fromkeys([*read_touchstone(path).ports, *names]))
+        except Exception as e:  # noqa: BLE001 - a missing file just shows the saved map
+            log.info("PDN Touchstone not read: %s", e)
+        was = self._loading
+        self._loading = True
+        self.pdn_ports.setRowCount(len(names))
+        for i, n in enumerate(names):
+            it = QTableWidgetItem(n)
+            it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.pdn_ports.setItem(i, 0, it)
+            self.pdn_ports.setItem(i, 1, QTableWidgetItem(str(mapping.get(n, ""))))
+        self._loading = was
+
+    def model_set(self) -> ModelSet:
+        parts: dict[str, dict] = {}
+        for r in range(self.parts.rowCount()):
+            cells = [self.parts.item(r, c) for c in range(len(PART_COLUMNS))]
+            des = cells[0].text().strip() if cells[0] else ""
+            if not des:
+                continue
+            spec: dict = {}
+            if cells[1] and cells[1].text().strip():
+                spec["ibis"] = cells[1].text().strip()
+            if cells[2] and cells[2].text().strip():
+                spec["component"] = cells[2].text().strip()
+            for key, col in (("psrr_db", 3), ("emirr_db", 4)):
+                cell = cells[col]
+                v = _float_or_none(cell.text()) if cell else None
+                if v is not None:
+                    spec[key] = v
+            reg = cells[5]
+            if reg is not None and reg.checkState() == Qt.CheckState.Checked:
+                spec["regulator"] = True
+            parts[des] = spec
+        pins: dict[str, dict] = {}
+        for r in range(self.pins.rowCount()):
+            k = self.pins.item(r, 0)
+            if k is None or "." not in k.text():
+                continue
+            spec = {}
+            rv = self.pins.item(r, 1)
+            cv = self.pins.item(r, 2)
+            v = _float_or_none(rv.text()) if rv else None
+            if v is not None:
+                spec["r"] = v
+            v = _float_or_none(cv.text()) if cv else None
+            if v is not None:
+                spec["c"] = v * 1e-12
+            combo = self.pins.cellWidget(r, 3)
+            if isinstance(combo, QComboBox) and combo.currentText():
+                spec["role"] = combo.currentText()
+            pins[k.text().strip()] = spec
+        pdn: dict = {}
+        if self.pdn_path.text().strip():
+            pdn["touchstone"] = self.pdn_path.text().strip()
+            ports = {}
+            for r in range(self.pdn_ports.rowCount()):
+                a, b = self.pdn_ports.item(r, 0), self.pdn_ports.item(r, 1)
+                if a and b and b.text().strip():
+                    ports[a.text()] = b.text().strip()
+            pdn["ports"] = ports
+        return ModelSet(pins=pins, parts=parts, pdn=pdn)
+
+    def _on_models_changed(self, *_a) -> None:
+        if self._loading or self.main.project is None:
+            return
+        new = self.model_set().to_dict()
+        if new != self.main.project.models:
+            self.main.project.models = new
+            self._changed()
+
+    # --- loading / saving ---------------------------------------------------------------
+
+    def set_board(self, board, project) -> None:
+        from tysa.importers.netclasses import design_classes
+        self._loading = True
+        try:
+            rules = SignalRules.from_dict(project.signal_rules)
+            classes = sorted(design_classes(board).net_classes) if board is not None else []
+            for lst, chosen in ((self.agg_classes, rules.aggressor_classes),
+                                (self.vic_classes, rules.victim_classes)):
+                lst.clear()
+                names = list(dict.fromkeys([*classes, *chosen]))
+                for name in names:
+                    it = QListWidgetItem(name)
+                    it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    it.setCheckState(Qt.CheckState.Checked if name in chosen
+                                     else Qt.CheckState.Unchecked)
+                    lst.addItem(it)
+                if not names:
+                    it = QListWidgetItem("(the design has no net classes)")
+                    it.setFlags(Qt.ItemFlag.NoItemFlags)
+                    lst.addItem(it)
+            self.agg_patterns.setText(", ".join(rules.aggressor_patterns))
+            self.vic_patterns.setText(", ".join(rules.victim_patterns))
+            self._show_settings(SimSettings.from_dict(project.sim_settings))
+            ms = ModelSet.from_dict(project.models)
+            self.parts.setRowCount(0)
+            for des, spec in sorted(ms.parts.items()):
+                r = self.parts.rowCount()
+                self.parts.insertRow(r)
+                self._fill_part_row(r, des, spec)
+            self.pins.setRowCount(0)
+            for key, spec in sorted(ms.pins.items()):
+                r = self.pins.rowCount()
+                self.pins.insertRow(r)
+                self._fill_pin_row(r, key, spec)
+            self.pdn_path.setText(str(ms.pdn.get("touchstone") or ""))
+            self._load_pdn_ports(self.pdn_path.text(), dict(ms.pdn.get("ports") or {}))
+        finally:
+            self._loading = False
+        self._count_rules(SignalRules.from_dict(project.signal_rules))
+
+    def _changed(self) -> None:
+        self.main._save_project()
+        self.main._mark_results_stale()

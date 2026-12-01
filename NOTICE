@@ -50,7 +50,9 @@ fypa/viewer/panels/layers.py and overlays.py, fypa/viewer/overlays.py's row
 definitions and default colours, fypa/altium/loader.py's overlay records).
 
 The viewer's layer colours, hotkey and mouse conventions, and OpenGL surface
-setup follow FYPA's viewer (fypa/viewer/, fypa/gl_mesh_viewer.py).
+setup follow FYPA's viewer (fypa/viewer/, fypa/gl_mesh_viewer.py). The result
+tabs' plots follow FYPA's impedance views (fypa/viewer/tabs/impedance_views.py:
+matplotlib's Qt canvas and toolbar, axes styled from the theme).
 
 The example designs in ExampleDesigns/Sandbox and ExampleDesigns/KiCad_Sandbox
 are copied from FYPA's ExampleDesigns.

@@ -1,0 +1,185 @@
+"""Simulation settings, saved in the project file (``sim_settings``).
+
+One flat dataclass; each field carries its label, unit, group and help in
+its metadata, so the GUI builds its forms from here and the report lists
+every assumption with the value used. Values are SI (s, Hz, V, ohm, F)
+and the forms show them in friendlier units through ``scale``.
+
+Defaults are the recommendations made when the simulation phases were
+built (and are listed in the report's assumptions):
+
+* aggressors switch as a 50 MHz clock with 1 ns edges at 3.3 V from a
+  40 ohm driver, and load each receiver with 5 pF;
+* a pin with no model and no override is 1 kohm to AC ground (the
+  maintainer's instruction for victims whose source and load cannot be
+  read from the design);
+* conductor and dielectric losses on, 1 um rms copper roughness;
+* in-band noise is measured up to the victim's own filter corner
+  (found from the circuit), unless a band is set.
+"""
+from __future__ import annotations
+
+from dataclasses import MISSING, asdict, dataclass, field, fields
+from typing import Any
+
+
+def _f(default: Any, label: str, unit: str = "", group: str = "", help: str = "",
+       scale: float = 1.0, minimum: float | None = None, choices: tuple[str, ...] = ()):
+    return field(default=default, metadata={
+        "label": label, "unit": unit, "group": group, "help": help, "scale": scale,
+        "minimum": minimum, "choices": choices})
+
+
+AGG = "Aggressor drive"
+VIC = "Victims"
+LOSS = "Losses"
+SUP = "Supply path"
+TIM = "Timing"
+CHAN = "Channel"
+SIM = "Simulation"
+
+
+@dataclass(frozen=True)
+class SimSettings:
+    # --- aggressors ----------------------------------------------------------
+    clock_hz: float = _f(50e6, "Clock frequency", "MHz", AGG,
+                         "Switching rate of the aggressor buses.", 1e6, 1.0)
+    rise_s: float = _f(1e-9, "Edge rate (10-90 %)", "ns", AGG,
+                       "Rise and fall time of the aggressor drivers.", 1e-9, 1e-12)
+    v_io: float = _f(3.3, "Signal swing", "V", AGG, "Aggressor logic swing.", 1.0, 0.0)
+    driver_r_ohm: float = _f(40.0, "Driver output resistance", "Ω", AGG,
+                             "Used where a driver has no IBIS model.", 1.0, 0.0)
+    receiver_c_f: float = _f(5e-12, "Receiver input capacitance", "pF", AGG,
+                             "Used where a receiver has no IBIS model.", 1e-12, 0.0)
+    pattern: str = _f("burst", "Activity", "", AGG,
+                      "clock: the aggressors toggle all the time. burst: a transfer of "
+                      "N clock cycles every frame (sets the in-band content).",
+                      choices=("clock", "burst"))
+    burst_cycles: int = _f(24, "Cycles per transfer", "", AGG,
+                           "Clock cycles in one transfer (burst activity).", 1.0, 1)
+    frame_s: float = _f(10e-6, "Transfer period", "µs", AGG,
+                        "One transfer every this long (burst activity).", 1e-6, 1e-9)
+    # --- victims -------------------------------------------------------------
+    unknown_pin_ohm: float = _f(1000.0, "Unmodelled pin impedance", "Ω", VIC,
+                                "An active pin with no model and no override: this "
+                                "resistance to AC ground.", 1.0, 1e-3)
+    band_hz: float = _f(0.0, "In-band limit", "kHz", VIC,
+                        "Upper edge of the victim's signal band; 0 finds it from the "
+                        "victim's filter.", 1e3, 0.0)
+    emirr_db: float = _f(60.0, "Default EMIRR", "dB", VIC,
+                         "EMI rejection of victim amplifier inputs (rectified offset "
+                         "estimate) where a part has none set.", 1.0, 0.0)
+    max_aggressors: int = _f(8, "Aggressors per victim", "", VIC,
+                             "Strongest coupled aggressors simulated for each victim.",
+                             1.0, 1)
+    noise_limit_v: float = _f(1e-3, "Noise limit (peak)", "mV", VIC,
+                              "Peak noise at the victim's receiver above this is flagged.",
+                              1e-3, 0.0)
+    # --- losses ----------------------------------------------------------------
+    losses: bool = _f(True, "Model losses", "", LOSS,
+                      "Conductor (skin effect, roughness) and dielectric losses.")
+    roughness_um: float = _f(1.0, "Copper roughness (rms)", "µm", LOSS,
+                             "Hammerstad roughness of the trace copper.", 1e-6, 0.0)
+    # --- supply ------------------------------------------------------------------
+    vrm_r_ohm: float = _f(2e-3, "Regulator output resistance", "mΩ", SUP,
+                          "Estimated PDN: regulator output, where no Touchstone is "
+                          "given.", 1e-3, 0.0)
+    vrm_l_h: float = _f(20e-9, "Regulator output inductance", "nH", SUP,
+                        "Estimated PDN: regulator loop inductance.", 1e-9, 0.0)
+    cap_esl_h: float = _f(0.6e-9, "Decoupling capacitor ESL", "nH", SUP,
+                          "Mounted inductance of each decoupling capacitor.", 1e-9, 0.0)
+    cap_esr_ohm: float = _f(15e-3, "Decoupling capacitor ESR", "mΩ", SUP, "", 1e-3, 0.0)
+    psrr_dc_db: float = _f(80.0, "Default device PSRR at DC", "dB", SUP,
+                           "Victim device supply rejection where none is set.", 1.0, 0.0)
+    psrr_corner_hz: float = _f(1e3, "Default PSRR corner", "kHz", SUP,
+                               "PSRR falls 20 dB/decade above this.", 1e3, 1.0)
+    ldo_psrr_db: float = _f(60.0, "Default regulator PSRR", "dB", SUP,
+                            "Upstream-to-downstream rejection of a regulator between "
+                            "rails, flat to its corner.", 1.0, 0.0)
+    ldo_corner_hz: float = _f(100e3, "Regulator PSRR corner", "kHz", SUP, "", 1e3, 1.0)
+    # --- timing ------------------------------------------------------------------
+    tco_s: float = _f(5e-9, "Clock-to-output (tco)", "ns", TIM, "", 1e-9, 0.0)
+    tsu_s: float = _f(3e-9, "Setup time", "ns", TIM, "", 1e-9, 0.0)
+    th_s: float = _f(1e-9, "Hold time", "ns", TIM, "", 1e-9, 0.0)
+    max_skew_s: float = _f(100e-12, "Group skew limit", "ps", TIM,
+                           "Delay spread within a bus or pair above this is flagged.",
+                           1e-12, 0.0)
+    overshoot_limit: float = _f(0.15, "Overshoot limit", "%", TIM,
+                                "Fraction of the swing.", 0.01, 0.0)
+    # --- channel --------------------------------------------------------------------
+    data_rate_bps: float = _f(1e9, "Data rate", "Gb/s", CHAN,
+                              "Channel analysis bit rate.", 1e9, 1.0)
+    prbs_order: int = _f(7, "PRBS order", "", CHAN, "", 1.0, 7,
+                         choices=("7", "9", "11", "15"))
+    tx_swing_v: float = _f(0.8, "Transmitter swing", "V", CHAN,
+                           "Single-ended swing (each leg of a pair).", 1.0, 0.0)
+    tx_r_ohm: float = _f(50.0, "Transmitter impedance", "Ω", CHAN,
+                         "Per leg; a pair's receiver is 2× this differential.", 1.0, 1.0)
+    tx_rise_s: float = _f(50e-12, "Transmitter edge (10-90 %)", "ps", CHAN, "", 1e-12, 1e-13)
+    zdiff_target_ohm: float = _f(100.0, "Differential impedance target", "Ω", CHAN,
+                                 "A coupled pair section outside the tolerance is flagged.",
+                                 1.0, 1.0)
+    zdiff_tol_pct: float = _f(10.0, "Differential impedance tolerance", "%", CHAN, "",
+                              1.0, 0.0)
+    ffe_taps: str = _f("", "TX FFE taps", "", CHAN,
+                       "Comma-separated, e.g. -0.1, 0.8, -0.1 (blank: none).")
+    ctle_db: float = _f(0.0, "CTLE peaking", "dB", CHAN,
+                        "Receiver CTLE boost at Nyquist (0: none).", 1.0, 0.0)
+    via_stub_factor: float = _f(3.0, "Via stub margin", "×", CHAN,
+                                "A stub whose quarter-wave resonance is below this many "
+                                "times the signal's knee frequency is flagged.", 1.0, 1.0)
+    # --- simulation -------------------------------------------------------------------
+    f_max_hz: float = _f(0.0, "Highest frequency", "GHz", SIM,
+                         "0 picks it from the fastest edge (5 / rise time).", 1e9, 0.0)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | None) -> SimSettings:
+        d = d or {}
+        kw: dict[str, Any] = {}
+        for f in fields(cls):
+            if f.name not in d:
+                continue
+            default = f.default if f.default is not MISSING else None
+            try:
+                v = d[f.name]
+                if isinstance(default, bool):
+                    kw[f.name] = bool(v)
+                elif isinstance(default, int):
+                    kw[f.name] = int(v)
+                elif isinstance(default, float):
+                    kw[f.name] = float(v)
+                else:
+                    kw[f.name] = str(v)
+            except (TypeError, ValueError):
+                continue
+        return cls(**kw)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    def changed(self) -> dict[str, Any]:
+        """Only the values that differ from the defaults (what the project
+        file keeps)."""
+        base = SimSettings()
+        return {k: v for k, v in asdict(self).items() if getattr(base, k) != v}
+
+    def fmax(self, rise_s: float | None = None) -> float:
+        if self.f_max_hz > 0:
+            return self.f_max_hz
+        return 5.0 / max(rise_s or self.rise_s, 1e-12)
+
+    def ffe(self) -> list[float]:
+        out = []
+        for s in self.ffe_taps.replace(";", ",").split(","):
+            s = s.strip()
+            if s:
+                try:
+                    out.append(float(s))
+                except ValueError:
+                    continue
+        return out
+
+
+def settings_fields() -> list[tuple[str, dict[str, Any], Any]]:
+    """``(name, metadata, default)`` for every setting, in order."""
+    return [(f.name, dict(f.metadata), f.default) for f in fields(SimSettings)]

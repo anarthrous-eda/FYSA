@@ -244,6 +244,21 @@ def _coupling(r: Report, n: int) -> str:
     return "\n".join(out)
 
 
+def _sim_section(sec, n: int) -> str:
+    head = "".join(f"<th>{esc(c)}</th>" for c in sec.columns) + "<th>Check</th>"
+    rows = []
+    for cells, st in zip(sec.rows, sec.statuses, strict=False):
+        cls = " class='row-warn'" if st == WARN else ""
+        rows.append(f"<tr{cls}>" + "".join(f"<td>{esc(str(c))}</td>" for c in cells)
+                    + f"<td>{chip(st, st.lower())}</td></tr>")
+    body = "".join(rows) or (f"<tr><td colspan='{len(sec.columns) + 1}' class='muted'>"
+                             "Nothing to list.</td></tr>")
+    return (f'<h2 id="{esc(sec.id)}">{n} · {esc(sec.title)}</h2>'
+            f'<p class="muted">{esc(sec.note)}</p>'
+            f"<div class='scroll'><table><thead><tr>{head}</tr></thead>"
+            f"<tbody>{body}</tbody></table></div>")
+
+
 def _assumptions(r: Report, n: int) -> str:
     items = "".join(f"<li>{esc(a)}</li>" for a in r.assumptions)
     return f'<h2 id="assumptions">{n} · Assumptions and limits</h2><ul>{items}</ul>'
@@ -266,6 +281,9 @@ def render_html(r: Report) -> str:
         n += 1
     if r.coupling or r.coupling_note:
         out.append(_coupling(r, n))
+        n += 1
+    for sec in r.sim_sections:
+        out.append(_sim_section(sec, n))
         n += 1
     if r.whatifs:
         out.append(_whatifs(r, n))

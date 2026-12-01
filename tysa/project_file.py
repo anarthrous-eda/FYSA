@@ -85,6 +85,14 @@ class ProjectFile:
     what_ifs: list[dict[str, Any]] = field(default_factory=list)
     # Report settings (target impedance, tolerance, author ...); additive.
     report_settings: dict[str, Any] = field(default_factory=dict)
+    # Signals chosen by rule (tysa.signals.SignalRules.to_dict): aggressor /
+    # victim net classes and name patterns; additive.
+    signal_rules: dict[str, Any] = field(default_factory=dict)
+    # Simulation settings (tysa.sim.settings.SimSettings.to_dict); additive.
+    sim_settings: dict[str, Any] = field(default_factory=dict)
+    # Part and pin models for simulation (tysa.sim.models.ModelSet.to_dict):
+    # pin R/C overrides, IBIS assignments, PSRR, the PDN Touchstone; additive.
+    models: dict[str, Any] = field(default_factory=dict)
 
     # --- tags ----------------------------------------------------------------
 
@@ -128,6 +136,9 @@ class ProjectFile:
             "viewer_settings": dict(self.viewer_settings),
             "what_ifs": [dict(w) for w in self.what_ifs],
             "report_settings": dict(self.report_settings),
+            "signal_rules": dict(self.signal_rules),
+            "sim_settings": dict(self.sim_settings),
+            "models": _models_rel(self.models, base),
         }
 
     def save(self, path: str | Path) -> None:
@@ -162,6 +173,9 @@ class ProjectFile:
             viewer_settings=dict(doc.get("viewer_settings") or {}),
             what_ifs=[dict(w) for w in doc.get("what_ifs") or () if isinstance(w, dict)],
             report_settings=dict(doc.get("report_settings") or {}),
+            signal_rules=dict(doc.get("signal_rules") or {}),
+            sim_settings=dict(doc.get("sim_settings") or {}),
+            models=_models_abs(dict(doc.get("models") or {}), path.parent),
         )
 
 
@@ -243,6 +257,27 @@ def _load_rules(raw: Any) -> dict[str, float | None]:
                 out[k] = None if raw[k] is None else float(raw[k])
             except (TypeError, ValueError):
                 continue
+    return out
+
+
+def _models_rel(models: dict[str, Any], base: Path) -> dict[str, Any]:
+    """Model file paths (IBIS, Touchstone) written relative to the project."""
+    return _map_model_paths(models, lambda p: _rel(p, base))
+
+
+def _models_abs(models: dict[str, Any], base: Path) -> dict[str, Any]:
+    return _map_model_paths(models, lambda p: _abs(p, base))
+
+
+def _map_model_paths(models: dict[str, Any], fn) -> dict[str, Any]:
+    import copy
+    out = copy.deepcopy(models)
+    for part in (out.get("parts") or {}).values():
+        if isinstance(part, dict) and part.get("ibis"):
+            part["ibis"] = fn(part["ibis"])
+    pdn = out.get("pdn")
+    if isinstance(pdn, dict) and pdn.get("touchstone"):
+        pdn["touchstone"] = fn(pdn["touchstone"])
     return out
 
 

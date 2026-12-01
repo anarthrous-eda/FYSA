@@ -118,6 +118,8 @@ class Stretch:
     a1: tuple[float, float]
     v0: tuple[float, float]
     v1: tuple[float, float]
+    agg_width_mm: float = 0.0
+    vic_width_mm: float = 0.0
 
 
 @dataclass
@@ -236,14 +238,24 @@ def _overlap(a: Seg, v: Seg, cos_tol: float) -> tuple[float, float, tuple, tuple
 
 def choose_signals(board: Board, project: ProjectFile, xnets: XnetResult
                    ) -> tuple[list[str], str, list[str], str]:
+    """Aggressors and victims, each with where they came from. Tags and the
+    project's signal rules (net classes, name patterns) are combined; with
+    neither, aggressors are suggested from names and every other signal is
+    a victim."""
+    from tysa.signals import SignalRules, rule_xnets
     tags = resolve_tags(project.net_tags, xnets)
-    aggs = tags.aggressors
-    agg_from = "tags"
+    rules = SignalRules.from_dict(project.signal_rules)
+    r_aggs, r_vics = rule_xnets(board, xnets, rules)
+    aggs = list(dict.fromkeys([*tags.aggressors, *r_aggs]))
+    agg_from = ("tags and rules" if tags.aggressors and r_aggs
+                else "rules" if r_aggs else "tags")
     if not aggs:
         aggs = [s.xnet for s in suggest_aggressors(board, xnets, tags.by_xnet)]
         agg_from = "suggested"
-    vics = [v for v in tags.victims if v not in aggs]
-    vic_from = "tags"
+    agg_set = set(aggs)
+    vics = [v for v in dict.fromkeys([*tags.victims, *r_vics]) if v not in agg_set]
+    vic_from = ("tags and rules" if tags.victims and r_vics
+                else "rules" if r_vics else "tags")
     if not vics:
         vics = [x.name for x in xnets.xnets if x.name not in set(aggs)]
         vic_from = "all other signals"
@@ -333,7 +345,8 @@ def run_scan(board: Board, project: ProjectFile, settings: ScanSettings | None =
                     aggressor=a.xnet, victim=v.xnet, agg_net=a.net, vic_net=v.net,
                     kind=kind, agg_layer=a.layer_id, vic_layer=lid, length_mm=length,
                     spacing_mm=spacing, k_l=kl, k_c=kc, next=nxt, fext=fxt,
-                    a0=a0, a1=a1, v0=v0, v1=v1))
+                    a0=a0, a1=a1, v0=v0, v1=v1, agg_width_mm=a.width_mm,
+                    vic_width_mm=v.width_mm))
     save_curves(curves, cache_dir)
     ranked = sorted(pairs.values(), key=lambda p: -p.score)
     log.info("Coupling scan: %d coupled pairs, %d field solves", len(ranked), curves.solves)

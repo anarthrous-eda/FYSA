@@ -321,6 +321,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--author", help="Prepared by")
     sp.add_argument("--revision", help="Design revision")
     sp.add_argument("--json", action="store_true", help="Also write the numbers as JSON")
+    sp.add_argument("--noise", action="store_true",
+                    help="Include the crosstalk and supply noise simulation")
+    sp.add_argument("--si", action="store_true",
+                    help="Include reflections, bus timing and via stubs")
+    sp.add_argument("--channels", action="store_true",
+                    help="Include differential pairs and channels")
     sp.add_argument("--fail-exit", action="store_true",
                     help="Exit with status 1 when the report has a failure")
     sp = design_cmd("tags", "Aggressor / victim tags, and aggressor suggestions")
@@ -332,6 +338,8 @@ def build_parser() -> argparse.ArgumentParser:
                     metavar=("NET", "TAG"),
                     help="Tag the extended net containing NET as aggressor, "
                          "victim or none, and save (repeatable)")
+    from tysa.cli_sim import add_parsers
+    add_parsers(sub, design_cmd)
     return p
 
 
@@ -382,7 +390,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         settings = ReportSettings.from_dict(project.report_settings)
         for key, value in (("z0_target", args.target), ("z0_tol_pct", args.tol),
                            ("scope", args.scope), ("detail", args.detail),
-                           ("author", args.author), ("revision", args.revision)):
+                           ("author", args.author), ("revision", args.revision),
+                           ("include_noise", args.noise or None),
+                           ("include_si", args.si or None),
+                           ("include_channels", args.channels or None)):
             if value is not None:
                 setattr(settings, key, value)
         report = build_report(board, project, settings)
@@ -392,6 +403,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         for path in written:
             print(f"Wrote {path}")
         return 1 if args.fail_exit and sev == FAIL else 0
+    elif args.command in ("rules", "noise", "si", "channel", "sparams"):
+        from tysa.cli_sim import run as run_sim
+        out, changed = run_sim(args.command, board, project, args)
+        if changed:
+            out += f"\nSaved {save_beside(project, args.design)}"
     elif args.command == "impedance":
         out = cmd_impedance(board, args.net, args.layer, args.width, args.gap)
     elif args.command == "xnets":

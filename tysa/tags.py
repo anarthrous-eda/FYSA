@@ -8,11 +8,11 @@ another victim) and tags on nets the design no longer has.
 
 :func:`suggest_aggressors` proposes digital aggressors from net names: SPI
 (clock, data, chip select), QSPI and other clocks. Names on real boards fuse
-the function with a channel or bus letter (``SCLK31``, ``MOSIA7``,
-``CS1_DAC``), so the patterns match a function word at the start of a name
+the function with a channel or bus letter (``SCLKZ9``, ``MOSIZ5``,
+``CS5_FLASH``), so the patterns match a function word at the start of a name
 or after a separator; a short word such as ``CS`` must be followed by a
-digit, a separator, the end, or a letter and a digit (``CS24``, ``CS_STM``,
-``CSA7``), so ``CSENSE`` is not taken.
+digit, a separator, the end, or a letter and a digit (``CS42``, ``CS_MCU``,
+``CSB2``), so ``CSENSE`` is not taken.
 """
 from __future__ import annotations
 

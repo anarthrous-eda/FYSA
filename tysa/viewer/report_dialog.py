@@ -39,6 +39,15 @@ class ReportDialog(QDialog):
         self.detail.setCurrentIndex(1 if settings.detail == "failing" else 0)
         self.whatifs = QCheckBox("Include What-If scenarios")
         self.whatifs.setChecked(settings.include_whatifs)
+        self.noise = QCheckBox("Include crosstalk and supply noise (Noise tab)")
+        self.noise.setChecked(settings.include_noise)
+        self.si = QCheckBox("Include reflections, timing and via stubs (SI tab)")
+        self.si.setChecked(settings.include_si)
+        self.channels = QCheckBox("Include differential pairs and channels (Channels tab)")
+        self.channels.setChecked(settings.include_channels)
+        for cb in (self.noise, self.si, self.channels):
+            cb.setToolTip("Uses the tab's results when it has been run; otherwise the "
+                          "report runs it (this can take a while).")
         self.author = QLineEdit(settings.author)
         self.revision = QLineEdit(settings.revision)
         f.addRow("Target impedance (Ω)", self.target)
@@ -46,6 +55,9 @@ class ReportDialog(QDialog):
         f.addRow("Impedance rows for", self.scope)
         f.addRow("List", self.detail)
         f.addRow("", self.whatifs)
+        f.addRow("", self.noise)
+        f.addRow("", self.si)
+        f.addRow("", self.channels)
         f.addRow("Prepared by", self.author)
         f.addRow("Revision", self.revision)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
@@ -70,6 +82,8 @@ class ReportDialog(QDialog):
             scope="tagged" if self.scope.currentIndex() == 1 else "signals",
             detail="failing" if self.detail.currentIndex() == 1 else "all",
             include_whatifs=self.whatifs.isChecked(),
+            include_noise=self.noise.isChecked(), include_si=self.si.isChecked(),
+            include_channels=self.channels.isChecked(),
             author=self.author.text().strip(), revision=self.revision.text().strip())
         self.accept()
 
@@ -80,16 +94,17 @@ class _Worker(QObject):
     failed = Signal(str)
 
     def __init__(self, board, project, settings, rows, whatif_results, path,
-                 phase1=None) -> None:
+                 phase1=None, sims: dict | None = None) -> None:
         super().__init__()
         self.args = (board, project, settings, rows, whatif_results, path, phase1)
+        self.sims = sims or {}
 
     def run(self) -> None:
         board, project, settings, rows, wres, path, phase1 = self.args
         try:
             report = build_report(board, project, settings, rows=rows,
                                   whatif_results=wres, phase1=phase1,
-                                  progress=self.progress.emit)
+                                  progress=self.progress.emit, **self.sims)
             self.done.emit((report, write_report(report, path)))
         except Exception as e:  # noqa: BLE001 - shown to the user
             log.exception("Report failed")
@@ -145,9 +160,16 @@ def generate_report(window, path: str | None = None, settings: ReportSettings | 
     thread = QThread(window)
     # Reuse what the tabs have already computed (impedances, What-Ifs, the
     # coupling scan); the report computes whatever is missing.
+    sims: dict = {}
+    if settings.include_noise and window.noise_tab.result is not None:
+        _p1, sims["noise"], sims["supply"] = window.noise_tab.result
+    if settings.include_si and window.si_tab.result is not None:
+        sims["si"] = window.si_tab.result
+    if settings.include_channels and window.channel_tab.result is not None:
+        sims["channels"] = window.channel_tab.result
     worker = _Worker(window.board, window.project, settings, rows,
                      dict(window.whatif_tab.results), Path(path),
-                     window.coupling_tab.result)
+                     window.coupling_tab.result, sims)
     worker.moveToThread(thread)
     thread.started.connect(worker.run)
     receiver = _Receiver(window, open_after)

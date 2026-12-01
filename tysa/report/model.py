@@ -24,6 +24,10 @@ class ReportSettings:
     detail: str = DETAIL_ALL              # impedance rows: "all" | "failing"
     include_whatifs: bool = True
     include_coupling: bool = True
+    # The simulation phases: run when no result is passed in (they can be slow).
+    include_noise: bool = False
+    include_si: bool = False
+    include_channels: bool = False
     xtalk_limit_pct: float = 5.0           # pair estimate above this: a warning
     author: str = ""
     revision: str = ""
@@ -117,6 +121,17 @@ class ReturnEntry:
 
 
 @dataclass
+class SimSection:
+    """A simulation result table (noise, SI, timing, stubs, channels)."""
+    id: str
+    title: str
+    note: str
+    columns: list[str]
+    rows: list[list[str]]
+    statuses: list[str]
+
+
+@dataclass
 class Report:
     settings: ReportSettings
     project_name: str
@@ -139,6 +154,7 @@ class Report:
     coupling: list[CouplingEntry] = field(default_factory=list)
     coupling_note: str = ""
     returns: list[ReturnEntry] = field(default_factory=list)
+    sim_sections: list[SimSection] = field(default_factory=list)
 
     def count(self, severity: str) -> int:
         return sum(1 for c in self.impedance if c.status == severity) + \

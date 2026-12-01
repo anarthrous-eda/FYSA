@@ -53,3 +53,26 @@ def test_coupling_command(capsys):
     assert main(["coupling", str(SANDBOX), "--top", "5", "--returns", "5"]) == 0
     out = capsys.readouterr().out
     assert "coupled pairs" in out and "Return paths of" in out
+
+
+def test_simulation_commands(capsys, tmp_path):
+    """The simulation commands run on the sandbox (no aggressors, no pairs:
+    they report nothing to do), and sparams writes a Touchstone file."""
+    import shutil
+    for f in SANDBOX.parent.iterdir():
+        if f.is_file():
+            shutil.copy(f, tmp_path / f.name)
+    design = str(tmp_path / SANDBOX.name)
+    assert main(["rules", design, "--classes"]) == 0
+    assert "Net classes" in capsys.readouterr().out
+    assert main(["rules", design, "--victim-pattern", "P1V_*"]) == 0
+    out = capsys.readouterr().out
+    assert "victim nets" in out and "Saved" in out
+    assert main(["si", design, "--net", "P1V_TRACE", "--set", "clock_hz=10e6"]) == 0
+    assert "Nets: " in capsys.readouterr().out
+    assert main(["channel", design, "--net", "P1V_TRACE"]) == 0
+    assert "Channels:" in capsys.readouterr().out
+    s2p = tmp_path / "trace.s2p"
+    assert main(["sparams", design, str(s2p), "--net", "P1V_TRACE", "--port", "J12.1",
+                 "--port", "J11.1", "--fmax", "5e9", "--points", "50"]) == 0
+    assert s2p.is_file() and "2 ports" in capsys.readouterr().out

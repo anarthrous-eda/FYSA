@@ -423,3 +423,57 @@ def test_sidebar_collapses(window):
     assert not window.sidebar.isVisible()
     window._toggle_sidebar()
     assert window.sidebar.isVisible()
+
+
+def test_simulation_tabs(qapp, tmp_path):
+    """The Simulation setup tab and the Noise, SI and Channels result tabs on
+    a synthetic board with a clock beside an amplifier output."""
+    from tysa.viewer.copper import build_copper
+    from tysa.viewer.window import TysaWindow
+
+    from .test_coupling import tagged
+    from .test_sim_noise import _with_supply_pins, supplied_board
+    board = _with_supply_pins(supplied_board()).board()
+    w = TysaWindow()
+    w.show()
+    project = tagged(["SCLK"], ["AIN"])
+    w.show_loaded(tmp_path / "synthetic.PrjPcb", board, project, build_copper(board))
+    # Setup: a victim pattern through the Signals page, a setting through the form.
+    w.sim_setup.vic_patterns.setText("AIN*")
+    w.sim_setup._on_rules_changed()
+    assert w.project.signal_rules["victim_patterns"] == ["AIN*"]
+    assert "2 victim nets" in w.sim_setup.rules_count.text()
+    clock = w.sim_setup.setting_widgets["clock_hz"]
+    clock.setText("25")
+    w.sim_setup._on_settings_changed()
+    assert w.project.sim_settings == {"clock_hz": 25e6}
+    w.sim_setup.pin_edit.setText("U4.1")
+    w.sim_setup._add_pin()
+    w.sim_setup.pins.item(0, 2).setText("10")
+    assert w.project.models["pins"]["U4.1"] == {"c": pytest.approx(10e-12)}
+    # Noise.
+    w.noise_tab.run()
+    assert w.noise_tab.wait(600), w.noise_tab.status.text()
+    t = w.noise_tab.victims.table
+    assert t.rowCount() == 1 and t.item(0, 0).text() == "AIN"
+    assert w.noise_tab.budget.table.rowCount() >= 2      # crosstalk and supply
+    assert w.coupling_pair is not None
+    assert w._results_state.get(w._tab_noise) == ""
+    w.noise_tab.w_spacing.setText("3")
+    w.noise_tab.run_whatif()
+    assert w.noise_tab.wait(600)
+    assert w.noise_tab.whatif_result is not None
+    assert w.noise_tab.whatif_result.peak_rx_v < w.noise_tab.result[1].victims[0].peak_rx_v
+    # SI on the aggressor.
+    w.si_tab.run()
+    assert w.si_tab.wait(600), w.si_tab.status.text()
+    assert w.si_tab.nets.table.rowCount() == 1
+    # Channels: no pairs, one single-ended net.
+    w.channel_tab.singles.setText("SCLK")
+    w.channel_tab.run()
+    assert w.channel_tab.wait(600), w.channel_tab.status.text()
+    assert w.channel_tab.chans.table.rowCount() == 1
+    # A setup change marks the results out of date.
+    w.sim_setup._reset_settings()
+    assert w._results_state.get(w._tab_noise) == "stale"
+    w.close()

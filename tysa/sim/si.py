@@ -1,0 +1,423 @@
+"""Phase 4: general signal integrity per net and per bus.
+
+* **Reflections and termination.** Each net is simulated from its driver
+  (Thevenin source: IBIS-linearised or the default 40 ohm and edge) through
+  its routing, vias and parts to every receiver (IBIS input capacitance or
+  the default). From the step response at each receiver: overshoot,
+  undershoot (ringback after the first crossing), settling time to 5 %,
+  flight time (to 50 %, against the driver into no line) and whether the
+  edge is monotonic through the threshold region (30-70 %). A net with too
+  much overshoot or a non-monotonic edge gets a suggested series
+  termination R = Z0 - R_driver (to the E24 series) at the driver, and is
+  re-simulated with it to show the effect.
+* **Length, skew and timing.** Nets are grouped into buses by the parts
+  they connect (the same driver and receivers). Each net's delay from its
+  driver to each receiver is the shortest path through its sections (field
+  solved delay per layer and width, plus the via barrels). A bus whose
+  delay spread exceeds the skew limit is flagged. A bus with a clock and
+  data returning to the master (MISO, SDO) gets the round-trip check
+  margin = T/2 - (t_clock + tco + t_data + tsu).
+* **Via stubs.** Every via on the nets whose barrel runs past its last
+  used layer has a stub; its quarter-wave resonance f = c / (4 L sqrt(Dk))
+  is flagged when below the margin times the signal's knee frequency
+  (0.35 / rise time).
+* **Eye diagrams.** A PRBS at the clock rate through the net's step response
+  (:mod:`tysa.sim.eye`).
+
+IBIS drivers are linearised (output resistance and edge rate), so clamp
+diodes and the driver's nonlinear I-V are not modelled; overshoot on an
+unterminated line is therefore pessimistic where the receiver's clamps
+would conduct.
+"""
+from __future__ import annotations
+
+import heapq
+import logging
+import math
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from tysa.sim import eye as eyemod
+from tysa.sim import waveform as wf
+from tysa.sim.models import DRIVER, RECEIVER, ModelSet, part_kind
+from tysa.sim.netcircuit import NetCircuit, active_pins, build_net_circuit
+from tysa.sim.netgraph import NetGraph
+from tysa.sim.settings import SimSettings
+from tysa.solver2d.board_xsec import trace_impedance
+
+log = logging.getLogger(__name__)
+
+C0 = 299_792_458.0
+E24 = (1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.7, 3.0, 3.3, 3.6, 3.9, 4.3,
+       4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1)
+_CLOCK = re.compile(r"SCLK|SCK|CLK|CLOCK", re.IGNORECASE)
+_RETURNING = re.compile(r"MISO|SDO|DOUT|SOMI|CIPO", re.IGNORECASE)
+
+
+def e24(r: float) -> float:
+    """The nearest E24 value."""
+    if r <= 0:
+        return 0.0
+    dec = 10 ** math.floor(math.log10(r))
+    return min((v * dec for v in (*E24, 10.0)), key=lambda v: abs(math.log(v / r)))
+
+
+@dataclass
+class ReceiverResult:
+    pin: str
+    overshoot: float               # fraction of the settled swing
+    undershoot: float
+    settle_s: float
+    flight_s: float
+    monotonic: bool
+
+
+@dataclass
+class NetSI:
+    net: str
+    nets: tuple[str, ...]
+    driver: str
+    driver_model: str
+    z0: float
+    length_mm: float
+    delay_s: float
+    receivers: list[ReceiverResult]
+    suggested_r: float | None = None
+    overshoot_terminated: float | None = None
+    flagged: bool = False
+    t: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
+    waves: dict[str, np.ndarray] = field(repr=False, default_factory=dict)
+    waves_terminated: dict[str, np.ndarray] = field(repr=False, default_factory=dict)
+    eye: eyemod.EyeMetrics | None = None
+    eye_wave: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
+    eye_spu: int = 32
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def worst_overshoot(self) -> float:
+        return max((r.overshoot for r in self.receivers), default=0.0)
+
+
+@dataclass
+class BusTiming:
+    name: str
+    nets: list[str]
+    delays_s: dict[str, float]
+    skew_s: float
+    flagged: bool
+    round_trip_margin_s: float | None = None
+    clock: str | None = None
+    detail: str = ""
+
+
+@dataclass
+class ViaStub:
+    net: str
+    x: float
+    y: float
+    stub_mm: float
+    f_res_hz: float
+    flagged: bool
+
+
+@dataclass
+class SIResult:
+    nets: list[NetSI]
+    buses: list[BusTiming]
+    stubs: list[ViaStub]
+    settings: SimSettings
+    skipped: list[str] = field(default_factory=list)
+
+
+# --- delays on the graph ----------------------------------------------------------
+
+def _piece_delays(board, g: NetGraph) -> dict[str, list[tuple[str, float]]]:
+    st = board.stackup
+    adj: dict[str, list[tuple[str, float]]] = {}
+    cache: dict[tuple[int, float], float] = {}
+
+    def d_per_mm(layer: int, w: float) -> float:
+        key = (layer, round(w, 4))
+        if key not in cache:
+            cache[key] = trace_impedance(st, layer, key[1]).delay_ps_per_mm * 1e-12
+        return cache[key]
+
+    def link(a: str, b: str, d: float) -> None:
+        adj.setdefault(a, []).append((b, d))
+        adj.setdefault(b, []).append((a, d))
+    for p in g.lines:
+        link(p.a, p.b, p.length_mm * d_per_mm(p.layer_id, p.width_mm))
+    for p in g.coupled:
+        for i in (0, 1):
+            link(p.near[i], p.far[i], p.length_mm * d_per_mm(p.layers[i], p.widths_mm[i]))
+    for p in g.barrels:
+        link(p.a, p.b, p.length_mm * 1e-3 * math.sqrt(p.dk) / C0)
+    return adj
+
+
+def path_delays(board, g: NetGraph, start: str) -> dict[str, float]:
+    """Shortest delay (s) from node *start* to every node."""
+    adj = _piece_delays(board, g)
+    dist = {start: 0.0}
+    q = [(0.0, start)]
+    while q:
+        d, u = heapq.heappop(q)
+        if d > dist.get(u, math.inf):
+            continue
+        for v, w in adj.get(u, ()):
+            nd = d + w
+            if nd < dist.get(v, math.inf):
+                dist[v] = nd
+                heapq.heappush(q, (nd, v))
+    return dist
+
+
+# --- step metrics -----------------------------------------------------------------
+
+def step_metrics(t: np.ndarray, v: np.ndarray, t_ref: float, t_end: float
+                 ) -> tuple[float, float, float, float, bool]:
+    """``(overshoot, undershoot, settle, flight, monotonic)`` of a rising
+    step response over ``t <= t_end``; *t_ref* is the driver's own 50 %
+    time."""
+    sel = t <= t_end
+    tt, vv = t[sel], v[sel]
+    vf = float(np.median(vv[int(len(vv) * 0.85):]))
+    if abs(vf) < 1e-12:
+        return 0.0, 0.0, 0.0, 0.0, True
+    vn = vv / vf
+    over = max(0.0, float(vn.max()) - 1.0)
+    i50 = int(np.argmax(vn >= 0.5))
+    flight = max(0.0, float(tt[i50]) - t_ref)
+    i80 = int(np.argmax(vn >= 0.8))
+    under = max(0.0, 1.0 - float(vn[i80:].min())) if vn[i80:].size and vn.max() >= 1.0 else 0.0
+    out_band = np.nonzero(np.abs(vn - 1.0) > 0.05)[0]
+    settle = float(tt[out_band[-1]] - tt[0]) if len(out_band) else 0.0
+    # Monotonic through 30-70 %: no reversal of more than 2 % once it is above 30 %.
+    i30 = int(np.argmax(vn >= 0.3))
+    i70 = int(np.argmax(vn >= 0.7))
+    seg = vn[i30:max(i70, i30 + 1) + 1]
+    mono = bool(np.all(np.maximum.accumulate(seg) - seg < 0.02)) if seg.size else True
+    # Ringback back into the threshold region after crossing 70 %.
+    if vn[i70:].size and vn[i70:].min() < 0.7 and vn.max() >= 0.7:
+        mono = False
+    return over, under, settle, flight, mono
+
+
+# --- one net -----------------------------------------------------------------------
+
+def _xnet(xnets, name: str):
+    for x in xnets.xnets:
+        if x.name == name:
+            return x
+    return xnets.of(name)
+
+
+def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | None = None,
+                 models: ModelSet | None = None, driver: tuple[str, str] | None = None,
+                 bus_parts: dict[str, int] | None = None, series_r: float = 0.0,
+                 with_eye: bool = True) -> NetSI | None:
+    s = settings or SimSettings()
+    mset = models or ModelSet()
+    from tysa.sim.crosstalk import choose_driver
+    x = _xnet(xnets, net)
+    drv = driver or choose_driver(board, x, project, mset, bus_parts or {})
+    if drv is None:
+        return None
+    pins = [(d, p) for n in x.nets for d, p in active_pins(board, n)]
+    roles = {k: (DRIVER if k == drv else RECEIVER) for k in pins}
+    nc = build_net_circuit(board, x.nets, roles=roles, drivers={drv: "drv"}, settings=s,
+                           models=mset, depth=1)
+    if "drv" not in nc.sources:
+        return None
+    if series_r > 0:
+        _add_driver_r(nc, series_r)
+    g = nc.graph
+    drv_node = nc.pin_nodes[drv]
+    delays = path_delays(board, g, drv_node)
+    rx = [k for k in pins if k != drv and k in nc.pin_nodes and k in nc.pin_models]
+    total_delay = max((delays.get(nc.pin_nodes[k], 0.0) for k in rx), default=0.0)
+    m = nc.pin_models.get(drv)
+    rise = (m.rise_s if m and m.rise_s else s.rise_s)
+    swing = (m.v_swing if m and m.v_swing else s.v_io)
+    period = max(40 * total_delay, 40 * rise, 200e-9)
+    stim = wf.pulse(period / 2, rise / 0.8, period, v_high=swing)
+    fmax = s.fmax(rise)
+    n = int(fmax * period)
+    f = stim.freqs(n)
+    sol = nc.circuit.solve(f)
+    coeff = stim.harmonics(n)
+    n_samp = int(2 ** math.ceil(math.log2(max(4 * n, 4096))))
+    waves: dict[str, np.ndarray] = {}
+    results: list[ReceiverResult] = []
+    t = np.zeros(0)
+    for k in rx:
+        t, v = wf.synthesize(coeff * sol.transfer(nc.pin_nodes[k], "drv"), period, n_samp)
+        waves[f"{k[0]}.{k[1]}"] = v
+        over, under, settle, flight, mono = step_metrics(t, v, rise / 0.8 / 2, period / 2)
+        results.append(ReceiverResult(f"{k[0]}.{k[1]}", over, under, settle, flight, mono))
+    first = next((p for p in g.lines if drv_node in (p.a, p.b)), None) or (
+        g.lines[0] if g.lines else None)
+    z0 = trace_impedance(board.stackup, first.layer_id, first.width_mm).z0 if first else 50.0
+    length = sum(p.length_mm for p in g.lines) + sum(p.length_mm for p in g.coupled)
+    out = NetSI(net=net, nets=tuple(x.nets), driver=f"{drv[0]}.{drv[1]}",
+                driver_model=m.describe() if m else "", z0=z0, length_mm=length,
+                delay_s=total_delay, receivers=results, t=t, waves=waves,
+                notes=list(nc.notes))
+    bad = out.worst_overshoot > s.overshoot_limit or any(not r.monotonic for r in results)
+    out.flagged = bad
+    r_drv = (m.r_ohm if m and m.r_ohm else s.driver_r_ohm)
+    if bad and series_r == 0.0 and z0 > r_drv:
+        rs = e24(z0 - r_drv)
+        out.suggested_r = rs
+        term = simulate_net(board, project, xnets, net, settings=s, models=mset, driver=drv,
+                            series_r=rs, with_eye=False)
+        if term is not None:
+            out.overshoot_terminated = term.worst_overshoot
+            out.waves_terminated = term.waves
+    if with_eye and rx and waves:
+        out.eye, out.eye_wave, out.eye_spu = _eye_for(nc, rx[0], s, rise, swing)
+    return out
+
+
+def _add_driver_r(nc: NetCircuit, r: float) -> None:
+    """A series resistor *r* at the driver (its source impedance grows)."""
+    from dataclasses import replace as dc_replace
+    c = nc.circuit
+    new = []
+    for src in c.sources:
+        if src.name == "drv" and src.z is not None:
+            z0 = src.z
+
+            def zf(f, z0=z0):
+                return z0(f) + r
+            c.add_impedance(src.a, src.b, lambda f, z0=z0: -z0(f))
+            c.add_impedance(src.a, src.b, zf)
+            new.append(dc_replace(src, z=zf))
+        else:
+            new.append(src)
+    c.sources[:] = new
+
+
+def _eye_for(nc: NetCircuit, rx: tuple[str, str], s: SimSettings, rise: float,
+             swing: float) -> tuple[eyemod.EyeMetrics | None, np.ndarray, int]:
+    """PRBS7 at the clock rate through the net, at receiver *rx*."""
+    ui = 1.0 / s.clock_hz
+    # Samples per UI: a quarter of the edge, between 32 and 512.
+    spu = int(min(max(32, math.ceil(ui / (rise / 4))), 512))
+    nbits = 127
+    period = ui * 160
+    stim = wf.pulse(ui - rise / 0.8, rise / 0.8, period, v_high=1.0)
+    n = min(int(s.fmax(rise) * period), 160 * spu // 2 - 1)
+    sol = nc.circuit.solve(stim.freqs(n))
+    _t, pulse = wf.synthesize(stim.harmonics(n) * sol.transfer(nc.pin_nodes[rx], "drv"),
+                              period, 160 * spu)
+    bits = eyemod.prbs(7, nbits * 3)
+    wave = eyemod.waveform_from_pulse(pulse[: 40 * spu], bits, spu, v_high=swing, v_low=0.0)
+    try:
+        met = eyemod.eye_metrics(wave, spu, bits=bits)
+    except Exception as e:  # noqa: BLE001 - an eye that can't be measured is reported
+        log.debug("eye metrics failed: %s", e)
+        met = None
+    return met, wave, spu
+
+
+# --- buses, timing, stubs --------------------------------------------------------------
+
+def group_buses(board, xnets, names: Sequence[str]) -> dict[str, list[str]]:
+    """Extended nets grouped by the set of active parts they connect."""
+    groups: dict[frozenset[str], list[str]] = {}
+    for n in names:
+        x = _xnet(xnets, n)
+        key = frozenset(d for m in x.nets for d, _ in active_pins(board, m)
+                        if part_kind(d) == "active")
+        if len(key) >= 2:
+            groups.setdefault(key, []).append(x.name)
+    out = {}
+    for key, members in groups.items():
+        if len(members) >= 2:
+            out[" + ".join(sorted(key))] = sorted(members)
+    return out
+
+
+def bus_timing(board, xnets, name: str, members: Sequence[str], nets_si: dict[str, NetSI],
+               s: SimSettings) -> BusTiming:
+    delays = {m: nets_si[m].delay_s for m in members if m in nets_si}
+    skew = (max(delays.values()) - min(delays.values())) if len(delays) > 1 else 0.0
+    clock = next((m for m in members if _CLOCK.search(m)), None)
+    margin = None
+    detail = ""
+    if clock is not None and clock in delays:
+        ret = [m for m in members if _RETURNING.search(m) and m in delays]
+        if ret:
+            t_data = max(delays[m] for m in ret)
+            margin = 0.5 / s.clock_hz - (delays[clock] + s.tco_s + t_data + s.tsu_s)
+            detail = (f"clock {delays[clock] * 1e12:.0f} ps + tco {s.tco_s * 1e9:g} ns + data "
+                      f"{t_data * 1e12:.0f} ps + setup {s.tsu_s * 1e9:g} ns against half a "
+                      f"{s.clock_hz / 1e6:g} MHz period")
+    flagged = skew > s.max_skew_s or (margin is not None and margin < 0)
+    return BusTiming(name=name, nets=list(members), delays_s=delays, skew_s=skew,
+                     flagged=flagged, round_trip_margin_s=margin, clock=clock, detail=detail)
+
+
+def via_stubs(g: NetGraph, s: SimSettings, rise_s: float) -> list[ViaStub]:
+    knee = 0.35 / rise_s
+    out = []
+    for v in g.vias:
+        if v["stub_mm"] <= 0.01:
+            continue
+        f_res = C0 / (4 * v["stub_mm"] * 1e-3 * math.sqrt(v["dk"]))
+        out.append(ViaStub(v["net"], v["x"], v["y"], v["stub_mm"], f_res,
+                           f_res < s.via_stub_factor * knee))
+    return out
+
+
+def run_si(board, project, xnets, names: Sequence[str], *,
+           settings: SimSettings | None = None, models: ModelSet | None = None,
+           eyes: int = 20, progress: Callable[[str], None] | None = None) -> SIResult:
+    """Phase 4 on the extended nets *names*: reflections, timing per bus,
+    via stubs, and eyes for the *eyes* worst nets."""
+    s = settings or SimSettings.from_dict(project.sim_settings if project else None)
+    mset = models or ModelSet.from_dict(project.models if project else None)
+    say = progress or (lambda _m: None)
+    from tysa.sim.crosstalk import _bus_parts
+    bus = _bus_parts(board, xnets, names)
+    results: dict[str, NetSI] = {}
+    stubs: list[ViaStub] = []
+    skipped: list[str] = []
+    for i, n in enumerate(names):
+        say(f"Signal integrity: net {i + 1} of {len(names)} ({n})")
+        try:
+            r = simulate_net(board, project, xnets, n, settings=s, models=mset, bus_parts=bus,
+                             with_eye=False)
+        except Exception as e:  # noqa: BLE001 - one bad net must not stop the rest
+            log.exception("SI failed for %s", n)
+            skipped.append(f"{n}: {type(e).__name__}: {e}")
+            continue
+        if r is None:
+            skipped.append(f"{n}: no driver found")
+            continue
+        results[n] = r
+    # Eyes for the worst nets.
+    worst = sorted(results.values(), key=lambda r: -r.worst_overshoot)[:eyes]
+    for r in worst:
+        try:
+            full = simulate_net(board, project, xnets, r.net, settings=s, models=mset,
+                                bus_parts=bus, with_eye=True)
+            if full is not None:
+                r.eye, r.eye_wave, r.eye_spu = full.eye, full.eye_wave, full.eye_spu
+        except Exception as e:  # noqa: BLE001
+            log.debug("eye failed for %s: %s", r.net, e)
+    # Stubs.
+    from tysa.sim.netgraph import build_graph
+    for n in results:
+        g = build_graph(board, _xnet(xnets, n).nets)
+        stubs += via_stubs(g, s, s.rise_s)
+    buses = [bus_timing(board, xnets, k, v, results, s)
+             for k, v in group_buses(board, xnets, list(results)).items()]
+    buses.sort(key=lambda b: (not b.flagged, -b.skew_s))
+    nets = sorted(results.values(), key=lambda r: (not r.flagged, -r.worst_overshoot))
+    stubs.sort(key=lambda v: v.f_res_hz)
+    return SIResult(nets=nets, buses=buses, stubs=stubs, settings=s, skipped=skipped)

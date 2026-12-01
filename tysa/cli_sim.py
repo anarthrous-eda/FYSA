@@ -1,0 +1,298 @@
+"""Command-line commands for the simulation phases.
+
+``rules``    signal rules (aggressor / victim net classes and name patterns)
+``noise``    Phase 2 crosstalk simulation and Phase 3 supply path, per victim
+``si``       Phase 4 reflections, bus timing and via stubs
+``channel``  Phase 5 differential pairs and channels
+``sparams``  Touchstone export of a net's or pair's interconnect
+
+Simulation settings come from the project file; ``--set name=value``
+overrides one for this run (``--save`` keeps it).
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from tysa.project_file import ProjectFile
+from tysa.sim.fmt import eng
+
+
+def add_parsers(sub, design_cmd) -> None:
+    sp = design_cmd("rules", "Signal rules: aggressor / victim net classes and name patterns")
+    for side in ("aggressor", "victim"):
+        sp.add_argument(f"--{side}-class", action="append", default=[], metavar="CLASS",
+                        help=f"Add a net class whose nets are {side}s (repeatable)")
+        sp.add_argument(f"--{side}-pattern", action="append", default=[], metavar="PATTERN",
+                        help=f"Add a net-name pattern for {side}s: wildcards with ranges "
+                             "(SIG_[0-3]*), or re:REGEX (repeatable)")
+    sp.add_argument("--clear", action="store_true", help="Remove every rule first")
+    sp.add_argument("--classes", action="store_true",
+                    help="List the design's net classes and differential pairs")
+
+    def sim_opts(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                       help="Override a simulation setting (SI units; repeatable), e.g. "
+                            "--set clock_hz=25e6")
+        p.add_argument("--save", action="store_true", help="Keep --set values in the project")
+        p.add_argument("--top", type=int, default=20, help="Rows to list (default 20)")
+
+    sp = design_cmd("noise", "Crosstalk and supply noise on each victim (Phases 2 and 3)")
+    sim_opts(sp)
+    sp.add_argument("--victim", action="append", default=[], metavar="PATTERN",
+                    help="Only victims matching (repeatable)")
+    sp.add_argument("--no-supply", action="store_true", help="Crosstalk only")
+    sp.add_argument("--spacing", type=float, help="What-if: scale every coupled gap")
+    sp.add_argument("--guard", action="store_true", help="What-if: grounded guard traces")
+    sp.add_argument("--series-r", type=float, help="What-if: series R at aggressor drivers")
+    sp.add_argument("--edge", type=float, help="What-if: aggressor edge time, ns")
+    sp = design_cmd("si", "Reflections, termination, bus timing and via stubs (Phase 4)")
+    sim_opts(sp)
+    sp.add_argument("--net", action="append", default=[], metavar="PATTERN",
+                    help="Nets to check (default: the aggressors)")
+    sp = design_cmd("channel", "Differential pairs and channel eyes (Phase 5)")
+    sim_opts(sp)
+    sp.add_argument("--pair", action="append", default=[], metavar="POS,NEG",
+                    help="A pair to check (default: the design's pairs)")
+    sp.add_argument("--net", action="append", default=[], metavar="NET",
+                    help="A single-ended net to check as a channel")
+    sp = design_cmd("sparams", "Touchstone S-parameters of a net's or pair's interconnect")
+    sp.add_argument("output", type=Path, help="Touchstone file (.s2p, .s4p ...)")
+    sp.add_argument("--net", action="append", required=True, metavar="NET",
+                    help="Net to include (repeat for a pair)")
+    sp.add_argument("--port", action="append", required=True, metavar="PART.PIN",
+                    help="A port at this pin (in order; repeatable)")
+    sp.add_argument("--fmax", type=float, default=20e9, help="Highest frequency, Hz")
+    sp.add_argument("--points", type=int, default=1000, help="Frequency points")
+
+
+def _settings(project: ProjectFile, pairs: list[str], save: bool):
+    from tysa.sim.settings import SimSettings
+    s = SimSettings.from_dict(project.sim_settings)
+    over: dict[str, str] = {}
+    for kv in pairs:
+        if "=" not in kv:
+            raise SystemExit(f"TYSA: --set expects NAME=VALUE, got {kv!r}")
+        k, v = kv.split("=", 1)
+        if not hasattr(s, k.strip()):
+            raise SystemExit(f"TYSA: no setting {k.strip()!r}")
+        over[k.strip()] = v.strip()
+    if over:
+        s = SimSettings.from_dict({**s.to_dict(), **{
+            k: (v.lower() in ("1", "true", "yes", "on")) if isinstance(getattr(s, k), bool)
+            else v for k, v in over.items()}})
+        if save:
+            project.sim_settings = s.changed()
+    return s
+
+
+def _xnets(board, project):
+    from tysa.xnets import XnetRules, build_extended_nets
+    r = project.xnet_rules
+    return build_extended_nets(board, XnetRules(r.get("max_series_ohm", 1000.0),
+                                                r.get("min_series_farad", 10e-9)))
+
+
+def cmd_rules(board, project: ProjectFile, args) -> tuple[str, bool]:
+    from tysa.importers.netclasses import design_classes
+    from tysa.signals import SignalRules, rule_nets
+    lines: list[str] = []
+    if args.classes:
+        dc = design_classes(board)
+        lines.append(f"Net classes ({len(dc.net_classes)}):")
+        for k, v in sorted(dc.net_classes.items()):
+            lines.append(f"  {k:<28} {len(v):4d} nets")
+        lines.append(f"Differential pairs ({len(dc.diff_pairs)}):")
+        for p in dc.diff_pairs:
+            lines.append(f"  {p.name:<28} {p.positive} / {p.negative}")
+    r = SignalRules() if args.clear else SignalRules.from_dict(project.signal_rules)
+    new = SignalRules(
+        aggressor_classes=tuple(dict.fromkeys([*r.aggressor_classes, *args.aggressor_class])),
+        aggressor_patterns=tuple(dict.fromkeys([*r.aggressor_patterns,
+                                                *args.aggressor_pattern])),
+        victim_classes=tuple(dict.fromkeys([*r.victim_classes, *args.victim_class])),
+        victim_patterns=tuple(dict.fromkeys([*r.victim_patterns, *args.victim_pattern])))
+    changed = new != SignalRules.from_dict(project.signal_rules)
+    if changed:
+        project.signal_rules = new.to_dict()
+    aggs, vics = rule_nets(board, new)
+    lines.append("Rules:")
+    for k, v in new.to_dict().items():
+        lines.append(f"  {k.replace('_', ' '):<20} {', '.join(v) or '-'}")
+    lines.append(f"Matching: {len(aggs)} aggressor nets, {len(vics)} victim nets")
+    return "\n".join(lines), changed
+
+
+def cmd_noise(board, project: ProjectFile, args) -> str:
+    from tysa.scan import run_phase1
+    from tysa.signals import match_nets
+    from tysa.sim.crosstalk import NoiseWhatIf, run_noise
+    from tysa.sim.supply import run_supply
+    s = _settings(project, args.set, args.save)
+    say = (lambda m: print(m, file=sys.stderr))
+    p1 = run_phase1(board, project, progress=say)
+    x = _xnets(board, project)
+    victims = None
+    if args.victim:
+        victims = match_nets(list(dict.fromkeys(p.victim for p in p1.coupling.pairs)),
+                             args.victim)
+    w = None
+    if any(v is not None for v in (args.spacing, args.series_r, args.edge)) or args.guard:
+        w = NoiseWhatIf("what-if", spacing_scale=args.spacing or 1.0, guard=args.guard,
+                        series_r_ohm=args.series_r or 0.0,
+                        rise_s=args.edge * 1e-9 if args.edge else None)
+    noise = run_noise(board, project, x, p1.coupling, settings=s, victims=victims, whatif=w,
+                      progress=say)
+    lines = [f"Victims simulated: {len(noise.victims)} (aggressors {p1.coupling.aggressors_from}"
+             f", victims {p1.coupling.victims_from}); {s.clock_hz / 1e6:g} MHz, "
+             f"{s.rise_s * 1e9:g} ns edges, {s.pattern} activity"
+             + (f"; what-if: {w}" if w else "")]
+    budgets = {}
+    if not args.no_supply:
+        from tysa.board import project_cache_dir
+        from tysa.viewer.copper import load_or_build_copper
+        copper = load_or_build_copper(board, project_cache_dir(board.path))
+        sup = run_supply(board, project, x, p1.coupling, noise, settings=s, returns=p1.returns,
+                         copper=copper, progress=say)
+        budgets = {b.victim: b for b in sup.budgets}
+        for n in sup.notes:
+            lines.append(f"Note: {n}")
+    lines.append(f"  {'Victim':<22} {'Source':<14} {'Receiver':<14} {'Band':>9} "
+                 f"{'Xtalk pk':>9} {'Supply pk':>9} {'Total pk':>9} {'In-band':>9} "
+                 f"{'Rectified':>9}")
+    for v in noise.victims[: args.top]:
+        b = budgets.get(v.victim)
+        paths = b.by_path() if b else {}
+        total = b.peak_v if b else v.peak_rx_v
+        inband = b.inband_rms_v if b else v.inband_rms_v
+        lines.append(f"  {v.victim:<22} {v.source_pin or '-':<14} {v.receiver_pin or '-':<14} "
+                     f"{eng(v.band_hz, 'Hz'):>9} {eng(v.peak_rx_v, 'V'):>9} "
+                     f"{eng(paths.get('supply', 0.0), 'V'):>9} {eng(total, 'V'):>9} "
+                     f"{eng(inband, 'V'):>9} {eng(v.rectified_v, 'V'):>9}"
+                     + ("  FLAG" if v.flagged else ""))
+    if noise.victims:
+        v = noise.victims[0]
+        lines.append("")
+        lines.append(f"Worst victim {v.victim}: pins")
+        for pin, desc in v.pins:
+            lines.append(f"  {pin:<18} {desc}")
+        b = budgets.get(v.victim)
+        if b:
+            lines.append("Budget (at the receiver):")
+            for ln in b.lines:
+                tag = " (estimate)" if ln.estimate else ""
+                tag += " (warning, not in the total)" if not ln.in_total else ""
+                lines.append(f"  {ln.path:<12} {ln.source[:40]:<40} {eng(ln.peak_v, 'V'):>10} "
+                             f"{eng(ln.inband_rms_v, 'V'):>10}  {ln.detail}{tag}")
+    for sk in noise.skipped:
+        lines.append(f"Skipped: {sk}")
+    return "\n".join(lines)
+
+
+def cmd_si(board, project: ProjectFile, args) -> str:
+    from tysa.coupling import choose_signals
+    from tysa.signals import match_nets
+    from tysa.sim.si import run_si
+    s = _settings(project, args.set, args.save)
+    x = _xnets(board, project)
+    if args.net:
+        names = list(dict.fromkeys(x.of(n).name for n in match_nets(board.nets, args.net)))
+    else:
+        names, *_ = choose_signals(board, project, x)
+    res = run_si(board, project, x, names, settings=s,
+                 progress=lambda m: print(m, file=sys.stderr))
+    lines = [f"Nets: {len(res.nets)}; driver edge {s.rise_s * 1e9:g} ns "
+             f"(where no IBIS model), overshoot limit {s.overshoot_limit:.0%}",
+             f"  {'Net':<20} {'Driver':<14} {'Z0':>6} {'Length':>8} {'Delay':>8} "
+             f"{'Over':>6} {'Mono':>5} {'Series R':>9} {'After':>6}"]
+    for r in res.nets[: args.top]:
+        mono = all(q.monotonic for q in r.receivers)
+        lines.append(f"  {r.net:<20} {r.driver:<14} {r.z0:6.1f} {r.length_mm:7.1f}mm "
+                     f"{eng(r.delay_s, 's'):>8} {r.worst_overshoot:6.1%} {'yes' if mono else 'NO':>5} "
+                     f"{eng(r.suggested_r, 'Ω') if r.suggested_r else '-':>9} "
+                     f"{'' if r.overshoot_terminated is None else f'{r.overshoot_terminated:.1%}':>6}")
+    lines.append("")
+    lines.append(f"Buses ({len(res.buses)}):")
+    for b in res.buses[: args.top]:
+        m = "" if b.round_trip_margin_s is None else \
+            f", round-trip margin {eng(b.round_trip_margin_s, 's')} ({b.detail})"
+        lines.append(f"  {b.name:<30} {len(b.nets):3d} nets, skew {eng(b.skew_s, 's')}{m}"
+                     + ("  FLAG" if b.flagged else ""))
+    flagged = [v for v in res.stubs if v.flagged]
+    lines.append("")
+    lines.append(f"Via stubs: {len(res.stubs)}, {len(flagged)} resonating below "
+                 f"{s.via_stub_factor:g}x the knee frequency")
+    for v in (flagged or res.stubs)[: min(args.top, 10)]:
+        lines.append(f"  {v.net:<20} ({v.x:.2f}, {v.y:.2f}) stub {v.stub_mm:.2f} mm, "
+                     f"resonance {eng(v.f_res_hz, 'Hz')}")
+    for sk in res.skipped:
+        lines.append(f"Skipped: {sk}")
+    return "\n".join(lines)
+
+
+def cmd_channel(board, project: ProjectFile, args) -> str:
+    from tysa.importers.netclasses import DiffPair
+    from tysa.sim.channel import run_channels
+    s = _settings(project, args.set, args.save)
+    pairs = None
+    if args.pair:
+        pairs = []
+        for p in args.pair:
+            a, _, b = p.partition(",")
+            pairs.append(DiffPair(a.rstrip("_P+") or a, a.strip(), b.strip()))
+    res = run_channels(board, project, pairs=pairs, singles=args.net, settings=s,
+                       progress=lambda m: print(m, file=sys.stderr))
+    lines = [f"Channels: {len(res.channels)} at {eng(s.data_rate_bps, 'b/s')} "
+             f"(PRBS{s.prbs_order}, TX {s.tx_swing_v:g} V / {s.tx_r_ohm:g} Ω / "
+             f"{s.tx_rise_s * 1e12:g} ps"
+             + (f", FFE {s.ffe_taps}" if s.ffe() else "")
+             + (f", CTLE {s.ctle_db:g} dB" if s.ctle_db else "") + ")",
+             f"  {'Channel':<22} {'Zdiff':>13} {'Length':>8} {'Uncoupled':>9} {'Skew':>8} "
+             f"{'IL@Nyq':>7} {'RL@Nyq':>7} {'Eye H':>9} {'Eye W':>6} {'PDA H':>9}"]
+    for c in res.channels[: args.top]:
+        zr = c.zdiff_range
+        z = f"{zr[0]:.0f}-{zr[1]:.0f} Ω" if zr else "-"
+        lines.append(f"  {c.name:<22} {z:>13} {c.length_mm:7.1f}mm {c.uncoupled_mm:8.1f}mm "
+                     f"{eng(c.skew_s, 's'):>8} {c.il_db_nyquist:6.2f}dB {c.rl_db_nyquist:6.1f}dB "
+                     f"{eng(c.eye.height_v if c.eye else None, 'V'):>9} "
+                     f"{(c.eye.width_ui if c.eye else 0):6.2f} "
+                     f"{eng(c.pda.height_v if c.pda else None, 'V'):>9}"
+                     + ("  FLAG" if c.flagged else ""))
+    for sk in res.skipped:
+        lines.append(f"Skipped: {sk}")
+    return "\n".join(lines)
+
+
+def cmd_sparams(board, args) -> str:
+    import numpy as np
+
+    from tysa.sim.channel import export_sparams, pair_stretches
+    ports = []
+    for p in args.port:
+        d, _, pin = p.rpartition(".")
+        if not d:
+            raise SystemExit(f"TYSA: --port expects PART.PIN, got {p!r}")
+        ports.append((d, pin))
+    stretches = pair_stretches(board, args.net[0], args.net[1]) if len(args.net) == 2 else []
+    f = np.linspace(args.fmax / args.points, args.fmax, args.points)
+    net = export_sparams(board, args.net, ports, args.output, freqs=f, stretches=stretches)
+    return f"Wrote {args.output} ({net.n_ports} ports, {len(f)} points to {eng(args.fmax, 'Hz')})"
+
+
+def run(command: str, board, project: ProjectFile, args) -> tuple[str, bool]:
+    """``(output, project changed)`` for a simulation command."""
+    if command == "rules":
+        return cmd_rules(board, project, args)
+    if command == "noise":
+        return cmd_noise(board, project, args), args.save
+    if command == "si":
+        return cmd_si(board, project, args), args.save
+    if command == "channel":
+        return cmd_channel(board, project, args), args.save
+    if command == "sparams":
+        return cmd_sparams(board, args), False
+    raise ValueError(command)
+
+
+SIM_COMMANDS = ("rules", "noise", "si", "channel", "sparams")

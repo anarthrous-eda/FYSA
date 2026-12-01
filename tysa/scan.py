@@ -39,7 +39,7 @@ def run_phase1(board: Board, project: ProjectFile, *, copper: BoardCopper | None
         say("Copper for the return-path checks…")
         copper = load_or_build_copper(board, cache)
     checked = list(scan.aggressors)
-    if scan.victims_from == "tags":
+    if scan.victims_from != "all other signals":
         checked += scan.victims
     say(f"Checking return paths of {len(checked)} signals…")
     issues = check_segments(board, copper, segments_of(board, xnets, checked), return_settings)

@@ -1,0 +1,83 @@
+"""Phase 4: reflections, termination advice, bus timing, via stubs and eyes,
+on a synthetic SPI-style bus and a net that changes layer through vias."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from tysa.project_file import ProjectFile
+from tysa.sim.settings import SimSettings
+from tysa.sim.si import e24, group_buses, run_si, simulate_net, step_metrics
+from tysa.xnets import build_extended_nets
+
+from .design_builder import DesignBuilder
+from .test_coupling import four_layer_stackup
+
+
+def bus_board(length: float = 150.0) -> DesignBuilder:
+    b = DesignBuilder(stackup=four_layer_stackup())
+    b.part("U1", "MCU", {"1": "SCLK", "2": "MOSI", "3": "MISO"}, at=(0, 0))
+    b.part("U2", "DEVICE", {"1": "SCLK", "2": "MOSI", "3": "MISO"}, at=(length, 0))
+    for k, net in enumerate(("SCLK", "MOSI", "MISO")):
+        y = 5 + 2 * k
+        b.track(net, (k, 0), (k, y), width=0.15)
+        b.track(net, (k, y), (length + k, y), width=0.15)
+        b.track(net, (length + k, y), (length + k, 0), width=0.15)
+    # A net through two vias on L2, leaving stubs down to the bottom layer.
+    b.part("U3", "DRV", {"1": "VSIG"}, at=(0, -20))
+    b.part("U4", "RCV", {"1": "VSIG"}, at=(30, -20))
+    b.track("VSIG", (0, -20), (10, -20), width=0.15)
+    b.via("VSIG", 10, -20)
+    b.track("VSIG", (10, -20), (30, -20), width=0.15, layer=2)
+    b.via("VSIG", 30, -20)
+    return b
+
+
+@pytest.fixture(scope="module")
+def bus():
+    board = bus_board().board()
+    return board, build_extended_nets(board)
+
+
+def test_e24():
+    assert e24(33.0) == pytest.approx(33.0)
+    assert e24(22.4) == pytest.approx(22.0) and e24(23.5) == pytest.approx(24.0)
+    assert e24(0.0) == 0.0
+
+
+def test_step_metrics_of_a_clean_and_a_ringing_edge():
+    t = np.linspace(0, 100e-9, 4001)
+    clean = np.clip(t / 1e-9, 0, 1)
+    over, under, _settle, _flight, mono = step_metrics(t, clean, 0.5e-9, 50e-9)
+    assert over == pytest.approx(0.0, abs=1e-3) and mono
+    ring = clean * (1 + 0.6 * np.exp(-t / 5e-9) * np.cos(2 * np.pi * t / 4e-9))
+    over, _under, settle, _f, mono = step_metrics(t, ring, 0.5e-9, 50e-9)
+    assert over > 0.1 and settle > 5e-9 and not mono
+
+
+def test_long_unterminated_line_overshoots_and_series_r_fixes_it(bus):
+    board, x = bus
+    s = SimSettings(clock_hz=10e6, driver_r_ohm=15.0)
+    r = simulate_net(board, ProjectFile(), x, "SCLK", settings=s, driver=("U1", "1"))
+    assert r is not None
+    assert r.length_mm == pytest.approx(150 + 5 + 5, rel=0.02)
+    assert r.delay_s == pytest.approx(r.length_mm * 1e-3 * np.sqrt(3.2) / 3e8, rel=0.3)
+    assert r.worst_overshoot > 0.15 and r.flagged
+    assert r.suggested_r is not None and r.suggested_r > 0
+    assert r.overshoot_terminated is not None and r.overshoot_terminated < 0.5 * r.worst_overshoot
+    assert r.eye is not None and r.eye.height_v > 0
+
+
+def test_bus_timing_and_stubs(bus):
+    board, x = bus
+    s = SimSettings(clock_hz=50e6, max_skew_s=10e-12)
+    groups = group_buses(board, x, ["SCLK", "MOSI", "MISO"])
+    assert list(groups.values()) == [["MISO", "MOSI", "SCLK"]]
+    res = run_si(board, ProjectFile(), x, ["SCLK", "MOSI", "MISO", "VSIG"], settings=s, eyes=1)
+    (b,) = res.buses
+    assert b.clock == "SCLK" and b.round_trip_margin_s is not None
+    # 2 mm more per net: ~12 ps of skew, over the 10 ps limit.
+    assert b.skew_s > 5e-12 and b.flagged
+    stubs = [v for v in res.stubs if v.net == "VSIG"]
+    assert len(stubs) == 2 and all(v.stub_mm > 1.0 for v in stubs)
+    assert all(1e9 < v.f_res_hz < 1e11 for v in stubs)

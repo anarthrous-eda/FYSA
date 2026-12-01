@@ -1,0 +1,325 @@
+"""Phase 5: high-speed channels, differential pairs and S-parameter export.
+
+* **Differential pairs** come from the design (Altium's declared pairs,
+  else ``X_P``/``X_N`` and ``X+``/``X-`` names; :mod:`tysa.importers.netclasses`).
+  The two legs are scanned against each other (:mod:`tysa.coupling`) so the
+  coupled stretches carry their real gap, and the pair is simulated as
+  coupled lines with losses (:mod:`tysa.sim.loss`: skin effect, rough
+  copper, wideband dielectric). Reported per pair: the differential
+  impedance of each coupled stretch (field solver at the measured gap),
+  how much of the route is uncoupled, intra-pair skew, differential
+  insertion and return loss at Nyquist, and the eye.
+* **Channel simulation**: the transmitter is a Thevenin source per leg
+  (``tx_r_ohm``, ``tx_swing_v``, ``tx_rise_s``) driving opposite edges, the
+  receiver a differential termination of twice ``tx_r_ohm``. The
+  differential pulse response at the receiver gives a PRBS eye
+  (superposition) and a peak-distortion worst case, optionally with
+  transmit FFE taps and a receiver CTLE (:mod:`tysa.sim.eye`). A
+  single-ended net is the same with one leg terminated to ground.
+* **S-parameters**: the bare interconnect (no pin models) between chosen
+  pins, as a Touchstone file (:mod:`tysa.sim.touchstone`) in 50 ohm per
+  port. A pair exports as a 4-port (P and N at the transmitter, then at the
+  receiver); any net as a 2-port (driver, receiver).
+"""
+from __future__ import annotations
+
+import logging
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+import numpy as np
+
+from tysa.sim import eye as eyemod
+from tysa.sim import waveform as wf
+from tysa.sim.circuit import GROUND
+from tysa.sim.models import DRIVER, RECEIVER, ModelSet
+from tysa.sim.netcircuit import active_pins, build_net_circuit
+from tysa.sim.netparams import single_to_mixed, z_to_s
+from tysa.sim.settings import SimSettings
+from tysa.sim.touchstone import Network, write_touchstone
+from tysa.solver2d.board_xsec import pair_impedance, trace_impedance
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class PairSection:
+    layer_id: int
+    width_mm: float
+    gap_mm: float
+    length_mm: float
+    zdiff: float
+
+
+@dataclass
+class ChannelResult:
+    name: str
+    kind: str                         # "pair" | "single"
+    nets: tuple[str, ...]
+    tx: str
+    rx: str
+    data_rate: float
+    sections: list[PairSection] = field(default_factory=list)
+    uncoupled_mm: float = 0.0
+    length_mm: float = 0.0
+    skew_s: float = 0.0
+    il_db_nyquist: float = 0.0
+    rl_db_nyquist: float = 0.0
+    eye: eyemod.EyeMetrics | None = None
+    pda: eyemod.PdaResult | None = None
+    eye_wave: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
+    eye_spu: int = 32
+    freqs: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
+    sdd21: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
+    sdd11: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
+    flagged: bool = False
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def zdiff_range(self) -> tuple[float, float] | None:
+        if not self.sections:
+            return None
+        z = [s.zdiff for s in self.sections]
+        return min(z), max(z)
+
+
+@dataclass
+class ChannelSetResult:
+    channels: list[ChannelResult]
+    settings: SimSettings
+    skipped: list[str] = field(default_factory=list)
+
+
+# --- pins -------------------------------------------------------------------------
+
+def _ends(board, project, nets: Sequence[str], models: ModelSet
+          ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """``(tx pins, rx pins)`` per leg: tagged roles, else IBIS outputs,
+    else the first and last active part by designator."""
+    tx, rx = [], []
+    parts_per_leg = [active_pins(board, n) for n in nets]
+    common = set.intersection(*[{d for d, _ in pp} for pp in parts_per_leg]) if all(
+        parts_per_leg) else set()
+
+    def pick(pp, role):
+        for d, p in pp:
+            if project is not None and project.pin_role(d, p) == role:
+                return d, p
+        return None
+    for pp in parts_per_leg:
+        if not pp:
+            return [], []
+        t = pick(pp, "driver")
+        r = pick(pp, "receiver")
+        cand = [dp for dp in pp if dp[0] in common] or pp
+        cand = sorted(cand)
+        if t is None:
+            ib = [dp for dp in cand if models.part(dp[0]).get("ibis")
+                  and models.pin_model(dp[0], dp[1], DRIVER, SimSettings()).kind == DRIVER]
+            t = ib[0] if ib else cand[0]
+        if r is None:
+            others = [dp for dp in cand if dp[0] != t[0]] or [dp for dp in pp if dp != t]
+            r = others[-1] if others else t
+        tx.append(t)
+        rx.append(r)
+    return tx, rx
+
+
+# --- pair geometry ------------------------------------------------------------------
+
+def pair_stretches(board, pos: str, neg: str) -> list:
+    """Coupled stretches between the two legs (the coupling scan with one
+    leg as aggressor and the other as victim)."""
+    from tysa.coupling import ScanSettings, run_scan
+    from tysa.project_file import ProjectFile
+    p = ProjectFile()
+    p.set_net_tag(pos, "aggressor")
+    p.set_net_tag(neg, "victim")
+    res = run_scan(board, p, ScanSettings(rise_time_ns=0.05))
+    return [s for pr in res.pairs for s in pr.stretches]
+
+
+def pair_sections(board, stretches: Sequence) -> list[PairSection]:
+    out = []
+    for s in stretches:
+        if s.agg_layer != s.vic_layer:
+            continue
+        w = (s.agg_width_mm + s.vic_width_mm) / 2 or 0.1
+        try:
+            zd = pair_impedance(board.stackup, s.agg_layer, w, s.spacing_mm).zdiff
+        except Exception as e:  # noqa: BLE001
+            log.debug("pair impedance failed: %s", e)
+            continue
+        out.append(PairSection(s.agg_layer, w, s.spacing_mm, s.length_mm, zd))
+    return out
+
+
+# --- simulation --------------------------------------------------------------------
+
+def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
+                     settings: SimSettings | None = None, models: ModelSet | None = None,
+                     ) -> ChannelResult | None:
+    """A pair (two nets) or a single-ended net through its channel."""
+    s = settings or SimSettings()
+    mset = models or ModelSet()
+    nets = list(nets)
+    tx, rx = _ends(board, project, nets, mset)
+    if not tx:
+        return None
+    is_pair = len(nets) == 2
+    stretches = pair_stretches(board, nets[0], nets[1]) if is_pair else []
+    roles = {**dict.fromkeys(tx, DRIVER), **dict.fromkeys(rx, RECEIVER)}
+    names = {k: f"tx{i}" for i, k in enumerate(tx)}
+    s_tx = replace(s, driver_r_ohm=s.tx_r_ohm, rise_s=s.tx_rise_s, v_io=s.tx_swing_v,
+                   receiver_c_f=0.0)
+    nc = build_net_circuit(board, nets, stretches=stretches, roles=roles, drivers=names,
+                           settings=s_tx, models=ModelSet(pins=mset.pins), depth=0)
+    if any(k not in nc.pin_nodes for k in [*rx, *tx]) or len(nc.sources) != len(tx):
+        return None
+    rx_nodes = [nc.pin_nodes[k] for k in rx]
+    tx_nodes = [nc.pin_nodes[k] for k in tx]
+    if is_pair:
+        nc.circuit.add_r(rx_nodes[0], rx_nodes[1], 2 * s.tx_r_ohm)
+    else:
+        nc.circuit.add_r(rx_nodes[0], GROUND, s.tx_r_ohm)
+    ui = 1.0 / s.data_rate_bps
+    rise = s.tx_rise_s
+    spu = int(min(max(16, math.ceil(ui / (rise / 4))), 256))
+    n_ui = 256
+    period = ui * n_ui
+    stim = wf.pulse(max(ui - rise / 0.8, rise), rise / 0.8, period, v_high=1.0)
+    n = min(int(max(s.fmax(rise), 2.5 * s.data_rate_bps) * period), n_ui * spu // 2 - 1)
+    f = stim.freqs(n)
+    sol = nc.circuit.solve(f)
+
+    def vd(src: str) -> np.ndarray:
+        if is_pair:
+            return sol.transfer(rx_nodes[0], src) - sol.transfer(rx_nodes[1], src)
+        return sol.transfer(rx_nodes[0], src)
+    h = vd("tx0") - (vd("tx1") if is_pair else 0.0)
+    # Swing: each leg toggles +/- swing/2 about its mid level; differential
+    # amplitude = swing per leg (a pair), or the swing (single).
+    amp = s.tx_swing_v
+    c = stim.harmonics(n) * h * amp
+    if s.ctle_db > 0:
+        fn = s.data_rate_bps / 2
+        c = c * eyemod.ctle_response(f, -s.ctle_db, fn / 10 ** (s.ctle_db / 20), fn, 2 * fn)
+    _t, pulse = wf.synthesize(c, period, n_ui * spu)
+    taps = s.ffe()
+    if taps:
+        pulse = eyemod.ffe(pulse, taps, spu)
+    bits = eyemod.prbs(int(s.prbs_order), 1023 if int(s.prbs_order) > 7 else 127 * 4)
+    p_short = pulse[: 64 * spu]
+    wave = eyemod.waveform_from_pulse(p_short, bits, spu, v_high=0.5, v_low=-0.5)
+    try:
+        met = eyemod.eye_metrics(wave, spu, bits=bits)
+    except Exception as e:  # noqa: BLE001
+        log.debug("eye metrics failed: %s", e)
+        met = None
+    pda = eyemod.peak_distortion(p_short, spu, v_high=0.5, v_low=-0.5)
+    # S-parameters of the bare interconnect at the same frequencies.
+    fr = np.geomspace(1e6, max(s.data_rate_bps * 2, 1e9), 201)
+    sp = export_sparams(board, nets, [*tx, *rx], None, freqs=fr, stretches=stretches)
+    nyq = s.data_rate_bps / 2
+    k = int(np.argmin(np.abs(fr - nyq)))
+    if is_pair:
+        mm = single_to_mixed(sp.s, [(0, 1), (2, 3)])
+        sdd21, sdd11 = mm.sdd[:, 1, 0], mm.sdd[:, 0, 0]
+    else:
+        sdd21, sdd11 = sp.s[:, 1, 0], sp.s[:, 0, 0]
+    g = nc.graph
+    length = sum(p.length_mm for p in g.lines) + sum(p.length_mm * 2 for p in g.coupled)
+    sections = pair_sections(board, stretches) if is_pair else []
+    coupled = sum(x.length_mm for x in sections)
+    skew = 0.0
+    if is_pair:
+        from tysa.sim.si import path_delays
+        d0 = path_delays(board, g, tx_nodes[0]).get(rx_nodes[0], 0.0)
+        d1 = path_delays(board, g, tx_nodes[1]).get(rx_nodes[1], 0.0)
+        skew = abs(d0 - d1)
+    res = ChannelResult(
+        name=name or " / ".join(nets), kind="pair" if is_pair else "single", nets=tuple(nets),
+        tx=", ".join(f"{d}.{p}" for d, p in tx), rx=", ".join(f"{d}.{p}" for d, p in rx),
+        data_rate=s.data_rate_bps, sections=sections,
+        uncoupled_mm=max(0.0, (length / 2 if is_pair else length) - coupled),
+        length_mm=length / 2 if is_pair else length, skew_s=skew,
+        il_db_nyquist=float(-20 * np.log10(max(abs(sdd21[k]), 1e-12))),
+        rl_db_nyquist=float(-20 * np.log10(max(abs(sdd11[k]), 1e-12))),
+        eye=met, pda=pda, eye_wave=wave, eye_spu=spu, freqs=fr, sdd21=sdd21, sdd11=sdd11,
+        notes=list(nc.notes))
+    lo = s.zdiff_target_ohm * (1 - s.zdiff_tol_pct / 100)
+    hi = s.zdiff_target_ohm * (1 + s.zdiff_tol_pct / 100)
+    res.flagged = (met is None or met.height_v <= 0.1 * amp
+                   or skew > s.max_skew_s or (res.zdiff_range is not None and (
+                       res.zdiff_range[0] < lo or res.zdiff_range[1] > hi)))
+    return res
+
+
+def export_sparams(board, nets: Sequence[str], ports: Sequence[tuple[str, str]],
+                   path: str | Path | None, *, freqs: np.ndarray | None = None,
+                   stretches: Sequence = (), z_ref: float = 50.0,
+                   settings: SimSettings | None = None) -> Network:
+    """The bare interconnect of *nets* between pin *ports*, as S-parameters
+    (and a Touchstone file at *path* unless ``None``)."""
+    s = settings or SimSettings()
+    f = np.asarray(freqs if freqs is not None else np.linspace(10e6, 20e9, 1000), float)
+    nc = build_net_circuit(board, nets, stretches=stretches, settings=s, depth=0,
+                           include_pins=False)
+    nodes = []
+    for k in ports:
+        node = nc.pin_nodes.get(k)
+        if node is None:
+            raise KeyError(f"{k[0]}.{k[1]} is not on {', '.join(nets)}")
+        nodes.append(node)
+    # A little series resistance per port keeps the Z matrix finite where a
+    # port is shorted to another (two pins on one node).
+    z = nc.circuit.port_impedance(f, [(n, GROUND) for n in nodes])
+    sm = z_to_s(z, z_ref)
+    names = [f"{d}.{p}" for d, p in ports]
+    net = Network(freqs_hz=f, s=sm, z0=np.full(len(ports), z_ref), comments=[
+        f"TYSA bare interconnect of {', '.join(nets)}", "ports: " + ", ".join(names)],
+        ports=names)
+    if path is not None:
+        write_touchstone(path, net, port_names=names)
+    return net
+
+
+def run_channels(board, project, *, pairs: Sequence | None = None,
+                 singles: Sequence[str] = (), settings: SimSettings | None = None,
+                 models: ModelSet | None = None,
+                 progress: Callable[[str], None] | None = None) -> ChannelSetResult:
+    """Phase 5 on the design's differential pairs (or *pairs*) and any
+    single-ended *singles*."""
+    s = settings or SimSettings.from_dict(project.sim_settings if project else None)
+    mset = models or ModelSet.from_dict(project.models if project else None)
+    say = progress or (lambda _m: None)
+    if pairs is None:
+        from tysa.importers.netclasses import design_classes
+        pairs = list(design_classes(board).diff_pairs)
+    out: list[ChannelResult] = []
+    skipped: list[str] = []
+    jobs: list[tuple[str, list[str]]] = [(p.name, [p.positive, p.negative]) for p in pairs]
+    jobs += [(n, [n]) for n in singles]
+    for i, (name, nets) in enumerate(jobs):
+        say(f"Channel: {i + 1} of {len(jobs)} ({name})")
+        if not all(n in board.nets for n in nets):
+            skipped.append(f"{name}: not on this board")
+            continue
+        try:
+            r = simulate_channel(board, project, nets, name=name, settings=s, models=mset)
+        except Exception as e:  # noqa: BLE001 - one bad channel must not stop the rest
+            log.exception("Channel failed for %s", name)
+            skipped.append(f"{name}: {type(e).__name__}: {e}")
+            continue
+        if r is None:
+            skipped.append(f"{name}: no transmitter and receiver found")
+            continue
+        out.append(r)
+    out.sort(key=lambda r: (not r.flagged, r.eye.height_v if r.eye else 0.0))
+    return ChannelSetResult(out, s, skipped)
+
+
+def single_impedance(board, layer_id: int, width_mm: float) -> float:
+    return trace_impedance(board.stackup, layer_id, width_mm).z0
