@@ -557,6 +557,8 @@ class PrelayoutWindow(QMainWindow):
         s = mb.addMenu("&Simulate")
         self.run_act = self._act(s, "&Run", lambda: self.run(), QKeySequence("F5"))
         self.stop_act = self._act(s, "&Stop", self.stop, QKeySequence("Esc"))
+        self.run_act.setIcon(run_icon())
+        self.stop_act.setIcon(stop_icon())
         s.addSeparator()
         self._act(s, "S&timulus and Settings…", self.edit_stimulus)
         self._act(s, "S&weeps…", lambda: self.edit_sweeps(None))
@@ -568,6 +570,7 @@ class PrelayoutWindow(QMainWindow):
         tb = QToolBar("Run", self)
         tb.setObjectName("run")
         tb.setMovable(False)
+        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.addToolBar(tb)
         tb.addAction(self.run_act)
         tb.addAction(self.stop_act)
@@ -1266,6 +1269,48 @@ def _split_source(text: str, default: str) -> tuple[str, str]:
     if sep and head and len(head) <= 40 and " " not in head.strip():
         return head.strip(), rest
     return default, text
+
+
+#: The run controls' colours: a green play, a red stop.
+RUN_GREEN = "#2fb344"
+STOP_RED = "#d63939"
+
+
+def _shape_icon(colour: str, draw) -> QIcon:
+    """A small icon of one filled shape, drawn at 16 and 32 px."""
+    from PySide6.QtGui import QBrush, QColor, QPainter, QPixmap
+    icon = QIcon()
+    for size in (16, 32):
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor(colour)))
+        draw(p, size)
+        p.end()
+        icon.addPixmap(pm)
+    return icon
+
+
+def run_icon() -> QIcon:
+    """Run: a green play triangle."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QPolygonF
+
+    def draw(p, n):
+        p.drawPolygon(QPolygonF([QPointF(n * 0.22, n * 0.12), QPointF(n * 0.88, n * 0.5),
+                                 QPointF(n * 0.22, n * 0.88)]))
+    return _shape_icon(RUN_GREEN, draw)
+
+
+def stop_icon() -> QIcon:
+    """Stop: a red square."""
+    from PySide6.QtCore import QRectF
+
+    def draw(p, n):
+        p.drawRoundedRect(QRectF(n * 0.18, n * 0.18, n * 0.64, n * 0.64), n * 0.08, n * 0.08)
+    return _shape_icon(STOP_RED, draw)
 
 
 def _quit() -> None:
