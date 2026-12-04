@@ -26,7 +26,7 @@ def qapp(tmp_path_factory):
 
 @pytest.fixture
 def win(qapp):
-    from tysa.viewer.prelayout.window import open_whatif_window
+    from fysa.viewer.prelayout.window import open_whatif_window
     w = open_whatif_window(template="lvds")
     assert w.wait_idle(60000)
     yield w
@@ -45,7 +45,7 @@ def synth(tmp_path_factory) -> Path:
 def test_launcher_has_both_modes(qapp):
     from PySide6.QtWidgets import QFrame, QPushButton
 
-    from tysa.viewer.launcher import LauncherWindow
+    from fysa.viewer.launcher import LauncherWindow
     lw = LauncherWindow()
     cards = lw.findChildren(QFrame, "modeCard")
     assert len(cards) == 2
@@ -115,7 +115,7 @@ def test_copy_paste_duplicate(win):
 
 
 def test_save_and_reopen(win, tmp_path):
-    from tysa.viewer.prelayout.window import open_whatif_window
+    from fysa.viewer.prelayout.window import open_whatif_window
     p = tmp_path / "link.whatif"
     assert win._write(p)
     assert not win.isWindowModified()
@@ -125,12 +125,12 @@ def test_save_and_reopen(win, tmp_path):
         assert w2.wait_idle(60000) and w2.result is not None
     finally:
         w2.close()
-    from tysa.viewer.prefs import load_recent_designs
+    from fysa.viewer.prefs import load_recent_designs
     assert any(x.lower().endswith("link.whatif") for x in load_recent_designs())
 
 
 def test_ibis_picker_and_accurate(win, synth):
-    from tysa.viewer.prelayout.ibis_picker import IbisPicker
+    from fysa.viewer.prelayout.ibis_picker import IbisPicker
     dlg = IbisPicker(win, file=str(synth), drivers_only=True)
     assert dlg.wait_loaded()
     names = [dlg.table.item(r, 0).text() for r in range(dlg.table.rowCount())]
@@ -158,8 +158,8 @@ def test_ibis_picker_and_accurate(win, synth):
 
 
 def test_sweeps_and_corners(win):
-    from tysa.prelayout.topology import Sweep
-    from tysa.viewer.prelayout.window import parse_values
+    from fysa.prelayout.topology import Sweep
+    from fysa.viewer.prelayout.window import parse_values
     assert parse_values("50, 100") == [50.0, 100.0]
     assert parse_values("10:30:3") == [10.0, 20.0, 30.0]
     assert parse_values("1:100:3 log") == pytest.approx([1.0, 10.0, 100.0])
@@ -186,7 +186,7 @@ def test_eye_and_waveform_views(win):
 
 
 def test_recent_chip_for_whatif():
-    from tysa.viewer.recent_panel import _chip_kind
+    from fysa.viewer.recent_panel import _chip_kind
     assert _chip_kind({"path": "C:/x/link.whatif"}) == "whatif"
     assert _chip_kind({"path": "C:/x/b.kicad_pcb"}) == "kicad"
 

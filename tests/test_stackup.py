@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import pytest
 
-from tysa.importers.altium.extract import (
+from fysa.importers.altium.extract import (
     STACK_PLY_COPPER,
     STACK_PLY_DIELECTRIC,
     STACK_PLY_SOLDERMASK,
     RawStackPly,
 )
-from tysa.stackup import DEFAULT_DIELECTRIC_DK, DEFAULT_SOLDERMASK_DK, Gap, Ply, build_stackup
+from fysa.stackup import DEFAULT_DIELECTRIC_DK, DEFAULT_SOLDERMASK_DK, Gap, Ply, build_stackup
 
 from .design_builder import DesignBuilder, two_layer_stackup
 

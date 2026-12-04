@@ -5,10 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tysa.project_file import ProjectFile
-from tysa.sim.settings import SimSettings
-from tysa.sim.si import e24, group_buses, run_si, simulate_net, step_metrics
-from tysa.xnets import build_extended_nets
+from fysa.project_file import ProjectFile
+from fysa.sim.settings import SimSettings
+from fysa.sim.si import e24, group_buses, run_si, simulate_net, step_metrics
+from fysa.xnets import build_extended_nets
 
 from .design_builder import DesignBuilder
 from .test_coupling import four_layer_stackup
@@ -102,8 +102,8 @@ def test_receiver_clamp_estimate(bus):
 
 
 def test_clamp_levels_prefer_the_ibis_knees():
-    from tysa.sim.models import PinModel
-    from tysa.sim.si import clamp_levels
+    from fysa.sim.models import PinModel
+    from fysa.sim.si import clamp_levels
     s = SimSettings(clamp_vf_v=0.6)
     assert clamp_levels(None, 3.3, s) == pytest.approx((-0.6, 3.9))
     m = PinModel("receiver", None, 2e-12, "IBIS", clamp_lo_v=-0.45, clamp_hi_v=3.75)

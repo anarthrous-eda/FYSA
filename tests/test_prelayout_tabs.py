@@ -22,7 +22,7 @@ def qapp(tmp_path_factory):
 
 @pytest.fixture
 def win(qapp):
-    from tysa.viewer.prelayout.window import open_whatif_window
+    from fysa.viewer.prelayout.window import open_whatif_window
     w = open_whatif_window(template="lvds")
     assert w.wait_idle(60000)
     yield w
@@ -78,8 +78,8 @@ def test_toolbar_and_settings_agree(win):
 
 
 def test_ami_off_in_settings(qapp, tmp_path):
-    from tysa.prelayout.netlist import build
-    from tysa.prelayout.topology import Topology
+    from fysa.prelayout.netlist import build
+    from fysa.prelayout.topology import Topology
 
     from . import prelayout_ibis
     f = tmp_path / "synth.ibs"
@@ -113,7 +113,7 @@ def test_live_autorun_can_be_turned_off(win):
 def test_messages_tab_holds_problems_and_the_log(win):
     import logging
     win._on_param("T1", "zcomm_ohm", 10.0)
-    logging.getLogger("tysa.test").warning("a log line")
+    logging.getLogger("fysa.test").warning("a log line")
     from .test_messages_tab import _wait_for
     from PySide6.QtWidgets import QApplication
     _wait_for(QApplication.instance(), lambda: "a log line" in win.messages.messages_text())

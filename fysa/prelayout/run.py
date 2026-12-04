@@ -1,0 +1,362 @@
+"""Running a topology: corners x sweep points, either engine, with results.
+
+:func:`cases` expands the topology's corner setting (one corner, or all
+three) and its sweeps (every combination) into runs; :func:`simulate` builds
+and solves each and measures every receiver (:mod:`fysa.prelayout.metrics`).
+Each run keeps its waveforms at every probe (each block pin, each IBIS die
+pad), a pair's as ``Vp - Vn`` with its common mode beside it.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import itertools
+import logging
+import math
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from fysa.prelayout.engine_linear import run_live
+from fysa.prelayout.engine_nonlinear import run_accurate
+from fysa.prelayout.metrics import ReceiverMetrics, receiver_metrics
+from fysa.prelayout.netlist import build
+from fysa.prelayout.stimulus import make_pattern, time_step
+from fysa.prelayout.topology import CORNER_LABELS, CORNERS, Topology, spec
+
+log = logging.getLogger(__name__)
+
+
+class Cancelled(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Case:
+    corner: str
+    values: tuple[tuple[str, float], ...] = ()
+
+    @property
+    def label(self) -> str:
+        parts = [CORNER_LABELS.get(self.corner, self.corner).split(" (")[0]]
+        parts += [f"{k}={_fmt(v)}" for k, v in self.values]
+        return ", ".join(parts)
+
+
+def _fmt(v: float) -> str:
+    return f"{v:.4g}"
+
+
+@dataclass
+class Probe:
+    """One probe's waveform: *v* (a pair: ``Vp - Vn``), and for a pair its
+    legs and common mode."""
+    label: str
+    v: np.ndarray
+    diff: bool = False
+    vp: np.ndarray | None = None
+    vn: np.ndarray | None = None
+
+    @property
+    def vcm(self) -> np.ndarray | None:
+        if self.vp is None or self.vn is None:
+            return None
+        return 0.5 * (self.vp + self.vn)
+
+
+@dataclass
+class CaseResult:
+    case: Case
+    t: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    probes: dict[str, Probe] = field(default_factory=dict)
+    metrics: list[ReceiverMetrics] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    spu: int = 0
+    ui_s: float = 0.0
+    error: str | None = None
+    elapsed_s: float = 0.0
+    lines: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def passed(self) -> bool | None:
+        vals = [m.passed for m in self.metrics if m.passed is not None]
+        if self.error:
+            return False
+        return all(vals) if vals else None
+
+
+@dataclass
+class RunResult:
+    name: str
+    engine: str
+    kind: str                      # stimulus kind
+    cases: list[CaseResult] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    elapsed_s: float = 0.0
+
+    def rows(self) -> list[dict]:
+        """One row per case and receiver, for the results table and CSV."""
+        out = []
+        for cr in self.cases:
+            if cr.error:
+                out.append({"Case": cr.case.label, "Receiver": "", "Result": "error",
+                            "Notes": cr.error})
+                continue
+            for m in cr.metrics:
+                verdict = {True: "pass", False: "FAIL", None: "-"}[m.passed]
+                out.append({
+                    "Case": cr.case.label, "Receiver": m.block + (" (pair)" if m.diff else ""),
+                    "Result": verdict,
+                    "Worst margin mV": _mv(m.worst_margin_v),
+                    "High margin mV": _mv(m.high_margin_v),
+                    "Low margin mV": _mv(m.low_margin_v),
+                    "Eye height mV": _mv(m.eye_height_v),
+                    "Eye width UI": _num(m.eye_width_ui, 3),
+                    "High V": _num(m.high_level_v, 4), "Low V": _num(m.low_level_v, 4),
+                    "Overshoot mV": _mv(m.overshoot_v), "Undershoot mV": _mv(m.undershoot_v),
+                    "Max V": _num(m.v_max, 4), "Min V": _num(m.v_min, 4),
+                    "Flight ps": _num(m.flight_s * 1e12, 4),
+                    "Rise 20-80 ps": _num(m.rise_s * 1e12, 4),
+                    "Vcm V": _num(m.vcm_v, 4),
+                    "Noise p-p mV": _mv(m.noise_pp_v) if m.quiet else "",
+                    "Notes": "; ".join(m.notes),
+                })
+        return out
+
+    def to_csv(self) -> str:
+        rows = self.rows()
+        if not rows:
+            return ""
+        keys = list(dict.fromkeys(k for r in rows for k in r))
+        buf = io.StringIO()
+        w = csv.DictWriter(buf, fieldnames=keys)
+        w.writeheader()
+        for r in rows:
+            w.writerow(r)
+        return buf.getvalue()
+
+
+def _mv(x: float) -> str:
+    return "" if not np.isfinite(x) else f"{x * 1e3:.1f}"
+
+
+def _num(x: float, sig: int) -> str:
+    return "" if not np.isfinite(x) else f"{x:.{sig}g}"
+
+
+def cases(topo: Topology, corner: str | None = None) -> list[Case]:
+    """Every run *topo* asks for (capped by its ``max_runs`` setting)."""
+    c = corner or str(topo.setting("corner"))
+    corners = list(CORNERS) if c == "all" else [c if c in CORNERS else "typ"]
+    sweeps = [s for s in topo.sweeps if s.values]
+    combos = list(itertools.product(*[[(s.target, v) for v in s.values] for s in sweeps])) \
+        if sweeps else [()]
+    out = [Case(cn, tuple(combo)) for combo in combos for cn in corners]
+    cap = int(topo.setting("max_runs") or 200)
+    return out[:cap]
+
+
+def apply_case(topo: Topology, case: Case) -> Topology:
+    t = topo.copy()
+    for target, value in case.values:
+        bid, key = target.split(".", 1)
+        b = t.block(bid)
+        p = spec(b.type, key)
+        b.params[key] = int(round(value)) if p.kind == "int" else float(value)
+    return t
+
+
+def simulate(topo: Topology, *, engine: str | None = None, corner: str | None = None,
+             progress: Callable[[str, float], None] | None = None,
+             cancel: Callable[[], bool] | None = None) -> RunResult:
+    """Run every case of *topo* (see the module docstring)."""
+    eng = engine or str(topo.setting("engine"))
+    t0 = time.perf_counter()
+    res = RunResult(topo.name, eng, str(topo.stimulus().get("kind", "prbs")))
+    problems = topo.problems()
+    if problems:
+        raise ValueError("\n".join(problems))
+    all_cases = cases(topo, corner)
+    total = len(all_cases)
+    wanted = math.prod(len(s.values) for s in topo.sweeps if s.values) * \
+        (len(CORNERS) if (corner or topo.setting("corner")) == "all" else 1)
+    if total < wanted:
+        res.notes.append(f"only the first {total} of {wanted} runs (the max runs setting)")
+    for i, case in enumerate(all_cases):
+        if cancel is not None and cancel():
+            raise Cancelled()
+        if progress is not None:
+            progress(f"{case.label} ({i + 1} of {total})", i / max(total, 1))
+
+        def sub(frac: float, i=i) -> None:
+            if progress is not None:
+                progress("", (i + frac) / max(total, 1))
+            if cancel is not None and cancel():
+                raise Cancelled()
+        cr = run_case(apply_case(topo, case), case, eng, sub)
+        res.cases.append(cr)
+        for n in cr.notes:
+            if n not in res.notes:
+                res.notes.append(n)
+    res.elapsed_s = time.perf_counter() - t0
+    if progress is not None:
+        progress("done", 1.0)
+    return res
+
+
+CLAMP_WARN_A = 2e-3
+
+
+def step_impulse(net, probe: tuple[str, str | None], pattern, dt: float,
+                 blocks: set[str]) -> np.ndarray:
+    """The impulse response at *probe* (a pair: P - N) from the drivers in
+    *blocks*, per sample: the difference of its response to one rising edge
+    of theirs (Live engine, every other driver held low), from the edge on."""
+    from fysa.prelayout.stimulus import Pattern
+    ui = max(2e-9, 3.0 * net.delay_total_s + 8 * net.edge_min_s, 32 * pattern.ui_s)
+    n_ui = int(round(ui / dt))
+    step = Pattern("step", np.array([0, 1, 1, 0], dtype=np.int8), n_ui * dt)
+    _t, v, _notes = run_live(net, step, dt, switching=blocks)
+    a, b = probe
+    w = v[a] - (v[b] if b is not None else 0.0)
+    return np.diff(w[n_ui - 1:3 * n_ui])
+
+
+def _driver_blocks(net, data: str) -> list[str]:
+    out = [d.block for d in net.devices if d.driving and d.data == data]
+    out += [s.block for s in net.sources if s.kind == "pattern" and s.data == data]
+    return list(dict.fromkeys(out))
+
+
+def _run_ami(cr: CaseResult, net, r, pattern, dt: float, spu: int, engine: str,
+             skip: int, pad_metrics) -> None:
+    """IBIS-AMI for one receiver: its own model and / or the transmitter's
+    (:func:`fysa.prelayout.ami.run_chain`). Adds the probe ``BLOCK.ami`` and
+    a metrics row. With a receiver model the signal is in the model's own
+    units and offset, so it is judged about its own mid level; with only a
+    transmitter model it is the pad signal and keeps the pad's thresholds."""
+    from fysa.prelayout.ami import AmiError, run_chain
+    from fysa.prelayout.stimulus import bits_for
+    tx_ref = net.tx_ami[0] if net.tx_ami else None
+    if len(net.tx_ami) > 1:
+        cr.notes.append(f"IBIS-AMI: {len(net.tx_ami)} transmitters with models; "
+                        f"{net.tx_ami[0].block}'s runs")
+    probe = cr.probes[r.probe]
+    try:
+        main = set(_driver_blocks(net, "main"))
+        h = step_impulse(net, net.probes[r.probe], pattern, dt, main)
+        aggs = [(step_impulse(net, net.probes[r.probe], pattern, dt, {blk}),
+                 bits_for(pattern, "other", net.variants.get(blk, 0)))
+                for blk in _driver_blocks(net, "other")]
+        res = run_chain(
+            (tx_ref.lib, tx_ref.ami, tx_ref.overrides) if tx_ref else None,
+            (r.ami_lib, r.ami_file, r.ami_overrides) if r.ami_lib is not None else None,
+            pad_wave=probe.v, h_through=h, aggressors=aggs, bits=bits_for(pattern, "main"),
+            dt=dt, ui=pattern.ui_s, spu=spu, periodic=engine != "accurate")
+    except (AmiError, OSError, ValueError) as e:
+        cr.notes.append(f"{r.block}: IBIS-AMI not run: {e}")
+        return
+    label = f"{r.block}.ami"
+    cr.probes[label] = Probe(label, res.wave)
+    if res.rx:
+        mid = float(0.5 * (np.percentile(res.wave, 99) + np.percentile(res.wave, 1)))
+        vinh = vinl = mid
+        how = f"judged about its own mid level {mid:.3g} V"
+    else:
+        vinh, vinl = pad_metrics.vinh, pad_metrics.vinl
+        how = "judged against the receiver's thresholds"
+    m = receiver_metrics(f"{r.block} (AMI)", r.diff, cr.t, res.wave, kind=pattern.kind,
+                         spu=spu, ui=pattern.ui_s, vinh=vinh, vinl=vinl, drv=None,
+                         drv_level=0.0, skip_ui=skip)
+    m.probe = label
+    names = [x for x in ((tx_ref.lib.name if tx_ref else None),
+                         (r.ami_lib.name if r.ami_lib is not None else None)) if x]
+    m.notes.append(f"after {' and '.join(names)} ({res.mode}); {how}")
+    if aggs:
+        m.notes.append(f"{len(aggs)} aggressor(s) in AMI_Init")
+    cr.metrics.append(m)
+    cr.notes.append(f"{r.block}: IBIS-AMI {' and '.join(names)} run ({res.mode}); "
+                    f"parameters {res.params_in}"
+                    + (f"; model says: {res.message}" if res.message else ""))
+    cr.notes += [f"{r.block}: {n}" for n in res.notes]
+
+
+def _clamp_warnings(net, v: dict[str, np.ndarray]) -> list[str]:
+    """Pads where a Live waveform goes where the clamps would conduct: the
+    linear model doesn't clip there, so it overstates the overshoot."""
+    hit: dict[str, float] = {}
+    for d in net.devices:
+        w = v.get(d.node)
+        if w is None:
+            continue
+        lo, hi = float(np.min(w)), float(np.max(w))
+        i, _ = d.buffer.current(np.array([lo, hi]))
+        if float(np.max(np.abs(i))) > CLAMP_WARN_A:
+            hit[d.block] = max(hit.get(d.block, 0.0), float(np.max(np.abs(i))))
+    if not hit:
+        return []
+    return [f"Live: the clamps of {', '.join(sorted(hit))} would conduct (up to "
+            f"{max(hit.values()) * 1e3:.0f} mA); the linear model doesn't clip, so "
+            "overshoot and ringing are overstated - run Accurate"]
+
+
+def run_case(topo: Topology, case: Case, engine: str,
+             sub: Callable[[float], None] | None = None) -> CaseResult:
+    cr = CaseResult(case)
+    t0 = time.perf_counter()
+    try:
+        net = build(topo, case.corner)
+        cr.lines = dict(net.line_summaries)
+        stim = topo.stimulus()
+        pattern = make_pattern(stim, delay_s=net.delay_total_s, edge_s=net.edge_min_s)
+        dt, spu, notes = time_step(pattern, net.edge_min_s,
+                                   per_edge=int(topo.setting("samples_per_edge") or 12),
+                                   max_samples=int(topo.setting("max_samples") or 131072))
+        cr.notes += notes + net.notes
+        if engine == "accurate":
+            t, v, notes = run_accurate(net, pattern, dt, progress=sub)
+        else:
+            t, v, notes = run_live(net, pattern, dt)
+        cr.notes += notes
+        if engine != "accurate":
+            cr.notes += _clamp_warnings(net, v)
+        cr.t, cr.spu, cr.ui_s = t, spu, pattern.ui_s
+        for label, (a, b) in net.probes.items():
+            if b is None:
+                cr.probes[label] = Probe(label, v[a])
+            else:
+                cr.probes[label] = Probe(label, v[a] - v[b], True, v[a], v[b])
+        drv = cr.probes.get(net.drivers[0]) if net.drivers else None
+        # The driver's reference crossing: a pair's zero crossing; a single
+        # line's 25 % point, the middle of the incident wave on a matched
+        # line (its 50 % point can sit on the incident plateau).
+        drv_level = 0.0
+        if drv is not None and not drv.diff:
+            lo, hi = float(np.min(drv.v)), float(np.max(drv.v))
+            drv_level = lo + 0.25 * (hi - lo)
+        skip = 0 if engine == "live" else int(math.ceil(net.delay_total_s / pattern.ui_s)) + 4
+        for r in net.receivers:
+            p = cr.probes[r.probe]
+            if r.diff:
+                vth = r.vth_diff or 0.1
+                vinh, vinl = vth, -vth
+            else:
+                vinh = r.vinh if r.vinh is not None else 2.0
+                vinl = r.vinl if r.vinl is not None else 0.8
+            m = receiver_metrics(
+                r.block, r.diff, t, p.v, kind=pattern.kind, spu=spu, ui=pattern.ui_s,
+                vinh=vinh, vinl=vinl, drv=None if drv is None else drv.v,
+                drv_level=drv_level, skip_ui=skip, vcm=p.vcm)
+            m.probe = r.probe
+            cr.metrics.append(m)
+            if (r.ami_lib is not None or net.tx_ami) and not m.quiet:
+                _run_ami(cr, net, r, pattern, dt, spu, engine, skip, m)
+    except Exception as e:  # noqa: BLE001 - one bad case must not stop a sweep
+        if type(e).__name__ == "Cancelled":
+            raise
+        log.debug("case %s failed", case.label, exc_info=True)
+        cr.error = str(e) or type(e).__name__
+    cr.elapsed_s = time.perf_counter() - t0
+    return cr

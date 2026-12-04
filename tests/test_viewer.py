@@ -16,11 +16,11 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from tysa.project_file import PIN_DRIVER, TAG_AGGRESSOR, TAG_VICTIM, ProjectFile  # noqa: E402
-from tysa.tags import resolve_tags  # noqa: E402
-from tysa.viewer import model  # noqa: E402
-from tysa.viewer.copper import build_copper  # noqa: E402
-from tysa.xnets import build_extended_nets  # noqa: E402
+from fysa.project_file import PIN_DRIVER, TAG_AGGRESSOR, TAG_VICTIM, ProjectFile  # noqa: E402
+from fysa.tags import resolve_tags  # noqa: E402
+from fysa.viewer import model  # noqa: E402
+from fysa.viewer.copper import build_copper  # noqa: E402
+from fysa.xnets import build_extended_nets  # noqa: E402
 
 from .conftest import SANDBOX  # noqa: E402
 
@@ -72,11 +72,11 @@ def test_net_rows_and_pins(sandbox, sandbox_copper):
 
 @pytest.fixture
 def window(tmp_path, qapp):
-    from tysa.viewer.window import TysaWindow
+    from fysa.viewer.window import FysaWindow
     for f in SANDBOX.parent.iterdir():
         if f.is_file():
             shutil.copy(f, tmp_path / f.name)
-    w = TysaWindow()
+    w = FysaWindow()
     w.show()
     w.open_design(tmp_path / SANDBOX.name)
     assert w.wait_loaded(300000)
@@ -90,7 +90,7 @@ def qapp(tmp_path_factory):
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from tysa.viewer.canvas import install_default_surface_format
+    from fysa.viewer.canvas import install_default_surface_format
     # Keep the tests' preferences (recent designs, theme) out of the user's
     # real settings.
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
@@ -102,7 +102,7 @@ def qapp(tmp_path_factory):
 
 
 def test_window_opens_and_lists(window):
-    assert window.windowTitle() == f"TYSA -- {SANDBOX.stem}"   # FYPA's "FYPA -- <name>"
+    assert window.windowTitle() == f"FYSA -- {SANDBOX.stem}"   # FYPA's "FYPA -- <name>"
     assert len(window.layers_panel.eyes) == 4
     assert window.signal_list.count() == len(window.xnets.xnets)
     assert window.nets_table.rowCount() == len(window.xnets.xnets)
@@ -117,7 +117,7 @@ def test_click_tag_and_save(window, tmp_path):
     window._on_canvas_click((x0 + x1) / 2, (y0 + y1) / 2)
     assert window.selected == "P1V_TRACE"
     window.tag_selected(TAG_AGGRESSOR)
-    saved = ProjectFile.load(tmp_path / "Sandbox.tysa")
+    saved = ProjectFile.load(tmp_path / "Sandbox.fysa")
     assert saved.net_tags == {"P1V_TRACE": TAG_AGGRESSOR}
     assert any("P1V_TRACE" in nets for nets, _ in window.canvas.highlights)
     window.clear_selection()
@@ -131,7 +131,7 @@ def test_pin_role_marker(window, tmp_path):
     assert (window.selected_pin.designator, window.selected_pin.pin) == ("J12", "1")
     window.set_selected_pin_role(PIN_DRIVER)
     assert [(m.role) for m in window.canvas.markers] == [PIN_DRIVER]
-    assert ProjectFile.load(tmp_path / "Sandbox.tysa").pin_role("J12", "1") == PIN_DRIVER
+    assert ProjectFile.load(tmp_path / "Sandbox.fysa").pin_role("J12", "1") == PIN_DRIVER
 
 
 def test_stackup_edit_saved(window, tmp_path):
@@ -139,7 +139,7 @@ def test_stackup_edit_saved(window, tmp_path):
     row = next(r for r in range(t.rowCount()) if t.item(r, 0).text() == "Dielectric 1")
     t.item(row, 4).setText("4.25")
     assert window.board.stackup.copper[1].below.dk == pytest.approx(4.25)
-    saved = ProjectFile.load(tmp_path / "Sandbox.tysa")
+    saved = ProjectFile.load(tmp_path / "Sandbox.fysa")
     assert saved.stackup_overrides == {"Dielectric 1": {"dk": 4.25}}
     window._on_stack_reset()
     assert window.board.stackup.copper[1].below.dk == pytest.approx(4.8)
@@ -191,7 +191,7 @@ def test_hover_text(window):
 
 
 def test_launcher_opens_design(qapp, tmp_path):
-    from tysa.viewer.launcher import LauncherWindow
+    from fysa.viewer.launcher import LauncherWindow
     for f in SANDBOX.parent.iterdir():
         if f.is_file():
             shutil.copy(f, tmp_path / f.name)
@@ -206,7 +206,7 @@ def test_launcher_opens_design(qapp, tmp_path):
     lw2 = LauncherWindow()               # the design is now in the recent list
     paths = [Path(e["path"]).name for e in lw2._recent_panel.entries()]
     assert paths and paths[0] == SANDBOX.name
-    assert win.windowTitle() == f"TYSA -- {SANDBOX.stem}"   # FYPA's title form
+    assert win.windowTitle() == f"FYSA -- {SANDBOX.stem}"   # FYPA's title form
     win.close()
     lw2.close()
 
@@ -231,7 +231,7 @@ def test_3d_view_and_picking(window):
 
 
 def test_spacemouse_adapter(window):
-    from tysa.viewer.fypa_copies.navlib_camera import camera_matrix_3d
+    from fysa.viewer.fypa_copies.navlib_camera import camera_matrix_3d
     c = window.canvas
     c.resize(800, 600)
     # 2D: a sideways push pans; FYPA's sign convention (x moves the view left).
@@ -261,7 +261,7 @@ def test_whatif_tab(window, tmp_path):
     t.item(row, 2).setText("0.05")
     tab.add_width_change("Top Layer", 1.0, 0.8)
     assert s.stackup_overrides == {"Dielectric 2": {"thickness_mm": 0.05}}
-    saved = ProjectFile.load(tmp_path / "Sandbox.tysa")
+    saved = ProjectFile.load(tmp_path / "Sandbox.fysa")
     assert saved.what_ifs[0]["name"] == "Thin prepreg"
     tab.run()
     assert tab.wait(300)
@@ -273,7 +273,7 @@ def test_whatif_tab(window, tmp_path):
 
 
 def test_report_from_window(window, tmp_path):
-    from tysa.report import ReportSettings
+    from fysa.report import ReportSettings
     out = tmp_path / "r.html"
     thread = generate_report_for_test(window, out, ReportSettings(z0_target=30.0))
     assert thread is not None
@@ -286,11 +286,11 @@ def test_report_from_window(window, tmp_path):
     assert window.last_report == out
     html = out.read_text(encoding="utf-8")
     assert "Trace impedance" in html and "P1V_TRACE" in html
-    assert ProjectFile.load(tmp_path / "Sandbox.tysa").report_settings["z0_target"] == 30.0
+    assert ProjectFile.load(tmp_path / "Sandbox.fysa").report_settings["z0_target"] == 30.0
 
 
 def generate_report_for_test(window, out, settings):
-    from tysa.viewer.report_dialog import generate_report
+    from fysa.viewer.report_dialog import generate_report
     return generate_report(window, str(out), settings, open_after=False)
 
 
@@ -309,12 +309,12 @@ def test_layers_panel(window, tmp_path):
     lp._on_item_clicked(lp.items[40])
     assert window.canvas.active_layer == 40
     window._save_project()
-    saved = ProjectFile.load(tmp_path / "Sandbox.tysa")
+    saved = ProjectFile.load(tmp_path / "Sandbox.fysa")
     assert saved.viewer_settings["physical_layers"]["active"] == 40
 
 
 def test_features_panel(window):
-    from tysa.viewer.features import BOTTOM, TOP
+    from fysa.viewer.features import BOTTOM, TOP
     fp = window.features_panel
     keys = {d.key[0] for d in window.canvas.feature_draws}
     assert {"vias", "pths", "board_outline"} <= keys      # FYPA's defaults
@@ -359,9 +359,9 @@ def test_coupling_tab_on_sandbox(window):
 
 
 def test_coupling_tables_keep_useful_order(window):
-    from tysa.coupling import BROADSIDE, SAME, PairResult, ScanResult, ScanSettings, Stretch
-    from tysa.return_path import LAYER_CHANGE, VOID, ReturnIssue
-    from tysa.scan import Phase1Result
+    from fysa.coupling import BROADSIDE, SAME, PairResult, ScanResult, ScanSettings, Stretch
+    from fysa.return_path import LAYER_CHANGE, VOID, ReturnIssue
+    from fysa.scan import Phase1Result
 
     def pair(a, nxt):
         s = Stretch(a, "V", a, "V", SAME, 1, 1, 1.0, 0.1, 0.1, 0.1, nxt, 0.0,
@@ -382,8 +382,8 @@ def test_coupling_tables_keep_useful_order(window):
 def test_recent_list_prefs_and_panel(qapp, tmp_path):
     """FYPA's recent list: newest first, de-duplicated, a Type chip per row,
     the panel refreshing when the list changes."""
-    from tysa.viewer import prefs
-    from tysa.viewer.launcher import LauncherWindow
+    from fysa.viewer import prefs
+    from fysa.viewer.launcher import LauncherWindow
     prefs.clear_recent_projects()
     a, b = tmp_path / "a.PrjPcb", tmp_path / "b.kicad_pcb"
     a.write_text("")
@@ -407,8 +407,8 @@ def test_recent_list_prefs_and_panel(qapp, tmp_path):
 
 def test_launcher_tab_bar_is_neutral(qapp):
     """Only setup tabs get the blue bar (FYPA's scheme); the launcher's is neutral."""
-    from tysa.viewer.fypa_copies.theme import _T
-    from tysa.viewer.launcher import LauncherWindow
+    from fysa.viewer.fypa_copies.theme import _T
+    from fysa.viewer.launcher import LauncherWindow
     lw = LauncherWindow()
     assert _T()["tab_bar_neutral"] in lw.tabs.styleSheet()
     assert _T()["accent"] not in lw.tabs.styleSheet()
@@ -428,13 +428,13 @@ def test_sidebar_collapses(window):
 def test_simulation_tabs(qapp, tmp_path):
     """The Simulation setup tab and the Noise, SI and Channels result tabs on
     a synthetic board with a clock beside an amplifier output."""
-    from tysa.viewer.copper import build_copper
-    from tysa.viewer.window import TysaWindow
+    from fysa.viewer.copper import build_copper
+    from fysa.viewer.window import FysaWindow
 
     from .test_coupling import tagged
     from .test_sim_noise import _with_supply_pins, supplied_board
     board = _with_supply_pins(supplied_board()).board()
-    w = TysaWindow()
+    w = FysaWindow()
     w.show()
     project = tagged(["SCLK"], ["AIN"])
     w.show_loaded(tmp_path / "synthetic.PrjPcb", board, project, build_copper(board))
@@ -503,10 +503,10 @@ def test_viewer_features(qapp, tmp_path):
     strip, multi-select, the design-changed chip and the Help tab."""
     import time
 
-    from tysa.viewer.copper import build_copper
-    from tysa.viewer.design_watch import changed_design_files, design_source_files, snapshot
-    from tysa.viewer.fypa_copies.toast import ToastBar
-    from tysa.viewer.window import TysaWindow
+    from fysa.viewer.copper import build_copper
+    from fysa.viewer.design_watch import changed_design_files, design_source_files, snapshot
+    from fysa.viewer.fypa_copies.toast import ToastBar
+    from fysa.viewer.window import FysaWindow
 
     from .test_coupling import tagged
     from .test_sim_noise import _with_supply_pins, supplied_board
@@ -514,7 +514,7 @@ def test_viewer_features(qapp, tmp_path):
     design = tmp_path / "synthetic.kicad_pcb"
     design.write_text("(kicad_pcb)", encoding="utf-8")
     (tmp_path / "synthetic.kicad_sch").write_text("(kicad_sch)", encoding="utf-8")
-    w = TysaWindow()
+    w = FysaWindow()
     w.show()
     w.show_loaded(design, board, tagged([], []), build_copper(board))
     # Toasts.

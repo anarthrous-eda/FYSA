@@ -1,15 +1,16 @@
-"""Build the app's logo assets from the vector logo (tysa/viewer/logo.py).
+"""Build the app's logo assets from the vector logo (fysa/viewer/logo.py).
 
     uv run python tools/build_logo_assets.py
 
-* ``assets/logo/tysa_eye_transparent.png`` and
-  ``assets/logo/tysa_wordmark_transparent.png``: the eye and the wordmark
-  (black letters) drawn by :mod:`tysa.viewer.logo` over a transparent
+* ``assets/logo/fysa_eye_transparent.png`` and
+  ``assets/logo/fysa_wordmark_transparent.png``: the eye and the wordmark
+  (black letters) drawn by :mod:`fysa.viewer.logo` over a transparent
   background, for anything that wants a file (the app itself draws them
   live).
-* ``assets/icon.ico``: the eye at 16-256 px, for the window and taskbar icon
-  (as FYPA's ``assets/icon.ico``). Each size is drawn at that size, not
-  scaled down from a large one, so small icons stay crisp.
+* ``assets/icon.ico``: ``assets/icon.svg`` (the SA tile, style D3) at 16-256
+  px, for the window and taskbar icon (as FYPA's ``assets/icon.ico``). Each
+  size is drawn at that size, not scaled down from a large one, so small
+  icons stay crisp.
 
 The logo used to be rendered PNGs with their white background removed by a
 flood fill; that removal ate into the pale buffer triangles and kept white
@@ -35,22 +36,18 @@ def _png_bytes(img) -> bytes:
     return bytes(buf.data().data())
 
 
-def _square_eye(size: int):
-    """The eye centred on a transparent *size* x *size* square."""
+def _icon(size: int):
+    """``assets/icon.svg`` on a transparent *size* x *size* image."""
     from PySide6.QtCore import QRectF, Qt
     from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtSvg import QSvgRenderer
 
-    from tysa.viewer.logo import EYE_BOUNDS, paint_eye
+    r = QSvgRenderer(str(ROOT / "assets" / "icon.svg"))
     img = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(Qt.GlobalColor.transparent)
     p = QPainter(img)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    b = QRectF(EYE_BOUNDS)
-    scale = size / max(b.width(), b.height())
-    p.translate(size / 2, size / 2)
-    p.scale(scale, scale)
-    p.translate(-b.center().x(), -b.center().y())
-    paint_eye(p)
+    r.render(p, QRectF(0, 0, size, size))
     p.end()
     return img
 
@@ -61,15 +58,15 @@ def main() -> None:
     from PIL import Image
     from PySide6.QtGui import QGuiApplication
 
-    from tysa.viewer.logo import eye_image, wordmark_image
+    from fysa.viewer.logo import eye_image, wordmark_image
     _app = QGuiApplication.instance() or QGuiApplication([])
-    eye_image(400).save(str(LOGO / "tysa_eye_transparent.png"))
-    wordmark_image(200).save(str(LOGO / "tysa_wordmark_transparent.png"))
-    frames = [Image.open(io.BytesIO(_png_bytes(_square_eye(s)))).convert("RGBA")
+    eye_image(400).save(str(LOGO / "fysa_eye_transparent.png"))
+    wordmark_image(200).save(str(LOGO / "fysa_wordmark_transparent.png"))
+    frames = [Image.open(io.BytesIO(_png_bytes(_icon(s)))).convert("RGBA")
               for s in ICON_SIZES]
     frames[-1].save(ROOT / "assets" / "icon.ico", sizes=[(s, s) for s in ICON_SIZES],
                     append_images=frames[:-1])
-    print("wrote", LOGO / "tysa_eye_transparent.png", LOGO / "tysa_wordmark_transparent.png",
+    print("wrote", LOGO / "fysa_eye_transparent.png", LOGO / "fysa_wordmark_transparent.png",
           ROOT / "assets" / "icon.ico")
 
 

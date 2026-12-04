@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-from tysa.traces import extract_traces
+from fysa.traces import extract_traces
 
 from .design_builder import DesignBuilder
 

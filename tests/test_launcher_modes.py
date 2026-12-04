@@ -1,5 +1,5 @@
 """The launcher's mode cards, returning to the launcher when the last window
-closes, File > Exit, and the What-if symbols in TYSA's colours."""
+closes, File > Exit, and the What-if symbols in FYSA's colours."""
 from __future__ import annotations
 
 import os
@@ -22,9 +22,9 @@ def qapp(tmp_path_factory):
 
 @pytest.fixture
 def returning(qapp):
-    """The app as tysa.viewer.app.main sets it up: closing the last window
+    """The app as fysa.viewer.app.main sets it up: closing the last window
     returns to the launcher."""
-    from tysa.viewer import launcher
+    from fysa.viewer import launcher
     qapp.setProperty(launcher.RETURN_PROPERTY, True)
     yield launcher
     qapp.setProperty(launcher.RETURN_PROPERTY, False)
@@ -39,8 +39,8 @@ def test_mode_cards_have_art_and_act(qapp, monkeypatch):
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QFrame, QLabel
 
-    from tysa.viewer.assets import svg_pixmap
-    from tysa.viewer.launcher import LauncherWindow
+    from fysa.viewer.assets import svg_pixmap
+    from fysa.viewer.launcher import LauncherWindow
     for name in ("modes/mark_board.svg", "modes/hero_board.svg", "modes/mark_whatif.svg",
                  "modes/hero_whatif.svg"):
         assert svg_pixmap(name, 100) is not None, name
@@ -65,7 +65,7 @@ def test_mode_cards_have_art_and_act(qapp, monkeypatch):
 
 
 def test_closing_the_last_window_returns_to_the_launcher(returning, qapp):
-    from tysa.viewer.prelayout.window import open_whatif_window
+    from fysa.viewer.prelayout.window import open_whatif_window
     w = open_whatif_window(template="lvds")
     assert w.wait_idle(60000)
     w.setWindowModified(False)
@@ -76,7 +76,7 @@ def test_closing_the_last_window_returns_to_the_launcher(returning, qapp):
 
 
 def test_closing_one_of_two_windows_does_not(returning, qapp):
-    from tysa.viewer.prelayout.window import open_whatif_window
+    from fysa.viewer.prelayout.window import open_whatif_window
     a = open_whatif_window(template="lvds")
     b = open_whatif_window(template="cmos")
     for w in (a, b):
@@ -90,7 +90,7 @@ def test_closing_one_of_two_windows_does_not(returning, qapp):
 
 
 def test_exit_closes_everything_without_a_launcher(returning, qapp, monkeypatch):
-    from tysa.viewer.prelayout.window import open_whatif_window
+    from fysa.viewer.prelayout.window import open_whatif_window
     quits = []
     monkeypatch.setattr(qapp, "quit", lambda: quits.append(True))
     w = open_whatif_window(template="lvds")
@@ -102,7 +102,7 @@ def test_exit_closes_everything_without_a_launcher(returning, qapp, monkeypatch)
 
 
 def test_exit_stops_when_a_window_keeps_its_changes(returning, qapp, monkeypatch):
-    from tysa.viewer.prelayout.window import PrelayoutWindow, open_whatif_window
+    from fysa.viewer.prelayout.window import PrelayoutWindow, open_whatif_window
     w = open_whatif_window(template="lvds")
     assert w.wait_idle(60000)
     monkeypatch.setattr(PrelayoutWindow, "_confirm_discard", lambda self: False)
@@ -112,12 +112,12 @@ def test_exit_stops_when_a_window_keeps_its_changes(returning, qapp, monkeypatch
     w.close()
 
 
-def test_whatif_buffers_in_tysa_colours(qapp):
+def test_whatif_buffers_in_fysa_colours(qapp):
     from PySide6.QtGui import QImage, QPainter
 
-    from tysa.prelayout.topology import Block
-    from tysa.viewer.canvas import DRIVER_COLOUR, RECEIVER_COLOUR
-    from tysa.viewer.prelayout import schematic
+    from fysa.prelayout.topology import Block
+    from fysa.viewer.canvas import DRIVER_COLOUR, RECEIVER_COLOUR
+    from fysa.viewer.prelayout import schematic
     assert (schematic.DRIVER_COLOUR, schematic.RECEIVER_COLOUR) == (DRIVER_COLOUR,
                                                                     RECEIVER_COLOUR)
     for btype, colour in (("driver", DRIVER_COLOUR), ("receiver", RECEIVER_COLOUR)):

@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tysa.sim.eye import (
+from fysa.sim.eye import (
     apply_frequency_response,
     ctle_response,
     eye_diagram,

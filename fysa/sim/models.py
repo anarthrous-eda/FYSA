@@ -1,0 +1,211 @@
+"""Part and pin models for simulation, and how a pin's model is chosen.
+
+A simulated net ends at component pins. Passive parts (R, C, L, ferrite
+beads) are modelled from their values (:mod:`fysa.sim.netcircuit`). An
+active pin needs a model, chosen in this order:
+
+1. a **pin override** in the project file (``models.pins["U3.7"]``: a
+   resistance and/or capacitance to AC ground, optionally a role);
+2. an **IBIS model** assigned to the part (``models.parts["U3"]``: file,
+   component), linearised by :mod:`fysa.sim.ibis` (a driver's output
+   resistance and edge, a receiver's input capacitance);
+3. the **defaults** in :class:`fysa.sim.settings.SimSettings`: an aggressor
+   driver is ``driver_r_ohm`` with ``rise_s`` edges, an aggressor receiver
+   ``receiver_c_f``, and any other active pin ``unknown_pin_ohm`` to AC
+   ground (1 kohm unless changed).
+
+Every model records where it came from, so results can say which numbers
+were read from the design and which were assumed.
+
+The same file holds supply-path data: per-part PSRR and EMIRR, and the PDN
+Touchstone file (from FYPA) with its port map (:mod:`fysa.sim.supply`).
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from fysa.netclass import designator_prefix
+from fysa.sim.settings import SimSettings
+
+log = logging.getLogger(__name__)
+
+#: Designator prefixes of passive parts (modelled from their values).
+PASSIVE_PREFIXES = frozenset({"R", "RN", "RA", "C", "CN", "L", "FB", "FL", "BEAD"})
+#: Prefixes of parts with no electrical model here (open circuit).
+IGNORED_PREFIXES = frozenset({"TP", "MH", "FID", "H", "TV", "SW", "S", "JP"})
+#: Connectors: off-board ends, taken as receivers.
+CONNECTOR_PREFIXES = frozenset({"J", "P", "CN", "X", "CON"})
+
+DRIVER, RECEIVER, PASSIVE = "driver", "receiver", "passive"
+
+
+@dataclass(frozen=True)
+class PinModel:
+    """A linear pin: ``r_ohm`` and ``c_f`` to AC ground (``None`` = absent),
+    package ``l_h``; a driver also has a swing and edge times."""
+    kind: str
+    r_ohm: float | None
+    c_f: float | None
+    source: str
+    l_h: float = 0.0
+    v_swing: float = 0.0
+    rise_s: float = 0.0
+    #: Receivers: the pin voltages where the clamp diodes conduct (IBIS).
+    clamp_lo_v: float | None = None
+    clamp_hi_v: float | None = None
+
+    def describe(self) -> str:
+        parts = []
+        if self.r_ohm is not None:
+            parts.append(f"{_eng(self.r_ohm)}Ω")
+        if self.c_f is not None and self.c_f > 0:
+            parts.append(f"{_eng(self.c_f)}F")
+        return (" ‖ ".join(parts) or "open") + f" ({self.source})"
+
+
+def _eng(v: float) -> str:
+    for scale, suf in ((1e9, "G"), (1e6, "M"), (1e3, "k"), (1, ""), (1e-3, "m"),
+                       (1e-6, "µ"), (1e-9, "n"), (1e-12, "p"), (1e-15, "f")):
+        if abs(v) >= scale:
+            return f"{v / scale:.3g} {suf}"
+    return f"{v:.3g} "
+
+
+def part_kind(designator: str) -> str:
+    p = designator_prefix(designator)
+    if p in PASSIVE_PREFIXES:
+        return PASSIVE
+    if p in IGNORED_PREFIXES:
+        return "ignored"
+    if p in CONNECTOR_PREFIXES:
+        return "connector"
+    return "active"
+
+
+@dataclass
+class ModelSet:
+    pins: dict[str, dict[str, Any]] = field(default_factory=dict)
+    parts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    pdn: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any] | None) -> ModelSet:
+        d = d or {}
+        return cls(dict(d.get("pins") or {}), dict(d.get("parts") or {}),
+                   dict(d.get("pdn") or {}))
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if self.pins:
+            out["pins"] = self.pins
+        if self.parts:
+            out["parts"] = self.parts
+        if self.pdn:
+            out["pdn"] = self.pdn
+        return out
+
+    # --- per part ------------------------------------------------------------
+
+    def part(self, designator: str) -> dict[str, Any]:
+        return self.parts.get(designator) or {}
+
+    def psrr_db(self, designator: str) -> float | None:
+        v = self.part(designator).get("psrr_db")
+        return float(v) if isinstance(v, (int, float)) else None
+
+    def emirr_db(self, designator: str) -> float | None:
+        v = self.part(designator).get("emirr_db")
+        return float(v) if isinstance(v, (int, float)) else None
+
+    def rise_s(self, designator: str, pin: str | None = None) -> float | None:
+        """The edge rate set for a driver: on the pin, else on the part."""
+        if pin is not None:
+            ov = self.pins.get(f"{designator}.{pin}")
+            v = ov.get("rise_s") if isinstance(ov, dict) else None
+            if isinstance(v, (int, float)) and v > 0:
+                return float(v)
+        v = self.part(designator).get("rise_s")
+        return float(v) if isinstance(v, (int, float)) and v > 0 else None
+
+    def _ibis_model(self, designator: str, pin: str):
+        spec = self.part(designator)
+        path, comp = spec.get("ibis"), spec.get("component")
+        if not path:
+            return None, ""
+        try:
+            from fysa.sim.ibis import find_model_for_pin, load_ibis
+            ib = load_ibis(path)
+            if not comp:
+                if len(ib.components) != 1:
+                    return None, ""
+                comp = next(iter(ib.components))
+            model = find_model_for_pin(ib, comp, pin)
+            pkg = None
+            if model is not None:
+                from fysa.sim.ibis import pin_parasitics
+                pkg = pin_parasitics(ib.components[comp], pin)
+            return (model, pkg), f"IBIS {ib.file_name or path} {comp}"
+        except Exception as e:  # noqa: BLE001 - a bad model falls back to defaults
+            log.warning("IBIS model for %s.%s not used: %s", designator, pin, e)
+            return None, ""
+
+    # --- per pin --------------------------------------------------------------
+
+    def pin_model(self, designator: str, pin: str, role: str, s: SimSettings) -> PinModel:
+        """The model of an active pin in *role* (``driver``: drives an
+        aggressor; ``receiver``: an aggressor's load; anything else: a pin
+        on a victim, or a pin whose role is unknown).
+
+        A driver's edge rate is the one set on the pin, else on the part,
+        else its IBIS ramp, else the global edge rate."""
+        m = self._pin_model(designator, pin, role, s)
+        if m.kind == DRIVER:
+            rise = self.rise_s(designator, pin)
+            if rise is not None:
+                from dataclasses import replace
+                m = replace(m, rise_s=rise)
+        return m
+
+    def _pin_model(self, designator: str, pin: str, role: str, s: SimSettings) -> PinModel:
+        ov = self.pins.get(f"{designator}.{pin}")
+        if isinstance(ov, dict) and (ov.get("r") is not None or ov.get("c") is not None):
+            r = ov.get("r")
+            c = ov.get("c")
+            kind = str(ov.get("role") or role)
+            return PinModel(kind, float(r) if r is not None else None,
+                            float(c) if c is not None else None, "override",
+                            v_swing=s.v_io if kind == DRIVER else 0.0,
+                            rise_s=s.rise_s if kind == DRIVER else 0.0)
+        found, src = self._ibis_model(designator, pin)
+        if found is not None:
+            model, pkg = found
+            l_pkg = pkg[1] if pkg else 0.0
+            if model is not None:
+                from fysa.sim.ibis import driver_model, receiver_model
+                mtype = str(getattr(model, "model_type", "")).lower()
+                is_output = any(k in mtype for k in ("output", "i/o", "3-state", "open"))
+                if role == DRIVER and is_output:
+                    d = driver_model(model)
+                    return PinModel(DRIVER, d.r_out, d.c_comp, src + f" {model.name}",
+                                    l_h=l_pkg, v_swing=d.v_high - d.v_low,
+                                    rise_s=d.t_rise_s or s.rise_s)
+                if is_output and role not in (RECEIVER, DRIVER):
+                    # An output on a victim (an amplifier's output): its output
+                    # resistance holds the node.
+                    try:
+                        d = driver_model(model)
+                        return PinModel("source", d.r_out, d.c_comp, src + f" {model.name}",
+                                        l_h=l_pkg)
+                    except ValueError:
+                        pass
+                rx = receiver_model(model)
+                return PinModel(RECEIVER, None, rx.c_comp, src + f" {model.name}", l_h=l_pkg,
+                                clamp_lo_v=rx.v_clamp_lo, clamp_hi_v=rx.v_clamp_hi)
+        if role == DRIVER:
+            return PinModel(DRIVER, s.driver_r_ohm, None, "default driver",
+                            v_swing=s.v_io, rise_s=s.rise_s)
+        if role == RECEIVER:
+            return PinModel(RECEIVER, None, s.receiver_c_f, "default receiver")
+        return PinModel("unknown", s.unknown_pin_ohm, None, "unmodelled pin default")

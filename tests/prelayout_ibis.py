@@ -105,7 +105,7 @@ def text() -> str:
 [File Name]  synth.ibs
 [File Rev]  1.0
 [Component]  SYNTH
-[Manufacturer]  TYSA tests
+[Manufacturer]  FYSA tests
 [Package]
 | variable typ min max
 R_pkg  0.2  0.1  0.3

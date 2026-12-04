@@ -8,24 +8,24 @@ import json
 import numpy as np
 import pytest
 
-from tysa import profiles as prof
-from tysa import readiness as rd
-from tysa.accuracy import ESTIMATE, FIELD_SOLVER, impedance_accuracy
-from tysa.impedance import FAIL, PASS, UNCHECKED, evaluate, impedance_rows, net_checks, pair_zdiff
-from tysa.importers.netclasses import DesignClasses, pairs_by_name
-from tysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, ProjectFile
-from tysa.sim.channel import run_channels, simulate_channel
-from tysa.sim.netgraph import (
+from fysa import profiles as prof
+from fysa import readiness as rd
+from fysa.accuracy import ESTIMATE, FIELD_SOLVER, impedance_accuracy
+from fysa.impedance import FAIL, PASS, UNCHECKED, evaluate, impedance_rows, net_checks, pair_zdiff
+from fysa.importers.netclasses import DesignClasses, pairs_by_name
+from fysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, ProjectFile
+from fysa.sim.channel import run_channels, simulate_channel
+from fysa.sim.netgraph import (
     ANTIPAD_ASSUMED,
     ANTIPAD_MEASURED,
     ANTIPAD_RETURN_VIA,
     build_graph,
 )
-from tysa.sim.settings import SimSettings
-from tysa.sim.tdr import net_path_profile
-from tysa.solver2d import closed_form as cf
-from tysa.solver2d.board_xsec import trace_impedance
-from tysa.targets import (
+from fysa.sim.settings import SimSettings
+from fysa.sim.tdr import net_path_profile
+from fysa.solver2d import closed_form as cf
+from fysa.solver2d.board_xsec import trace_impedance
+from fysa.targets import (
     SRC_NAME,
     SRC_PROFILE,
     SRC_PROJECT,
@@ -34,7 +34,7 @@ from tysa.targets import (
     parse_class_name,
     set_class_target,
 )
-from tysa.viewer.copper import build_copper
+from fysa.viewer.copper import build_copper
 
 from .design_builder import DesignBuilder
 from .test_coupling import four_layer_stackup
@@ -45,7 +45,7 @@ def with_classes(monkeypatch, board, classes: dict[str, tuple[str, ...]]) -> Non
     """Give *board* net classes (a synthetic board has no file to read
     them from)."""
     dc = DesignClasses(classes, tuple(pairs_by_name(board.nets)))
-    monkeypatch.setattr("tysa.importers.netclasses.design_classes", lambda _b: dc)
+    monkeypatch.setattr("fysa.importers.netclasses.design_classes", lambda _b: dc)
 
 
 # --- class names and profiles -----------------------------------------------------
@@ -131,8 +131,8 @@ def test_fallback_target_covers_nets_with_no_class(monkeypatch):
 def test_targets_and_dismissals_round_trip(tmp_path):
     proj = ProjectFile(targets={"classes": {"A": {"z_ohm": 50.0}}, "fallback_ohm": 60.0},
                        dismissed_gaps=["stackup-df"])
-    proj.save(tmp_path / "x.tysa")
-    back = ProjectFile.load(tmp_path / "x.tysa")
+    proj.save(tmp_path / "x.fysa")
+    back = ProjectFile.load(tmp_path / "x.fysa")
     assert back.targets == proj.targets and back.dismissed_gaps == ["stackup-df"]
 
 
@@ -157,8 +157,8 @@ def test_wheeler_formulas_reduce_to_the_exact_thin_strip_results():
 
 
 def test_solver_matches_wheeler_on_thick_strips():
-    from tysa.solver2d.fem import CrossSection, Slab, Strip
-    from tysa.solver2d.lines import solve_lines
+    from fysa.solver2d.fem import CrossSection, Slab, Strip
+    from fysa.solver2d.lines import solve_lines
     w, b, t, er = 0.5, 1.0, 0.1, 4.0
     xs = CrossSection((Strip("s", -w / 2, w / 2, b / 2 - t / 2, b / 2 + t / 2),),
                       (Slab(0, b, er),), b, 8 * b + w, ground_top=True)
@@ -195,7 +195,7 @@ def test_rows_judged_against_single_ended_and_differential_targets(monkeypatch):
     nets = net_checks(rows, checks)
     assert nets["LNK_P"].status == PASS and nets["LNK_P"].within == pytest.approx(1.0)
     # The same rows with no class: a single-ended fallback, then no target.
-    monkeypatch.setattr("tysa.importers.netclasses.design_classes",
+    monkeypatch.setattr("fysa.importers.netclasses.design_classes",
                         lambda _b: DesignClasses({}, ()))
     se = evaluate(rows, net_targets(board, ProjectFile(targets={"fallback_ohm": 30.0})), {})
     assert all(not c.is_diff and c.status == FAIL for c in se)
@@ -415,7 +415,7 @@ def test_via_falls_back_to_the_return_via_then_to_the_assumed_antipad():
 
 
 def test_the_setting_turns_measured_antipads_off():
-    from tysa.sim.netcircuit import build_net_circuit
+    from fysa.sim.netcircuit import build_net_circuit
     board = via_board(pours=True, return_via=None)
     on = build_net_circuit(board, ["SIG"], settings=SimSettings())
     off = build_net_circuit(board, ["SIG"], settings=SimSettings(via_measured=False))

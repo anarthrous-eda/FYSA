@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import pytest
 
-from tysa.importers.altium.extract import (
+from fysa.importers.altium.extract import (
     STACK_PLY_COPPER,
     STACK_PLY_DIELECTRIC,
     STACK_PLY_SOLDERMASK,
     extract_project,
 )
-from tysa.importers.design_source import ALTIUM, KICAD, is_design_path, kind_of_path
+from fysa.importers.design_source import ALTIUM, KICAD, is_design_path, kind_of_path
 
 from .conftest import KICAD_SANDBOX, SANDBOX
 

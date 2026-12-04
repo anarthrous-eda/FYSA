@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from tysa.coupling import (
+from fysa.coupling import (
     BROADSIDE,
     SAME,
     ScanSettings,
@@ -13,12 +13,12 @@ from tysa.coupling import (
     run_scan,
     segments_of,
 )
-from tysa.importers.altium.extract import RawStackupLayer
-from tysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, ProjectFile
-from tysa.return_path import LAYER_CHANGE, SPLIT, VOID, check_segments
-from tysa.scan import run_phase1
-from tysa.viewer.copper import build_copper
-from tysa.xnets import build_extended_nets
+from fysa.importers.altium.extract import RawStackupLayer
+from fysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, ProjectFile
+from fysa.return_path import LAYER_CHANGE, SPLIT, VOID, check_segments
+from fysa.scan import run_phase1
+from fysa.viewer.copper import build_copper
+from fysa.xnets import build_extended_nets
 
 from .design_builder import DesignBuilder
 

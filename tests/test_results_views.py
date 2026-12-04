@@ -12,9 +12,9 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from tysa.cli import main  # noqa: E402
-from tysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, ProjectFile  # noqa: E402
-from tysa.viewer import board_colours as bc  # noqa: E402
+from fysa.cli import main  # noqa: E402
+from fysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, ProjectFile  # noqa: E402
+from fysa.viewer import board_colours as bc  # noqa: E402
 
 from .conftest import KICAD_SANDBOX, SANDBOX  # noqa: E402
 
@@ -62,7 +62,7 @@ def qapp(tmp_path_factory):
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from tysa.viewer.canvas import install_default_surface_format
+    from fysa.viewer.canvas import install_default_surface_format
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
                       str(tmp_path_factory.mktemp("qsettings")))
@@ -72,11 +72,11 @@ def qapp(tmp_path_factory):
 
 @pytest.fixture
 def window(tmp_path, qapp):
-    from tysa.viewer.window import TysaWindow
+    from fysa.viewer.window import FysaWindow
     for f in SANDBOX.parent.iterdir():
-        if f.is_file() and f.suffix != ".tysa":
+        if f.is_file() and f.suffix != ".fysa":
             shutil.copy(f, tmp_path / f.name)
-    w = TysaWindow()
+    w = FysaWindow()
     w.show()
     w.open_design(tmp_path / SANDBOX.name)
     assert w.wait_loaded(300000)
@@ -112,14 +112,14 @@ def test_checklist_tab_lists_and_follows_the_setup(window, qapp, tmp_path):
     before = tab.open_count()
     # Dismissing is saved in the project and stops the item counting.
     tab.set_dismissed("no-victims", True)
-    assert ProjectFile.load(tmp_path / "Sandbox.tysa").dismissed_gaps == ["no-victims"]
+    assert ProjectFile.load(tmp_path / "Sandbox.fysa").dismissed_gaps == ["no-victims"]
     assert tab.open_count() == before - 1
     assert "no-victims" not in [tab.table.item(r, 0).data(0x0101)
                                 for r in range(tab.table.rowCount())]
     tab.show_dismissed.setChecked(True)
     assert tab.table.rowCount() == len(tab.gaps)
     tab.set_dismissed("no-victims", False)
-    assert ProjectFile.load(tmp_path / "Sandbox.tysa").dismissed_gaps == []
+    assert ProjectFile.load(tmp_path / "Sandbox.fysa").dismissed_gaps == []
 
 
 def test_checklist_opens_the_tab_that_fixes_an_item(window):
@@ -130,7 +130,7 @@ def test_checklist_opens_the_tab_that_fixes_an_item(window):
 
 
 def test_impedance_tab_judges_rows_and_counts_them(window, tmp_path):
-    from tysa.viewer.impedance_tab import COL_ACCURACY, COL_DEV, COL_STATUS, COL_TARGET
+    from fysa.viewer.impedance_tab import COL_ACCURACY, COL_DEV, COL_STATUS, COL_TARGET
     tab = window.imp_tab
     tab.compute()
     assert tab.wait(300)
@@ -139,7 +139,7 @@ def test_impedance_tab_judges_rows_and_counts_them(window, tmp_path):
     assert "field solver" in tab.table.item(0, COL_ACCURACY).text()
     row = next(r for r in tab.rows if r.net == "P1V_ARC")
     tab.target_edit.setText(f"{row.z0:.1f}")        # a fallback target: no new solve
-    assert ProjectFile.load(tmp_path / "Sandbox.tysa").targets["fallback_ohm"] == \
+    assert ProjectFile.load(tmp_path / "Sandbox.fysa").targets["fallback_ohm"] == \
         pytest.approx(row.z0, abs=0.06)
     assert tab.kpi.texts()[1] == "4 nets with a target"
     assert "1 nets on target" in tab.kpi.texts() and "3 nets off target" in tab.kpi.texts()
@@ -152,7 +152,7 @@ def test_impedance_tab_judges_rows_and_counts_them(window, tmp_path):
     nets = tab.net_status()
     assert nets["P1V_ARC"].status == "PASS" and nets["P1V_TRACE"].status == "FAIL"
     tab.target_edit.setText("")
-    assert "fallback_ohm" not in ProjectFile.load(tmp_path / "Sandbox.tysa").targets
+    assert "fallback_ohm" not in ProjectFile.load(tmp_path / "Sandbox.fysa").targets
     assert tab.kpi.texts()[1] == "0 nets with a target"
 
 
@@ -220,7 +220,7 @@ def test_crosstalk_mode_and_coupling_tiles(window):
 
 
 def test_channel_tab_shows_a_verdict_and_selects_the_net(window):
-    from tysa.viewer.sim_tabs import CHANNEL_COLUMNS
+    from fysa.viewer.sim_tabs import CHANNEL_COLUMNS
     tab = window.channel_tab
     tab.singles.setText("P1V_TRACE")
     tab.run()
@@ -237,7 +237,7 @@ def test_channel_tab_shows_a_verdict_and_selects_the_net(window):
 
 
 def test_kpi_strip_and_status_cells(qapp):
-    from tysa.viewer.kpi import STATUS_COLOUR, KpiStrip, status_item
+    from fysa.viewer.kpi import STATUS_COLOUR, KpiStrip, status_item
     k = KpiStrip()
     assert not k.isVisibleTo(k) or not k.tiles
     k.set_tiles([("3", "pass", "pass"), ("1", "fail", "fail")])
@@ -250,14 +250,14 @@ def test_kpi_strip_and_status_cells(qapp):
 
 
 def test_class_targets_dialog_writes_the_project(qapp, monkeypatch):
-    from tysa.importers.netclasses import DesignClasses, DiffPair
-    from tysa.viewer.impedance_tab import ClassTargetsDialog
+    from fysa.importers.netclasses import DesignClasses, DiffPair
+    from fysa.viewer.impedance_tab import ClassTargetsDialog
 
     from .test_sim_channel import pair_board
     board = pair_board().board()
     dc = DesignClasses({"LVDS_LINK": ("LNK_P", "LNK_N"), "MISC": ()},
                        (DiffPair("LNK", "LNK_P", "LNK_N"),))
-    monkeypatch.setattr("tysa.importers.netclasses.design_classes", lambda _b: dc)
+    monkeypatch.setattr("fysa.importers.netclasses.design_classes", lambda _b: dc)
     proj = ProjectFile()
     dlg = ClassTargetsDialog(board, proj)
     assert [r[0] for r in dlg.rows] == ["LVDS_LINK", "MISC"]
@@ -274,8 +274,8 @@ def test_class_targets_dialog_writes_the_project(qapp, monkeypatch):
 def test_launcher_offers_the_examples(qapp, monkeypatch):
     from PySide6.QtWidgets import QPushButton
 
-    from tysa.examples import example_designs
-    from tysa.viewer.launcher import LauncherWindow
+    from fysa.examples import example_designs
+    from fysa.viewer.launcher import LauncherWindow
     examples = example_designs()
     assert [p.name for _l, p, _d in examples] == [SANDBOX.name, KICAD_SANDBOX.name]
     lw = LauncherWindow()
@@ -298,7 +298,7 @@ def test_launcher_offers_the_examples(qapp, monkeypatch):
 @pytest.fixture
 def design(tmp_path):
     for f in SANDBOX.parent.iterdir():
-        if f.is_file() and f.suffix != ".tysa":
+        if f.is_file() and f.suffix != ".fysa":
             shutil.copy(f, tmp_path / f.name)
     return tmp_path / SANDBOX.name
 
@@ -324,7 +324,7 @@ def test_impedance_json_and_exit_code(design, capsys):
     assert row["accuracy_level"] == "field solver" and row["status"] == "UNCHECKED"
     # A fallback target in the project: rows are judged and the exit code says so.
     proj = ProjectFile(targets={"fallback_ohm": 50.0})
-    proj.save(design.with_suffix(".tysa"))
+    proj.save(design.with_suffix(".fysa"))
     assert main(["impedance", str(design), "--json", "--fail-exit"]) == 1
     doc = json.loads(capsys.readouterr().out)
     assert doc["verdict"] == "FAIL" and doc["summary"]["failing"] == 4
@@ -351,7 +351,7 @@ def test_coupling_and_noise_json(design, capsys):
     proj = ProjectFile()
     proj.set_net_tag("P1V_TRACE", TAG_AGGRESSOR)
     proj.set_net_tag("P1V_ARC", TAG_VICTIM)
-    proj.save(design.with_suffix(".tysa"))
+    proj.save(design.with_suffix(".fysa"))
     code = main(["coupling", str(design), "--json", "--fail-exit"])
     doc = json.loads(capsys.readouterr().out)
     assert doc["command"] == "coupling" and "pairs" in doc and "return_path_issues" in doc
@@ -383,8 +383,8 @@ def test_path_command(design, capsys):
 
 
 def test_report_uses_class_and_fallback_targets(design):
-    from tysa.board import load_board
-    from tysa.report import ReportSettings, build_report
+    from fysa.board import load_board
+    from fysa.report import ReportSettings, build_report
     board = load_board(design, use_cache=False)
     r = build_report(board, ProjectFile(targets={"fallback_ohm": 50.0}), ReportSettings())
     assert r.judged == len(r.impedance) and r.verdict()[0] == "FAIL"

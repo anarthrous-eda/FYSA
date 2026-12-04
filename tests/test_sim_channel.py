@@ -5,11 +5,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tysa.project_file import ProjectFile
-from tysa.sim.channel import export_sparams, run_channels, simulate_channel
-from tysa.sim.netparams import passivity_violation, reciprocity_error
-from tysa.sim.settings import SimSettings
-from tysa.sim.touchstone import read_touchstone
+from fysa.project_file import ProjectFile
+from fysa.sim.channel import export_sparams, run_channels, simulate_channel
+from fysa.sim.netparams import passivity_violation, reciprocity_error
+from fysa.sim.settings import SimSettings
+from fysa.sim.touchstone import read_touchstone
 
 from .design_builder import DesignBuilder
 from .test_coupling import four_layer_stackup
@@ -81,7 +81,7 @@ def test_sparameter_export(board, tmp_path):
 
 
 def test_report_has_the_simulation_sections(tmp_path):
-    from tysa.report import ReportSettings, build_report, write_report
+    from fysa.report import ReportSettings, build_report, write_report
 
     from .test_coupling import tagged
     from .test_sim_noise import _with_supply_pins, supplied_board

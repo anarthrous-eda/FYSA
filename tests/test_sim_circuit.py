@@ -4,8 +4,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tysa.sim import waveform as wf
-from tysa.sim.circuit import Circuit, coupled_lc, mtl_admittance
+from fysa.sim import waveform as wf
+from fysa.sim.circuit import Circuit, coupled_lc, mtl_admittance
 
 
 def test_rc_lowpass_transfer():

@@ -5,11 +5,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tysa.coupling import run_scan, stretches_between
-from tysa.sim.circuit import coupled_lc_n
-from tysa.sim.crosstalk import run_noise
-from tysa.sim.settings import SimSettings
-from tysa.xnets import build_extended_nets
+from fysa.coupling import run_scan, stretches_between
+from fysa.sim.circuit import coupled_lc_n
+from fysa.sim.crosstalk import run_noise
+from fysa.sim.settings import SimSettings
+from fysa.xnets import build_extended_nets
 
 from .design_builder import DesignBuilder
 from .test_coupling import four_layer_stackup, tagged

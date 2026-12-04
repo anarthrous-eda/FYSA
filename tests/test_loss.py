@@ -1,4 +1,4 @@
-"""Tests for tysa.sim.loss (synthetic line geometry only)."""
+"""Tests for fysa.sim.loss (synthetic line geometry only)."""
 from __future__ import annotations
 
 import math
@@ -6,7 +6,7 @@ import math
 import numpy as np
 import pytest
 
-from tysa.sim import loss
+from fysa.sim import loss
 
 C_LIGHT = 299_792_458.0
 

@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import pytest
 
-from tysa.return_path import LAYER_CHANGE
-from tysa.scan import run_phase1
-from tysa.sim.crosstalk import run_noise
-from tysa.sim.settings import SimSettings
-from tysa.sim.supply import run_supply
-from tysa.viewer.copper import build_copper
-from tysa.xnets import build_extended_nets
+from fysa.return_path import LAYER_CHANGE
+from fysa.scan import run_phase1
+from fysa.sim.crosstalk import run_noise
+from fysa.sim.settings import SimSettings
+from fysa.sim.supply import run_supply
+from fysa.viewer.copper import build_copper
+from fysa.xnets import build_extended_nets
 
 from .design_builder import DesignBuilder
 from .test_coupling import four_layer_stackup, tagged
@@ -94,7 +94,7 @@ def test_a_stitching_via_between_ground_planes_returns_the_current():
     leaves a small loop that excites it (the cavity's Q is about 25)."""
     import numpy as np
 
-    from tysa.sim.returns import build_issue_cavity
+    from fysa.sim.returns import build_issue_cavity
 
     from .test_coupling import tagged
 
@@ -124,7 +124,7 @@ def test_counting_in_the_totals_is_a_setting():
 
 
 def test_a_victim_out_of_reach_is_not_affected(monkeypatch):
-    import tysa.sim.returns as rt
+    import fysa.sim.returns as rt
     monkeypatch.setattr(rt, "VICTIM_REACH_MM", 20.0)
     _i, lines, _b = _return_lines(layer_change_board(victim_y=45.0))
     # Over 35 mm from the via at its nearest end: beyond the cavity reach, and

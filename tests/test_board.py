@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from tysa.board import NET_GROUND, NET_POWER, NET_SIGNAL, net_role, value_text
-from tysa.units import parse_si_value
+from fysa.board import NET_GROUND, NET_POWER, NET_SIGNAL, net_role, value_text
+from fysa.units import parse_si_value
 
 from .design_builder import DesignBuilder
 
@@ -71,7 +71,7 @@ def test_duplicate_net_names_stay_separate():
 
 
 def test_variant_not_fitted_parts():
-    from tysa.importers.altium.variants import Variant, VariantChoice
+    from fysa.importers.altium.variants import Variant, VariantChoice
     b = DesignBuilder()
     b.part("R1", "0R", {"1": "A", "2": "B"})
     b.part("R2", "0R", {"1": "B", "2": "C"}, fitted=False)   # design's own DNP

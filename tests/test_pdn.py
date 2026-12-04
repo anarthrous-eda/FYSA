@@ -8,13 +8,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tysa.coupling import run_scan
-from tysa.project_file import ProjectFile
-from tysa.sim.crosstalk import run_noise
-from tysa.sim.models import ModelSet
-from tysa.sim.pdn import load_pdn, pdn_entries
-from tysa.sim.supply import run_supply
-from tysa.xnets import build_extended_nets
+from fysa.coupling import run_scan
+from fysa.project_file import ProjectFile
+from fysa.sim.crosstalk import run_noise
+from fysa.sim.models import ModelSet
+from fysa.sim.pdn import load_pdn, pdn_entries
+from fysa.sim.supply import run_supply
+from fysa.xnets import build_extended_nets
 
 from .test_coupling import tagged
 from .test_sim_noise import _with_supply_pins, supplied_board
@@ -141,7 +141,7 @@ def test_project_file_keeps_pdn_paths_relative(tmp_path):
     ts.write_text("", encoding="utf-8")
     proj = ProjectFile(design_path=str(design))
     proj.models = {"pdn": {"files": [{"touchstone": str(ts)}]}}
-    path = tmp_path / "board.tysa"
+    path = tmp_path / "board.fysa"
     proj.save(path)
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw["models"]["pdn"]["files"][0]["touchstone"] == str(Path("pdn") / ts.name)

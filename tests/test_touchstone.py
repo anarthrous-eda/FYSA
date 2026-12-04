@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tysa.sim import netparams
-from tysa.sim.touchstone import Network, read_touchstone, write_touchstone
+from fysa.sim import netparams
+from fysa.sim.touchstone import Network, read_touchstone, write_touchstone
 
 
 def _random_s(n: int, f: int = 5, seed: int = 0) -> np.ndarray:

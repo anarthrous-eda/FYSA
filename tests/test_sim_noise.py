@@ -6,15 +6,15 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tysa.coupling import run_scan
-from tysa.importers.netclasses import match_nets, pairs_by_name
-from tysa.project_file import ProjectFile
-from tysa.signals import SignalRules, rule_nets
-from tysa.sim.crosstalk import NoiseWhatIf, run_noise, simulate_victim
-from tysa.sim.netcircuit import build_net_circuit
-from tysa.sim.netgraph import build_graph
-from tysa.sim.settings import SimSettings
-from tysa.xnets import build_extended_nets
+from fysa.coupling import run_scan
+from fysa.importers.netclasses import match_nets, pairs_by_name
+from fysa.project_file import ProjectFile
+from fysa.signals import SignalRules, rule_nets
+from fysa.sim.crosstalk import NoiseWhatIf, run_noise, simulate_victim
+from fysa.sim.netcircuit import build_net_circuit
+from fysa.sim.netgraph import build_graph
+from fysa.sim.settings import SimSettings
+from fysa.xnets import build_extended_nets
 
 from .design_builder import DesignBuilder
 from .test_coupling import four_layer_stackup, tagged
@@ -142,7 +142,7 @@ def supplied_board(bead: bool = False) -> DesignBuilder:
 
 def _with_supply_pins(b: DesignBuilder) -> DesignBuilder:
     # Supply pins on the driving MCU and the amplifier (extra pads at the parts).
-    from tysa.importers.altium.extract import Pt2D, RawPad
+    from fysa.importers.altium.extract import Pt2D, RawPad
     idx = {c.designator: i for i, c in enumerate(b.components)}
     for des, net in (("U1", "3V3"), ("U3", "2V5_A")):
         ci = idx[des]
@@ -156,7 +156,7 @@ def _with_supply_pins(b: DesignBuilder) -> DesignBuilder:
 
 @pytest.mark.parametrize("bead", [False, True])
 def test_supply_path_reaches_the_victim(bead):
-    from tysa.sim.supply import rail_chain, find_hops, run_supply
+    from fysa.sim.supply import rail_chain, find_hops, run_supply
     board = _with_supply_pins(supplied_board(bead)).board()
     project = tagged(["SCLK"], ["AIN"])
     x = build_extended_nets(board)

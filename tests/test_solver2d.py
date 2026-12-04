@@ -3,16 +3,16 @@ from __future__ import annotations
 
 import pytest
 
-from tysa.solver2d import closed_form as cf
-from tysa.solver2d.board_xsec import (
+from fysa.solver2d import closed_form as cf
+from fysa.solver2d.board_xsec import (
     MICROSTRIP,
     STRIPLINE,
     build_trace_section,
     pair_impedance,
     trace_impedance,
 )
-from tysa.solver2d.fem import CrossSection, Slab, Strip, solve_capacitance
-from tysa.solver2d.lines import solve_lines
+from fysa.solver2d.fem import CrossSection, Slab, Strip, solve_capacitance
+from fysa.solver2d.lines import solve_lines
 
 
 def stripline(w, b, er, tand=0.0):
@@ -131,8 +131,8 @@ def test_sandbox_impedances(sandbox):
 
 
 def test_section_needs_a_reference():
-    from tysa.importers.altium.extract import STACK_PLY_COPPER
-    from tysa.stackup import CopperLayer, Ply, Stackup
+    from fysa.importers.altium.extract import STACK_PLY_COPPER
+    from fysa.stackup import CopperLayer, Ply, Stackup
     ply = Ply("Top", STACK_PLY_COPPER, 0.035, None, None, False, 1, 0.0)
     st = Stackup(plies=(ply,), copper=(CopperLayer(1, "Top", 0, 0.035, 0.0, False, None,
                                                    None, None, None),), notes=())

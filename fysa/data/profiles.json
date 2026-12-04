@@ -1,0 +1,391 @@
+{
+  "version": 2,
+  "about": "Interface profiles for FYSA's channel verdicts. Every limit here is a GUIDE VALUE for a first look at one board; none is a standard's compliance limit. A standard budgets a whole channel and often an equalising receiver, which a board-only, linear check does not reproduce. Each profile's 'basis' says which of its numbers were checked against published sources (on 1 Dec 2026, mostly vendor application notes and test specifications that quote the standards, since most standards are not public) and which are FYSA's own. Edit this file, or add profiles of your own in ~/.fysa/profiles.json (same format), to match your parts and your share of the channel. Units: ohm, %, bit/s, s, V, dB. A limit left out (or null) is not judged. 'equalised': the standard's receiver equalises, so FYSA's unequalised eye is listed for information and not judged. Loss and return loss are read at the Nyquist frequency (half the data rate).",
+  "profiles": {
+    "usb3_gen2": {
+      "label": "USB 3.2 Gen 2 (10 Gb/s)",
+      "keywords": [
+        "USB3G2",
+        "USB31",
+        "USB32",
+        "USB3_GEN2"
+      ],
+      "diff": true,
+      "z_ohm": 90,
+      "tol_pct": 10,
+      "data_rate_bps": 10000000000.0,
+      "tx_rise_s": 3.5e-11,
+      "tx_swing_v": 0.5,
+      "max_il_db": 8.5,
+      "min_rl_db": 10,
+      "max_skew_s": 5e-12,
+      "equalised": true,
+      "note": "Loss guide is a host's or device's share at 5 GHz, package, vias and EMC parts included.",
+      "basis": "Checked 1 Dec 2026. Loss: USB-IF, USB 3.1 Channel Loss Budgets rev 1.0 (2015): 23 dB total at 5 GHz, 8.5 dB host, 8.5 dB device, 6 dB cable (confirmed). Impedance 90 ohm: vendor layout guides (TI SLLA414 / hub layout guides), which quote +/-15 % as the standard's and 85-90 ohm as their own. Skew: FYSA's guide; vendor guides ask for 5 mil (about 1 ps). Edge, swing and return loss: not checked against the standard."
+    },
+    "usb3_gen1": {
+      "label": "USB 3.2 Gen 1 (5 Gb/s)",
+      "keywords": [
+        "USB3G1",
+        "USB30",
+        "USB3_GEN1",
+        "USB3"
+      ],
+      "diff": true,
+      "z_ohm": 90,
+      "tol_pct": 10,
+      "data_rate_bps": 5000000000.0,
+      "tx_rise_s": 5e-11,
+      "tx_swing_v": 0.5,
+      "max_il_db": 6.5,
+      "min_rl_db": 10,
+      "max_skew_s": 1e-11,
+      "equalised": true,
+      "note": "Loss guide is a Type-C host's or device's share at 2.5 GHz, package, vias and EMC parts included (a Standard-A host is allowed 10 dB, a Standard-B device 2.5 dB).",
+      "basis": "Checked 1 Dec 2026. Loss: USB-IF, USB 3.1 Channel Loss Budgets rev 1.0 (2015): 20 dB total at 2.5 GHz; Type-C: 6.5 dB host, 6.5 dB device, 7 dB cable (confirmed); original 2008 split 10 / 7.5 / 2.5 dB. Impedance 90 ohm: vendor layout guides. Skew: FYSA's guide; vendor guides ask for 5 mil (about 1 ps). Edge, swing and return loss: not checked against the standard."
+    },
+    "usb2": {
+      "label": "USB 2.0 high speed (480 Mb/s)",
+      "keywords": [
+        "USB2",
+        "USB20",
+        "USB_HS",
+        "USB"
+      ],
+      "diff": true,
+      "z_ohm": 90,
+      "tol_pct": 15,
+      "data_rate_bps": 480000000.0,
+      "tx_rise_s": 5e-10,
+      "tx_swing_v": 0.4,
+      "max_il_db": 3.0,
+      "min_rl_db": 10,
+      "max_skew_s": 1e-10,
+      "min_eye_height": 0.5,
+      "min_eye_width_ui": 0.6,
+      "note": "The standard sets no board loss budget; the loss and eye guides are FYSA's.",
+      "basis": "Checked 1 Dec 2026. Impedance 90 ohm +/-15 %: confirmed (TI SLLA414, Cadence). Edge 500 ps minimum: the base specification's figure per secondary sources (Altium); the USB-IF compliance test (EL_6) uses 300 ps. Skew about 100 ps: secondary source (Cadence). Swing 400 mV, loss, return loss and eye limits: not from the standard."
+    },
+    "pcie5": {
+      "label": "PCI Express 5.0 (32 Gb/s)",
+      "keywords": [
+        "PCIE5",
+        "PCIE_G5",
+        "PCIE_GEN5"
+      ],
+      "diff": true,
+      "z_ohm": 85,
+      "tol_pct": 15,
+      "data_rate_bps": 32000000000.0,
+      "tx_rise_s": 1.2e-11,
+      "tx_swing_v": 0.4,
+      "max_il_db": 36,
+      "min_rl_db": 8,
+      "max_skew_s": 3e-12,
+      "equalised": true,
+      "note": "Loss guide is the whole channel at 16 GHz; a board that is one part of it should use less.",
+      "basis": "Checked 1 Dec 2026. Loss 36 dB at 16 GHz bump to bump: confirmed (Astera Labs, PCI Express 5.0 Architecture Channel Insertion Loss Budget). Impedance 85 ohm: vendor guides (TI: 85 ohm +/-5 % for Gen 3 and up). Skew: FYSA's guide; vendor guides ask for 5 mil. Edge, swing, return loss: not checked."
+    },
+    "pcie4": {
+      "label": "PCI Express 4.0 (16 Gb/s)",
+      "keywords": [
+        "PCIE4",
+        "PCIE_G4",
+        "PCIE_GEN4"
+      ],
+      "diff": true,
+      "z_ohm": 85,
+      "tol_pct": 15,
+      "data_rate_bps": 16000000000.0,
+      "tx_rise_s": 2.2e-11,
+      "tx_swing_v": 0.4,
+      "max_il_db": 28,
+      "min_rl_db": 8,
+      "max_skew_s": 5e-12,
+      "equalised": true,
+      "note": "Loss guide is the whole channel at 8 GHz; a board that is one part of it should use less.",
+      "basis": "Checked 1 Dec 2026. Loss 28 dB at 8 GHz: confirmed (Astera Labs, PCI Express 5.0 Architecture Channel Insertion Loss Budget). Impedance 85 ohm: vendor guides. Skew: FYSA's guide. Edge, swing, return loss: not checked."
+    },
+    "pcie3": {
+      "label": "PCI Express 3.0 (8 Gb/s)",
+      "keywords": [
+        "PCIE3",
+        "PCIE_G3",
+        "PCIE_GEN3"
+      ],
+      "diff": true,
+      "z_ohm": 85,
+      "tol_pct": 15,
+      "data_rate_bps": 8000000000.0,
+      "tx_rise_s": 4e-11,
+      "tx_swing_v": 0.4,
+      "max_il_db": 22,
+      "min_rl_db": 8,
+      "max_skew_s": 1e-11,
+      "equalised": true,
+      "note": "Loss guide is the whole channel at 4 GHz; a board that is one part of it should use less.",
+      "basis": "Checked 1 Dec 2026. Loss 22 dB at 4 GHz: confirmed (Astera Labs, PCI Express 5.0 Architecture Channel Insertion Loss Budget); Altium lists 24.5 dB. Impedance 85 ohm: vendor guides (100 ohm is also used on Gen 3). Skew: FYSA's guide. Edge, swing, return loss: not checked."
+    },
+    "pcie2": {
+      "label": "PCI Express 2.0 (5 Gb/s)",
+      "keywords": [
+        "PCIE2",
+        "PCIE_G2",
+        "PCIE_GEN2"
+      ],
+      "diff": true,
+      "z_ohm": 85,
+      "tol_pct": 15,
+      "data_rate_bps": 5000000000.0,
+      "tx_rise_s": 6e-11,
+      "tx_swing_v": 0.4,
+      "max_il_db": 13.2,
+      "min_rl_db": 8,
+      "max_skew_s": 1.5e-11,
+      "equalised": true,
+      "note": "Loss guide is the whole channel at 2.5 GHz, connectors and add-in card included; a board that is one part of it should use less. 100 ohm is also common on Gen 2 boards; set the class target to override.",
+      "basis": "Checked 1 Dec 2026. Loss: 13.2 dB whole channel, the same figure as Gen 1 at its own Nyquist frequency (EDN, A streamlined method of PCI Express interconnect compliance testing); other secondary sources give 12 and 16.5 dB. Impedance: sources disagree between 85 and 100 ohm. Skew: FYSA's guide. Edge, swing, return loss: not checked."
+    },
+    "pcie1": {
+      "label": "PCI Express 1.x (2.5 Gb/s)",
+      "keywords": [
+        "PCIE1",
+        "PCIE_G1",
+        "PCIE_GEN1",
+        "PCIE",
+        "PEX"
+      ],
+      "diff": true,
+      "z_ohm": 100,
+      "tol_pct": 15,
+      "data_rate_bps": 2500000000.0,
+      "tx_rise_s": 1e-10,
+      "tx_swing_v": 0.4,
+      "max_il_db": 13.2,
+      "min_rl_db": 8,
+      "max_skew_s": 2.5e-11,
+      "min_eye_height": 0.3,
+      "min_eye_width_ui": 0.5,
+      "note": "Loss guide is the whole channel at 1.25 GHz, connectors and add-in card included; a board that is one part of it should use less.",
+      "basis": "Checked 1 Dec 2026. Loss: 13.2 dB whole channel at 1.25 GHz (EDN, A streamlined method of PCI Express interconnect compliance testing; a COM Express design guide agrees). Impedance 100 ohm: most sources (Altium, Efinix AN 063, the PCIe external cabling specification's 100 ohm +/-10 %); some list 85 ohm. Skew, eye limits: FYSA's guides. Edge, swing, return loss: not checked."
+    },
+    "ddr4_dq": {
+      "label": "DDR4 data (2400 Mb/s)",
+      "keywords": [
+        "DDR4_DQ",
+        "DDR4_DATA",
+        "DDR4"
+      ],
+      "diff": false,
+      "z_ohm": 50,
+      "tol_pct": 10,
+      "data_rate_bps": 2400000000.0,
+      "tx_rise_s": 8e-11,
+      "tx_swing_v": 1.2,
+      "max_il_db": 3.0,
+      "min_rl_db": 10,
+      "max_skew_s": 1e-11,
+      "min_eye_height": 0.4,
+      "min_eye_width_ui": 0.5,
+      "note": "Skew guide is within a byte lane, strobe included. 40 ohm routing is also common.",
+      "basis": "Checked 1 Dec 2026. JEDEC sets no trace impedance; 50 ohm single-ended is TI's DDR3 guidance and 34 / 40 / 48 ohm are the drive strengths (Altium). Rate: within DDR4's 3200 Mb/s. Skew: FYSA's guide; vendor rules range from +/-10 mil within a byte (TI, about 2 ps) to +/-100 ps DQ to DQS (AMD UG863). Loss, return loss, eye: FYSA's guides."
+    },
+    "ddr3_dq": {
+      "label": "DDR3 data (1600 Mb/s)",
+      "keywords": [
+        "DDR3_DQ",
+        "DDR3_DATA",
+        "DDR3",
+        "DDR"
+      ],
+      "diff": false,
+      "z_ohm": 50,
+      "tol_pct": 10,
+      "data_rate_bps": 1600000000.0,
+      "tx_rise_s": 1.2e-10,
+      "tx_swing_v": 1.5,
+      "max_il_db": 3.0,
+      "min_rl_db": 10,
+      "max_skew_s": 1.5e-11,
+      "min_eye_height": 0.4,
+      "min_eye_width_ui": 0.5,
+      "note": "Skew guide is within a byte lane, strobe included.",
+      "basis": "Checked 1 Dec 2026. 50 ohm single-ended, 100 ohm differential strobes: TI DDR3 guide (SPRABI1). Skew: FYSA's guide; TI asks for +/-10 mil within a data group (about 2 ps). Loss, return loss, eye: FYSA's guides."
+    },
+    "ddr_clk": {
+      "label": "DDR clock or strobe pair",
+      "keywords": [
+        "DDR_CLK",
+        "DDR_CK",
+        "DDR_DQS",
+        "DQS"
+      ],
+      "diff": true,
+      "z_ohm": 100,
+      "tol_pct": 15,
+      "data_rate_bps": 2400000000.0,
+      "tx_rise_s": 8e-11,
+      "tx_swing_v": 0.6,
+      "max_il_db": 3.0,
+      "min_rl_db": 10,
+      "max_skew_s": 5e-12,
+      "min_eye_height": 0.4,
+      "min_eye_width_ui": 0.5,
+      "basis": "Checked 1 Dec 2026. 100 ohm differential: TI DDR3 guide (it asks for +/-5 %). Everything else: FYSA's guides."
+    },
+    "hdmi20": {
+      "label": "HDMI 2.0 TMDS (6 Gb/s)",
+      "keywords": [
+        "HDMI2",
+        "HDMI20",
+        "HDMI"
+      ],
+      "diff": true,
+      "z_ohm": 100,
+      "tol_pct": 15,
+      "data_rate_bps": 6000000000.0,
+      "tx_rise_s": 4.25e-11,
+      "tx_swing_v": 0.5,
+      "max_il_db": 6.0,
+      "min_rl_db": 10,
+      "max_skew_s": 2.5e-11,
+      "equalised": true,
+      "note": "Skew guide is the standard's 0.15 of a bit time. The standard sets no board loss budget; the loss guide is FYSA's.",
+      "basis": "Checked 1 Dec 2026. Impedance 100 ohm +/-15 % at the source through the connector: confirmed (ST AN5121). Intra-pair skew 0.15 Tbit (25 ps at 6 Gb/s): confirmed (TI, Analog Devices). Edge 42.5 ps minimum, 20-80 %: confirmed (HDMI 2.0 CTS item HF1-2 as quoted in vendor compliance reports). Swing, loss, return loss: not from the standard."
+    },
+    "sgmii": {
+      "label": "SGMII / 1000BASE-X (1.25 Gb/s)",
+      "keywords": [
+        "SGMII",
+        "1000BASEX",
+        "SERDES_1G"
+      ],
+      "diff": true,
+      "z_ohm": 100,
+      "tol_pct": 10,
+      "data_rate_bps": 1250000000.0,
+      "tx_rise_s": 1e-10,
+      "tx_swing_v": 0.4,
+      "max_il_db": 6.0,
+      "min_rl_db": 10,
+      "max_skew_s": 3e-11,
+      "min_eye_height": 0.3,
+      "min_eye_width_ui": 0.5,
+      "basis": "Checked 1 Dec 2026. Edge 100 to 200 ps, 20-80 %: as vendor datasheets quote the SGMII specification (TI). Output swing: sources disagree; not confirmed. Impedance 100 ohm (LVDS). Loss, return loss, skew, eye: FYSA's guides."
+    },
+    "rgmii": {
+      "label": "RGMII (125 MHz, both edges)",
+      "keywords": [
+        "RGMII"
+      ],
+      "diff": false,
+      "z_ohm": 50,
+      "tol_pct": 10,
+      "data_rate_bps": 250000000.0,
+      "tx_rise_s": 7.5e-10,
+      "tx_swing_v": 2.5,
+      "max_il_db": 3.0,
+      "min_rl_db": 10,
+      "max_skew_s": 5e-11,
+      "min_eye_height": 0.5,
+      "min_eye_width_ui": 0.6,
+      "note": "Skew guide is data to data within a group and is FYSA's; the specification's own figure is clock to data, +/-500 ps at the transmitter, with the clock delayed 1.5 to 2 ns on the board or in the PHY.",
+      "basis": "Checked 1 Dec 2026. Edge 0.75 ns maximum, 20-80 %: confirmed (RGMII v2.0 timing table). Clock-to-data skew +/-500 ps at the transmitter: confirmed (TI SNLA243). Impedance, loss, return loss, eye: FYSA's guides."
+    },
+    "eth_mdi": {
+      "label": "Ethernet MDI pair (to the magnetics)",
+      "keywords": [
+        "MDI",
+        "ETH_MDI",
+        "TRD",
+        "ENET_TX",
+        "ENET_RX"
+      ],
+      "diff": true,
+      "z_ohm": 100,
+      "tol_pct": 10,
+      "data_rate_bps": 250000000.0,
+      "tx_rise_s": 1e-09,
+      "tx_swing_v": 1.0,
+      "max_il_db": 3.0,
+      "min_rl_db": 12,
+      "max_skew_s": 5e-11,
+      "basis": "Checked 1 Dec 2026. 100 ohm differential to match the cable: confirmed (UNH-IOL Clause 40 test suite). The return-loss limit of IEEE 802.3 40.8.3.1 could not be read online; 12 dB is FYSA's guide. Everything else: FYSA's guides."
+    },
+    "mipi_dphy": {
+      "label": "MIPI D-PHY (1.5 Gb/s per lane)",
+      "keywords": [
+        "MIPI",
+        "DPHY",
+        "CSI",
+        "DSI"
+      ],
+      "diff": true,
+      "z_ohm": 100,
+      "tol_pct": 10,
+      "data_rate_bps": 1500000000.0,
+      "tx_rise_s": 1e-10,
+      "tx_swing_v": 0.2,
+      "max_il_db": 3.0,
+      "min_rl_db": 10,
+      "max_skew_s": 5e-12,
+      "min_eye_height": 0.3,
+      "min_eye_width_ui": 0.5,
+      "basis": "Checked 1 Dec 2026. Differential swing 140 / 200 / 270 mV: confirmed (Efinix, Microchip D-PHY tables). Edge at least 100 ps and at most 0.3 UI to 1 Gb/s, 0.35 UI above: confirmed (TI SN65DPHY440SS). Impedance 100 ohm: vendor guides give 95 ohm +/-10 % (AMD) to 100 ohm +/-20 % (Cadence). Skew: FYSA's guide; AMD UG863 asks for +/-2 ps within a pair. Loss, return loss, eye: FYSA's guides."
+    },
+    "lvds": {
+      "label": "LVDS (TIA/EIA-644, 655 Mb/s)",
+      "keywords": [
+        "LVDS"
+      ],
+      "diff": true,
+      "z_ohm": 100,
+      "tol_pct": 10,
+      "data_rate_bps": 655000000.0,
+      "tx_rise_s": 2.6e-10,
+      "tx_swing_v": 0.35,
+      "max_il_db": 4.0,
+      "min_rl_db": 10,
+      "max_skew_s": 5e-11,
+      "min_eye_height": 0.3,
+      "min_eye_width_ui": 0.5,
+      "basis": "Checked 1 Dec 2026. Driver edge 260 ps minimum and at most 0.3 of a unit interval: confirmed (TI SLLA108, SLLA098). Output 247 to 454 mV into 100 ohm: confirmed (TI datasheets). 655 Mb/s is the original standard's recommended maximum; revision A dropped the figure. Loss, return loss, skew, eye: FYSA's guides."
+    },
+    "diff100": {
+      "label": "Generic differential 100 ohm",
+      "keywords": [],
+      "diff": true,
+      "z_ohm": 100,
+      "tol_pct": 10,
+      "note": "Impedance only; the channel uses the simulation settings.",
+      "basis": "A generic target; nothing to check."
+    },
+    "diff90": {
+      "label": "Generic differential 90 ohm",
+      "keywords": [],
+      "diff": true,
+      "z_ohm": 90,
+      "tol_pct": 10,
+      "note": "Impedance only; the channel uses the simulation settings.",
+      "basis": "A generic target; nothing to check."
+    },
+    "diff85": {
+      "label": "Generic differential 85 ohm",
+      "keywords": [],
+      "diff": true,
+      "z_ohm": 85,
+      "tol_pct": 10,
+      "note": "Impedance only; the channel uses the simulation settings.",
+      "basis": "A generic target; nothing to check."
+    },
+    "se50": {
+      "label": "Generic single-ended 50 ohm",
+      "keywords": [],
+      "diff": false,
+      "z_ohm": 50,
+      "tol_pct": 10,
+      "note": "Impedance only; the channel uses the simulation settings.",
+      "basis": "A generic target; nothing to check."
+    }
+  }
+}

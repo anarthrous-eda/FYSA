@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tysa.cli import main
+from fysa.cli import main
 
 from .conftest import KICAD_SANDBOX, REPO, SANDBOX
 
@@ -45,7 +45,7 @@ def test_missing_design(capsys):
 
 
 def test_launcher_runs():
-    r = subprocess.run([sys.executable, str(REPO / "TYSA.py"), "stackup", str(SANDBOX)],
+    r = subprocess.run([sys.executable, str(REPO / "FYSA.py"), "stackup", str(SANDBOX)],
                        capture_output=True, text=True, cwd=REPO, timeout=300,
                        encoding="utf-8")
     assert r.returncode == 0, r.stderr
@@ -86,7 +86,7 @@ def test_simulation_commands(capsys, tmp_path):
     ts = fypa_export(tmp_path, "P1V_TRACE", ["J12", "J11"], 0.05, 0.02)
     assert main(["noise", design, "--pdn", str(ts), "--save"]) == 0
     capsys.readouterr()
-    (proj,) = tmp_path.glob("*.tysa")
+    (proj,) = tmp_path.glob("*.fysa")
     files = json.loads(proj.read_text(encoding="utf-8"))["models"]["pdn"]["files"]
     assert [Path(f["touchstone"]).name for f in files] == [ts.name]
     with pytest.raises(SystemExit, match="PDN file not found"):

@@ -2,7 +2,7 @@
 
     uv run python scripts/validate_solver2d.py
 
-Prints a Markdown table of TYSA's 2D field solver against closed-form
+Prints a Markdown table of FYSA's 2D field solver against closed-form
 answers. Paste it into docs/validation.md when the solver changes.
 """
 from __future__ import annotations
@@ -13,9 +13,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tysa.solver2d import closed_form as cf  # noqa: E402
-from tysa.solver2d.fem import CrossSection, Slab, Strip  # noqa: E402
-from tysa.solver2d.lines import LineParams, solve_lines  # noqa: E402
+from fysa.solver2d import closed_form as cf  # noqa: E402
+from fysa.solver2d.fem import CrossSection, Slab, Strip  # noqa: E402
+from fysa.solver2d.lines import LineParams, solve_lines  # noqa: E402
 
 
 def stripline(w, b, er):
@@ -84,7 +84,7 @@ for u, tn, er in ((1.0, 0.05, 4.3), (2.0, 0.1, 4.3), (1.0, 0.2, 4.3), (0.5, 0.2,
 
 def main() -> None:
     cache: dict[int, LineParams] = {}
-    print("| Case | Reference | Quantity | Reference value | TYSA | Error | Nodes | Time |")
+    print("| Case | Reference | Quantity | Reference value | FYSA | Error | Nodes | Time |")
     print("|---|---|---|---|---|---|---|---|")
     for name, ref, xs, get, want, what in CASES:
         key = id(xs)

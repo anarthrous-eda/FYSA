@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from tysa.sim.ibis import (
+from fysa.sim.ibis import (
     driver_model,
     find_model_for_pin,
     load_ibis,
@@ -33,7 +33,7 @@ def _clamp(v: float) -> float:
 
 
 IBS = f"""\
-|  Synthetic IBIS file for the TYSA tests
+|  Synthetic IBIS file for the FYSA tests
 [IBIS Ver]   4.2
 [File Name]  synth.ibs
 [Date]       30 Nov 2026

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from tysa.coupling import run_scan
-from tysa.sim.crosstalk import NoiseWhatIf, aggressor_rise, run_noise
-from tysa.sim.models import DRIVER, ModelSet
-from tysa.sim.settings import SimSettings
-from tysa.xnets import build_extended_nets
+from fysa.coupling import run_scan
+from fysa.sim.crosstalk import NoiseWhatIf, aggressor_rise, run_noise
+from fysa.sim.models import DRIVER, ModelSet
+from fysa.sim.settings import SimSettings
+from fysa.xnets import build_extended_nets
 
 from .test_coupling import tagged
 from .test_sim_noise import _with_supply_pins, noisy_board, supplied_board
@@ -58,7 +58,7 @@ def test_a_faster_driver_couples_more(noisy):
 
 
 def test_supply_current_follows_each_drivers_edges():
-    from tysa.sim.supply import run_supply
+    from fysa.sim.supply import run_supply
     board = _with_supply_pins(supplied_board()).board()
     project = tagged(["SCLK"], ["AIN"])
     x = build_extended_nets(board)

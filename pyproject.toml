@@ -1,8 +1,8 @@
-# Project + tooling configuration for TYSA, set up the way FYPA's is.
+# Project + tooling configuration for FYSA, set up the way FYPA's is.
 #
-# TYSA is run from the working copy (TYSA.py + the tysa/ package) rather than
+# FYSA is run from the working copy (FYSA.py + the fysa/ package) rather than
 # installed. `[project]` exists so uv can resolve the dependency tree;
-# `[tool.uv] package = false` tells uv not to build TYSA itself as a wheel.
+# `[tool.uv] package = false` tells uv not to build FYSA itself as a wheel.
 #
 # Day-to-day commands:
 #   uv sync                  # runtime + dev deps (default)
@@ -13,11 +13,11 @@
 # Dependencies are added when a phase needs them, at the same pins FYPA uses.
 
 [project]
-name = "tysa"
+name = "fysa"
 version = "0.0.0"
-description = "Transmission-line Y-parameter Signal Analyser - signal-integrity analysis for Altium and KiCad PCB designs."
+description = "FEM Y-parameter Signal Analyser - signal-integrity analysis for Altium and KiCad PCB designs."
 license = "AGPL-3.0-or-later"
-# altium_monkey pins `>=3.12,<3.13`; TYSA tracks the same window (as FYPA).
+# altium_monkey pins `>=3.12,<3.13`; FYSA tracks the same window (as FYPA).
 requires-python = ">=3.12,<3.13"
 dependencies = [
     # --- Altium project parser (same release as FYPA) ---
@@ -26,14 +26,14 @@ dependencies = [
     "shapely==2.1.2",
     # shapely's array dependency, pinned to FYPA's version.
     "numpy==2.2.3",
-    # --- Per-(layer, net) copper polygons (tysa/geometry, from FYPA) ---
+    # --- Per-(layer, net) copper polygons (fysa/geometry, from FYPA) ---
     # In-process Clipper2 union, the fast path of the copper fuse; shapely
     # is the fallback.
     "pyclipr==0.1.8",
-    # --- 2D field solver (tysa/solver2d): mesher and sparse solve, FYPA's pins ---
+    # --- 2D field solver (fysa/solver2d): mesher and sparse solve, FYPA's pins ---
     "triangle==20250106",
     "scipy==1.17.1",
-    # --- Design report PDF (Reports > Generate Report..., and `TYSA report`) ---
+    # --- Design report PDF (Reports > Generate Report..., and `FYSA report`) ---
     "reportlab==4.4.4",
     # --- Qt + GUI (same releases as FYPA) ---
     "PySide6==6.11.1",
@@ -68,7 +68,7 @@ build = [
 package = false
 
 [tool.pytest.ini_options]
-# Tests import `tysa` and shell out to TYSA.py, so the repo root must be on
+# Tests import `fysa` and shell out to FYSA.py, so the repo root must be on
 # sys.path.
 pythonpath = ["."]
 testpaths = ["tests"]
@@ -84,7 +84,7 @@ extend-exclude = [".venv", "build", "dist"]
 
 [tool.ruff.lint]
 # FYPA's rule set (bug-class checks plus comprehension / upgrade hygiene),
-# with flake8-bugbear on from the start since TYSA has no legacy code of its
+# with flake8-bugbear on from the start since FYSA has no legacy code of its
 # own to clean up.
 select = ["F", "E4", "E9", "C4", "UP", "PIE", "B"]
 ignore = [
@@ -94,20 +94,20 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 # Copied FYPA modules: kept byte-close to FYPA so they can be diffed when the
-# shared package is extracted. Lint them with FYPA's rules, not TYSA's extras.
-"tysa/importers/altium/extract.py" = ["B"]
-"tysa/importers/kicad/*.py" = ["B"]
-"tysa/units.py" = ["B"]
-"tysa/geometry/*.py" = ["B"]
-"tysa/viewer/fypa_copies/*.py" = ["B"]
+# shared package is extracted. Lint them with FYPA's rules, not FYSA's extras.
+"fysa/importers/altium/extract.py" = ["B"]
+"fysa/importers/kicad/*.py" = ["B"]
+"fysa/units.py" = ["B"]
+"fysa/geometry/*.py" = ["B"]
+"fysa/viewer/fypa_copies/*.py" = ["B"]
 
 [tool.ty.src]
 # FYPA excludes its importers and geometry from ty too (pre-typed code), and
-# its Qt modules (enum stubs). TYSA's own modules are checked.
+# its Qt modules (enum stubs). FYSA's own modules are checked.
 exclude = [
-    "tysa/importers/altium/extract.py",
-    "tysa/geometry/altium_geometry.py",
-    "tysa/viewer/fypa_copies/**",
-    "tysa/viewer/recent_panel.py",   # adapted FYPA copy (short Qt enum names)
+    "fysa/importers/altium/extract.py",
+    "fysa/geometry/altium_geometry.py",
+    "fysa/viewer/fypa_copies/**",
+    "fysa/viewer/recent_panel.py",   # adapted FYPA copy (short Qt enum names)
     "tests/**",
 ]

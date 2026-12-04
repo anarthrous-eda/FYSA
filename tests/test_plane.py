@@ -1,4 +1,4 @@
-"""TYSA's built-in PDN estimate: a rail's plane pair as a cavity, checked
+"""FYSA's built-in PDN estimate: a rail's plane pair as a cavity, checked
 against closed-form answers, then on a synthetic board with a 3V3 / GND
 plane pair."""
 from __future__ import annotations
@@ -8,7 +8,7 @@ import math
 import numpy as np
 import pytest
 
-from tysa.sim.plane import (
+from fysa.sim.plane import (
     C0,
     MU0,
     PlanePair,
@@ -16,7 +16,7 @@ from tysa.sim.plane import (
     cavity_z,
     find_plane_pair,
 )
-from tysa.viewer.copper import build_copper
+from fysa.viewer.copper import build_copper
 
 from .design_builder import DesignBuilder
 from .test_coupling import four_layer_stackup
@@ -130,11 +130,11 @@ def test_spreading_inductance_grows_with_distance():
 
 
 def test_supply_path_uses_the_plane_model():
-    from tysa.coupling import run_scan
-    from tysa.sim.crosstalk import run_noise
-    from tysa.sim.settings import SimSettings
-    from tysa.sim.supply import run_supply
-    from tysa.xnets import build_extended_nets
+    from fysa.coupling import run_scan
+    from fysa.sim.crosstalk import run_noise
+    from fysa.sim.settings import SimSettings
+    from fysa.sim.supply import run_supply
+    from fysa.xnets import build_extended_nets
 
     from .test_coupling import tagged
     from .test_sim_noise import _with_supply_pins, supplied_board

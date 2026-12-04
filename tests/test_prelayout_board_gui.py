@@ -20,7 +20,7 @@ def qapp(tmp_path_factory):
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
                       str(tmp_path_factory.mktemp("qsettings")))
-    from tysa.viewer.canvas import install_default_surface_format
+    from fysa.viewer.canvas import install_default_surface_format
     install_default_surface_format()
     app = QApplication.instance() or QApplication([])
     yield app
@@ -28,11 +28,11 @@ def qapp(tmp_path_factory):
 
 @pytest.fixture
 def board_window(tmp_path, qapp):
-    from tysa.viewer.window import TysaWindow
+    from fysa.viewer.window import FysaWindow
     for f in SANDBOX.parent.iterdir():
         if f.is_file():
             shutil.copy(f, tmp_path / f.name)
-    w = TysaWindow()
+    w = FysaWindow()
     w.show()
     w.open_design(tmp_path / SANDBOX.name)
     assert w.wait_loaded(300000)

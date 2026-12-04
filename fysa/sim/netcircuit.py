@@ -1,0 +1,376 @@
+"""Nets, their parts and their pins as a circuit (:class:`fysa.sim.circuit.Circuit`).
+
+:func:`build_net_circuit` takes the **distributed** nets (their routing
+becomes transmission lines, :mod:`fysa.sim.netgraph`) and adds everything
+attached:
+
+* **Line sections** get Z0 and delay from the 2D field solver for their
+  layer and width (:func:`fysa.solver2d.board_xsec.trace_impedance`), and,
+  with losses on, skin-effect and rough-copper resistance and wideband
+  dielectric loss (:mod:`fysa.sim.loss`). Coupled sections are two-line
+  MTLs built from each line's own Z0 and the stretch's kL and kC.
+* **Passive parts** come from their values (R; C with ESR and ESL; L; a
+  ferrite bead's ``600R@100MHz`` as an inductor in parallel with its
+  resistance). A part leading to a net that is not distributed brings that
+  net in as a **lumped** node, followed for ``depth`` parts: a victim's
+  series resistor and the filter capacitor and converter input behind it
+  are in the circuit even though only the victim's own copper is a line.
+  Supplies and grounds are AC ground.
+* **Active pins** get a linear model (:mod:`fysa.sim.models`): a driver a
+  Thevenin source, everything else a resistance and/or capacitance to AC
+  ground.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from fysa.sim import loss as lossmod
+from fysa.sim.circuit import GROUND, Circuit, coupled_lc, coupled_lc_n
+from fysa.sim.models import DRIVER, PASSIVE, ModelSet, PinModel, part_kind
+from fysa.sim.netgraph import NetGraph, build_graph
+from fysa.sim.settings import SimSettings
+from fysa.solver2d.board_xsec import trace_impedance
+from fysa.xnets import part_value, two_terminal_elements
+
+log = logging.getLogger(__name__)
+
+C0 = 299_792_458.0
+#: Parasitics of signal passives (mounted).
+CAP_ESR_OHM = 0.01
+CAP_ESL_H = 0.5e-9
+IND_DCR_OHM = 0.05
+_BEAD_RE = re.compile(r"^\s*([\d.]+\s*[kKmM]?)\s*(?:R|Ω|ohm)?\s*@\s*([\d.]+\s*[kKMG]?)\s*Hz",
+                      re.IGNORECASE)
+
+
+@dataclass
+class NetCircuit:
+    circuit: Circuit
+    graph: NetGraph
+    pin_nodes: dict[tuple[str, str], str]
+    pin_models: dict[tuple[str, str], PinModel]
+    sources: dict[str, tuple[str, str]]          # source name -> (designator, pin)
+    lumped_nets: dict[str, int]                   # net -> depth
+    passives: list[tuple[str, str, str, str, str, str]]  # label, kind, node a/b, net a/b
+    notes: list[str] = field(default_factory=list)
+
+    def node_of_pin(self, designator: str, pin: str) -> str | None:
+        return self.pin_nodes.get((designator, pin))
+
+
+def _layer_loss_params(st, layer_id: int) -> tuple[float, float, float]:
+    """``(thickness_m, h_m, df)`` of a layer: copper thickness, height to
+    the nearer plane, and the thickness-weighted Df of the dielectric
+    around it."""
+    c = st.layer(layer_id)
+    gaps = [g for g in (c.above, c.below) if g is not None]
+    h = min((g.thickness_mm for g in gaps), default=0.1)
+    num = den = 0.0
+    for g in gaps:
+        for p in g.plies:
+            if p.df is not None:
+                num += p.thickness_mm * p.df
+                den += p.thickness_mm
+    df = num / den if den > 0 else 0.02
+    return c.thickness_mm * 1e-3, h * 1e-3, df
+
+
+def _loss_fns(st, layer_id: int, width_mm: float, c_per_m: float, eps_eff: float,
+              s: SimSettings):
+    t_m, h_m, df = _layer_loss_params(st, layer_id)
+    rough = lossmod.Hammerstad(s.roughness_um * 1e-6) if s.roughness_um > 0 else None
+    w_m = width_mm * 1e-3
+
+    def r(f: np.ndarray) -> np.ndarray:
+        fr = np.maximum(f, 1.0)
+        rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m)
+        rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m)
+        li = lossmod.internal_inductance(fr, rac)
+        return rr + 1j * 2 * np.pi * fr * li
+
+    def g(f: np.ndarray) -> np.ndarray:
+        fr = np.maximum(f, 1.0)
+        gg, cc = lossmod.dielectric_conductance_ds(fr, c_per_m, eps_eff, df)
+        return gg + 1j * 2 * np.pi * fr * (cc - c_per_m)
+    return r, g
+
+
+def _bead(text: str) -> tuple[float, float] | None:
+    """``(impedance ohm, at Hz)`` of a ferrite bead's value, e.g. 600R@100MHz."""
+    m = _BEAD_RE.match(text or "")
+    if not m:
+        return None
+    from fysa.units import parse_si_value
+    try:
+        return parse_si_value(m.group(1)), parse_si_value(m.group(2))
+    except ValueError:
+        return None
+
+
+def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
+                      roles: Mapping[tuple[str, str], str] | None = None,
+                      drivers: Mapping[tuple[str, str], str] | None = None,
+                      settings: SimSettings | None = None, models: ModelSet | None = None,
+                      depth: int = 2, losses: bool | None = None,
+                      include_pins: bool = True, agg_stretches: Sequence = (),
+                      bundle: bool = False) -> NetCircuit:
+    """The circuit of *nets* (distributed) and what hangs off them.
+    *roles* gives pins a role (``driver``/``receiver``); *drivers* maps
+    driver pins to the source name they get (a driver pin not in *drivers*
+    is a quiet driver: its output resistance only). With
+    ``include_pins=False`` active pins get no model (for S-parameter
+    extraction of the bare interconnect)."""
+    s = settings or SimSettings()
+    mset = models or ModelSet()
+    roles = dict(roles or {})
+    drivers = dict(drivers or {})
+    use_loss = s.losses if losses is None else losses
+    nets = list(dict.fromkeys(nets))
+    st = board.stackup
+    g = build_graph(board, nets, stretches, agg_stretches=agg_stretches, bundle=bundle,
+                    measure_vias=s.via_measured)
+    c = Circuit()
+    notes = list(g.notes)
+
+    imp_cache: dict[tuple[int, float], tuple[float, float, float]] = {}
+
+    def imp(layer: int, width: float) -> tuple[float, float, float]:
+        key = (layer, round(width, 4))
+        if key not in imp_cache:
+            ti = trace_impedance(st, layer, key[1])
+            imp_cache[key] = (ti.z0, ti.eps_eff, ti.c_pf_per_mm * 1e-9)
+        return imp_cache[key]
+
+    for p in g.lines:
+        z0, ee, cpm = imp(p.layer_id, p.width_mm)
+        lpm = z0 * z0 * cpm
+        rf = gf = None
+        if use_loss:
+            rf, gf = _loss_fns(st, p.layer_id, p.width_mm, cpm, ee, s)
+        c.add_mtl([p.a], [p.b], np.array([[lpm]]), np.array([[cpm]]), p.length_mm * 1e-3,
+                  r_per_m=rf, g_per_m=gf, label=f"{p.net} L{p.layer_id}")
+    for p in g.coupled:
+        (za, ea, ca), (zv, ev, cv) = imp(p.layers[0], p.widths_mm[0]), imp(p.layers[1],
+                                                                             p.widths_mm[1])
+        L, C = coupled_lc([za, zv], [ea, ev], p.k_l, p.k_c)
+        rf = gf = None
+        if use_loss:
+            fa = _loss_fns(st, p.layers[0], p.widths_mm[0], ca, ea, s)
+            fv = _loss_fns(st, p.layers[1], p.widths_mm[1], cv, ev, s)
+
+            def rf(f, fa=fa, fv=fv):
+                out = np.zeros((len(f), 2, 2), complex)
+                out[:, 0, 0], out[:, 1, 1] = fa[0](f), fv[0](f)
+                return out
+
+            def gf(f, fa=fa, fv=fv, C=C):
+                out = np.zeros((len(f), 2, 2), complex)
+                out[:, 0, 0], out[:, 1, 1] = fa[1](f), fv[1](f)
+                return out
+        c.add_mtl(list(p.near), list(p.far), L, C, p.length_mm * 1e-3, r_per_m=rf,
+                  g_per_m=gf, label=f"coupled {p.nets[0]}/{p.nets[1]}")
+    for p in g.bundles:
+        params = [imp(lid, w) for lid, w in zip(p.layers, p.widths_mm, strict=True)]
+        L, C, scale = coupled_lc_n([q[0] for q in params], [q[1] for q in params],
+                                   np.array(p.k_l), np.array(p.k_c))
+        if scale < 1.0:
+            notes.append(f"Coupled bundle {'/'.join(p.nets)}: the pairwise coupling was "
+                         f"scaled by {scale:.2f} to make a physical set.")
+        rf_b = gf_b = None
+        if use_loss:
+            fns = [_loss_fns(st, lid, w, q[2], q[1], s)
+                   for lid, w, q in zip(p.layers, p.widths_mm, params, strict=True)]
+
+            def rf_b(f, fns=fns):
+                out = np.zeros((len(f), len(fns), len(fns)), complex)
+                for i, fn in enumerate(fns):
+                    out[:, i, i] = fn[0](f)
+                return out
+
+            def gf_b(f, fns=fns):
+                out = np.zeros((len(f), len(fns), len(fns)), complex)
+                for i, fn in enumerate(fns):
+                    out[:, i, i] = fn[1](f)
+                return out
+        c.add_mtl(list(p.near), list(p.far), L, C, p.length_mm * 1e-3, r_per_m=rf_b,
+                  g_per_m=gf_b, label=f"bundle {'/'.join(p.nets)}")
+    for p in g.barrels:
+        c.add_tline(p.a, p.b, p.z0, p.length_mm * 1e-3 * math.sqrt(p.dk) / C0,
+                    label=f"{p.net} via")
+
+    # --- parts --------------------------------------------------------------------
+    pin_nodes: dict[tuple[str, str], str] = dict(g.pins)
+    lumped: dict[str, int] = {}
+    distributed = set(nets)
+
+    def net_node(net: str, d: int) -> str | None:
+        """The node of a non-distributed net, bringing it in at depth *d*."""
+        role = board.net_role(net)
+        if role in ("ground", "power"):
+            return GROUND
+        if d > depth:
+            return None
+        if net not in lumped or lumped[net] > d:
+            lumped[net] = min(d, lumped.get(net, d))
+        return f"net:{net}"
+
+    def node_for(comp, pin_des: str, net: str, d: int) -> str | None:
+        if not net:
+            return None
+        if net in distributed:
+            return pin_nodes.get((comp.designator, pin_des)) or pin_nodes.setdefault(
+                (comp.designator, pin_des), f"{comp.designator}.{pin_des}")
+        return net_node(net, d)
+
+    pin_models: dict[tuple[str, str], PinModel] = {}
+    sources: dict[str, tuple[str, str]] = {}
+    passives: list[tuple[str, str, str, str, str, str]] = []
+    done: set[str] = set()
+    done_pins: set[tuple[str, str]] = set()
+    level = dict.fromkeys(nets, 0)
+    frontier = list(nets)
+    comps_by_net: dict[str, list] = {}
+    for comp in board.components:
+        if not comp.fitted:
+            continue
+        for net in comp.nets:
+            comps_by_net.setdefault(net, []).append(comp)
+
+    while frontier:
+        nxt: list[str] = []
+        for net in frontier:
+            d = level[net]
+            for comp in comps_by_net.get(net, ()):
+                if comp.designator in done:
+                    continue
+                kind = part_kind(comp.designator)
+                if kind == "ignored":
+                    continue
+                if kind == PASSIVE:
+                    elems, why = two_terminal_elements(comp)
+                    if not elems:
+                        if why:
+                            notes.append(f"{comp.designator}: {why}; left out.")
+                        continue
+                    # A passive on a net at the depth limit is kept only when
+                    # it closes to a node already in the circuit.
+                    if d >= depth and any(
+                            (na not in distributed and na not in lumped and board.net_role(na)
+                             == "signal") or (nb not in distributed and nb not in lumped
+                                              and board.net_role(nb) == "signal")
+                            for _, na, nb in elems):
+                        continue
+                    done.add(comp.designator)
+                    val = part_value(comp)
+                    for label, na, nb in elems:
+                        pa = _pin_for_net(comp, na, label, 0)
+                        pb = _pin_for_net(comp, nb, label, 1)
+                        a = node_for(comp, pa, na, d + 1)
+                        b = node_for(comp, pb, nb, d + 1)
+                        if a is None or b is None or a == b:
+                            continue
+                        _add_passive(c, comp, label, a, b, val, notes)
+                        passives.append((label, comp.prefix, a, b, na, nb))
+                        for other in (na, nb):
+                            if other not in level and other in lumped:
+                                level[other] = lumped[other]
+                                nxt.append(other)
+                    continue
+                for p in comp.pins:
+                    if p.net != net or (comp.designator, p.designator) in done_pins:
+                        continue
+                    done_pins.add((comp.designator, p.designator))
+                    node = node_for(comp, p.designator, p.net, d)
+                    if node is None or node == GROUND:
+                        continue
+                    pin_nodes.setdefault((comp.designator, p.designator), node)
+                    if not include_pins:
+                        continue
+                    key = (comp.designator, p.designator)
+                    role = roles.get(key, "receiver" if kind == "connector" else "")
+                    m = mset.pin_model(comp.designator, p.designator, role, s)
+                    pin_models[key] = m
+                    die = node
+                    if m.l_h > 0:
+                        die = f"{node}:die"
+                        c.add_l(node, die, m.l_h)
+                    if m.kind == DRIVER and key in drivers:
+                        name = drivers[key]
+                        c.add_vsource(name, die, GROUND, z=max(m.r_ohm or s.driver_r_ohm, 0.1))
+                        sources[name] = key
+                    elif m.r_ohm is not None:
+                        c.add_r(die, GROUND, m.r_ohm)
+                    if m.c_f:
+                        c.add_c(die, GROUND, m.c_f)
+        frontier = nxt
+    # Pins on distributed nets but on no fitted active part still need nodes.
+    return NetCircuit(circuit=c, graph=g, pin_nodes=pin_nodes, pin_models=pin_models,
+                      sources=sources, lumped_nets=lumped, passives=passives, notes=notes)
+
+
+def _pin_for_net(comp, net: str, label: str, side: int) -> str:
+    """The pin of *comp* on *net* for element *label* (``RN1:2-7`` names
+    its pins)."""
+    if ":" in label:
+        a, b = label.split(":", 1)[1].split("-")
+        return (a, b)[side]
+    for p in comp.pins:
+        if p.net == net:
+            return p.designator
+    return ""
+
+
+def _add_passive(c: Circuit, comp, label: str, a: str, b: str, value: float | None,
+                 notes: list[str]) -> None:
+    prefix = comp.prefix
+    if prefix in ("R", "RN", "RA"):
+        if value is None:
+            notes.append(f"{label}: value {comp.value_text!r} not read; taken as 0 Ω.")
+            value = 0.0
+        c.add_r(a, b, max(value, 1e-3))
+    elif prefix in ("C", "CN"):
+        if value is None or value <= 0:
+            notes.append(f"{label}: value {comp.value_text!r} not read; left out.")
+            return
+        c.add_rlc_series(a, b, r=CAP_ESR_OHM, l=CAP_ESL_H, c=value)
+    elif prefix in ("FB", "BEAD", "FL"):
+        bead = _bead(comp.value_text)
+        if bead is None:
+            notes.append(f"{label}: bead value {comp.value_text!r} not read; taken as 0 Ω.")
+            c.add_r(a, b, 1e-3)
+            return
+        z, fz = bead
+        lh = z / (2 * math.pi * fz)
+
+        def y(f, lh=lh, z=z):
+            w = 2 * np.pi * np.maximum(f, 1.0)
+            return 1.0 / (IND_DCR_OHM + 1j * w * lh) + 1.0 / z
+        c.add_admittance(a, b, y)
+    elif prefix == "L":
+        if value is None or value <= 0:
+            notes.append(f"{label}: value {comp.value_text!r} not read; taken as 0 Ω.")
+            c.add_r(a, b, 1e-3)
+            return
+        c.add_rlc_series(a, b, r=IND_DCR_OHM, l=value)
+
+
+def active_pins(board, net: str) -> list[tuple[str, str]]:
+    """``(designator, pin)`` of the fitted active parts and connectors on
+    *net*."""
+    out = []
+    for comp in board.components:
+        if not comp.fitted:
+            continue
+        k = part_kind(comp.designator)
+        if k not in ("active", "connector"):
+            continue
+        for p in comp.pins:
+            if p.net == net:
+                out.append((comp.designator, p.designator))
+    return out

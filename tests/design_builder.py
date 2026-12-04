@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tysa.board import Board
-from tysa.importers.altium.extract import (
+from fysa.board import Board
+from fysa.importers.altium.extract import (
     NO_NET,
     NO_POLYGON,
     ExtractedProject,

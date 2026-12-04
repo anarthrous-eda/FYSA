@@ -1,10 +1,10 @@
 """Design reports (HTML / PDF), headless."""
 from __future__ import annotations
 
-from tysa.cli import main
-from tysa.project_file import TAG_AGGRESSOR, ProjectFile
-from tysa.report import ReportSettings, build_report, write_report
-from tysa.report.model import FAIL, PASS, UNCHECKED
+from fysa.cli import main
+from fysa.project_file import TAG_AGGRESSOR, ProjectFile
+from fysa.report import ReportSettings, build_report, write_report
+from fysa.report.model import FAIL, PASS, UNCHECKED
 
 from .conftest import SANDBOX
 
@@ -52,7 +52,7 @@ def test_cli_report_fail_exit(tmp_path, capsys):
 
 
 def test_report_coupling_section(tmp_path):
-    from tysa.scan import run_phase1
+    from fysa.scan import run_phase1
 
     from .test_coupling import parallel_board, tagged
     b = parallel_board(gap=0.2)

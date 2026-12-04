@@ -9,8 +9,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tysa.prelayout.run import simulate
-from tysa.prelayout.topology import Topology
+from fysa.prelayout.run import simulate
+from fysa.prelayout.topology import Topology
 
 from . import prelayout_ibis
 from .test_prelayout import _ibis, _link
@@ -50,7 +50,7 @@ def test_skew_on_the_n_leg(synth):
 
 
 def test_other_and_quiet_data():
-    from tysa.prelayout.stimulus import bits_for, make_pattern
+    from fysa.prelayout.stimulus import bits_for, make_pattern
     p = make_pattern({"kind": "prbs", "prbs_order": 7, "n_bits": 127, "bit_rate_mbps": 100})
     assert not np.array_equal(bits_for(p, "other"), p.bits)
     assert bits_for(p, "quiet low").sum() == 0 and bits_for(p, "quiet high").all()
@@ -104,7 +104,7 @@ def test_coupled_next_closed_form():
 
 
 def test_coupled_stackup_and_rlgc():
-    from tysa.prelayout.lines import coupled_line, parse_matrix
+    from fysa.prelayout.lines import coupled_line, parse_matrix
     t = Topology.from_dict({"blocks": [{"id": "X", "type": "coupled", "params": {
         "definition": "stackup", "n_lines": 3, "width_mm": 0.15, "spacing_mm": 0.15,
         "height_mm": 0.1}}]})
@@ -127,7 +127,7 @@ def test_coupled_stackup_and_rlgc():
 
 
 def test_crosstalk_template_runs():
-    from tysa.prelayout.templates import make
+    from fysa.prelayout.templates import make
     res = simulate(make("crosstalk"))
     rows = {r["Receiver"]: r for r in res.rows()}
     assert rows["VIC_RX"]["Noise p-p mV"]
@@ -137,9 +137,9 @@ def test_crosstalk_template_runs():
 # --- from a board -----------------------------------------------------------------------------
 
 def test_from_board_net(sandbox):
-    from tysa.prelayout.from_board import topology_from_net
-    from tysa.project_file import ProjectFile
-    from tysa.solver2d.board_xsec import trace_impedance
+    from fysa.prelayout.from_board import topology_from_net
+    from fysa.project_file import ProjectFile
+    from fysa.solver2d.board_xsec import trace_impedance
     t = topology_from_net(sandbox, ProjectFile(), "P1V_TRACE")
     assert not t.problems()
     types = sorted(b.type for b in t.blocks)
@@ -153,8 +153,8 @@ def test_from_board_net(sandbox):
 
 
 def test_from_board_pair():
-    from tysa.prelayout.from_board import topology_from_pair
-    from tysa.project_file import ProjectFile
+    from fysa.prelayout.from_board import topology_from_pair
+    from fysa.project_file import ProjectFile
 
     from .test_sim_channel import pair_board
     board = pair_board().board()
@@ -199,8 +199,8 @@ class _FakeAmi:
 
 
 def test_ami_file_and_parameter_string():
-    from tysa.prelayout.ami import parameter_string, parse_ami
-    from tysa.prelayout.netlist import parse_overrides
+    from fysa.prelayout.ami import parameter_string, parse_ami
+    from fysa.prelayout.netlist import parse_overrides
     a = parse_ami(prelayout_ibis.AMI_TEXT)
     assert a.root == "rx" and a.getwave_exists and a.init_returns_impulse
     assert a.ignore_bits == 300
@@ -211,7 +211,7 @@ def test_ami_file_and_parameter_string():
 
 
 def test_ami_runs_after_the_pad(synth, monkeypatch):
-    from tysa.prelayout import ami as amimod
+    from fysa.prelayout import ami as amimod
     log: list = []
     monkeypatch.setattr(amimod, "load_library", lambda p: _FakeAmi(p, log))
     t = _link(_ibis(synth, "lvds_out", diff=True),
@@ -246,10 +246,10 @@ def test_ami_unloadable_library_is_a_note(synth):
     assert any("IBIS-AMI not run" in n for n in res.notes)        # the empty stand-in
 
 
-@pytest.mark.skipif(not os.environ.get("TYSA_AGILEX_IBIS"),
-                    reason="set TYSA_AGILEX_IBIS to Altera's agilex_5_device_gpio.ibs")
+@pytest.mark.skipif(not os.environ.get("FYSA_AGILEX_IBIS"),
+                    reason="set FYSA_AGILEX_IBIS to Altera's agilex_5_device_gpio.ibs")
 def test_agilex_ami_dll():
-    f = Path(os.environ["TYSA_AGILEX_IBIS"])
+    f = Path(os.environ["FYSA_AGILEX_IBIS"])
     t = _link(_ibis(f, "tds13_out_poff_vhigh", diff=True, package="ibis"),
               _ibis(f, "tds13_in_e0t100", diff=True, package="ibis"),
               {"diff": True, "zdiff_ohm": 100, "length_mm": 300, "loss_db_per_mm": 0.03},
@@ -263,8 +263,8 @@ def test_agilex_ami_dll():
 # --- PDF report -------------------------------------------------------------------------------
 
 def test_pdf_report(tmp_path):
-    from tysa.prelayout.report import write_pdf
-    from tysa.prelayout.templates import make
+    from fysa.prelayout.report import write_pdf
+    from fysa.prelayout.templates import make
     t = make("lvds")
     t.settings["corner"] = "all"
     res = simulate(t)
@@ -274,7 +274,7 @@ def test_pdf_report(tmp_path):
 
 
 def test_cli_pdf_and_from_board(tmp_path):
-    from tysa.cli import main
+    from fysa.cli import main
 
     from .conftest import SANDBOX
     f = tmp_path / "x.whatif"
@@ -305,7 +305,7 @@ def test_tx_ami_chain_rebuilds_the_pad_signal(synth, monkeypatch):
     """With a transmitter model that changes nothing, the superposition the
     chain builds (stimulus through the TX model, then the channel's impulse
     response) is the pad waveform the Live engine simulates."""
-    from tysa.prelayout import ami as amimod
+    from fysa.prelayout import ami as amimod
     log: list = []
     monkeypatch.setattr(amimod, "load_library", lambda p: _Identity(p, log))
     t = _link(_ibis(synth, "lvds_out", diff=True),
@@ -323,7 +323,7 @@ def test_tx_ami_chain_rebuilds_the_pad_signal(synth, monkeypatch):
 
 
 def test_aggressors_go_to_ami_init(synth, monkeypatch):
-    from tysa.prelayout import ami as amimod
+    from fysa.prelayout import ami as amimod
     log: list = []
     monkeypatch.setattr(amimod, "load_library", lambda p: _Identity(p, log))
     t = Topology.from_dict({
@@ -344,7 +344,7 @@ def test_aggressors_go_to_ami_init(synth, monkeypatch):
 
 
 def test_aggressors_play_their_own_patterns():
-    from tysa.prelayout.stimulus import bits_for, make_pattern
+    from fysa.prelayout.stimulus import bits_for, make_pattern
     p = make_pattern({"kind": "prbs", "prbs_order": 7, "n_bits": 127, "bit_rate_mbps": 100})
     a, b = bits_for(p, "other", 0), bits_for(p, "other", 1)
     assert not np.array_equal(a, b) and not np.array_equal(a, p.bits)
@@ -356,8 +356,8 @@ def test_from_board_with_aggressors_as_a_bundle(tmp_path):
     """The victim between two clock lines (the noise tests' sandwich): its
     aggressors come too, the three lines side by side as one 3-line coupled
     block, each aggressor driver with its own pattern."""
-    from tysa.prelayout.from_board import topology_from_net
-    from tysa.project_file import ProjectFile
+    from fysa.prelayout.from_board import topology_from_net
+    from fysa.project_file import ProjectFile
 
     from .test_bundles import sandwich
     board = sandwich().board()
@@ -379,8 +379,8 @@ def test_from_board_with_aggressors_as_a_bundle(tmp_path):
 # --- HTML report --------------------------------------------------------------------------------
 
 def test_html_report(tmp_path):
-    from tysa.prelayout.report import write_report
-    from tysa.prelayout.templates import make
+    from fysa.prelayout.report import write_report
+    from fysa.prelayout.templates import make
     t = make("lvds")
     res = simulate(t)
     html = write_report(t, res, tmp_path / "r.html", schematic_png=b"\x89PNG fake").read_text(
@@ -393,7 +393,7 @@ def test_html_report(tmp_path):
 
 
 def test_cli_html_and_aggressors(tmp_path):
-    from tysa.cli import main
+    from fysa.cli import main
     f = tmp_path / "x.whatif"
     assert main(["whatif", "new", str(f), "--template", "lvds"]) == 0
     out = tmp_path / "x.html"

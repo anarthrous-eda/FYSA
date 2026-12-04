@@ -1,22 +1,22 @@
-# TYSA validation
+# FYSA validation
 
 Every solver is checked against closed-form answers, and the numbers are kept
-here (the rule TYSA keeps from FYPA). Regenerate a table with the script named
+here (the rule FYSA keeps from FYPA). Regenerate a table with the script named
 in its section, and update this file when a solver changes.
 
 The references are exact results and published formulas. None is a
-measurement or another field solver's output: TYSA has not been compared with
+measurement or another field solver's output: FYSA has not been compared with
 hardware or with a commercial or full-wave solver.
 
-## 2D field solver (`tysa/solver2d`)
+## 2D field solver (`fysa/solver2d`)
 
 Per-unit-length C, L and G of line cross-sections by P1 finite elements on an
-adaptively refined mesh; see `tysa/solver2d/fem.py` for the method.
+adaptively refined mesh; see `fysa/solver2d/fem.py` for the method.
 
 Regenerate: `uv run python scripts/validate_solver2d.py` (timings on the
 maintainer's workstation, 30 Nov 2026, default tolerance 0.1 %).
 
-| Case | Reference | Quantity | Reference value | TYSA | Error | Nodes | Time |
+| Case | Reference | Quantity | Reference value | FYSA | Error | Nodes | Time |
 |---|---|---|---|---|---|---|---|
 | Stripline w/b=0.2, Dk 4 | Cohn (exact) | Z0 | 76.515 | 76.472 | -0.06 % | 25918 | 0.50 s |
 | Stripline w/b=0.5, Dk 4 | Cohn (exact) | Z0 | 50.216 | 50.186 | -0.06 % | 23461 | 0.52 s |
@@ -71,23 +71,23 @@ The last ten rows were added on 1 Dec 2026, on the same machine.
 - **Thin strips (exact or near-exact references): all within 0.32 %.** Cohn's
   stripline results are exact conformal maps; Hammerstad and Jensen quote
   their microstrip formulas to 0.01 % (Z0 in air) and 0.2 % (effective Dk).
-- **TYSA reads slightly low on Z0** (it overestimates capacitance by
+- **FYSA reads slightly low on Z0** (it overestimates capacitance by
   0.05-0.3 %): a finite-element solve with fixed conductor potentials
   converges to the capacitance from above. At the default tolerance a solve
   ends about 0.1 % above the converged capacitance; tightening the
   tolerance closes that (checked on the thick-strip cases: 69.747 Ω at the
   default, 69.82 Ω at 5e-5). Truncating the open (microstrip) box at 60x the
   height changes Z0 by under 0.05 % (checked at 150x).
-- **Thick strips:** in air TYSA matches Hammerstad and Jensen's thickness
+- **Thick strips:** in air FYSA matches Hammerstad and Jensen's thickness
   correction to 0.07 %, so the strip's geometry is handled correctly. With a
-  dielectric the two differ by 1.4-3.5 % (TYSA lower).
+  dielectric the two differ by 1.4-3.5 % (FYSA lower).
 - **A second published reference for thick strips** settles which side that
   difference is on. Wheeler's formulas carry the strip thickness in their
   own way: for stripline (Wheeler 1978, in the form Pozar's textbook
   gives, quoted to 0.5 %) and for microstrip (Wheeler 1977, the form in
   IPC-2141A and Wadell's handbook, quoted to about 2 %). Both reduce to the
   exact thin-strip results within 0.3 % (test
-  `test_wheeler_formulas_reduce_to_the_exact_thin_strip_results`). TYSA is
+  `test_wheeler_formulas_reduce_to_the_exact_thin_strip_results`). FYSA is
   within 0.24 % of Wheeler on thick stripline and within 0.9 % on thick
   microstrip over a dielectric, on the same cases where Hammerstad and
   Jensen's correction is 1.4-4.9 % away. So the solver and Wheeler agree, and
@@ -97,8 +97,8 @@ The last ten rows were added on 1 Dec 2026, on the same machine.
 
 ### Accuracy shown beside an impedance
 
-The Impedance tab, the calculator and `TYSA impedance` show a typical
-deviation with every Z0 (`tysa/accuracy.py`), rounded up from the table
+The Impedance tab, the calculator and `FYSA impedance` show a typical
+deviation with every Z0 (`fysa/accuracy.py`), rounded up from the table
 above:
 
 | Cross-section | Shown | From |
@@ -124,12 +124,12 @@ whose Dk is taken as exact.
 - **Dielectric shape.** Dielectrics are horizontal slabs. Soldermask is
   modelled as conformal (mask Dk beside the trace, mask thickness over it);
   an inner trace sits in the resin of the ply above it. See
-  `tysa/solver2d/board_xsec.py`.
+  `fysa/solver2d/board_xsec.py`.
 - **Reference planes** for board traces are the adjacent copper layers, taken
   as solid. A trace over a split or a void is not modelled yet (Phase 1).
 - Trapezoidal etch profile: traces are rectangles.
 
-## Coupling coefficients (`tysa/solver2d/coupling_xsec.py`, `tysa/coupling.py`)
+## Coupling coefficients (`fysa/solver2d/coupling_xsec.py`, `fysa/coupling.py`)
 
 The coupling scan reads kL and kC off curves solved per (layer, width) and
 interpolated in log(k) against gap or offset.
@@ -154,12 +154,12 @@ them with a simulation of the victim's real source and load (below); the
 scan still ranks pairs. Coupling between crossing (non-parallel) traces and
 between non-adjacent layers is not counted.
 
-## Circuit simulation (`tysa/sim`)
+## Circuit simulation (`fysa/sim`)
 
-Phases 2 to 5 share one frequency-domain engine (`tysa/sim/circuit.py`):
+Phases 2 to 5 share one frequency-domain engine (`fysa/sim/circuit.py`):
 lumped parts, multiconductor transmission lines and N-port blocks in a nodal
 matrix, solved per frequency, with waveforms from exact Fourier series of
-piecewise-linear periodic sources (`tysa/sim/waveform.py`). Tests in
+piecewise-linear periodic sources (`fysa/sim/waveform.py`). Tests in
 `tests/test_sim_circuit.py` check it against closed forms:
 
 | Case | Expected | Result |
@@ -173,7 +173,7 @@ piecewise-linear periodic sources (`tysa/sim/waveform.py`). Tests in
 
 The other modules are checked the same way:
 
-- **Losses** (`tysa/sim/loss.py`, `tests/test_loss.py`): copper skin depth
+- **Losses** (`fysa/sim/loss.py`, `tests/test_loss.py`): copper skin depth
   at 1 GHz (2.09 µm) and 60 Hz (8.5 mm); DC resistance of a 0.1 mm × 35 µm
   trace (4.93 Ω/m); the Hammerstad roughness factor's limits (1 and 2); the
   Djordjevic-Sarkar model matching Dk and Df at its reference frequency and
@@ -208,7 +208,7 @@ The other modules are checked the same way:
 - **S-parameter export** (`tests/test_sim_channel.py`): exported networks
   are reciprocal and passive to 1e-6, and a short thru has |S21| > 0.95 at
   low frequency.
-- **Plane-pair PDN estimate** (`tysa/sim/plane.py`, `tests/test_plane.py`):
+- **Plane-pair PDN estimate** (`fysa/sim/plane.py`, `tests/test_plane.py`):
   the cavity model of a rail's plane pair, against closed forms and FYPA.
 
   | Case | Expected | Result |
@@ -263,7 +263,7 @@ The other modules are checked the same way:
   probes, which default to the rail's loads: add a probe on the switching
   part in FYPA for a true transfer impedance. Above the file's highest
   frequency the last value is held.
-- Otherwise the rail impedance is **estimated** by TYSA, and each budget
+- Otherwise the rail impedance is **estimated** by FYSA, and each budget
   line says which was used and why. Where the rail's copper faces ground
   copper on an adjacent layer, the plane pair is a cavity (see the table
   above): the regulator (R + L) at a part that feeds the rail, every
@@ -292,7 +292,7 @@ The other modules are checked the same way:
 - The rectified-offset figure follows the EMIRR definition with one value
   per part; it is a screening number, not a prediction.
 
-## What-if mode (`tysa/prelayout`)
+## What-if mode (`fysa/prelayout`)
 
 What-if mode simulates a topology drawn on its schematic (no board) with two
 engines. The interconnect is the same circuit solver as above; what is new is
@@ -321,12 +321,12 @@ On Altera's Agilex 5 GPIO models (an LVDS `tds13_out_*` driver over a 150 mm
 pair into `tds13_in_e0t100`, 1.25 Gb/s PRBS7), the two engines agree on the eye
 (664 mV, 0.99 UI) and differ, as they should, on overshoot with pre-emphasis
 on (Live 239 mV, Accurate 163 mV). That run is the optional test
-`test_agilex_lvds_link` (set `TYSA_AGILEX_IBIS` to the file).
+`test_agilex_lvds_link` (set `FYSA_AGILEX_IBIS` to the file).
 
 ### What What-if mode leaves out
 
 - **IBIS-AMI**: a receiver's algorithmic library runs after its pad (in
-  TYSA's process, through ctypes) when the file has one for this platform.
+  FYSA's process, through ctypes) when the file has one for this platform.
   `AMI_Init` gets the channel's impulse response from a Live step run (the
   main drivers switching, the others held low) at the simulation step;
   `AMI_GetWave` gets the pad waveform, repeated past `Ignore_Bits` (Live: the
@@ -367,7 +367,7 @@ on (Live 239 mV, Accurate 163 mV). That run is the optional test
   its last point above its highest frequency (a note says when a run goes
   past it).
 
-## Targets, profiles and verdicts (`tysa/targets.py`, `tysa/profiles.py`)
+## Targets, profiles and verdicts (`fysa/targets.py`, `fysa/profiles.py`)
 
 - **Targets from class names** are parsed by pattern; the cases that must and
   must not match are in `test_impedance_in_a_class_name` (`50Z`, `90Z_Diff`,
@@ -383,10 +383,10 @@ on (Live 239 mV, Accurate 163 mV). That run is the optional test
   a short neck at a pad does not fail it.
 - **Profile limits are guide values** for a first look at one board. They are
   not any standard's compliance limits. A standard budgets a whole channel
-  and often an equalising receiver; TYSA's check is the board alone, with a
+  and often an equalising receiver; FYSA's check is the board alone, with a
   linear transmitter and receiver. Where the interface's receiver equalises,
-  the eye is listed and not judged. Edit `tysa/data/profiles.json`, or add
-  `~/.tysa/profiles.json`.
+  the eye is listed and not judged. Edit `fysa/data/profiles.json`, or add
+  `~/.fysa/profiles.json`.
 
 ### What the profile numbers were checked against
 
@@ -396,7 +396,7 @@ specifications that quote them; one is a primary document (the USB-IF loss
 budget paper, read in full). Each profile's `basis` in the file says the
 same in more detail.
 
-| Profile | Confirmed | Changed by the check | TYSA's own (no standard figure found or used) |
+| Profile | Confirmed | Changed by the check | FYSA's own (no standard figure found or used) |
 |---|---|---|---|
 | USB 2.0 | 90 Ω ±15 %; 500 ps minimum edge (the compliance test uses 300 ps); about 100 ps skew | - | Loss, return loss, eye; the standard sets no board loss budget |
 | USB 3.2 Gen 1 | 20 dB total at 2.5 GHz; 6.5 dB for a Type-C host or device, package and vias included (USB-IF paper) | Skew 15 to 10 ps | Edge, swing, return loss, skew (vendor guides ask for 5 mil, about 1 ps) |
@@ -419,7 +419,7 @@ not judged), and every return-loss figure, none of which is a standard's.
   (fail beyond a limit, warning within 10 % of it or with the impedance
   outside its window, and with no profile a failure only on a closed eye).
 
-## Impedance along the path and TDR (`tysa/sim/tdr.py`)
+## Impedance along the path and TDR (`fysa/sim/tdr.py`)
 
 - **Profile.** Each section on the shortest-delay path from transmitter to
   receiver carries the field-solved Z0 of its layer and width; a pair's
@@ -437,13 +437,13 @@ not judged), and every return-loss figure, none of which is a standard's.
 
 ### What it leaves out
 
-- It is TYSA's line and via models, not a 3D solution: pads, via pads and
+- It is FYSA's line and via models, not a 3D solution: pads, via pads and
   plane cut-outs show only as far as those models carry them.
 - As on an instrument, everything behind a large discontinuity reads through
   it, and features shorter than half the edge (about 3 mm at 35 ps) blur.
 - Frequencies are capped at 40 GHz whatever the edge.
 
-## Via barrels (`tysa/sim/netgraph.py`)
+## Via barrels (`fysa/sim/netgraph.py`)
 
 A via is a coaxial line, 60 / sqrt(Dk) ln(D / d), with d the drilled hole.
 With *Via antipads from the copper* on (the default) D is measured from the
@@ -463,7 +463,7 @@ was the only model before.
   guess, which is the improvement; the model itself is unchanged, and a
   via's impedance should be read as an estimate (the same order as the
   ±25 % a coaxial fallback shows against 3D results in published
-  comparisons, not a figure TYSA has measured).
+  comparisons, not a figure FYSA has measured).
 
 ### What it leaves out
 
@@ -474,7 +474,7 @@ was the only model before.
 - Back-drilling: a stub is the barrel past the last layer the net uses.
 - A non-round antipad is read as the nearest edge on each layer.
 
-## Checklist (`tysa/readiness.py`)
+## Checklist (`fysa/readiness.py`)
 
 The Checklist reports defaults in force; it computes nothing. Its tests
 (`test_gaps_on_an_untouched_board`,

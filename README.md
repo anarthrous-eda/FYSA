@@ -1,13 +1,13 @@
-# TYSA - Transmission-line Y-parameter Signal Analyser
+# FYSA - FEM Y-parameter Signal Analyser
 
-**Free, open-source signal-integrity (SI) analysis for PCBs.** TYSA reads an
+**Free, open-source signal-integrity (SI) analysis for PCBs.** FYSA reads an
 Altium or KiCad design directly and tells you how much noise reaches your
 sensitive signals, by which path (crosstalk, the supply, the return path),
 and whether your fast signals arrive cleanly and on time.
 
-![TYSA board viewer](screenshots/viewer.png)
+![FYSA board viewer](screenshots/viewer.png)
 
-> **Disclaimer:** TYSA is a design-aid tool. Treat its results as guidance
+> **Disclaimer:** FYSA is a design-aid tool. Treat its results as guidance
 > and validate against measurement. See [Validation](docs/validation.md) for
 > how its solvers compare with closed-form answers, and what each model
 > leaves out.
@@ -53,7 +53,7 @@ and whether your fast signals arrive cleanly and on time.
 
 **Finding your way**
 
-- A **Checklist** of what the design does not say and TYSA has filled with a
+- A **Checklist** of what the design does not say and FYSA has filled with a
   default, most important first, each with a button to where it is set.
 - Results **painted on the board**: colour the copper by impedance deviation,
   by crosstalk or by verdict.
@@ -83,20 +83,20 @@ and whether your fast signals arrive cleanly and on time.
 
 Uses [altium_monkey](https://github.com/wavenumber-eng/altium_monkey) to read
 Altium project files. Its design importers and viewer come from
-[FYPA](https://github.com/anarthrous-eda/FYPA), TYSA's sibling tool for power
-delivery; TYSA runs on its own, and reads FYPA's PDN export when you give it
+[FYPA](https://github.com/anarthrous-eda/FYPA), FYSA's sibling tool for power
+delivery; FYSA runs on its own, and reads FYPA's PDN export when you give it
 one.
 
 ## Download
 
-Windows, no Python needed. Get `TYSA_v<version>.zip` from the
-[latest release](https://github.com/anarthrous-eda/TYSA/releases/latest),
-extract it somewhere permanent, and double-click `TYSA.exe`.
+Windows, no Python needed. Get `FYSA_v<version>.zip` from the
+[latest release](https://github.com/anarthrous-eda/FYSA/releases/latest),
+extract it somewhere permanent, and double-click `FYSA.exe`.
 
 - On first launch Windows SmartScreen shows a blue warning: click
   **More info**, then **Run anyway**. The exe is unsigned; this is a one-time
   prompt per machine.
-- Keep `TYSA.exe` and the `_internal\` folder together. Make a desktop
+- Keep `FYSA.exe` and the `_internal\` folder together. Make a desktop
   shortcut rather than moving the exe.
 
 On Linux or macOS, or to work on the code, see
@@ -121,7 +121,7 @@ On Linux or macOS, or to work on the code, see
    the copper, with a legend.
 
 *File > Close* (Ctrl+W) closes a design or What-if topology and returns to
-the launcher; *File > Exit* (Ctrl+Q) quits TYSA.
+the launcher; *File > Exit* (Ctrl+Q) quits FYSA.
 
 To try it without your own board, click **Try an example board…** on the
 launcher's Board card (or *File > Open Example*): it opens
@@ -149,7 +149,7 @@ opens a `.whatif` file. Nothing needs a board.
 2. **Set it up.** The inspector shows the selected block's parameters; a
    number may be typed with a unit (`2.5 in`, `1.2 ns`). For an IBIS buffer,
    *Choose IBIS Model…* opens the file and lists its models: type words to
-   narrow them (`lvds 1.3`, `hstl12 40`). The details pane says what TYSA
+   narrow them (`lvds 1.3`, `hstl12 40`). The details pane says what FYSA
    will use: rails, C_comp, V-t tables, thresholds per corner, the pair and
    its on-die termination, and whether it is IBIS-AMI (the analog buffer is
    simulated; the algorithmic equaliser is not).
@@ -190,7 +190,7 @@ More to try:
   in the table - judged about its own mid level after a receiver model (its
   output is in the model's units), against the receiver's thresholds after
   a transmitter model alone. *AMI parameters* overrides the `.ami` defaults
-  (`CTLE.Mode=2`). The library runs inside TYSA: use models from vendors
+  (`CTLE.Mode=2`). The library runs inside FYSA: use models from vendors
   you trust.
 - **From a board.** In board mode select a signal and choose *Signals > Send
   to What-if* (Ctrl+Shift+W): its routing becomes RLGC lines from the field
@@ -206,21 +206,21 @@ The file is JSON and can be written by hand or a script (parameter names
 carry their unit: `length_mm`, `rise_ps`):
 
 ```sh
-python TYSA.py whatif new link.whatif --template lvds      # start from a template
-python TYSA.py whatif check link.whatif                    # what stops it running
-python TYSA.py whatif run link.whatif --corner all --engine accurate --csv out.csv
-python TYSA.py whatif run link.whatif --set "T1.length_mm=10 in" --plot rx.png
-python TYSA.py whatif ibis agilex_5_device_gpio.ibs --search "tds13 out" --drivers
-python TYSA.py whatif run link.whatif --corner all --pdf link.pdf       # a PDF report
-python TYSA.py whatif run link.whatif --html link.html                  # or HTML
-python TYSA.py whatif from-board Board.PrjPcb clk.whatif --net CLK      # a board signal
-python TYSA.py whatif from-board Board.PrjPcb ain.whatif --net AIN --aggressors 3
-python TYSA.py whatif from-board Board.PrjPcb lnk.whatif --pair LNK_P LNK_N
-python TYSA.py gui link.whatif                             # the schematic editor
+python FYSA.py whatif new link.whatif --template lvds      # start from a template
+python FYSA.py whatif check link.whatif                    # what stops it running
+python FYSA.py whatif run link.whatif --corner all --engine accurate --csv out.csv
+python FYSA.py whatif run link.whatif --set "T1.length_mm=10 in" --plot rx.png
+python FYSA.py whatif ibis agilex_5_device_gpio.ibs --search "tds13 out" --drivers
+python FYSA.py whatif run link.whatif --corner all --pdf link.pdf       # a PDF report
+python FYSA.py whatif run link.whatif --html link.html                  # or HTML
+python FYSA.py whatif from-board Board.PrjPcb clk.whatif --net CLK      # a board signal
+python FYSA.py whatif from-board Board.PrjPcb ain.whatif --net AIN --aggressors 3
+python FYSA.py whatif from-board Board.PrjPcb lnk.whatif --pair LNK_P LNK_N
+python FYSA.py gui link.whatif                             # the schematic editor
 ```
 
 `whatif run` exits with status 1 when a receiver fails a margin. See
-[Validation](docs/validation.md#what-if-mode-tysaprelayout) for how the
+[Validation](docs/validation.md#what-if-mode-fysaprelayout) for how the
 engines are checked and what they leave out.
 
 ## Targets, profiles and verdicts
@@ -252,11 +252,11 @@ impedance outside its window) or fail.
 > reproduce. Where the receiver equalises (USB 3, PCIe 3 and up, HDMI 2.0)
 > the eye is listed and not judged. Impedances, loss budgets and edge rates
 > were checked against published sources where one could be found; return
-> loss, most skew limits and the eye limits are TYSA's own
+> loss, most skew limits and the eye limits are FYSA's own
 > ([what was checked](docs/validation.md#what-the-profile-numbers-were-checked-against)).
 > The profiles are in
-> [`tysa/data/profiles.json`](tysa/data/profiles.json); add your own in
-> `~/.tysa/profiles.json`.
+> [`fysa/data/profiles.json`](fysa/data/profiles.json); add your own in
+> `~/.fysa/profiles.json`.
 
 ## Setting up signals by rule
 
@@ -272,8 +272,8 @@ Victims:     pattern    AIN_[0-7]*         (wildcards with ranges)
 Set them on *Simulation > Signals*, or from the command line:
 
 ```sh
-python TYSA.py rules YourBoard.PrjPcb --aggressor-class SPI_BUSES --victim-pattern "AIN_[0-7]*"
-python TYSA.py rules YourBoard.PrjPcb --classes      # list the design's net classes
+python FYSA.py rules YourBoard.PrjPcb --aggressor-class SPI_BUSES --victim-pattern "AIN_[0-7]*"
+python FYSA.py rules YourBoard.PrjPcb --classes      # list the design's net classes
 ```
 
 ## Models and settings
@@ -297,25 +297,25 @@ return-path noise in the totals, and the receiver clamp estimate.
 
 ## Using FYPA's PDN (optional)
 
-TYSA estimates each rail's impedance itself. For a full plane solve, export
+FYSA estimates each rail's impedance itself. For a full plane solve, export
 the rail from [FYPA](https://github.com/anarthrous-eda/FYPA) (its Impedance
 tab's *Export > Touchstone*, or `FYPA.py export-z YourBoard.PrjPcb --rail +1V8`)
 and add the `.sNp` on *Simulation > Models*. The `.ports.json` FYPA writes
 beside it maps each port to its part, so there is nothing to set up. Each
-supply line in a noise budget says whether it used FYPA's PDN or TYSA's
+supply line in a noise budget says whether it used FYPA's PDN or FYSA's
 estimate, and why.
 
 ## KiCad designs
 
 Every command that takes a `.PrjPcb` also takes a KiCad `.kicad_pcb` or
 `.kicad_pro`. Run *Edit > Fill All Zones* before saving so the pours are in
-the file. No KiCad installation is needed - TYSA reads the S-expression files
+the file. No KiCad installation is needed - FYSA reads the S-expression files
 itself. See [`ExampleDesigns/KiCad_Sandbox/`](ExampleDesigns/KiCad_Sandbox)
 for a minimal example.
 
 ## Running from source
 
-TYSA uses [uv](https://docs.astral.sh/uv/) for dependency and Python-version
+FYSA uses [uv](https://docs.astral.sh/uv/) for dependency and Python-version
 management. Install uv once (Windows):
 
 ```sh
@@ -332,8 +332,8 @@ winget install astral-sh.uv          # or: pip install uv
 Then clone and sync:
 
 ```sh
-git clone git@github.com:anarthrous-eda/TYSA.git
-cd TYSA
+git clone git@github.com:anarthrous-eda/FYSA.git
+cd FYSA
 uv sync
 ```
 
@@ -343,14 +343,14 @@ creates a `.venv\` inside the repo, and installs every runtime + dev
 dependency - including `altium_monkey`, at the version pinned in
 `pyproject.toml` (the same release FYPA uses).
 
-> **Python version: 3.12 only.** TYSA and `altium_monkey` pin
+> **Python version: 3.12 only.** FYSA and `altium_monkey` pin
 > `requires-python = ">=3.12,<3.13"`. `.python-version` selects 3.12, which
 > uv fetches automatically.
 
 Day-to-day commands:
 
 ```sh
-uv run python TYSA.py gui path\to\YourBoard.PrjPcb   # run the app
+uv run python FYSA.py gui path\to\YourBoard.PrjPcb   # run the app
 uv run pytest                                        # test suite
 uv run ruff check .                                  # lint
 uv run ty check                                      # type check
@@ -368,27 +368,27 @@ too: `uv sync --extra spacemouse`, with 3DxWare installed.
 Open the viewer:
 
 ```sh
-python TYSA.py gui path\to\YourBoard.PrjPcb
+python FYSA.py gui path\to\YourBoard.PrjPcb
 ```
 
 Or use the individual subcommands:
 
 ```sh
-python TYSA.py summary   YourBoard.PrjPcb            # nets, layers, stackup, parts
-python TYSA.py stackup   YourBoard.PrjPcb            # ply-by-ply stack and gaps
-python TYSA.py traces    YourBoard.PrjPcb            # routed length and widths per net and layer
-python TYSA.py xnets     YourBoard.PrjPcb            # nets joined through series parts
-python TYSA.py tags      YourBoard.PrjPcb --suggest  # aggressor / victim tags and suggestions
-python TYSA.py rules     YourBoard.PrjPcb ...        # signal rules by net class and pattern
-python TYSA.py gaps      YourBoard.PrjPcb            # the Checklist: what the design still needs
-python TYSA.py impedance YourBoard.PrjPcb            # trace impedance against targets; --layer/--width for one trace
-python TYSA.py path      YourBoard.PrjPcb --net CLK  # impedance along a net and its TDR (two --net: a pair)
-python TYSA.py coupling  YourBoard.PrjPcb            # coupling scan and return paths
-python TYSA.py noise     YourBoard.PrjPcb            # crosstalk + supply noise per victim; --pdn FILE
-python TYSA.py si        YourBoard.PrjPcb            # reflections, termination, timing, via stubs
-python TYSA.py channel   YourBoard.PrjPcb            # differential pairs and channel eyes
-python TYSA.py sparams   YourBoard.PrjPcb out.s2p --net N --port U1.1 --port U2.1
-python TYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels
+python FYSA.py summary   YourBoard.PrjPcb            # nets, layers, stackup, parts
+python FYSA.py stackup   YourBoard.PrjPcb            # ply-by-ply stack and gaps
+python FYSA.py traces    YourBoard.PrjPcb            # routed length and widths per net and layer
+python FYSA.py xnets     YourBoard.PrjPcb            # nets joined through series parts
+python FYSA.py tags      YourBoard.PrjPcb --suggest  # aggressor / victim tags and suggestions
+python FYSA.py rules     YourBoard.PrjPcb ...        # signal rules by net class and pattern
+python FYSA.py gaps      YourBoard.PrjPcb            # the Checklist: what the design still needs
+python FYSA.py impedance YourBoard.PrjPcb            # trace impedance against targets; --layer/--width for one trace
+python FYSA.py path      YourBoard.PrjPcb --net CLK  # impedance along a net and its TDR (two --net: a pair)
+python FYSA.py coupling  YourBoard.PrjPcb            # coupling scan and return paths
+python FYSA.py noise     YourBoard.PrjPcb            # crosstalk + supply noise per victim; --pdn FILE
+python FYSA.py si        YourBoard.PrjPcb            # reflections, termination, timing, via stubs
+python FYSA.py channel   YourBoard.PrjPcb            # differential pairs and channel eyes
+python FYSA.py sparams   YourBoard.PrjPcb out.s2p --net N --port U1.1 --port U2.1
+python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels
 ```
 
 `impedance`, `coupling`, `noise`, `si`, `channel`, `gaps` and `path` take
@@ -398,8 +398,8 @@ settings and assumptions it rests on (progress goes to standard error). With
 `report --fail-exit` does:
 
 ```sh
-python TYSA.py gaps    YourBoard.PrjPcb --for channels --fail-exit   # is the setup complete?
-python TYSA.py channel YourBoard.PrjPcb --json --fail-exit > channels.json
+python FYSA.py gaps    YourBoard.PrjPcb --for channels --fail-exit   # is the setup complete?
+python FYSA.py channel YourBoard.PrjPcb --json --fail-exit > channels.json
 ```
 
 `--set name=value` changes a simulation setting for one run (for example
@@ -410,13 +410,17 @@ project; use the `.PrjPcb` whenever you have it.
 ## Project file and cache
 
 Everything you set up - tags, rules, settings, models, stackup overrides,
-class targets and profiles, dismissed checklist items, scenarios - is saved on every change in a small `<design>.tysa` JSON file
+class targets and profiles, dismissed checklist items, scenarios - is saved on every change in a small `<design>.fysa` JSON file
 beside the design. It never modifies the Altium or KiCad files.
 
-Reading a large Altium board takes a while, so TYSA keeps the extracted
-design in `TYSA/.cache/<design>_<hash>/`, as FYPA does, and reuses it until
+FYSA was called TYSA before. A `<design>.tysa` from then is still opened
+when there is no `<design>.fysa` (the next save writes the `.fysa`), and
+`~/.tysa/profiles.json` is still read when there is no `~/.fysa/profiles.json`.
+
+Reading a large Altium board takes a while, so FYSA keeps the extracted
+design in `FYSA/.cache/<design>_<hash>/`, as FYPA does, and reuses it until
 the design files change. *File > Reload Design* reads the design again; when
-you save the design in Altium or KiCad while TYSA is open, a **DESIGN
+you save the design in Altium or KiCad while FYSA is open, a **DESIGN
 CHANGED** chip appears on the menu bar to do the same. To clear every cached
 design, delete the `.cache/` directory - it regenerates on the next run.
 

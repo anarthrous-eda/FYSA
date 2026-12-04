@@ -11,11 +11,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tysa.sim import ibis_index
-from tysa.sim.ibis import load_ibis, parse_ibis
-from tysa.prelayout.buffer import make_buffer
-from tysa.prelayout.run import cases, simulate
-from tysa.prelayout.topology import Topology, coerce, spec
+from fysa.sim import ibis_index
+from fysa.sim.ibis import load_ibis, parse_ibis
+from fysa.prelayout.buffer import make_buffer
+from fysa.prelayout.run import cases, simulate
+from fysa.prelayout.topology import Topology, coerce, spec
 
 from . import prelayout_ibis as whatif_ibis
 
@@ -64,11 +64,11 @@ def test_round_trip_and_relative_paths(tmp_path, synth):
     sub.mkdir()
     (sub / "x.ibs").write_text(synth.read_text(encoding="latin-1"), encoding="latin-1")
     t = _link(_ibis(sub / "x.ibs", "drv"), {"c_in_pf": 3})
-    t.sweeps.append(__import__("tysa.prelayout.topology", fromlist=["Sweep"])
+    t.sweeps.append(__import__("fysa.prelayout.topology", fromlist=["Sweep"])
                     .Sweep("T1.length_mm", [50.0, 100.0]))
     out = t.save(tmp_path / "link.whatif")
     data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["format"] == "tysa-whatif"
+    assert data["format"] == "fysa-whatif"
     assert data["blocks"][0]["params"]["ibis_file"] == "models/x.ibs"
     back = Topology.load(out)
     assert back.block("U1").p("ibis_file") == "models/x.ibs"
@@ -94,7 +94,7 @@ def test_nets_and_problems():
 
 def test_rename_and_remove():
     t = _link({}, {})
-    t.sweeps.append(__import__("tysa.prelayout.topology", fromlist=["Sweep"])
+    t.sweeps.append(__import__("fysa.prelayout.topology", fromlist=["Sweep"])
                     .Sweep("T1.length_mm", [10.0]))
     t.rename_block("T1", "TL")
     assert ("U1.out", "TL.a") in t.wires and t.sweeps[0].target == "TL.length_mm"
@@ -112,7 +112,7 @@ def test_legs_of_a_pair():
                    {"id": "R2", "type": "termination", "params": {"mode": "ground"}}],
         "wires": [["U1.out", "T1.a"], ["T1.b.p", "R1.a"], ["T1.b.n", "R2.a"]]})
     assert not t.problems()
-    from tysa.prelayout.netlist import build
+    from fysa.prelayout.netlist import build
     net = build(t)
     a, b = net.probes["T1.b"]
     assert net.probes["R1.a"][0] == a and net.probes["R2.a"][0] == b
@@ -239,7 +239,7 @@ def test_lvds_pair_with_odt_and_corners(synth):
 
 def test_sweeps_and_cases():
     t = _link({}, {"c_in_pf": 2})
-    from tysa.prelayout.topology import Sweep
+    from fysa.prelayout.topology import Sweep
     t.sweeps = [Sweep("T1.length_mm", [50.0, 100.0, 200.0]), Sweep("U2.c_in_pf", [1.0, 5.0])]
     t.settings["corner"] = "all"
     assert len(cases(t)) == 3 * 2 * 3
@@ -253,8 +253,8 @@ def test_sweeps_and_cases():
 
 
 def test_stackup_line_matches_closed_form():
-    from tysa.solver2d.closed_form import microstrip_z0
-    from tysa.prelayout.lines import stackup_line
+    from fysa.solver2d.closed_form import microstrip_z0
+    from fysa.prelayout.lines import stackup_line
     t = Topology.from_dict({"blocks": [{"id": "T1", "type": "tline", "params": {
         "definition": "stackup", "width_mm": 0.3, "height_mm": 0.17, "thickness_um": 0.0001,
         "er": 4.2, "df": 0.0}}]})
@@ -300,7 +300,7 @@ def test_terminations_dc_levels():
 # --- command line -------------------------------------------------------------------------
 
 def test_cli_new_check_run(tmp_path, capsys):
-    from tysa.cli import main
+    from fysa.cli import main
     f = tmp_path / "x.whatif"
     assert main(["whatif", "new", str(f), "--template", "cmos"]) == 0
     assert main(["whatif", "new", str(f)]) == 2                     # exists
@@ -316,16 +316,16 @@ def test_cli_new_check_run(tmp_path, capsys):
 
 
 def test_cli_ibis_listing(synth, capsys):
-    from tysa.cli import main
+    from fysa.cli import main
     assert main(["whatif", "ibis", str(synth), "--search", "lvds", "--drivers"]) == 0
     out = capsys.readouterr().out
     assert "lvds_out" in out and "lvds_in" not in out
 
 
-@pytest.mark.skipif(not os.environ.get("TYSA_AGILEX_IBIS"),
-                    reason="set TYSA_AGILEX_IBIS to Altera's agilex_5_device_gpio.ibs")
+@pytest.mark.skipif(not os.environ.get("FYSA_AGILEX_IBIS"),
+                    reason="set FYSA_AGILEX_IBIS to Altera's agilex_5_device_gpio.ibs")
 def test_agilex_lvds_link():
-    f = os.environ["TYSA_AGILEX_IBIS"]
+    f = os.environ["FYSA_AGILEX_IBIS"]
     t = _link(_ibis(Path(f), "tds13_out_poff_vhigh", diff=True, package="ibis"),
               _ibis(Path(f), "tds13_in_e0t100", diff=True, package="ibis"),
               {"diff": True, "zdiff_ohm": 100, "length_mm": 150},

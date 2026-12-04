@@ -35,18 +35,18 @@ def _wait_for(qapp, cond, ms: int = 5000) -> None:
 
 
 def test_live_records_levels_and_clear(qapp):
-    from tysa import log_buffer
-    from tysa.viewer.messages_tab import MessagesTab
+    from fysa import log_buffer
+    from fysa.viewer.messages_tab import MessagesTab
     log_buffer.install()
     tab = MessagesTab(live=True)
-    log = logging.getLogger("tysa.test_messages")
+    log = logging.getLogger("fysa.test_messages")
     log.setLevel(logging.DEBUG)
     log.warning("a warning for the table")
     log.error("an error\nwith a second line")
     _settle(qapp)
     text = tab.messages_text()
-    assert "WARNING tysa.test_messages: a warning for the table" in text
-    assert "ERROR tysa.test_messages: an error | with a second line" in text
+    assert "WARNING fysa.test_messages: a warning for the table" in text
+    assert "ERROR fysa.test_messages: an error | with a second line" in text
     # The Level cell is a glyph, the level name in its tooltip.
     t = tab.table
     glyphs = {t.item(r, 1).toolTip(): t.item(r, 1).text() for r in range(t.rowCount())}
@@ -62,7 +62,7 @@ def test_live_records_levels_and_clear(qapp):
 
 
 def test_fixed_records_and_column_filter(qapp):
-    from tysa.viewer.messages_tab import MessagesTab, record
+    from fysa.viewer.messages_tab import MessagesTab, record
     tab = MessagesTab(live=False)
     tab.set_records([record(logging.ERROR, "Topology", "U9: no pin"),
                      record(logging.INFO, "Run", "1 run(s)"),
@@ -78,14 +78,14 @@ def test_fixed_records_and_column_filter(qapp):
 
 
 def test_board_window_messages_tab(qapp):
-    from tysa.viewer.messages_tab import MessagesTab
-    from tysa.viewer.window import TysaWindow
-    w = TysaWindow()
+    from fysa.viewer.messages_tab import MessagesTab
+    from fysa.viewer.window import FysaWindow
+    w = FysaWindow()
     try:
         assert isinstance(w.messages, MessagesTab) and w.messages.live
         labels = [w.tabs.tabText(i) for i in range(w.tabs.count())]
         assert "Messages" in labels
-        logging.getLogger("tysa.viewer.window").info("hello from the board window")
+        logging.getLogger("fysa.viewer.window").info("hello from the board window")
         _wait_for(qapp, lambda: "hello from the board window" in w.messages.messages_text())
         assert "hello from the board window" in w.messages.messages_text()
     finally:
@@ -93,7 +93,7 @@ def test_board_window_messages_tab(qapp):
 
 
 def test_whatif_messages_are_problems_and_notes(qapp):
-    from tysa.viewer.prelayout.window import _note_level, _split_source, open_whatif_window
+    from fysa.viewer.prelayout.window import _note_level, _split_source, open_whatif_window
     assert _split_source("U2: clamps would conduct", "Run") == ("U2", "clamps would conduct")
     assert _split_source("Live: the clamps of U2 would conduct", "Run")[0] == "Live"
     assert _note_level("U2: IBIS-AMI not run: x") == logging.WARNING

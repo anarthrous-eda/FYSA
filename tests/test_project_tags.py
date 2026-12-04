@@ -5,13 +5,13 @@ import json
 
 import pytest
 
-from tysa.cli import main
-from tysa.importers.altium.extract import (
+from fysa.cli import main
+from fysa.importers.altium.extract import (
     STACK_PLY_COPPER,
     STACK_PLY_DIELECTRIC,
     RawStackPly,
 )
-from tysa.project_file import (
+from fysa.project_file import (
     PIN_DRIVER,
     TAG_AGGRESSOR,
     TAG_VICTIM,
@@ -20,9 +20,9 @@ from tysa.project_file import (
     project_path_for,
     save_beside,
 )
-from tysa.stackup import build_stackup
-from tysa.tags import aggressor_reason, resolve_tags, suggest_aggressors, tag_xnet
-from tysa.xnets import build_extended_nets
+from fysa.stackup import build_stackup
+from fysa.tags import aggressor_reason, resolve_tags, suggest_aggressors, tag_xnet
+from fysa.xnets import build_extended_nets
 
 from .design_builder import DesignBuilder
 
@@ -37,7 +37,7 @@ def test_project_round_trip(tmp_path):
     p.set_pin_role("U1", "12", PIN_DRIVER)
     p.stackup_overrides["Dielectric 1"] = {"dk": 4.0, "thickness_mm": 0.2}
     where = save_beside(p, design)
-    assert where == project_path_for(design) == design.with_name("x.tysa")
+    assert where == project_path_for(design) == design.with_name("x.fysa")
     doc = json.loads(where.read_text(encoding="utf-8"))
     assert doc["design_path"] == "x.PrjPcb"          # relative to the file
     q = load_beside(design)
@@ -49,7 +49,7 @@ def test_project_round_trip(tmp_path):
 
 
 def test_project_load_tolerates_bad_entries(tmp_path):
-    f = tmp_path / "x.tysa"
+    f = tmp_path / "x.fysa"
     f.write_text(json.dumps({
         "schema_version": 1,
         "net_tags": {"A": "aggressor", "B": "nonsense"},
@@ -63,7 +63,7 @@ def test_project_load_tolerates_bad_entries(tmp_path):
 
 
 def test_newer_schema_is_refused(tmp_path):
-    f = tmp_path / "x.tysa"
+    f = tmp_path / "x.fysa"
     f.write_text(json.dumps({"schema_version": 99}), encoding="utf-8")
     with pytest.raises(ValueError, match="newer version"):
         ProjectFile.load(f)
@@ -158,4 +158,4 @@ def test_cli_tags_set_and_saved(tmp_path, capsys):
         main(["tags", str(board), "--set", "+5V", "victim"])
     assert main(["tags", str(board), "--suggest"]) == 0
     assert "Aggressors (0)" in capsys.readouterr().out
-    assert not (tmp_path / "KiCad_Sandbox.tysa").exists()
+    assert not (tmp_path / "KiCad_Sandbox.fysa").exists()

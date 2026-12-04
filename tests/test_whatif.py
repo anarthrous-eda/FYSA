@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from tysa.whatif import WhatIf, WidthChange, run_whatif, scenario_stackup
+from fysa.whatif import WhatIf, WidthChange, run_whatif, scenario_stackup
 
 
 def test_round_trip_and_cleaning():

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from tysa.board import NET_GROUND, NET_POWER
-from tysa.xnets import XnetRules, build_extended_nets
+from fysa.board import NET_GROUND, NET_POWER
+from fysa.xnets import XnetRules, build_extended_nets
 
 from .design_builder import DesignBuilder
 
