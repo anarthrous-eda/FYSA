@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -44,15 +44,6 @@ DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro);;"
                  "KiCad board or project (*.kicad_pcb *.kicad_pro)")
 
 
-#: Launchers shown again after a window closed (kept so they aren't
-#: collected; each holds the window it opens).
-_launchers: list[LauncherWindow] = []
-#: The application property that turns returning to the launcher on (set by
-#: fysa.viewer.app.main, so scripts and tests that open windows aren't affected).
-RETURN_PROPERTY = "fysa_launcher_on_close"
-_QUITTING = "fysa_quitting"
-
-
 def _main_windows(app) -> list:
     from fysa.viewer.prelayout.window import PrelayoutWindow
     from fysa.viewer.window import FysaWindow
@@ -60,20 +51,33 @@ def _main_windows(app) -> list:
             if isinstance(w, (FysaWindow, PrelayoutWindow, LauncherWindow)) and w.isVisible()]
 
 
-def return_to_launcher(closing) -> LauncherWindow | None:
-    """After *closing* (a board or What-if window) closes: show the launcher
-    when it was the last FYSA window, unless the app is quitting (File >
-    Exit) or was not started as the app."""
+#: Launchers shown by File > Close (kept so they aren't collected; each
+#: holds the window it opens).
+_launchers: list[LauncherWindow] = []
+
+
+def close_to_launcher(window) -> bool:
+    """File > Close: close *window* (a board or What-if window, which may ask to save)
+    and, when it was the last FYSA window, show the launcher. The
+    window's X just closes it, so closing the last one quits, as in FYPA.
+    False when the window stays open."""
     app = QApplication.instance()
-    if not isinstance(app, QApplication) or not app.property(RETURN_PROPERTY) \
-            or app.property(_QUITTING):
-        return None
-    if any(w is not closing for w in _main_windows(app)):
-        return None
-    lw = LauncherWindow()
-    lw.show()
-    _launchers.append(lw)
-    return lw
+    if not isinstance(app, QApplication):
+        return window.close()
+    last = not any(w is not window for w in _main_windows(app))
+    # FYPA's Close Project: no window is visible between the close and the
+    # launcher showing, which would otherwise quit the app.
+    prev_quit = app.quitOnLastWindowClosed()
+    app.setQuitOnLastWindowClosed(False)
+    try:
+        closed = window.close()
+        if closed and last:
+            lw = LauncherWindow()
+            lw.show()
+            _launchers.append(lw)
+    finally:
+        QTimer.singleShot(0, lambda: app.setQuitOnLastWindowClosed(prev_quit))
+    return closed
 
 
 def quit_app() -> bool:
@@ -82,10 +86,8 @@ def quit_app() -> bool:
     app = QApplication.instance()
     if not isinstance(app, QApplication):
         return False
-    app.setProperty(_QUITTING, True)
     for w in _main_windows(app):
         if not w.close():
-            app.setProperty(_QUITTING, False)
             return False
     app.quit()
     return True

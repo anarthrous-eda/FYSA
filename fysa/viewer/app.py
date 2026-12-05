@@ -20,9 +20,6 @@ def main(design: Path | None = None) -> int:
     existing = QApplication.instance()
     app = existing if isinstance(existing, QApplication) else QApplication(sys.argv)
     app.setApplicationName("FYSA")
-    # Closing the last window returns to the launcher; File > Exit quits.
-    from fysa.viewer.launcher import RETURN_PROPERTY
-    app.setProperty(RETURN_PROPERTY, True)
     # Preferences saved before the rename from TYSA.
     from fysa.viewer.prefs import migrate_legacy_settings
     migrate_legacy_settings()

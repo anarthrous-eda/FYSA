@@ -351,7 +351,8 @@ the last run's notes (cautions as warnings) - filter by level or by any column.
 <b>Settings</b>: the engine, corner, time step, stimulus and IBIS-AMI switch are
 saved with the topology (and can be undone); whether Live re-runs after each edit,
 and the IBIS index cache, are this computer's. <b>File &gt; Close</b> (Ctrl+W)
-returns to the launcher; <b>File &gt; Exit</b> (Ctrl+Q) quits.</p>
+returns to the launcher; the window's close button or <b>File &gt; Exit</b>
+(Ctrl+Q) quits.</p>
 """
 
 
@@ -516,7 +517,7 @@ class PrelayoutWindow(QMainWindow):
         self._act(f, "Open &Board Design…", self._open_board,
                   tip="Board mode: open an Altium or KiCad design")
         f.addSeparator()
-        self._act(f, "&Close", self.close, QKeySequence.StandardKey.Close,
+        self._act(f, "&Close", self._close_to_launcher, QKeySequence.StandardKey.Close,
                   tip="Close this topology and go back to the launcher")
         self._act(f, "E&xit", _quit, QKeySequence.StandardKey.Quit, tip="Quit FYSA (every window)")
 
@@ -1236,6 +1237,10 @@ class PrelayoutWindow(QMainWindow):
             win.open_design(Path(path))
             _open_windows.append(win)
 
+    def _close_to_launcher(self) -> None:
+        from fysa.viewer.launcher import close_to_launcher
+        close_to_launcher(self)
+
     def closeEvent(self, event) -> None:  # noqa: N802
         if not self._confirm_discard():
             event.ignore()
@@ -1246,9 +1251,6 @@ class PrelayoutWindow(QMainWindow):
             self._thread.quit()
             self._thread.wait(5000)
         super().closeEvent(event)
-        if event.isAccepted():
-            from fysa.viewer.launcher import return_to_launcher
-            return_to_launcher(self)
 
 
 _CAUTION = ("not run", "would conduct", "fewer than", "not found", "left out", "skew",

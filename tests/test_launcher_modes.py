@@ -1,5 +1,5 @@
-"""The launcher's mode cards, returning to the launcher when the last window
-closes, File > Exit, and the What-if symbols in FYSA's colours."""
+"""The launcher's mode cards, closing the last window quits (no launcher),
+File > Exit, and the What-if symbols in FYSA's colours."""
 from __future__ import annotations
 
 import os
@@ -22,15 +22,12 @@ def qapp(tmp_path_factory):
 
 @pytest.fixture
 def returning(qapp):
-    """The app as fysa.viewer.app.main sets it up: closing the last window
-    returns to the launcher."""
+    """The launcher module, with any launcher a test leaves behind closed."""
     from fysa.viewer import launcher
-    qapp.setProperty(launcher.RETURN_PROPERTY, True)
     yield launcher
-    qapp.setProperty(launcher.RETURN_PROPERTY, False)
-    qapp.setProperty(launcher._QUITTING, False)
-    for lw in launcher._launchers:
-        lw.close()
+    for w in qapp.topLevelWidgets():
+        if isinstance(w, launcher.LauncherWindow):
+            w.close()
     launcher._launchers.clear()
 
 
@@ -64,18 +61,34 @@ def test_mode_cards_have_art_and_act(qapp, monkeypatch):
     lw.close()
 
 
-def test_closing_the_last_window_returns_to_the_launcher(returning, qapp):
+def _visible_launchers(qapp, launcher):
+    return [w for w in qapp.topLevelWidgets()
+            if isinstance(w, launcher.LauncherWindow) and w.isVisible()]
+
+
+def test_closing_the_last_window_quits_without_a_launcher(returning, qapp):
+    """The window's X closes FYSA completely, as in FYPA: no launcher comes
+    back (File > Exit does the same)."""
     from fysa.viewer.prelayout.window import open_whatif_window
     w = open_whatif_window(template="lvds")
     assert w.wait_idle(60000)
     w.setWindowModified(False)
     w.undo.setClean()
-    assert not returning._launchers
-    w.close()
-    assert len(returning._launchers) == 1 and returning._launchers[0].isVisible()
+    assert w.close()
+    assert not w.isVisible() and not _visible_launchers(qapp, returning)
 
 
-def test_closing_one_of_two_windows_does_not(returning, qapp):
+def test_file_close_on_the_last_window_returns_to_the_launcher(returning, qapp):
+    from fysa.viewer.prelayout.window import open_whatif_window
+    w = open_whatif_window(template="lvds")
+    assert w.wait_idle(60000)
+    w.setWindowModified(False)
+    w.undo.setClean()
+    assert returning.close_to_launcher(w)
+    assert not w.isVisible() and len(_visible_launchers(qapp, returning)) == 1
+
+
+def test_file_close_on_one_of_two_windows_does_not(returning, qapp):
     from fysa.viewer.prelayout.window import open_whatif_window
     a = open_whatif_window(template="lvds")
     b = open_whatif_window(template="cmos")
@@ -83,10 +96,10 @@ def test_closing_one_of_two_windows_does_not(returning, qapp):
         assert w.wait_idle(60000)
         w.setWindowModified(False)
         w.undo.setClean()
-    a.close()
-    assert not returning._launchers
-    b.close()
-    assert len(returning._launchers) == 1
+    assert returning.close_to_launcher(a)
+    assert not _visible_launchers(qapp, returning)
+    assert returning.close_to_launcher(b)
+    assert len(_visible_launchers(qapp, returning)) == 1
 
 
 def test_exit_closes_everything_without_a_launcher(returning, qapp, monkeypatch):
@@ -98,7 +111,8 @@ def test_exit_closes_everything_without_a_launcher(returning, qapp, monkeypatch)
     w.setWindowModified(False)
     w.undo.setClean()
     assert returning.quit_app()
-    assert not w.isVisible() and quits == [True] and not returning._launchers
+    assert not w.isVisible() and quits == [True]
+    assert not _visible_launchers(qapp, returning)
 
 
 def test_exit_stops_when_a_window_keeps_its_changes(returning, qapp, monkeypatch):

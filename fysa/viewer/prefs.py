@@ -172,8 +172,14 @@ def add_recent_design(path: str) -> list[str]:
 
 
 def remove_recent_project_entry(entry: dict) -> None:
+    remove_recent_project_entries([entry])
+
+
+def remove_recent_project_entries(entries) -> None:
+    """Drop several entries in one write (one listener refresh)."""
+    gone = {_key(e.get("path", "")) for e in entries}
     _save_recent_projects([e for e in load_recent_projects()
-                           if _key(e["path"]) != _key(entry.get("path", ""))])
+                           if _key(e["path"]) not in gone])
 
 
 def clear_recent_projects() -> None:

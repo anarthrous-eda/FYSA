@@ -20,6 +20,8 @@ transparent background, at any size and screen scale.
 """
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QBrush,
@@ -40,7 +42,7 @@ WORD_DRIVER = "#a321b8"
 RAMP = ((0.0, "#8f0da4"), (0.4, "#e16462"), (0.75, "#fca636"), (1.0, "#f0f921"))
 
 #: The drawn extent of each mark in its SVG's coordinates (with a little room).
-EYE_BOUNDS = QRectF(16, 103, 418, 244)
+EYE_BOUNDS = QRectF(16, 106, 418, 238)
 #: Where the eye's traces cross (x; the other crossing is at 450 - this).
 EYE_CROSS_X = 875 / 8
 WORDMARK_BOUNDS = QRectF(-4, -4, 890, 238)
@@ -85,14 +87,16 @@ def paint_eye(p: QPainter) -> None:
     p.drawPath(lens)
     p.restore()
     p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(_pen("#000000", 50))
+    # Black 44 wide under colour 30: 7 units of outline each side (thinned
+    # from 10 on 5 Dec 2026, toward FYPA's outline weight).
+    p.setPen(_pen("#000000", 44))
     for t in traces:
         p.drawPath(t)
     grad = QLinearGradient(QPointF(20, 0), QPointF(430, 0))
     for at, c in RAMP:
         grad.setColorAt(at, QColor(c))
     p.save()
-    p.setClipRect(QRectF(30, 0, 390, 450))
+    p.setClipRect(QRectF(27, 0, 396, 450))
     p.setPen(_pen(QBrush(grad), 30))
     for t in traces:
         p.drawPath(t)
@@ -132,8 +136,10 @@ def _stroke(x: float, *segments) -> QPainterPath:
 _F_X, _Y_X, _S_X, _A_X = 0, 192, 478, 692
 
 
-def paint_wordmark(p: QPainter, letters: QColor | str = "#000000") -> None:
-    """The wordmark in its SVG's coordinates (viewBox -20 -14 922 270)."""
+def paint_wordmark(p: QPainter, letters: QColor | str = "#000000",
+                   markers: bool = True) -> None:
+    """The wordmark in its SVG's coordinates (viewBox -20 -14 922 270);
+    without *markers*, the letters alone (no driver / receiver triangles)."""
     ink = QColor(letters)
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.setPen(_pen(ink, 46))
@@ -154,6 +160,8 @@ def paint_wordmark(p: QPainter, letters: QColor | str = "#000000") -> None:
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(ink)
     p.drawPath(y)
+    if not markers:
+        return
     round_join = Qt.PenJoinStyle.RoundJoin
     foot = _A_X + 144
     for path, fill in ((_triangle(7, 191, 227, 40), WORD_DRIVER),
@@ -198,6 +206,34 @@ def eye_pixmap(height: int) -> QPixmap:
     return QPixmap.fromImage(eye_image(height, _dpr()))
 
 
-def wordmark_pixmap(height: int, letters: QColor | str = "#000000") -> QPixmap:
-    """The wordmark, *height* px high, its letters in *letters*."""
-    return QPixmap.fromImage(wordmark_image(height, letters, _dpr()))
+def wordmark_pixmap(height: int, letters: QColor | str = "#000000",
+                    outline: QColor | str | None = None, outline_px: float = 1.5) -> QPixmap:
+    """The wordmark, *height* px high, its letters in *letters*; with
+    *outline*, an *outline_px* edge of that colour round every letter (as
+    FYTA's wordmark on a dark theme). The edge gets its own margin round the
+    pixmap, so the letters stay *height* px high."""
+    dpr = _dpr()
+    img = wordmark_image(height, letters, dpr)
+    if not outline:
+        return QPixmap.fromImage(img)
+    # The letters' shape in the outline colour, stamped round a circle of
+    # outline_px: an even edge everywhere, the strokes' square ends too.
+    shape = _render(WORDMARK_BOUNDS, height,
+                    lambda p: paint_wordmark(p, outline, markers=False), dpr)
+    pad = math.ceil(outline_px)
+    out = QImage(img.width() + round(2 * pad * dpr), img.height() + round(2 * pad * dpr),
+                 QImage.Format.Format_ARGB32_Premultiplied)
+    out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    shape.setDevicePixelRatio(1.0)
+    img.setDevicePixelRatio(1.0)
+    rad, o = outline_px * dpr, pad * dpr
+    for k in range(16):
+        a = 2.0 * math.pi * k / 16
+        p.drawImage(QPointF(o + rad * math.cos(a), o + rad * math.sin(a)), shape)
+    p.drawImage(QPointF(o, o), img)
+    p.end()
+    out.setDevicePixelRatio(dpr)
+    return QPixmap.fromImage(out)

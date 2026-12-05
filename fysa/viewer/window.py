@@ -273,7 +273,7 @@ class FysaWindow(QMainWindow):
         act = QAction("&Close", self)
         act.setShortcut(QKeySequence.StandardKey.Close)
         act.setToolTip("Close this design and go back to the launcher")
-        act.triggered.connect(self.close)
+        act.triggered.connect(self._close_to_launcher)
         m.addAction(act)
         act = QAction("E&xit", self)
         act.setShortcut(QKeySequence.StandardKey.Quit)
@@ -897,6 +897,10 @@ class FysaWindow(QMainWindow):
     def _quit_app(self) -> None:
         from fysa.viewer.launcher import quit_app
         quit_app()
+
+    def _close_to_launcher(self) -> None:
+        from fysa.viewer.launcher import close_to_launcher
+        close_to_launcher(self)
 
     def send_to_whatif(self, *, ask: bool = True, aggressors: int = 0):
         """The selected signal (or the differential pair it belongs to) as a
@@ -1922,9 +1926,6 @@ class FysaWindow(QMainWindow):
             self._thread.quit()
             self._thread.wait(2000)
         super().closeEvent(ev)
-        if ev.isAccepted():
-            from fysa.viewer.launcher import return_to_launcher
-            return_to_launcher(self)
 
     # Themed text colour for labels that need it.
     @staticmethod
