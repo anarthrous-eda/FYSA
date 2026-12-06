@@ -258,6 +258,12 @@ and the board's <i>Verdict</i> colours.</p>
 <p><b>Messages</b> keeps the log. <b>Settings</b>: theme, the aggressor / victim
 colours, and how extended nets are joined (the largest series resistor and smallest
 series capacitor that still join two nets into one signal).</p>
+<p><b>File &gt; Export Settings…</b> (or <i>Share settings</i> on the Settings tab)
+saves the theme, the aggressor / victim colours, the table export choices and how
+What-if's Live engine re-runs to a file, to use on another computer or across a team;
+recent designs and what is saved with a design stay out. <b>Import Settings…</b> reads
+one back: it lists the settings that differ from yours, untick any to keep, and nothing
+changes before OK. A file from another tool (FYTA, FYPA) is imported in that tool.</p>
 """),
     ("Design changed on disk", """
 <p>After you save the design in Altium or KiCad, FYSA notices when it comes back to the

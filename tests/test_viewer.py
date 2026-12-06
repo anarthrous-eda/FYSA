@@ -564,3 +564,41 @@ def test_viewer_features(qapp, tmp_path):
     assert "Getting started" in w.help_tab.browser.toPlainText()
     assert w.help_tab.expanded == set()
     w.close()
+
+
+def test_import_settings_preview_and_live_apply(window, tmp_path):
+    """Import Settings: the preview lists only what differs, an unticked row is
+    kept, and the window shows the imported colours at once."""
+    import json
+
+    from PySide6.QtCore import Qt
+
+    from fysa.viewer import prefs
+    from fysa.viewer import settings_file as sf
+    from fysa.viewer.settings_file_dialog import ImportSettingsDialog
+    w = window
+    w.select("P1V_TRACE")
+    w.tag_selected(TAG_AGGRESSOR)
+    before = (prefs.load_tag_colour(TAG_AGGRESSOR), prefs.load_table_export_plain_numbers())
+    f = sf.export_settings(tmp_path / "team")
+    assert f.suffix == ".json"
+    doc = json.loads(f.read_text(encoding="utf-8"))
+    doc["settings"]["colours"]["aggressor"] = "#00aa55"
+    doc["settings"]["table_export"]["plain_numbers"] = not before[1]
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    dlg = ImportSettingsDialog(sf.read_settings_file(f), w)
+    assert dlg.table.rowCount() == 2
+    names = [dlg.table.item(r, dlg.C_NAME).text() for r in range(2)]
+    keep = names.index("Table export: plain numbers")
+    dlg.table.item(keep, dlg.C_TICK).setCheckState(Qt.CheckState.Unchecked)
+    assert len(dlg.chosen()) == 1
+    sf.apply_changes(dlg.chosen())
+    w.apply_saved_prefs()
+    try:
+        assert w.colour_btns[TAG_AGGRESSOR].text() == "#00aa55"
+        assert any("P1V_TRACE" in nets and colour == "#00aa55"
+                   for nets, colour in w.canvas.highlights)
+        assert prefs.load_table_export_plain_numbers() is before[1]   # unticked: kept
+    finally:
+        prefs.save_tag_colour(TAG_AGGRESSOR, before[0])
+        w.apply_saved_prefs()

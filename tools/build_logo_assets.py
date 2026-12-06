@@ -10,7 +10,10 @@
 * ``assets/icon.ico``: ``assets/icon.svg`` (the SA tile, style D3) at 16-256
   px, for the window and taskbar icon (as FYPA's ``assets/icon.ico``). Each
   size is drawn at that size, not scaled down from a large one, so small
-  icons stay crisp.
+  icons stay crisp. The smallest sizes (``BOLD_SIZES``, the
+  title bar's icon) draw the letters bolder, their outer edges unmoved, and
+  at every size each letter is nudged under half a pixel so it sits evenly
+  on the pixel grid (see ``_snap_letters``).
 
 The logo used to be rendered PNGs with their white background removed by a
 flood fill; that removal ate into the pale buffer triangles and kept white
@@ -20,12 +23,91 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOGO = ROOT / "assets" / "logo"
 ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
+
+#: Sizes drawn with ``BOLD_WEIGHT`` letter strokes instead of the SVG's 46
+#: (chosen 5 Dec 2026, as FYTA: the title bar icon was too thin; taskbar
+#: sizes unchanged).
+BOLD_SIZES = (16, 20)
+BOLD_WEIGHT = 54
+_R = 30  # the letters' corner radius, path units
+
+
+def _s_path(h: float) -> str:
+    """The S with its strokes' centre lines *h* in from its outer edges."""
+    return (f"M180,{h:g} H{h + _R:g} Q{h:g},{h:g} {h:g},{h + _R:g} V{115 - _R:g} "
+            f"Q{h:g},115 {h + _R:g},115 H{180 - h - _R:g} Q{180 - h:g},115 {180 - h:g},{115 + _R:g} "
+            f"V{230 - h - _R:g} Q{180 - h:g},{230 - h:g} {180 - h - _R:g},{230 - h:g} H0")
+
+
+def _a_path(h: float) -> str:
+    """The A with its strokes' centre lines *h* in from its outer edges."""
+    return (f"M{h:g},230 V{h + _R:g} Q{h:g},{h:g} {h + _R:g},{h:g} H{190 - h - _R:g} "
+            f"Q{190 - h:g},{h:g} {190 - h:g},{h + _R:g} V230 M{h:g},140 H{190 - h:g}")
+
+
+#: (path at the SVG's weight, path for a half-width, axis of symmetry): the
+#: axis is the middle of the letter's outline, in path units.
+_LETTERS = ((_s_path(23), _s_path, 90.0), (_a_path(23), _a_path, 95.0))
+_LETTER_G = re.compile(r'<g transform="translate\(([-\d.]+) ([-\d.]+)\) scale\(([\d.]+)\)">')
+
+
+def _bold_svg(svg: str, w: float) -> str:
+    """*svg* with the letters stroked *w* wide instead of 46, each path moved
+    inward by the extra half-width so the letters keep their outer size."""
+    for path, draw, _axis in _LETTERS:
+        if f'd="{path}"' not in svg:
+            raise SystemExit("assets/icon.svg letter paths changed: update _LETTERS")
+        svg = svg.replace(f'd="{path}"', f'd="{draw(w / 2)}"')
+    return svg.replace('stroke-width="46"', f'stroke-width="{w:g}"')
+
+
+#: Sizes drawn with the tile filling the whole square (its outline's outer
+#: edge, 8 units in, on the image edge) instead of the SVG's margin, so the
+#: taskbar icon is as big as its neighbours' (chosen 5 Dec 2026, as FYTA).
+#: The taskbar scales these down; the title bar's 16-24 px keep the margin.
+FILL_SIZES = tuple(s for s in ICON_SIZES if s >= 32)
+_TILE_EDGE = 8.0
+
+
+def _view(size: int) -> tuple[float, float]:
+    """(pixels per SVG unit, SVG unit at the image's left/top edge)."""
+    if size in FILL_SIZES:
+        return size / (256.0 - 2 * _TILE_EDGE), _TILE_EDGE
+    return size / 256.0, 0.0
+
+
+def _snap_letters(svg: str, size: int) -> str:
+    """*svg* with each letter moved sideways (under half a pixel) so that,
+    drawn at *size* px, the middle of its outline lands on a whole or half
+    pixel: both sides then render alike, and a small A does not look like an
+    R from one leg being sharper than the other."""
+    groups = list(_LETTER_G.finditer(svg))
+    if len(groups) != len(_LETTERS):
+        raise SystemExit("assets/icon.svg letter groups changed: update _snap_letters")
+    px, edge = _view(size)
+    for m, (_path, _draw, axis) in reversed(list(zip(groups, _LETTERS))):
+        x, y, sc = (float(v) for v in m.groups())
+        centre = (x + axis * sc - edge) * px
+        x += (round(centre * 2) / 2 - centre) / px
+        svg = (svg[:m.start()] + f'<g transform="translate({x:.4f} {y}) scale({sc})">'
+               + svg[m.end():])
+    return svg
+
+
+def _icon_svg(size: int) -> bytes:
+    """``assets/icon.svg`` as drawn at *size* px: bolder at ``BOLD_SIZES``,
+    its letters on the pixel grid."""
+    svg = (ROOT / "assets" / "icon.svg").read_text(encoding="utf-8")
+    if size in BOLD_SIZES:
+        svg = _bold_svg(svg, BOLD_WEIGHT)
+    return _snap_letters(svg, size).encode("utf-8")
 
 
 def _png_bytes(img) -> bytes:
@@ -38,16 +120,17 @@ def _png_bytes(img) -> bytes:
 
 def _icon(size: int):
     """``assets/icon.svg`` on a transparent *size* x *size* image."""
-    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtCore import QByteArray, QRectF, Qt
     from PySide6.QtGui import QImage, QPainter
     from PySide6.QtSvg import QSvgRenderer
 
-    r = QSvgRenderer(str(ROOT / "assets" / "icon.svg"))
+    r = QSvgRenderer(QByteArray(_icon_svg(size)))
     img = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(Qt.GlobalColor.transparent)
     p = QPainter(img)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    r.render(p, QRectF(0, 0, size, size))
+    px, edge = _view(size)
+    r.render(p, QRectF(-edge * px, -edge * px, 256 * px, 256 * px))
     p.end()
     return img
 

@@ -270,6 +270,17 @@ class FysaWindow(QMainWindow):
         self.reload_act.setEnabled(False)
         m.addAction(self.reload_act)
         m.addSeparator()
+        act = QAction("Export &Settings…", self)
+        act.setToolTip("Save FYSA's settings to a file, to use them on another computer or "
+                       "share them with a team")
+        act.triggered.connect(self._on_export_settings)
+        m.addAction(act)
+        act = QAction("&Import Settings…", self)
+        act.setToolTip("Read FYSA's settings from a file exported by Export Settings; you see "
+                       "what changes first")
+        act.triggered.connect(self._on_import_settings)
+        m.addAction(act)
+        m.addSeparator()
         act = QAction("&Close", self)
         act.setShortcut(QKeySequence.StandardKey.Close)
         act.setToolTip("Close this design and go back to the launcher")
@@ -824,6 +835,7 @@ class FysaWindow(QMainWindow):
     def _build_settings_tab(self) -> QWidget:
         w = QWidget()
         outer = QVBoxLayout(w)
+        outer.addWidget(self._build_settings_file_box())
 
         g = QGroupBox("Appearance")
         f = QFormLayout(g)
@@ -863,6 +875,69 @@ class FysaWindow(QMainWindow):
         outer.addWidget(g)
         outer.addStretch(1)
         return w
+
+    def _build_settings_file_box(self) -> QGroupBox:
+        """Export Settings / Import Settings, to share the settings with
+        another computer or user (also on the File menu)."""
+        g = QGroupBox("Share settings")
+        lay = QVBoxLayout(g)
+        note = QLabel("Save FYSA's settings to a file, or read them from one, to use the same "
+                      "settings on another computer or across a team. Theme, aggressor and "
+                      "victim colours, table export and What-if's Live re-runs; not recent "
+                      "designs, nor what is saved with a design. You see what an import "
+                      "changes before it does.")
+        note.setWordWrap(True)
+        note.setStyleSheet(f"QLabel {{ color: {_T()['fg_label']}; }}")
+        lay.addWidget(note)
+        row = QHBoxLayout()
+        btn = QPushButton("Export Settings…")
+        btn.clicked.connect(self._on_export_settings)
+        row.addWidget(btn)
+        btn = QPushButton("Import Settings…")
+        btn.clicked.connect(self._on_import_settings)
+        row.addWidget(btn)
+        row.addStretch(1)
+        lay.addLayout(row)
+        return g
+
+    def _settings_start_dir(self) -> str:
+        return str(self.design.parent) if self.design else ""
+
+    def _on_export_settings(self) -> None:
+        from fysa.viewer.settings_file_dialog import export_settings_interactive
+        path = export_settings_interactive(self, self._settings_start_dir())
+        if path is not None:
+            self.statusBar().showMessage(f"Settings exported to {path}", 6000)
+            log.info("Settings exported to %s", path)
+
+    def _on_import_settings(self) -> None:
+        from fysa.viewer.settings_file_dialog import import_settings_interactive
+        done = import_settings_interactive(self, self._settings_start_dir())
+        if done is None:
+            return
+        self.apply_saved_prefs()
+        self.statusBar().showMessage(f"Imported {len(done)} setting(s)", 6000)
+        log.info("Imported %d setting(s): %s", len(done), ", ".join(done))
+
+    def apply_saved_prefs(self) -> None:
+        """Show the saved preferences again after they changed underneath
+        (Import Settings). Table export and What-if's Live re-runs read
+        theirs each time they are used."""
+        from fysa.viewer.fypa_copies.theme import load_saved_theme_mode
+        from fysa.viewer.prefs import _THEME_QS_KEY, _settings
+        try:
+            mode = str(_settings().value(_THEME_QS_KEY, load_saved_theme_mode()))
+        except Exception:  # noqa: BLE001
+            mode = current_theme_mode()
+        if mode in ("dark", "light") and mode != current_theme_mode():
+            index = 0 if mode == "dark" else 1
+            if self.theme_combo.currentIndex() != index:
+                self.theme_combo.setCurrentIndex(index)                 # -> _on_theme
+            else:
+                self._on_theme(index)        # the combo is already there (another window)
+        self._update_colour_buttons()
+        if self.project is not None:
+            self._refresh_all()              # the tag colours on the board and in the lists
 
     def _install_hotkeys(self) -> None:
         self._shortcuts = []
