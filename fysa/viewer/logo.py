@@ -13,10 +13,10 @@ transparent background, at any size and screen scale.
   plasma ramp clipped short so the outline caps the ends), the slit pupil,
   and the driver (purple) and receiver (yellow) markers, their outer edges
   in line with the ends of the traces.
-* :func:`paint_wordmark` - "FYSA": F, S and A as strokes and FYPA's Y, with
-  small driver / receiver triangles on top of the F and A feet (as FYPA's
-  source and sink). The letters take a colour (black on light, the theme's
-  text colour on dark); the triangles keep theirs, always outlined in black.
+* :func:`paint_wordmark` - "FYSA": F, S and A as strokes and FYPA's Y, the
+  letters alone (the driver / receiver triangles on the F and A feet were
+  dropped on 6 Dec 2026). The letters take a colour (black on light, the
+  theme's text colour on dark).
 """
 from __future__ import annotations
 
@@ -37,8 +37,6 @@ from PySide6.QtGui import (
 
 DRIVER = "#8f0da4"
 RECEIVER = "#f0f921"
-#: The wordmark's driver: a little lighter than the eye's, to show on black.
-WORD_DRIVER = "#a321b8"
 RAMP = ((0.0, "#8f0da4"), (0.4, "#e16462"), (0.75, "#fca636"), (1.0, "#f0f921"))
 
 #: The drawn extent of each mark in its SVG's coordinates (with a little room).
@@ -136,10 +134,8 @@ def _stroke(x: float, *segments) -> QPainterPath:
 _F_X, _Y_X, _S_X, _A_X = 0, 192, 478, 692
 
 
-def paint_wordmark(p: QPainter, letters: QColor | str = "#000000",
-                   markers: bool = True) -> None:
-    """The wordmark in its SVG's coordinates (viewBox -20 -14 922 270);
-    without *markers*, the letters alone (no driver / receiver triangles)."""
+def paint_wordmark(p: QPainter, letters: QColor | str = "#000000") -> None:
+    """The wordmark in its SVG's coordinates (viewBox -20 -14 922 270)."""
     ink = QColor(letters)
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.setPen(_pen(ink, 46))
@@ -160,15 +156,6 @@ def paint_wordmark(p: QPainter, letters: QColor | str = "#000000",
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(ink)
     p.drawPath(y)
-    if not markers:
-        return
-    round_join = Qt.PenJoinStyle.RoundJoin
-    foot = _A_X + 144
-    for path, fill in ((_triangle(7, 191, 227, 40), WORD_DRIVER),
-                       (_triangle(foot + 7, 191, 227, foot + 40), RECEIVER)):
-        p.setBrush(QColor(fill))
-        p.setPen(_pen("#000000", 3, round_join))
-        p.drawPath(path)
 
 
 def _render(bounds: QRectF, height: int, paint, dpr: float) -> QImage:
@@ -219,7 +206,7 @@ def wordmark_pixmap(height: int, letters: QColor | str = "#000000",
     # The letters' shape in the outline colour, stamped round a circle of
     # outline_px: an even edge everywhere, the strokes' square ends too.
     shape = _render(WORDMARK_BOUNDS, height,
-                    lambda p: paint_wordmark(p, outline, markers=False), dpr)
+                    lambda p: paint_wordmark(p, outline), dpr)
     pad = math.ceil(outline_px)
     out = QImage(img.width() + round(2 * pad * dpr), img.height() + round(2 * pad * dpr),
                  QImage.Format.Format_ARGB32_Premultiplied)

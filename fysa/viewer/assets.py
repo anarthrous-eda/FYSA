@@ -117,8 +117,7 @@ def eye_pixmap(height: int) -> QPixmap | None:
 
 def wordmark_pixmap(height: int, dark: bool, text_colour: str = "#e6e6e6") -> QPixmap | None:
     """The wordmark, drawn as vectors: black letters on a light theme, the
-    theme's *text_colour* with a black outline on a dark one, as FYTA's (the
-    buffer triangles keep their colours)."""
+    theme's *text_colour* with a black outline on a dark one, as FYTA's."""
     from fysa.viewer.logo import wordmark_pixmap as draw
     if dark:
         return draw(height, text_colour, outline="#000000")
