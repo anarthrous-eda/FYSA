@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QMainWindow,
     QMenu,
     QPushButton,
     QTabWidget,
@@ -30,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fysa.viewer.title_bar import TitledWindow
 from fysa.viewer.assets import apply_window_icon, eye_pixmap, wordmark_pixmap
 from fysa.viewer.fypa_copies.theme import (
     _T,
@@ -107,7 +107,7 @@ class _ClickLabel(QLabel):
         super().mousePressEvent(event)
 
 
-class LauncherWindow(QMainWindow):
+class LauncherWindow(TitledWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("FYSA")

@@ -52,7 +52,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QMainWindow,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -64,6 +63,7 @@ from PySide6.QtWidgets import (
 )
 
 from fysa import __version__
+from fysa.viewer.title_bar import TitledWindow
 from fysa.board import NET_SIGNAL, Board, load_board
 from fysa.importers.altium.extract import STACK_PLY_COPPER
 from fysa.importers.design_source import is_design_path
@@ -191,7 +191,7 @@ def _item(text: str, *, number: float | None = None, editable: bool = False) -> 
     return it
 
 
-class FysaWindow(QMainWindow):
+class FysaWindow(TitledWindow):
     """The main window. ``open_design`` loads a design in the background;
     ``show_loaded`` puts a loaded design on screen (tests call it directly)."""
 
@@ -2061,8 +2061,8 @@ class FysaWindow(QMainWindow):
             self._icon_applied = True
             apply_window_icon(self)
 
-    def resizeEvent(self, ev) -> None:  # noqa: N802 (Qt override)
-        super().resizeEvent(ev)
+    def resizeEvent(self, e) -> None:  # noqa: N802 (Qt override)
+        super().resizeEvent(e)
         watch = getattr(self, "design_watch", None)
         if watch is not None:
             watch.position()      # the design-changed chip, at the menu bar's end

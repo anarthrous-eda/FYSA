@@ -41,6 +41,8 @@ dependencies = [
     "PyOpenGL==3.1.10",
     "PyOpenGL_accelerate==3.1.10",
     "matplotlib==3.10.9",
+    # --- Frameless window: the menu bar in the title bar (viewer/title_bar.py, from FYTA) ---
+    "pysidesix-frameless-window==0.8.2",
 ]
 
 [project.optional-dependencies]

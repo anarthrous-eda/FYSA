@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fysa.viewer.title_bar import TitledWindow
 from fysa.prelayout.report import block_summary
 from fysa.prelayout.run import Cancelled, RunResult, simulate
 from fysa.prelayout.templates import TEMPLATES
@@ -369,7 +370,7 @@ def help_sections() -> list[tuple[str, str]]:
 
 # --- the window ----------------------------------------------------------------------------
 
-class PrelayoutWindow(QMainWindow):
+class PrelayoutWindow(TitledWindow):
     run_finished = Signal()
 
     def __init__(self) -> None:
