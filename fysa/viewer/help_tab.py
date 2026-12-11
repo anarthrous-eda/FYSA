@@ -67,7 +67,9 @@ design, on every change.</p>
   <tr><td><kbd>T</kbd></td><td>Cursor tooltip on or off</td></tr>
   <tr><td><kbd>B</kbd></td><td>Collapse / expand the side panel</td></tr>
   <tr><td><kbd>A</kbd> / <kbd>V</kbd></td><td>Tag the selection as aggressor / victim</td></tr>
-  <tr><td><kbd>Esc</kbd></td><td>Clear the selection</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Find a part by designator or part number (see below)</td></tr>
+  <tr><td><kbd>F3</kbd> / <kbd>Shift</kbd>+<kbd>F3</kbd></td><td>Next / previous Find match</td></tr>
+  <tr><td><kbd>Esc</kbd></td><td>Close Find, then clear the selection</td></tr>
   <tr><td><kbd>F1</kbd></td><td>This Help tab</td></tr>
 </table>
 <h3>Mouse</h3>
@@ -80,6 +82,21 @@ design, on every change.</p>
   <tr><td>Left or right drag</td><td>Pan (in 3D, <kbd>Shift</kbd>+drag orbits)</td></tr>
   <tr><td>Wheel, or middle drag up / down</td><td>Zoom</td></tr>
 </table>
+<h3>Find a part</h3>
+<p><kbd>Ctrl</kbd>+<kbd>F</kbd> (or View &gt; Find Part&hellip;, on the Board tab) opens a
+bar above the board: type a designator or a part number and press <kbd>Enter</kbd>.
+Nothing happens while you type; the bar says how many parts match. The part found has
+its signals selected (the extended net on each pin; power and ground are left out), in
+place of the selection, so the tag buttons apply to them at once, and a yellow ring marks
+the part. A part with no signal pin (a decoupling capacitor) is only marked.
+<kbd>Enter</kbd> again (or <kbd>F3</kbd>, or the down arrow) goes to the next match and
+<kbd>Shift</kbd>+<kbd>Enter</kbd> (<kbd>Shift</kbd>+<kbd>F3</kbd>, the up arrow) to the
+one before; a designator that is exactly what you typed comes first, so <i>R1</i> lands
+on R1 before R10. Letter case does not matter. <b>*</b> stands for any run of characters
+and <b>?</b> for any one, and then the whole designator or part number has to match
+(<i>U1*</i>); commas separate several (<i>R1, R5, C3</i>). <i>Zoom to</i> also frames the
+part; it is remembered, and greyed in 3D. <kbd>Esc</kbd> closes the bar and leaves the
+selection; a click on the board takes the ring away.</p>
 <h3>Side panel</h3>
 <ul>
 <li><b>Physical layers</b>: show, colour, fade or outline each copper layer; Shift+click

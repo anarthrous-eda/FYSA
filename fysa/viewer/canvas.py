@@ -194,6 +194,9 @@ class BoardCanvas(NavlibMixin, QOpenGLWidget):
         #: A position marked from a plot (the Impedance tab's path cursor):
         #: drawn as a yellow ring with a dot.
         self.probe_point: tuple[float, float] | None = None
+        #: The part Find went to (fysa.viewer.find_bar): the same ring and
+        #: dot, kept apart from the Impedance tab's cursor.
+        self.find_point: tuple[float, float] | None = None
         #: Legend of the colour mode, drawn in the corner: a title and
         #: ``(colour, label)`` rows. Empty: no legend.
         self.legend_title = ""
@@ -629,22 +632,25 @@ class BoardCanvas(NavlibMixin, QOpenGLWidget):
                 np.asarray(rings, np.float32).reshape(-1, 2))
 
     def _probe_tris(self) -> np.ndarray:
-        """A ring and a centre dot at the probe point, sized in pixels."""
-        if self.probe_point is None:
-            return np.zeros((0, 2), np.float32)
-        x, y = self.probe_point
+        """A ring and a centre dot at the probe point and at Find's part,
+        sized in pixels."""
         k = self._mm_per_px()
         ang = np.linspace(0, 2 * math.pi, 24, endpoint=False)
-        ring = [(x + 11 * k * math.cos(t), y + 11 * k * math.sin(t)) for t in ang]
-        tris = _outline_tris(ring, 3.0 * k)
-        dot = [(x + 3 * k * math.cos(t), y + 3 * k * math.sin(t)) for t in ang]
-        for a, b in zip(dot, dot[1:] + dot[:1], strict=True):
-            tris += [[x, y], list(a), list(b)]
+        tris: list = []
+        for point in (self.probe_point, self.find_point):
+            if point is None:
+                continue
+            x, y = point
+            ring = [(x + 11 * k * math.cos(t), y + 11 * k * math.sin(t)) for t in ang]
+            tris += _outline_tris(ring, 3.0 * k)
+            dot = [(x + 3 * k * math.cos(t), y + 3 * k * math.sin(t)) for t in ang]
+            for a, b in zip(dot, dot[1:] + dot[:1], strict=True):
+                tris += [[x, y], list(a), list(b)]
         return np.asarray(tris, np.float32).reshape(-1, 2)
 
     def _draw_overlay(self, GL) -> None:
         if self._dyn is None or (not len(self.overlay_lines) and not self.violations
-                                 and self.probe_point is None):
+                                 and self.probe_point is None and self.find_point is None):
             return
         bands, rings = self._overlay_tris()
         probe = self._probe_tris()

@@ -73,6 +73,19 @@ def _save(key: str, value) -> None:
         log.debug("Could not persist preference %s (%s); ignoring.", key, e)
 
 
+_FIND_ZOOM_QS_KEY = "ui/find_zoom_to"
+
+
+def load_find_zoom() -> bool:
+    """Whether Find (fysa.viewer.find_bar) zooms to the part it finds.
+    Default: yes."""
+    return _load_bool(_FIND_ZOOM_QS_KEY, True)
+
+
+def save_find_zoom(enabled: bool) -> None:
+    _save(_FIND_ZOOM_QS_KEY, bool(enabled))
+
+
 def load_table_export_plain_numbers() -> bool:
     """Whether table exports write plain numbers (default: as shown)."""
     return _load_bool(_TABLE_EXPORT_PLAIN_QS_KEY, False)

@@ -134,6 +134,79 @@ def test_pin_role_marker(window, tmp_path):
     assert ProjectFile.load(tmp_path / "Sandbox.fysa").pin_role("J12", "1") == PIN_DRIVER
 
 
+def test_find_matches_and_part_numbers():
+    from fysa.viewer.find_bar import find_matches, part_number_of
+    parts = [("R10", "RC0402-10K"), ("R1", "RC0402-1K"), ("CR1", ""), ("U1", "LM317"),
+             ("U2", "R1-REG"), ("R2", "RC0402-1K")]
+    assert find_matches("r1", parts) == ["R1", "R10", "U2", "CR1"]
+    assert find_matches("RC0402-1K", parts) == ["R1", "R2"]
+    assert find_matches("u*", parts) == ["U1", "U2"]
+    assert find_matches("r?", parts) == ["R1", "R2"]
+    assert find_matches("u2, R1*", parts) == ["R1", "R10", "U2"]
+    assert find_matches("", parts) == find_matches("[", parts) == []
+    assert part_number_of({"mpn": "ABC-1"}) == "ABC-1"
+    assert part_number_of({"Manufacturer Part Number": "*", "Part Number": "X9"}) == "X9"
+    assert part_number_of({"Comment": "10k"}) == ""
+
+
+def test_find_part_selects_its_signals_and_rings_it(window, monkeypatch):
+    """Ctrl+F on the Board tab: typing selects nothing; Enter selects the
+    part's signals (power and ground left out) and rings it, zooming when
+    Zoom to is on (2D only); Esc closes the bar, then clears."""
+    from fysa.viewer.prefs import load_find_zoom
+    w = window
+    bar, cv = w.find_bar, w.canvas
+    w.tabs.setCurrentIndex(w._tab_checklist)
+    assert not w.find_act.isEnabled()                # the Board tab's
+    w.tabs.setCurrentWidget(w.board_page)
+    assert w.find_act.isEnabled()
+    fits: list = []
+    real_fit = cv.fit
+    monkeypatch.setattr(cv, "fit", lambda b=None: (fits.append(b), real_fit(b))[1])
+    w.find_act.trigger()
+    assert bar.isVisible() and bar.zoom_box.isChecked() and bar.zoom_box.isEnabled()
+    bar.edit.setText("j12")
+    assert bar.count.text() == "1 match" and w.selected is None and not fits
+    assert bar.step()
+    assert w.selected == "P1V_TRACE" and w.selected_many == [] and cv.find_point is not None
+    pins = w.board.component("J12").pins
+    assert min(p.center.x for p in pins) <= cv.find_point[0] <= max(p.center.x for p in pins)
+    assert len(fits) == 1 and bar.count.text() == "J12   1 of 1"
+    # By part number: every connector shares one; Enter steps through them.
+    bar.edit.setText("1729128")
+    assert len(bar.matches()) == len(w.find_candidates())
+    second = bar.matches()[1]
+    assert bar.step() and bar.step() and bar.current == second
+    # A part with no signal pin is only marked: nothing stays selected.
+    bar.zoom_box.setChecked(False)
+    assert not load_find_zoom()
+    bar.edit.setText("J26")
+    assert bar.step() and w.selected is None and cv.find_point is not None
+    assert len(fits) == 3
+    bar.zoom_box.setChecked(True)
+    # Greyed in 3D, where a hit selects without framing.
+    w.view3d_act.setChecked(True)
+    assert not bar.zoom_box.isEnabled()
+    bar.edit.setText("J1")
+    n = len(fits)
+    assert bar.step() and w.selected == "P1V_1W100L" and len(fits) == n
+    w.view3d_act.setChecked(False)
+    # Nothing found.
+    bar.edit.setText("zz")
+    assert bar.count.text() == "No matches" and not bar.step()
+    assert not w.find_part("ZZ9")
+    # Esc closes the bar and keeps the selection; again clears it and the ring.
+    w._on_escape()
+    assert not bar.isVisible() and w.selected == "P1V_1W100L"
+    w._on_escape()
+    assert w.selected is None and cv.find_point is None
+    # A click on the board takes the ring away too.
+    w.find_part("J12", zoom=False)
+    assert cv.find_point is not None
+    w._on_canvas_click(-1e6, -1e6)
+    assert cv.find_point is None
+
+
 def test_stackup_edit_saved(window, tmp_path):
     t = window.stack_table
     row = next(r for r in range(t.rowCount()) if t.item(r, 0).text() == "Dielectric 1")

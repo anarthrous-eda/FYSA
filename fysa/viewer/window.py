@@ -64,7 +64,7 @@ from PySide6.QtWidgets import (
 )
 
 from fysa import __version__
-from fysa.board import Board, load_board
+from fysa.board import NET_SIGNAL, Board, load_board
 from fysa.importers.altium.extract import STACK_PLY_COPPER
 from fysa.importers.design_source import is_design_path
 from fysa.importers.altium.variants import read_variants
@@ -236,6 +236,12 @@ class FysaWindow(QMainWindow):
 
         self._build_menus()
         self._build_ui()
+        from fysa.viewer.find_bar import FindBar
+        self.find_bar = FindBar(self)
+        self.view3d_act.toggled.connect(lambda _on: self.find_bar.sync())
+        self.tabs.currentChanged.connect(lambda _i: self._sync_find_act())
+        self.loaded.connect(self._sync_find_act)
+        self.loaded.connect(self.find_bar.refresh)
         self._install_hotkeys()
         self._show_empty_state()
 
@@ -301,6 +307,15 @@ class FysaWindow(QMainWindow):
         act.setShortcut("F")
         act.triggered.connect(self._zoom_to_selected)
         v.addAction(act)
+        # Find: on the Board tab with a design open (_sync_find_act), so
+        # Ctrl+F does nothing elsewhere.
+        self.find_act = QAction("Fi&nd Part…", self)
+        self.find_act.setShortcut(QKeySequence.StandardKey.Find)
+        self.find_act.setToolTip("Find a part on the board by its designator or part number; "
+                                 "its signals are selected and a ring marks it")
+        self.find_act.triggered.connect(lambda: self.find_bar.open())
+        self.find_act.setEnabled(False)
+        v.addAction(self.find_act)
         self.view3d_act = QAction("&3D View", self)
         self.view3d_act.setCheckable(True)
         self.view3d_act.setToolTip("Show the layers stacked in 3D (keys 2 / 3; 0 resets)")
@@ -945,7 +960,9 @@ class FysaWindow(QMainWindow):
                           ("3", lambda: self.view3d_act.setChecked(True)),
                           ("A", lambda: self.tag_selected(TAG_AGGRESSOR)),
                           ("V", lambda: self.tag_selected(TAG_VICTIM)),
-                          ("Escape", self.clear_selection)):
+                          ("F3", lambda: self._find_step(+1)),
+                          ("Shift+F3", lambda: self._find_step(-1)),
+                          ("Escape", self._on_escape)):
             sc = QShortcut(QKeySequence(key), self)
             sc.activated.connect(slot)
             self._shortcuts.append(sc)
@@ -1103,6 +1120,7 @@ class FysaWindow(QMainWindow):
         self.features = features
         self.selected = self.selected_net = None
         self.selected_pin = None
+        self.canvas.find_point = None
         # FYPA's title form: "FYPA -- <project name>".
         self.setWindowTitle(f"FYSA -- {path.stem}")
         self.reload_act.setEnabled(True)
@@ -1258,7 +1276,75 @@ class FysaWindow(QMainWindow):
 
     def clear_selection(self) -> None:
         self.selected_pin = None
+        self.canvas.find_point = None
         self.select(None)
+
+    def _on_escape(self) -> None:
+        """Esc: close Find (the part it found stays selected), else clear
+        the selection."""
+        if self.find_bar.isVisible():
+            self.find_bar.close_bar()
+            return
+        self.clear_selection()
+
+    # --- find (fysa.viewer.find_bar) -----------------------------------------------
+
+    def _sync_find_act(self) -> None:
+        """Find is the Board tab's, with a design open."""
+        self.find_act.setEnabled(self.board is not None
+                                 and self.tabs.currentWidget() is self.board_page)
+
+    def _find_step(self, direction: int) -> None:
+        """F3 / Shift+F3: the next match or the one before; with the bar
+        closed, open it."""
+        if not self.find_act.isEnabled():
+            return
+        if self.find_bar.isVisible():
+            self.find_bar.step(direction)
+        else:
+            self.find_bar.open()
+
+    def find_candidates(self) -> list[tuple[str, str]]:
+        """What Find searches: ``(designator, part number)`` of every part
+        with a pad on the board."""
+        from fysa.viewer.find_bar import part_number_of
+        if self.board is None:
+            return []
+        return [(c.designator, part_number_of(c.parameters))
+                for c in self.board.components if c.pins]
+
+    def find_part(self, designator: str, zoom: bool = True) -> bool:
+        """Find's hit: the part's signals selected (power and ground left
+        out), replacing the selection as a click does, and a ring on the
+        part; with *zoom* framed as well (2D only). False when the part is
+        not on the board."""
+        if self.board is None or self.xnets is None:
+            return False
+        try:
+            comp = self.board.component(designator)
+        except KeyError:
+            return False
+        if not comp.pins:
+            return False
+        names: list[str] = []
+        for pin in comp.pins:
+            if not pin.net or self.board.net_role(pin.net) != NET_SIGNAL:
+                continue
+            try:
+                names.append(self.xnets.of(pin.net).name)
+            except KeyError:
+                continue
+        xs = [p.center.x for p in comp.pins]
+        ys = [p.center.y for p in comp.pins]
+        x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+        self.canvas.find_point = ((x0 + x1) / 2, (y0 + y1) / 2)
+        self.selected_pin = None
+        self.select_many(names)
+        if zoom and not self.view3d_act.isChecked():
+            margin = max(5.0, 2.0 * max(x1 - x0, y1 - y0))
+            self.canvas.fit((x0 - margin, y0 - margin, x1 + margin, y1 + margin))
+        self.canvas.update()
+        return True
 
     # ======================================================================
     # Refresh
@@ -1708,6 +1794,8 @@ class FysaWindow(QMainWindow):
     def _on_canvas_click(self, x: float, y: float) -> None:
         if self.board is None or self.copper is None or self.xnets is None:
             return
+        if not self.canvas.click_ctrl:
+            self.canvas.find_point = None        # a click is a new selection: Find's ring goes
         for lid in self._pick_layers():
             net = self.copper.net_at(lid, x, y)
             if net is None:
