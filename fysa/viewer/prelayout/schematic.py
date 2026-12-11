@@ -10,6 +10,8 @@ the topology stays the one source of truth and undo is a snapshot of it.
 * Wires are routed for you (out of one pin, across, into the other);
   a differential pair is one thick wire. A wire joining a pair to a
   single-ended pin is drawn in the error colour.
+* A box dragged on bare canvas selects: dragged upward, the blocks and
+  wires wholly inside it; dragged downward, every one it touches.
 * Delete removes the selection; the wheel zooms about the cursor, the middle
   button (or Space + drag) pans.
 
@@ -769,7 +771,9 @@ def _out_dir(item: BlockItem, pin: str) -> float:
 
 class SchematicView(QGraphicsView):
     """Zoom with the wheel about the cursor; pan with the middle button or
-    Space + drag; Home fits."""
+    Space + drag; Home fits. A box dragged on bare canvas selects: dragged
+    upward, only what lies wholly inside it; dragged downward, everything
+    it touches."""
 
     def __init__(self, scene: SchematicScene, parent=None) -> None:
         super().__init__(scene, parent)
@@ -781,6 +785,17 @@ class SchematicView(QGraphicsView):
         self.setAcceptDrops(True)
         self._pan: QPointF | None = None
         self._space = False
+        # Where a left press landed, so a rubber band can tell which way it
+        # is being dragged (see :meth:`_band_mode`).
+        self._band_from: QPointF | None = None
+
+    def _band_mode(self, pos: QPointF) -> Qt.ItemSelectionMode:
+        """The rubber band's selection test for a drag now at *pos*: every
+        item the box touches when dragged downward (the press above the
+        cursor), else only the items wholly inside."""
+        if self._band_from is not None and pos.y() > self._band_from.y():
+            return Qt.ItemSelectionMode.IntersectsItemShape
+        return Qt.ItemSelectionMode.ContainsItemShape
 
     def wheelEvent(self, event) -> None:  # noqa: N802
         f = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
@@ -795,6 +810,9 @@ class SchematicView(QGraphicsView):
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._band_from = event.position()
+            self.setRubberBandSelectionMode(self._band_mode(event.position()))
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
@@ -804,6 +822,10 @@ class SchematicView(QGraphicsView):
             self.horizontalScrollBar().setValue(int(self.horizontalScrollBar().value() - d.x()))
             self.verticalScrollBar().setValue(int(self.verticalScrollBar().value() - d.y()))
             return
+        if self._band_from is not None:
+            # Before Qt updates the band, so the selection it sets this move
+            # already uses the test for the way the box is now being dragged.
+            self.setRubberBandSelectionMode(self._band_mode(event.position()))
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
@@ -811,6 +833,8 @@ class SchematicView(QGraphicsView):
             self._pan = None
             self.unsetCursor()
             return
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._band_from = None
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802

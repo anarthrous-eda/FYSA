@@ -232,6 +232,27 @@ def test_mouse_move_and_wire(win, qapp):
     assert ("RT9.a", "T1.b") in win.topo.wires
 
 
+def test_box_dragged_up_takes_enclosed_and_down_takes_touched(win, qapp):
+    """A box on bare canvas over half of the line: dragged upward (press
+    below release) it misses the line, which is not wholly inside; dragged
+    downward (press above release) it takes it, as the box touches it."""
+    from PySide6.QtCore import QPointF
+    win.show()
+    win.view.fit()
+    qapp.processEvents()
+    r = win.scene.blocks["T1"].sceneBoundingRect()
+    left = win.scene.itemsBoundingRect().left() - 30   # bare canvas
+    top, bottom, mid = r.top() - 20, r.bottom() + 20, r.center().x()
+    win.scene.clearSelection()
+    _drag(qapp, win.view, QPointF(left, bottom), QPointF(mid, top))
+    assert "T1" not in win.scene.selected_block_ids()
+    _drag(qapp, win.view, QPointF(left, top), QPointF(mid, bottom))
+    assert "T1" in win.scene.selected_block_ids()
+    # The same box wholly round the line, dragged upward, takes it.
+    _drag(qapp, win.view, QPointF(left, bottom), QPointF(r.right() + 20, top))
+    assert "T1" in win.scene.selected_block_ids()
+
+
 def test_inspector_units_and_bad_values(win, qapp):
     win.scene.select_block("T1")
     qapp.processEvents()
