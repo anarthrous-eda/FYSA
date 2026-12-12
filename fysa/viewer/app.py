@@ -20,6 +20,9 @@ def main(design: Path | None = None) -> int:
     existing = QApplication.instance()
     app = existing if isinstance(existing, QApplication) else QApplication(sys.argv)
     app.setApplicationName("FYSA")
+    # The wheel scrolls the page, not a hovered spin box or combo box.
+    from fysa.viewer.wheel_guard import install_wheel_guard
+    install_wheel_guard(app)
     # Preferences saved before the rename from TYSA.
     from fysa.viewer.prefs import migrate_legacy_settings
     migrate_legacy_settings()
