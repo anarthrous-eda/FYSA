@@ -174,3 +174,34 @@ def test_supply_path_reaches_the_victim(bead):
     sup = [ln for ln in bud.lines if ln.path == "supply"]
     assert all(ln.peak_v > 0 for ln in sup)
     assert bud.peak_v >= max(ln.peak_v for ln in bud.lines if ln.in_total)
+
+
+def test_supply_line_per_rail_not_per_pin():
+    # A part with several pins on one rail gets one supply line for it (the
+    # path depends only on the rail); a second pin used to repeat the line.
+    from fysa.importers.altium.extract import Pt2D, RawPad
+    from fysa.sim.supply import run_supply
+    b = _with_supply_pins(supplied_board())
+    ci = next(i for i, c in enumerate(b.components) if c.designator == "U3")
+    c0 = b.components[ci].center
+    b.pads.append(RawPad(center=Pt2D(c0.x + 2, c0.y - 2), width_mm=0.5, height_mm=0.5,
+                         hole_mm=0.0, shape=2, rotation_deg=0.0, layer_id=1,
+                         net_index=b.net("2V5_A"), designator="V2", component_index=ci,
+                         is_through_hole=False, is_smt=True))
+    board = b.board()
+    project = tagged(["SCLK"], ["AIN"])
+    x = build_extended_nets(board)
+    scan = run_scan(board, project, xnets=x)
+    res = run_supply(board, project, x, scan, run_noise(board, project, x, scan))
+    (bud,) = res.budgets
+    sup = [(ln.source, ln.detail) for ln in bud.lines if ln.path == "supply"]
+    assert sup and len(sup) == len(set(sup))
+
+
+def test_table_numbers_never_in_exponent_form():
+    from fysa.viewer.sim_tabs import _num
+    assert _num(67200.0) == "67,200"
+    assert _num(289000.0) == "289,000"
+    assert _num(213.4) == "213"
+    assert _num(0.0404) == "0.0404"
+    assert _num(0.0) == "0"

@@ -481,7 +481,9 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
                 continue
             psrr = mset.psrr_db(key[0])
             psrr = s.psrr_dc_db if psrr is None else psrr
-            for _pin, vrail in sorted({(p, n) for p, n in pp}, key=lambda x: x[1])[:4]:
+            # One line per rail the part draws from (not per pin: the path
+            # depends only on the rail, and a part has many pins on each).
+            for vrail in sorted({n for _p, n in pp})[:4]:
                 best: BudgetLine | None = None
                 for arail, i_amp in rail_current.items():
                     chain = rail_chain(hops, arail, vrail)

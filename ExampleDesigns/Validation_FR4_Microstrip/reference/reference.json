@@ -1,0 +1,77 @@
+{
+  "source": {
+    "kit": "https://github.com/ZiadHatab/SMA-PCB-mTRL-kit",
+    "commit": "031c6947e991b8d8807231ca0fbf627c27d32279",
+    "licence": "MIT",
+    "instrument": "R&S ZVA67",
+    "measured": "2023-06-01"
+  },
+  "frequency_GHz": [
+    0.1,
+    14.0
+  ],
+  "points": 279,
+  "geometry_mm_from_CAD": {
+    "line_50ohm_width": 2.941,
+    "line_90ohm_width": 0.88,
+    "line_90ohm_length": 20.0,
+    "core_height": 1.55,
+    "copper": 0.035,
+    "solder_mask_over_lines": false
+  },
+  "nominal_dk_in_altium_files": {
+    "mTRL.PcbDoc": 4.8,
+    "DUTs.PcbDoc": 4.4
+  },
+  "closed_form_baseline": {
+    "model": "Hammerstad-Jensen, Kirschning-Jansen dispersion, Djordjevic-Svensson dielectric",
+    "fitted_on": "50 ohm line only",
+    "dk_1GHz": 4.849,
+    "df_1GHz": 0.0213,
+    "eeff50_max_error_percent": 0.53,
+    "z_2.941mm_ohm_1GHz": 47.6,
+    "z_0.880mm_ohm_1GHz": 85.5,
+    "prediction_of_90ohm_line": {
+      "0.1-5 GHz": {
+        "S11_rms_error": 0.0222,
+        "S21_rms_error": 0.0575
+      },
+      "0.1-10 GHz": {
+        "S11_rms_error": 0.0559,
+        "S21_rms_error": 0.1143
+      },
+      "0.1-14 GHz": {
+        "S11_rms_error": 0.0671,
+        "S21_rms_error": 0.1467
+      }
+    },
+    "same_with_dk_4.4_not_fitted": {
+      "0.1-5 GHz": {
+        "S11_rms_error": 0.0577,
+        "S21_rms_error": 0.1496
+      },
+      "0.1-10 GHz": {
+        "S11_rms_error": 0.124,
+        "S21_rms_error": 0.2854
+      },
+      "0.1-14 GHz": {
+        "S11_rms_error": 0.1621,
+        "S21_rms_error": 0.3834
+      }
+    }
+  },
+  "calibration_spread_max": {
+    "0.1-5 GHz": {
+      "eeff": 0.0099,
+      "S": 0.0334
+    },
+    "0.1-10 GHz": {
+      "eeff": 0.0106,
+      "S": 0.0849
+    },
+    "0.1-14 GHz": {
+      "eeff": 0.0106,
+      "S": 0.0849
+    }
+  }
+}

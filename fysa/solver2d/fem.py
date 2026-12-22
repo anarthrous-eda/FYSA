@@ -326,3 +326,85 @@ def solve_capacitance(xs: CrossSection, *, tol: float = 1e-3, max_passes: int = 
     return Capacitance(names=tuple(s.name for s in xs.strips), C=C, G_per_omega=Gw,
                        n_nodes=len(m["vertices"]), passes=passes,
                        mesh=(m["vertices"], m["triangles"]) if keep_mesh else None)
+
+
+# --- the field itself -------------------------------------------------------------
+
+@dataclass(frozen=True)
+class FieldSolution:
+    """The potential of one excitation: ``phi`` (V) at the nodes ``xy`` of the
+    triangles ``tris``, with each strip held at ``volts`` (in strip order) and
+    the planes at 0 V. ``er`` is each triangle's relative permittivity."""
+    xy: np.ndarray = field(repr=False)
+    tris: np.ndarray = field(repr=False)
+    phi: np.ndarray = field(repr=False)
+    er: np.ndarray = field(repr=False)
+    volts: tuple[float, ...]
+
+    def e_field(self) -> tuple[np.ndarray, np.ndarray]:
+        """E = -grad phi on each triangle (V per length unit), constant
+        across a first-order triangle."""
+        p = self.xy[self.tris]
+        ph = self.phi[self.tris]
+        area2 = ((p[:, 1, 0] - p[:, 0, 0]) * (p[:, 2, 1] - p[:, 0, 1])
+                 - (p[:, 2, 0] - p[:, 0, 0]) * (p[:, 1, 1] - p[:, 0, 1]))
+        gx = (ph[:, 0] * (p[:, 1, 1] - p[:, 2, 1]) + ph[:, 1] * (p[:, 2, 1] - p[:, 0, 1])
+              + ph[:, 2] * (p[:, 0, 1] - p[:, 1, 1])) / area2
+        gy = (ph[:, 0] * (p[:, 2, 0] - p[:, 1, 0]) + ph[:, 1] * (p[:, 0, 0] - p[:, 2, 0])
+              + ph[:, 2] * (p[:, 1, 0] - p[:, 0, 0])) / area2
+        return -gx, -gy
+
+    def node_field(self) -> tuple[np.ndarray, np.ndarray]:
+        """E at the nodes: each triangle's (constant) field averaged over the
+        triangles around a node, weighted by area. Continuous, so it
+        interpolates without the facets of the raw per-triangle field; it
+        smooths the jump in the normal field at a dielectric interface."""
+        ex, ey = self.e_field()
+        p = self.xy[self.tris]
+        area = 0.5 * np.abs((p[:, 1, 0] - p[:, 0, 0]) * (p[:, 2, 1] - p[:, 0, 1])
+                            - (p[:, 2, 0] - p[:, 0, 0]) * (p[:, 1, 1] - p[:, 0, 1]))
+        n = len(self.xy)
+        w = np.bincount(self.tris.ravel(), np.repeat(area, 3), minlength=n)
+        sx = np.bincount(self.tris.ravel(), np.repeat(area * ex, 3), minlength=n)
+        sy = np.bincount(self.tris.ravel(), np.repeat(area * ey, 3), minlength=n)
+        w = np.where(w > 0, w, 1.0)
+        return sx / w, sy / w
+
+
+def solve_potential(xs: CrossSection, xy: np.ndarray, tris: np.ndarray,
+                    volts: tuple[float, ...]) -> np.ndarray:
+    """Node potentials on the mesh (*xy*, *tris*) with strip *i* at
+    ``volts[i]`` and the planes at 0 V. The real permittivity only: the loss
+    tangent barely moves the field's shape."""
+    if len(volts) != len(xs.strips):
+        raise ValueError("need one voltage per strip")
+    cy = xy[tris][:, :, 1].mean(axis=1)
+    er, _ = xs.er_at(cy)
+    K = _stiffness(xy, tris, er)
+    ground, conds = _node_sets(xs, xy)
+    n = len(xy)
+    fixed = np.zeros(n, bool)
+    fixed[ground] = True
+    phi = np.zeros(n)
+    for c, v in zip(conds, volts, strict=True):
+        fixed[c] = True
+        phi[c] = v
+    free = np.nonzero(~fixed)[0]
+    rhs = -(K[free] @ phi)
+    phi[free] = spla.splu(K[free][:, free].tocsc()).solve(rhs)
+    return phi
+
+
+def solve_field(xs: CrossSection, volts: tuple[float, ...], *, tol: float = 1e-3,
+                mesh: tuple[np.ndarray, np.ndarray] | None = None) -> FieldSolution:
+    """The field of one excitation (strip *i* at ``volts[i]``) on the mesh
+    :func:`solve_capacitance` converges to (or on *mesh*, when given). The
+    mesh is refined on the energy of every strip's excitation, so it serves
+    odd, even or any other drive."""
+    if mesh is None:
+        mesh = solve_capacitance(xs, tol=tol, keep_mesh=True).mesh
+    assert mesh is not None
+    xy, tris = mesh
+    phi = solve_potential(xs, xy, tris, tuple(float(v) for v in volts))
+    er, _ = xs.er_at(xy[tris][:, :, 1].mean(axis=1))
+    return FieldSolution(xy=xy, tris=tris, phi=phi, er=er, volts=tuple(volts))

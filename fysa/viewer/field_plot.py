@@ -1,0 +1,187 @@
+"""The calculator's field view: the 2D field solver's own solution drawn
+over its cross-section.
+
+Colour is the field strength ``|E|`` (log scale); thin lines are
+equipotentials and the lines with arrows follow E from the positive
+conductor. Dashed lines are dielectric interfaces; copper is the traces and
+the reference planes. Everything comes from :func:`fysa.solver2d.fem.solve_field`
+on the mesh the impedance solve converged to: this is the field the
+impedance was computed from, not a sketch of it.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from fysa.solver2d.board_xsec import STRIPLINE, TraceSection
+from fysa.solver2d.fem import FieldSolution
+
+COPPER = "#e8955a"
+COPPER_EDGE = "#3a1a08"
+PLANE = "#c87533"
+#: Grid columns the solution is sampled on for the colour and field lines.
+GRID_NX = 600
+#: Field lines started from each conductor at a positive voltage.
+FIELD_LINES = 40
+
+
+def view_window(ts: TraceSection) -> tuple[float, float, float, float]:
+    """x0, x1, y0, y1 (mm) around the traces: a stripline between its planes;
+    a microstrip up to a few trace heights above the board."""
+    xs = ts.section
+    x0 = min(s.x0 for s in xs.strips)
+    x1 = max(s.x1 for s in xs.strips)
+    span = x1 - x0
+    ytop = max(max(s.y0, s.y1) for s in xs.strips)
+    if ts.kind == STRIPLINE:
+        y1 = xs.top
+        margin = max(1.5 * xs.top, 0.6 * span)
+    else:
+        margin = max(3.0 * ytop, 0.6 * span)
+        y1 = min(xs.top, ytop + 1.3 * margin)
+    cx = 0.5 * (x0 + x1)
+    half = min(xs.half_width, span / 2 + margin)
+    return cx - half, cx + half, 0.0, y1
+
+
+def _spread(pts: np.ndarray, w: np.ndarray, n: int) -> np.ndarray:
+    """*n* of *pts*, spaced so that each takes an equal share of *w*."""
+    if n <= 0 or not len(pts) or w.sum() <= 0:
+        return np.empty((0, 2))
+    cdf = np.cumsum(w) / w.sum()
+    pick = np.searchsorted(cdf, (np.arange(n) + 0.5) / n)
+    return pts[np.minimum(pick, len(pts) - 1)]
+
+
+def field_line_seeds(ts: TraceSection, sol: FieldSolution, gx: np.ndarray, gy: np.ndarray,
+                     Ex: np.ndarray, Ey: np.ndarray, per_strip: int = FIELD_LINES
+                     ) -> np.ndarray:
+    """Start points for the field lines, which leave positive charge: just
+    outside every conductor at a positive voltage, and along a plane where
+    the field leaves it (under a negative trace). Each positive conductor
+    gets *per_strip* lines and a plane its share by charge (the field's flux
+    out of it), so no line is drawn twice. Along an outline the lines are
+    spaced by |E| ** 0.4, denser where the surface charge is: by |E| itself
+    the edge singularity would take nearly every line."""
+    xs = ts.section
+    E = np.hypot(Ex, Ey)
+    dx, dy = gx[1] - gx[0], gy[1] - gy[0]
+    off = 2.0 * max(dx, dy)
+
+    def sample(a: np.ndarray, pts: np.ndarray) -> np.ndarray:
+        ix = np.clip(np.rint((pts[:, 0] - gx[0]) / dx).astype(int), 0, len(gx) - 1)
+        iy = np.clip(np.rint((pts[:, 1] - gy[0]) / dy).astype(int), 0, len(gy) - 1)
+        return np.nan_to_num(a[iy, ix], nan=0.0)
+
+    out: list[np.ndarray] = []
+    flux: list[float] = []
+    for s, v in zip(xs.strips, sol.volts, strict=True):
+        if v <= 0:
+            continue
+        xa, xb = s.x0 - off, s.x1 + off
+        ya, yb = max(s.y0 - off, gy[0] + dy), max(s.y1, s.y0) + off
+        # The outline, anticlockwise from the bottom-left corner, finely.
+        corners = np.array([[xa, ya], [xb, ya], [xb, yb], [xa, yb], [xa, ya]])
+        seg = np.hypot(*np.diff(corners, axis=0).T)
+        t = np.linspace(0.0, seg.sum(), 800, endpoint=False)
+        k = np.minimum(np.searchsorted(np.cumsum(seg), t, side="right"), 3)
+        frac = (t - np.r_[0.0, np.cumsum(seg)][k]) / seg[k]
+        pts = corners[k] + (corners[k + 1] - corners[k]) * frac[:, None]
+        inside = ((pts[:, 0] > gx[0]) & (pts[:, 0] < gx[-1])
+                  & (pts[:, 1] > gy[0]) & (pts[:, 1] < gy[-1]))
+        pts = pts[inside]
+        e = sample(E, pts)
+        flux.append(float(e.sum() * seg.sum() / 800))
+        out.append(_spread(pts, e ** 0.4, per_strip))
+    if flux and max(flux) > 0:
+        per_flux = per_strip / float(np.mean(flux))
+        # The planes: a row of points just off each one, with the field's
+        # component out of the plane (positive charge on it).
+        rows = [(gy[0] + off, Ey)]
+        if xs.ground_top and gy[-1] >= xs.top - 1e-12:
+            rows.append((gy[-1] - off, -Ey))
+        for y, e_out in rows:
+            pts = np.column_stack([gx[1:-1], np.full(len(gx) - 2, y)])
+            leave = np.clip(sample(e_out, pts), 0.0, None)
+            n = int(round(per_flux * leave.sum() * dx))
+            out.append(_spread(pts, leave ** 0.4, n))
+    out = [o for o in out if len(o)]
+    return np.concatenate(out) if out else np.empty((0, 2))
+
+
+def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = ""):
+    """Draw *sol* on *ax*; returns the colour mappable (for a colour bar)."""
+    import matplotlib.tri as mtri
+    from matplotlib.colors import LogNorm
+    from matplotlib.patches import Rectangle
+
+    xs = ts.section
+    x0, x1, y0, y1 = view_window(ts)
+    tri = mtri.Triangulation(sol.xy[:, 0], sol.xy[:, 1], sol.tris)
+
+    # Sample the field (recovered at the nodes, so it is continuous) on a
+    # regular grid; points inside thick copper, which the mesh leaves out,
+    # come back masked.
+    nx = GRID_NX
+    ny = max(40, int(round(nx * (y1 - y0) / (x1 - x0))))
+    gx = np.linspace(x0, x1, nx)
+    gy = np.linspace(y0, y1, ny)
+    X, Y = np.meshgrid(gx, gy)
+    nex, ney = sol.node_field()
+    Ex = np.ma.filled(mtri.LinearTriInterpolator(tri, nex)(X, Y).astype(float), np.nan)
+    Ey = np.ma.filled(mtri.LinearTriInterpolator(tri, ney)(X, Y).astype(float), np.nan)
+    E = np.hypot(Ex, Ey)
+
+    finite = E[np.isfinite(E) & (E > 0)]
+    vmax = float(np.percentile(finite, 99.7)) if finite.size else 1.0
+    norm = LogNorm(vmin=vmax * 2e-3, vmax=vmax)
+    # Inside thick copper (no mesh there) take the top of the scale: the
+    # copper is drawn over it, and smoothing against masked pixels would
+    # leave a dark fringe along the copper's faces.
+    shade = np.clip(np.where(np.isfinite(E), E, vmax), vmax * 2e-3, None)
+    img = ax.imshow(shade, origin="lower",
+                    extent=(x0, x1, y0, y1), cmap="plasma", norm=norm,
+                    interpolation="bilinear", aspect="equal", zorder=0)
+
+    lo = min(0.0, *sol.volts)
+    hi = max(0.0, *sol.volts)
+    if hi > lo:
+        levels = np.linspace(lo, hi, 15)[1:-1]
+        ax.tricontour(tri, sol.phi, levels=levels, colors="white", linewidths=0.6,
+                      alpha=0.3, zorder=2)
+    ok = np.isfinite(Ex) & np.isfinite(Ey)
+    seeds = field_line_seeds(ts, sol, gx, gy, Ex, Ey)
+    if ok.any() and len(seeds):
+        ax.streamplot(gx, gy, np.ma.masked_where(~ok, Ex), np.ma.masked_where(~ok, Ey),
+                      start_points=seeds, integration_direction="forward",
+                      broken_streamlines=False, color=(1, 1, 1, 0.5), linewidth=0.6,
+                      arrowsize=0.5, zorder=3)
+
+    # Dielectric interfaces inside the window (not the planes themselves).
+    edges = sorted({y for s in xs.slabs for y in (s.y0, s.y1)
+                    if y0 < y < y1 and not np.isclose(y, xs.top)})
+    for y in edges:
+        ax.axhline(y, color="white", alpha=0.35, lw=1, ls=(0, (5, 4)), zorder=4)
+
+    pad = 0.025 * (y1 - y0)
+    ax.add_patch(Rectangle((x0, y0 - pad), x1 - x0, pad, color=PLANE, zorder=5))
+    if xs.ground_top and y1 >= xs.top - 1e-12:
+        ax.add_patch(Rectangle((x0, xs.top), x1 - x0, pad, color=PLANE, zorder=5))
+    for s in xs.strips:
+        if s.thin:
+            ax.plot([s.x0, s.x1], [s.y0, s.y0], color=COPPER, lw=2.5, zorder=6)
+        else:
+            ax.add_patch(Rectangle((s.x0, s.y0), s.x1 - s.x0, s.y1 - s.y0, facecolor=COPPER,
+                                   edgecolor=COPPER_EDGE, lw=1, zorder=6))
+
+    ax.set_xlim(x0, x1)
+    ax.set_ylim(y0 - pad, y1 + (pad if xs.ground_top else 0.0))
+    ax.set_aspect("equal")
+    ax.grid(False)
+    ax.set_xlabel("x (mm)")
+    ax.set_ylabel(f"Height over {ts.refs[-1]} (mm)")
+    if title:
+        ax.set_title(title)
+    return img
+
+
+__all__ = ["draw_field", "view_window"]

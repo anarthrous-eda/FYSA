@@ -4,8 +4,11 @@ import numpy as np
 import pytest
 
 from fysa.sim.eye import (
+    EYE_COLS_PER_UI,
+    _line_density,
     apply_frequency_response,
     ctle_response,
+    delay_search_ui,
     eye_diagram,
     eye_metrics,
     ffe,
@@ -68,9 +71,11 @@ def test_ideal_channel_eye() -> None:
     mb = eye_metrics(wave, SPU, bits=bits)
     assert mb.height_v == pytest.approx(1.2, abs=1e-9)
     eye = eye_diagram(wave, SPU)
-    assert eye.counts.shape == (len(eye.v_edges) - 1, 2 * SPU)
-    assert eye.counts.sum() == eye.n_traces_total * 2 * SPU
-    assert eye.traces.shape[1] == 2 * SPU
+    assert eye.counts.shape == (len(eye.v_edges) - 1, 2 * EYE_COLS_PER_UI)
+    # Every trace passes through every column at least once.
+    assert eye.counts.sum(axis=0).min() >= eye.n_traces_total
+    assert eye.traces.shape[1] == 2 * SPU + 1
+    assert eye.extent[:2] == pytest.approx((0.0, 2.0))
 
 
 def test_rc_channel_pda_bounds_simulation() -> None:
@@ -128,3 +133,58 @@ def test_apply_frequency_response() -> None:
     assert out[-1] == pytest.approx(10 ** (-6 / 20), rel=5e-3)
     # Small pre-response from the CTLE's 1/f tail truncated at Nyquist.
     assert abs(out[0]) < 5e-3
+
+
+def test_long_channel_delay_is_found() -> None:
+    # An ideal channel 12 UI long: a fixed 8 UI search folds the eye against
+    # the wrong bits and reads it as closed; searching past the pulse's peak
+    # finds the open eye (a long trace at a high rate).
+    pulse = np.zeros(64 * SPU)
+    pulse[12 * SPU:13 * SPU] = 1.0
+    bits = prbs(7, 127 * 4)
+    wave = waveform_from_pulse(pulse, bits, SPU)
+    assert eye_metrics(wave, SPU, bits=bits).height_v < 0
+    assert delay_search_ui(pulse, SPU) >= 13
+    met = eye_metrics(wave, SPU, bits=bits, max_delay_ui=delay_search_ui(pulse, SPU))
+    assert met.height_v == pytest.approx(1.0)
+    # A short channel keeps the old minimum.
+    assert delay_search_ui(rc_pulse(0.3), SPU) == 8
+
+
+def test_eye_diagram_skips_a_long_channels_lead_in() -> None:
+    # 24 UI of flight time: the waveform is 0 V until the first bit arrives,
+    # a level neither symbol has; none of it may be folded into the eye.
+    pulse = np.zeros(64 * SPU)
+    pulse[24 * SPU:25 * SPU] = 1.0
+    bits = prbs(7, 127 * 4)
+    wave = waveform_from_pulse(pulse, bits, SPU, v_high=1.0, v_low=-1.0)
+    ed = eye_diagram(wave, SPU)
+    assert np.all(np.abs(ed.traces) > 0.5)
+
+
+def test_eye_density_draws_edges_as_lines() -> None:
+    # Four samples a UI and instant edges: an edge jumps from one level to the
+    # other between two samples. The density used to hold only the sample
+    # points (isolated blocks along each edge); it must be a continuous line.
+    # A clock, so every folded trace is the same line.
+    spu = 4
+    bits = np.tile([1, 0], 256)
+    wave = waveform_from_pulse(np.ones(spu), bits, spu, v_high=1.0, v_low=-1.0)
+    ed = eye_diagram(wave, spu)
+    hit = ed.counts > 0
+    # One trace drawn alone has no gaps down any column...
+    one, _pos = _line_density(ed.traces[:1], ed.v_edges, ed.counts.shape[1])
+    for j in range(one.shape[1]):
+        rows = np.nonzero(one[:, j])[0]
+        assert len(rows) and rows[-1] - rows[0] + 1 == len(rows)
+    # ...and the eye's edges reach every bin between the two levels.
+    inside = (ed.v_edges[:-1] > -0.95) & (ed.v_edges[1:] < 0.95)
+    assert hit[inside].any(axis=1).all()
+    # The density lines up with the traces: at each of a trace's samples its
+    # level is in the column holding that time, not half a column later.
+    tr = ed.traces[0]
+    for k in range(1, len(ed.t_ui) - 1):
+        j = int(np.searchsorted(ed.t_edges, ed.t_ui[k], side="right") - 1)
+        b = int(np.clip(np.searchsorted(ed.v_edges, tr[k], side="right") - 1,
+                        0, len(ed.v_edges) - 2))
+        assert hit[b, j] or hit[b, j - 1]

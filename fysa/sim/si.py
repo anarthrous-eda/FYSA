@@ -344,9 +344,11 @@ def _eye_for(nc: NetCircuit, rx: tuple[str, str], s: SimSettings, rise: float,
     _t, pulse = wf.synthesize(stim.harmonics(n) * sol.transfer(nc.pin_nodes[rx], "drv"),
                               period, 160 * spu)
     bits = eyemod.prbs(7, nbits * 3)
-    wave = eyemod.waveform_from_pulse(pulse[: 40 * spu], bits, spu, v_high=swing, v_low=0.0)
+    p_short = pulse[: 40 * spu]
+    wave = eyemod.waveform_from_pulse(p_short, bits, spu, v_high=swing, v_low=0.0)
     try:
-        met = eyemod.eye_metrics(wave, spu, bits=bits)
+        met = eyemod.eye_metrics(wave, spu, bits=bits,
+                                 max_delay_ui=eyemod.delay_search_ui(p_short, spu))
     except Exception as e:  # noqa: BLE001 - an eye that can't be measured is reported
         log.debug("eye metrics failed: %s", e)
         met = None

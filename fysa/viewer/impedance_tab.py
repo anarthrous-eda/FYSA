@@ -13,7 +13,9 @@ the net's transmitter to its receiver, with the TDR over it
 (:mod:`fysa.sim.tdr`). Moving the cursor over the plot marks that position
 on the board (:attr:`ImpedanceTab.probe`).
 
-The calculator solves one trace, or a pair, on any layer of the stackup.
+The calculator solves one trace, or a pair, on any layer of the stackup, and
+draws its field (:mod:`fysa.viewer.field_plot`): the solver's own potential on
+its converged mesh, in odd or even mode for a pair, solved in the background.
 """
 from __future__ import annotations
 
@@ -135,6 +137,32 @@ class _PathOwner(QObject):
 
     def _on_finished(self) -> None:
         self.tab._path_finished()
+
+
+def _field_job(*, stackup, layer_id, width, gap, mode, progress):
+    from fysa.solver2d.board_xsec import trace_field
+    progress("Solving the field…")
+    return trace_field(stackup, layer_id, width, gap, mode)
+
+
+class _FieldOwner(QObject):
+    """Receives the calculator's field run's signals for the tab."""
+
+    def __init__(self, tab) -> None:
+        super().__init__(tab)
+        self.tab = tab
+
+    def _on_progress(self, _msg: str) -> None:
+        pass
+
+    def _on_done(self, res) -> None:
+        self.tab._show_field(*res)
+
+    def _on_failed(self, msg: str) -> None:
+        self.tab.field_plot.clear(f"Field solve failed: {msg}")
+
+    def _on_finished(self) -> None:
+        self.tab._field_finished()
 
 
 class ClassTargetsDialog(QDialog):
@@ -343,16 +371,40 @@ class ImpedanceTab(QWidget):
         self.calc_width = QLineEdit("0.1")
         self.calc_gap = QLineEdit("")
         self.calc_gap.setPlaceholderText("blank: single trace")
+        self.calc_mode = QComboBox()
+        from fysa.solver2d.board_xsec import EVEN, ODD
+        self.calc_mode.addItem("Odd mode (+1 V / −1 V)", ODD)
+        self.calc_mode.addItem("Even mode (+1 V / +1 V)", EVEN)
+        self.calc_mode.setToolTip("How the pair is driven in the field view")
+        self.calc_mode.currentIndexChanged.connect(self._on_mode)
+        self.calc_mode.setEnabled(False)
         btn = QPushButton("Solve")
         btn.clicked.connect(self.calculate)
         self.calc_out = QLabel("")
+        self.calc_out.setWordWrap(True)
         self.calc_out.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         f.addRow("Layer", self.calc_layer)
         f.addRow("Width (mm)", self.calc_width)
         f.addRow("Pair gap (mm)", self.calc_gap)
+        f.addRow("Pair drive", self.calc_mode)
         f.addRow("", btn)
         f.addRow("Result", self.calc_out)
-        self.views.addTab(g, "Calculator")
+        g.setMaximumWidth(420)
+        self.field_plot = PlotCanvas()
+        self.field_plot.setToolTip(
+            "The field solver's own solution for this cross-section. Colour: field "
+            "strength |E| (log scale). Thin lines: equipotentials. Lines with arrows: "
+            "field lines, from + to −. Dashed: dielectric interfaces.")
+        self.field_plot.clear("Solve a cross-section to see its field.")
+        cw = QWidget()
+        cl = QHBoxLayout(cw)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.addWidget(g)
+        cl.addWidget(self.field_plot, 1)
+        self.views.addTab(cw, "Calculator")
+        self.field_runner = BackgroundRun(_FieldOwner(self))
+        self._field_args: dict | None = None
+        self._field_pending: dict | None = None
 
     # --- data ------------------------------------------------------------------
 
@@ -378,6 +430,8 @@ class ImpedanceTab(QWidget):
         for c in board.stackup.copper:
             self.calc_layer.addItem(c.name, c.layer_id)
         self.calc_out.setText("")
+        self._field_args = None
+        self.field_plot.clear("Solve a cross-section to see its field.")
         from fysa.targets import fallback_target
         fb = fallback_target(self.project)
         self.target_edit.blockSignals(True)
@@ -720,6 +774,66 @@ class ImpedanceTab(QWidget):
                      f"Zeven {q.z_even:.2f} Ω, kL {q.k_l:.4f}, kC {q.k_c:.4f}, "
                      f"NEXT coefficient {q.next_coefficient:.4f}")
         self.calc_out.setText(text)
+        self.calc_mode.setEnabled(gap is not None)
+        self._field_args = {"stackup": self.board.stackup, "layer_id": lid, "width": w,
+                            "gap": gap}
+        self._start_field()
+
+    # --- field view ----------------------------------------------------------------
+
+    def _on_mode(self) -> None:
+        if self._field_args is not None and self._field_args["gap"] is not None:
+            self._start_field()
+
+    def _start_field(self) -> None:
+        if self._field_args is None:
+            return
+        args = {**self._field_args, "mode": self.calc_mode.currentData()}
+        if self.field_runner.busy:
+            self._field_pending = args
+            return
+        self.field_plot.clear("Solving the field…")
+        self.field_runner.start(_field_job, **args)
+
+    def wait_field(self, timeout_s: float = 120.0) -> bool:
+        return self.field_runner.wait(timeout_s)
+
+    def _field_finished(self) -> None:
+        if self._field_pending is not None:
+            args, self._field_pending = self._field_pending, None
+            self.field_plot.clear("Solving the field…")
+            self.field_runner.start(_field_job, **args)
+
+    def _show_field(self, ts, sol) -> None:
+        from fysa.viewer.field_plot import draw_field
+        from fysa.viewer.fypa_copies.theme import _T
+        from fysa.viewer.plotting import style_axes
+        if self._field_pending is not None or self._field_args is None:
+            return                      # a newer solve is queued, or a new board
+        layer = self.board.stackup.layer(self._field_args["layer_id"]).name \
+            if self.board is not None and self._field_args else ""
+        strips = ts.section.strips
+        w = strips[0].x1 - strips[0].x0
+        what = f"{layer}, {w:g} mm {ts.kind}"
+        if len(strips) == 2:
+            gap = strips[1].x0 - strips[0].x1
+            drive = "odd mode" if sol.volts[1] < 0 else "even mode"
+            what += f" pair, {gap:g} mm gap, {drive}"
+        else:
+            what += ", 1 V"
+        self.field_plot.clear()
+        fig = self.field_plot.figure
+        ax = self.field_plot.axes()
+        img = draw_field(ax, ts, sol, f"Field: {what}")
+        style_axes(ax, fig)
+        ax.grid(False)
+        cb = fig.colorbar(img, ax=ax, shrink=0.85, pad=0.01)
+        t = _T()
+        cb.set_label("|E| (V/mm)", color=t["fg"])
+        cb.ax.tick_params(colors=t["fg"], which="both")
+        for spine in cb.ax.spines.values():
+            spine.set_edgecolor(t["border"])
+        self.field_plot.canvas.draw_idle()
 
 
 __all__ = ["ImpedanceTab", "ClassTargetsDialog", "COLUMNS", "NUMERIC", "PASS", "FAIL"]

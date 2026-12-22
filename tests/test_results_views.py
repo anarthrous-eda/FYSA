@@ -277,7 +277,8 @@ def test_launcher_offers_the_examples(qapp, monkeypatch):
     from fysa.examples import example_designs
     from fysa.viewer.launcher import LauncherWindow
     examples = example_designs()
-    assert [p.name for _l, p, _d in examples] == [SANDBOX.name, KICAD_SANDBOX.name]
+    assert [p.name for _l, p, _d in examples] == [
+        SANDBOX.name, KICAD_SANDBOX.name, "FR4_Microstrip.kicad_pcb"]
     lw = LauncherWindow()
     lw.show()
     btn = next(b for b in lw.tabs.widget(0).findChildren(QPushButton)

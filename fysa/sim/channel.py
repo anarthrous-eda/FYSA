@@ -252,7 +252,8 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
     p_short = pulse[: 64 * spu]
     wave = eyemod.waveform_from_pulse(p_short, bits, spu, v_high=0.5, v_low=-0.5)
     try:
-        met = eyemod.eye_metrics(wave, spu, bits=bits)
+        met = eyemod.eye_metrics(wave, spu, bits=bits,
+                                 max_delay_ui=eyemod.delay_search_ui(p_short, spu))
     except Exception as e:  # noqa: BLE001
         log.debug("eye metrics failed: %s", e)
         met = None

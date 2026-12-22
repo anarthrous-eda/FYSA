@@ -39,7 +39,8 @@ and whether your fast signals arrive cleanly and on time.
 
 - Trace impedance per layer and width against each net's **target**, read
   from the design's net classes (`50Z`, `90Z_Diff`) or set per class; each
-  value with its typical accuracy; and a calculator.
+  value with its typical accuracy; and a calculator that draws the
+  cross-section's field (odd or even mode for a pair).
 - Impedance **along a net's path** with its **TDR**; the plot's cursor marks
   the position on the board.
 - Reflections at every receiver, with a suggested series termination.

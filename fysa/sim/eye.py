@@ -42,20 +42,60 @@ PRBS_DEFAULT_CAP = 1 << 16
 class EyeData:
     """A folded eye ready for ``imshow(counts, origin="lower", extent=...)``.
 
-    ``counts`` has shape ``(len(v_edges) - 1, len(t_ui))``; ``traces`` holds
-    the first folded traces (one per row) for overlay plots.
+    ``counts`` has shape ``(len(v_edges) - 1, len(t_edges) - 1)``: column *j*
+    is the stretch of every trace between ``t_edges[j]`` and
+    ``t_edges[j + 1]``, counted in every voltage bin it passes through, so an
+    edge is a continuous line however few samples it has. ``traces`` holds
+    the first folded traces (one per row, sampled at ``t_ui``) for overlays.
     """
     t_ui: np.ndarray
     v_edges: np.ndarray
     counts: np.ndarray
     traces: np.ndarray
     n_traces_total: int
+    t_edges: np.ndarray
 
     @property
     def extent(self) -> tuple[float, float, float, float]:
-        dt = self.t_ui[1] - self.t_ui[0] if len(self.t_ui) > 1 else 1.0
-        return (float(self.t_ui[0]), float(self.t_ui[-1] + dt),
+        return (float(self.t_edges[0]), float(self.t_edges[-1]),
                 float(self.v_edges[0]), float(self.v_edges[-1]))
+
+
+#: Density columns per UI in :func:`eye_diagram` (at least one per sample).
+EYE_COLS_PER_UI = 300
+
+
+def _line_density(traces: np.ndarray, v_edges: np.ndarray, n_cols: int
+                  ) -> tuple[np.ndarray, np.ndarray]:
+    """Rasterise *traces* (rows, sampled evenly over their span) as lines:
+    resampled onto ``n_cols + 1`` times by a Catmull-Rom spline (smooth, and
+    through every sample, so a few samples a UI don't draw as a polygon),
+    each stretch between two of them adds one to every voltage bin from its
+    start to its end. Returns ``(counts, positions)``, positions in samples
+    (0 .. n - 1)."""
+    n_tr, n = traces.shape
+    n_v = len(v_edges) - 1
+    pos = np.linspace(0.0, n - 1.0, n_cols + 1)
+    i1 = np.minimum(np.floor(pos).astype(int), n - 2)
+    t = (pos - i1)[None, :]
+    p0 = traces[:, np.maximum(i1 - 1, 0)]
+    p1 = traces[:, i1]
+    p2 = traces[:, i1 + 1]
+    p3 = traces[:, np.minimum(i1 + 2, n - 1)]
+    fine = 0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
+                  + (3.0 * (p1 - p2) + p3 - p0) * t * t * t)
+    dv = (v_edges[-1] - v_edges[0]) / n_v
+    vi = np.clip(((fine - v_edges[0]) / dv).astype(int), 0, n_v - 1)
+    lo = np.minimum(vi[:, :-1], vi[:, 1:]).ravel()
+    hi = np.maximum(vi[:, :-1], vi[:, 1:]).ravel()
+    col = np.broadcast_to(np.arange(n_cols), (n_tr, n_cols)).ravel()
+    # Difference array down each column: +1 at the stretch's first bin, -1
+    # past its last, then a running sum fills the bins in between.
+    diff = np.zeros((n_v + 1) * n_cols)
+    np.add.at(diff, lo * n_cols + col, 1.0)
+    np.add.at(diff, (hi + 1) * n_cols + col, -1.0)
+    counts = np.cumsum(diff.reshape(n_v + 1, n_cols), axis=0)[:n_v]
+    return counts, pos
 
 
 @dataclass(frozen=True)
@@ -147,6 +187,19 @@ def _threshold_phase(wave: np.ndarray, spu: int, start: int,
     return best
 
 
+def delay_search_ui(pulse: np.ndarray, samples_per_ui: int, *, margin_ui: int = 4,
+                    minimum: int = 8) -> int:
+    """How many UI of channel delay :func:`eye_metrics` should search when
+    it aligns the known bits: past the pulse response's peak (the channel's
+    flight time) by *margin_ui*, and never fewer than *minimum*. A fixed
+    search misses the alignment on a long channel at a high rate (110 mm is
+    about 9 UI at 12 Gb/s) and reads an open eye as closed."""
+    p = np.abs(np.asarray(pulse, dtype=float))
+    if not p.size:
+        return minimum
+    return max(minimum, int(np.argmax(p)) // samples_per_ui + margin_ui)
+
+
 def _bits_phase(wave: np.ndarray, spu: int, bits: np.ndarray, skip_ui: int,
                 max_delay_ui: int) -> tuple[int, float, float, float]:
     """Best sample delay with known bits: (delay, height, one, zero)."""
@@ -168,19 +221,28 @@ def _bits_phase(wave: np.ndarray, spu: int, bits: np.ndarray, skip_ui: int,
 
 
 def eye_diagram(wave: np.ndarray, samples_per_ui: int, *, skip_ui: int = 16,
-                ui_span: int = 2, n_v_bins: int = 128, max_traces: int = 200,
+                ui_span: int = 2, n_v_bins: int = 320, max_traces: int = 200,
                 centre: bool = True) -> EyeData:
-    """Fold *wave* into ``ui_span``-UI traces (one per UI) and histogram them.
+    """Fold *wave* into ``ui_span``-UI traces (one per UI) and draw their
+    density as lines (:func:`_line_density`), ``EYE_COLS_PER_UI`` columns a
+    UI, aligned with the traces' own sample times.
 
     With *centre* the best sampling phase is put at ``ui_span / 2`` UI.
+    The fold starts at least 4 UI after the signal first arrives, so the
+    quiet lead-in of a long channel (its flight time) is not drawn as a flat
+    trace through the eye.
     """
     w = np.asarray(wave, dtype=float)
     spu = samples_per_ui
-    n_t = ui_span * spu
+    n_t = ui_span * spu + 1          # both ends: the span is a full ui_span UI
+    dev = np.abs(w - w[0])
+    if dev.size and dev.max() > 0:
+        arrive = int(np.argmax(dev > 0.05 * dev.max()))
+        skip_ui = max(skip_ui, arrive // spu + 4)
     start = skip_ui * spu
     if centre:
         d, *_ = _threshold_phase(w, spu, start, float(w[start:].mean()))
-        start += d - n_t // 2
+        start += d - (n_t - 1) // 2
         while start < 0:
             start += spu
     n_tr = (len(w) - start - n_t) // spu + 1
@@ -191,11 +253,11 @@ def eye_diagram(wave: np.ndarray, samples_per_ui: int, *, skip_ui: int = 16,
     vmin, vmax = float(traces.min()), float(traces.max())
     margin = 0.05 * (vmax - vmin) if vmax > vmin else 0.5
     v_edges = np.linspace(vmin - margin, vmax + margin, n_v_bins + 1)
-    vi = np.clip(np.searchsorted(v_edges, traces, side="right") - 1, 0, n_v_bins - 1)
-    flat = vi * n_t + np.arange(n_t)[None, :]
-    counts = np.bincount(flat.ravel(), minlength=n_v_bins * n_t).reshape(n_v_bins, n_t)
+    n_cols = max(n_t - 1, EYE_COLS_PER_UI * ui_span)
+    counts, pos = _line_density(traces, v_edges, n_cols)
     return EyeData(t_ui=np.arange(n_t) / spu, v_edges=v_edges, counts=counts,
-                   traces=traces[:max_traces].copy(), n_traces_total=n_tr)
+                   traces=traces[:max_traces].copy(), n_traces_total=n_tr,
+                   t_edges=pos / spu)
 
 
 def eye_metrics(wave: np.ndarray, samples_per_ui: int, *, threshold: float | None = None,

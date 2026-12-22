@@ -247,6 +247,20 @@ def test_impedance_tab(window):
     tab.calc_gap.setText("0.1")
     tab.calculate()
     assert "Zdiff" in tab.calc_out.text() and "microstrip" in tab.calc_out.text()
+    # The field view: drawn in the background, odd mode first, then even.
+    assert tab.calc_mode.isEnabled()
+    assert tab.wait_field()
+    ax = tab.field_plot.axes()
+    assert "odd mode" in ax.get_title() and ax.images
+    assert len(tab.field_plot.figure.axes) == 2            # the plot and its colour bar
+    tab.calc_mode.setCurrentIndex(1)
+    assert tab.wait_field()
+    assert "even mode" in tab.field_plot.axes().get_title()
+    tab.calc_gap.setText("")
+    tab.calculate()
+    assert not tab.calc_mode.isEnabled()
+    assert tab.wait_field()
+    assert "1 V" in tab.field_plot.axes().get_title()
     tab.calc_width.setText("-1")
     tab.calculate()
     assert "positive" in tab.calc_out.text()

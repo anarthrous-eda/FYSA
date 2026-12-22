@@ -43,6 +43,12 @@ from fysa.viewer.sim_worker import BackgroundRun
 log = logging.getLogger(__name__)
 
 
+def _num(v: float) -> str:
+    """Three significant figures, never in exponent form: 67200 µV reads as
+    67,200, not 6.72e+04."""
+    return f"{v:,.0f}" if abs(v) >= 1000 else f"{v:.3g}"
+
+
 def _item(text: str, value: float | None = None, flag: bool = False) -> QTableWidgetItem:
     it = QTableWidgetItem(text)
     if value is not None:
@@ -324,12 +330,12 @@ class NoiseTab(_SimTab):
             worst = v.aggressors[0].aggressor if v.aggressors else ""
             rows.append([
                 _item(v.victim, flag=v.flagged), _item(v.source_pin or "-"),
-                _item(v.receiver_pin or "-"), _item(f"{v.band_hz / 1e3:.3g}", v.band_hz / 1e3),
-                _item(f"{v.peak_rx_v * 1e6:.3g}", v.peak_rx_v * 1e6),
-                _item(f"{paths.get('supply', 0.0) * 1e6:.3g}", paths.get("supply", 0.0) * 1e6),
-                _item(f"{total * 1e6:.3g}", total * 1e6),
-                _item(f"{inband * 1e6:.3g}", inband * 1e6),
-                _item(f"{v.rectified_v * 1e6:.3g}", v.rectified_v * 1e6), _item(worst)])
+                _item(v.receiver_pin or "-"), _item(_num(v.band_hz / 1e3), v.band_hz / 1e3),
+                _item(_num(v.peak_rx_v * 1e6), v.peak_rx_v * 1e6),
+                _item(_num(paths.get("supply", 0.0) * 1e6), paths.get("supply", 0.0) * 1e6),
+                _item(_num(total * 1e6), total * 1e6),
+                _item(_num(inband * 1e6), inband * 1e6),
+                _item(_num(v.rectified_v * 1e6), v.rectified_v * 1e6), _item(worst)])
             keys.append(v.victim)
         self.victims.fill(rows, keys)
         self.victims.table.sortItems(6, Qt.SortOrder.DescendingOrder)
@@ -413,8 +419,8 @@ class NoiseTab(_SimTab):
                 detail = ln.detail + (" (estimate)" if ln.estimate else "") + (
                     " (warning; not in the total)" if not ln.in_total else "")
                 rows.append([_item(ln.path), _item(ln.source),
-                             _item(f"{ln.peak_v * 1e6:.3g}", ln.peak_v * 1e6),
-                             _item(f"{ln.inband_rms_v * 1e6:.3g}", ln.inband_rms_v * 1e6),
+                             _item(_num(ln.peak_v * 1e6), ln.peak_v * 1e6),
+                             _item(_num(ln.inband_rms_v * 1e6), ln.inband_rms_v * 1e6),
                              _item(detail)])
                 keys.append(str(i))
             self.budget_note.setText(
@@ -602,13 +608,12 @@ class SITab(_SimTab):
 
 def _draw_eye(plot: PlotCanvas, wave: np.ndarray, spu: int, title: str) -> None:
     from fysa.sim.eye import eye_diagram
-    ed = eye_diagram(wave, spu, max_traces=150)
+    ed = eye_diagram(wave, spu, max_traces=0)
     ax = plot.axes()
+    # The density draws every trace as a line (fysa.sim.eye), so no trace
+    # overlay is needed to make fast edges read.
     ax.imshow(np.log1p(ed.counts), origin="lower", aspect="auto", extent=ed.extent,
-              cmap="magma", alpha=0.6)
-    # The folded traces over the density, so fast edges read as lines.
-    for tr in ed.traces:
-        ax.plot(ed.t_ui[: len(tr)], tr, color=SERIES[0], lw=0.4, alpha=0.35)
+              cmap="magma")
     ax.set_xlabel("Time (UI)")
     ax.set_ylabel("Voltage (V)")
     ax.set_title(title)

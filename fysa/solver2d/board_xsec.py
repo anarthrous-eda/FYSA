@@ -25,7 +25,14 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from fysa.importers.altium.extract import STACK_PLY_COPPER
-from fysa.solver2d.fem import CrossSection, Slab, Strip
+from fysa.solver2d.fem import (
+    CrossSection,
+    FieldSolution,
+    Slab,
+    Strip,
+    solve_capacitance,
+    solve_field,
+)
 from fysa.solver2d.lines import LineParams, solve_lines
 from fysa.stackup import CopperLayer, Ply, Stackup
 
@@ -154,6 +161,39 @@ def trace_impedance(st: Stackup, layer_id: int, width_mm: float) -> TraceImpedan
                           l_nh_per_mm=float(p.L[0, 0]) * 1e9 / 1e3,
                           accuracy_pct=acc.pct, accuracy_level=acc.level,
                           height_mm=ts.height_mm, thickness_mm=ts.thickness_mm)
+
+
+#: Pair drives for :func:`trace_field`: opposite (odd) or equal (even).
+ODD = "odd"
+EVEN = "even"
+
+
+@lru_cache(maxsize=32)
+def _field_mesh(st: Stackup, layer_id: int, widths: tuple[float, ...],
+                gaps: tuple[float, ...]) -> tuple[TraceSection, tuple]:
+    ts = build_trace_section(st, layer_id, widths, gaps)
+    mesh = solve_capacitance(ts.section, keep_mesh=True).mesh
+    assert mesh is not None
+    return ts, mesh
+
+
+def trace_field(st: Stackup, layer_id: int, width_mm: float, gap_mm: float | None = None,
+                mode: str = ODD) -> tuple[TraceSection, FieldSolution]:
+    """The electric field around a trace *width_mm* wide on *layer_id*, at
+    1 V over its planes; with *gap_mm*, around a pair of them driven ``ODD``
+    (+1 V / -1 V) or ``EVEN`` (+1 V / +1 V). The mesh is the one the
+    impedance solve converges to, kept per section, so switching the mode
+    only re-solves the potential."""
+    if mode not in (ODD, EVEN):
+        raise ValueError(f"mode must be {ODD!r} or {EVEN!r}")
+    w = round(width_mm, 5)
+    if gap_mm is None:
+        widths, gaps, volts = (w,), (), (1.0,)
+    else:
+        widths, gaps = (w, w), (round(gap_mm, 5),)
+        volts = (1.0, -1.0) if mode == ODD else (1.0, 1.0)
+    ts, mesh = _field_mesh(st, layer_id, widths, gaps)
+    return ts, solve_field(ts.section, volts, mesh=mesh)
 
 
 def _dk_assumed(st: Stackup, layer_id: int) -> bool:

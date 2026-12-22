@@ -209,7 +209,12 @@ cursor over the plot and a yellow ring marks that position on the board. The TDR
 little above the sections further along the line: series loss does that, as on an
 instrument. Features shorter than about 3 mm blur.</p>
 <h3>Calculator</h3>
-<p>One trace or a pair on any layer of the stackup.</p>
+<p>One trace or a pair on any layer of the stackup, with the <b>field</b> beside it: the
+field solver's own solution, on the mesh the impedance came from. Colour is the field
+strength |E| (log scale); thin lines are equipotentials; lines with arrows are field
+lines, from + to &minus;; dashed lines are dielectric interfaces. <i>Pair drive</i> shows
+a pair driven in odd mode (+1 V / &minus;1 V) or even mode (+1 V / +1 V). The plot's
+toolbar saves it as an image.</p>
 """),
     ("Coupling", """
 <p>The geometric scan: a ranked table of aggressor &rarr; victim pairs (coupled length,

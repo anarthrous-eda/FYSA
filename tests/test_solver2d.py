@@ -138,3 +138,89 @@ def test_section_needs_a_reference():
                                                    None, None, None),), notes=())
     with pytest.raises(ValueError, match="single-layer"):
         build_trace_section(st, 1, (0.2,))
+
+
+# --- the field (calculator's field view) -------------------------------------------
+
+def _coupled_microstrip():
+    h, w, s, t = 0.2, 0.16, 0.16, 0.035
+    top = 60 * h
+    return CrossSection((Strip("a", -s / 2 - w, -s / 2, h, h + t),
+                         Strip("b", s / 2, s / 2 + w, h, h + t)),
+                        (Slab(0, h, 4.3),), top, top + 2 * w + s)
+
+
+@pytest.mark.parametrize("volts", [(1.0, -1.0), (1.0, 1.0)])
+def test_field_energy_matches_capacitance(volts):
+    # The field's energy, 1/2 eps0 sum(er |E|^2 area), is 1/2 V^T C V on the
+    # same mesh: the field drawn is the one the impedance came from.
+    import numpy as np
+
+    from fysa.solver2d.fem import EPS0, solve_field
+    xs = _coupled_microstrip()
+    cap = solve_capacitance(xs, keep_mesh=True)
+    sol = solve_field(xs, volts, mesh=cap.mesh)
+    ex, ey = sol.e_field()
+    p = sol.xy[sol.tris]
+    area = 0.5 * np.abs((p[:, 1, 0] - p[:, 0, 0]) * (p[:, 2, 1] - p[:, 0, 1])
+                        - (p[:, 2, 0] - p[:, 0, 0]) * (p[:, 1, 1] - p[:, 0, 1]))
+    energy = 0.5 * EPS0 * np.sum(sol.er * (ex ** 2 + ey ** 2) * area)
+    v = np.array(volts)
+    assert energy == pytest.approx(0.5 * v @ cap.C @ v, rel=1e-6)
+
+
+def test_field_boundaries_and_symmetry():
+    import matplotlib.tri as mtri
+    import numpy as np
+
+    from fysa.solver2d.fem import solve_field
+    xs = _coupled_microstrip()
+    sol = solve_field(xs, (1.0, -1.0))
+    x, y = sol.xy[:, 0], sol.xy[:, 1]
+    a, b = xs.strips
+    on_a = (x >= a.x0 - 1e-9) & (x <= a.x1 + 1e-9) & (y >= a.y0 - 1e-9) & (y <= a.y1 + 1e-9)
+    on_b = (x >= b.x0 - 1e-9) & (x <= b.x1 + 1e-9) & (y >= b.y0 - 1e-9) & (y <= b.y1 + 1e-9)
+    assert np.allclose(sol.phi[on_a], 1.0) and np.allclose(sol.phi[on_b], -1.0)
+    assert np.allclose(sol.phi[np.abs(y) < 1e-9], 0.0)
+    # Maximum principle: no potential beyond the conductors' own.
+    assert sol.phi.max() <= 1.0 + 1e-9 and sol.phi.min() >= -1.0 - 1e-9
+    # Odd mode: phi(-x, y) = -phi(x, y), to the mesh's accuracy.
+    f = mtri.LinearTriInterpolator(mtri.Triangulation(x, y, sol.tris), sol.phi)
+    px = np.array([0.05, 0.3, 0.5, 0.2])
+    py = np.array([0.1, 0.25, 0.6, 0.05])
+    assert np.allclose(f(px, py), -f(-px, py), atol=0.01)
+    # The recovered nodal field is finite everywhere and the same size.
+    nex, ney = sol.node_field()
+    assert np.all(np.isfinite(nex)) and nex.shape == sol.phi.shape
+
+
+def test_trace_field_modes(sandbox):
+    from fysa.solver2d.board_xsec import EVEN, ODD, trace_field
+    st = sandbox.stackup
+    ts, sol = trace_field(st, 1, 0.1)
+    assert sol.volts == (1.0,) and ts.kind == MICROSTRIP
+    ts_o, odd = trace_field(st, 1, 0.1, 0.1, ODD)
+    ts_e, even = trace_field(st, 1, 0.1, 0.1, EVEN)
+    assert odd.volts == (1.0, -1.0) and even.volts == (1.0, 1.0)
+    assert odd.xy is even.xy                    # one mesh serves both drives
+    with pytest.raises(ValueError, match="mode"):
+        trace_field(st, 1, 0.1, 0.1, "common")
+
+
+def test_field_plot_draws(sandbox):
+    import matplotlib
+    matplotlib.use("Agg")
+    from matplotlib.figure import Figure
+
+    from fysa.solver2d.board_xsec import trace_field
+    from fysa.viewer.field_plot import draw_field, view_window
+    for lid in (1, 39):                         # microstrip, stripline
+        ts, sol = trace_field(sandbox.stackup, lid, 0.1, 0.1)
+        x0, x1, y0, y1 = view_window(ts)
+        assert x0 < ts.section.strips[0].x0 and x1 > ts.section.strips[1].x1 and y0 == 0
+        fig = Figure()
+        ax = fig.add_subplot()
+        img = draw_field(ax, ts, sol, "t")
+        assert img.get_array().count() > 0
+        assert len(ax.collections) >= 2         # contours and field lines
+        fig.canvas.draw()
