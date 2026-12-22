@@ -610,8 +610,8 @@ class PrelayoutWindow(TitledWindow):
         self.state_label.setContentsMargins(8, 0, 8, 0)
         tb.addWidget(self.state_label)
 
-    def showEvent(self, event) -> None:  # noqa: N802
-        super().showEvent(event)
+    def showEvent(self, e) -> None:  # noqa: N802
+        super().showEvent(e)
         if not getattr(self, "_icon_done", False):
             self._icon_done = True
             apply_window_icon(self)

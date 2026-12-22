@@ -2055,8 +2055,8 @@ class FysaWindow(TitledWindow):
             "Free software under the GNU AGPL v3 or later. Contains code from "
             "FYPA; see NOTICE.")
 
-    def showEvent(self, ev) -> None:
-        super().showEvent(ev)
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
         if not getattr(self, "_icon_applied", False):
             self._icon_applied = True
             apply_window_icon(self)

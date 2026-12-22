@@ -126,8 +126,8 @@ class LauncherWindow(TitledWindow):
         self.tabs.setStyleSheet(
             f"QTabBar::tab:selected {{ border-top-color: {_T()['tab_bar_neutral']}; }}")
 
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
         if not self._icon_applied:
             self._icon_applied = True
             apply_window_icon(self)
