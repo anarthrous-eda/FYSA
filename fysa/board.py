@@ -1,7 +1,7 @@
 """The board model FYSA works on, built from an imported design.
 
-:func:`load_board` reads an Altium ``.PrjPcb`` / ``.PcbDoc`` or a KiCad
-``.kicad_pcb`` / ``.kicad_pro`` through the importers and returns a
+:func:`load_board` reads an Altium ``.PrjPcb`` / ``.PcbDoc``, a KiCad
+``.kicad_pcb`` / ``.kicad_pro`` or an Allegro ``.brd`` through the importers and returns a
 :class:`Board`: components with their pins and values, net names with a
 role (signal, power, ground), the SI stackup, and routed traces.
 
@@ -215,11 +215,22 @@ class Board:
                 by_des[pad.designator] = Pin(designator=pad.designator, net=net,
                                              center=pad.center, layer_id=pad.layer_id)
         not_fitted = self.not_fitted
+        # An Altium board keeps a component's Comment as its comment text, not
+        # as a parameter: read it as the "Comment" parameter, so a board
+        # imported without its schematic still has it (a value, often).
+        comments: dict[int, str] = {}
+        for t in getattr(x, "texts", ()) or ():
+            text = (t.text or "").strip()
+            if t.is_comment and t.component_index >= 0 and text \
+                    and not text.startswith((".", "=")):
+                comments.setdefault(t.component_index, text)
         out: list[Component] = []
         for i, c in enumerate(x.pcb_components):
             lookup = (c.source_designator or c.designator).upper()
             params = dict(c.parameters or {})
             params.update(sch_params.get(lookup, {}))
+            if i in comments and not any(str(k).strip().lower() == "comment" for k in params):
+                params["Comment"] = comments[i]
             out.append(Component(
                 designator=c.designator,
                 footprint=c.footprint,

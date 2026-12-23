@@ -66,7 +66,7 @@ from fysa import __version__
 from fysa.viewer.title_bar import TitledWindow
 from fysa.board import NET_SIGNAL, Board, load_board
 from fysa.importers.altium.extract import STACK_PLY_COPPER
-from fysa.importers.design_source import is_design_path
+from fysa.importers.design_source import ALTIUM, TOOL_NAMES, is_design_path
 from fysa.importers.altium.variants import read_variants
 from fysa.project_file import (
     PIN_DRIVER,
@@ -121,9 +121,10 @@ from fysa.xnets import (
 
 log = logging.getLogger(__name__)
 
-DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro);;"
+DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd);;"
                  "Altium project or board (*.PrjPcb *.PcbDoc);;"
-                 "KiCad board or project (*.kicad_pcb *.kicad_pro)")
+                 "KiCad board or project (*.kicad_pcb *.kicad_pro);;"
+                 "Allegro board (*.brd)")
 TAG_LABEL = {TAG_AGGRESSOR: "Aggressor", TAG_VICTIM: "Victim", "": ""}
 #: A layer whose copper covers more of the board than this is drawn faint.
 POUR_FILL = 0.4
@@ -973,7 +974,7 @@ class FysaWindow(TitledWindow):
 
     def _show_empty_state(self) -> None:
         self.canvas.message = ("No design open.\n\nFile > Open Design… (Ctrl+O) opens an "
-                               "Altium .PrjPcb / .PcbDoc or a KiCad .kicad_pcb.")
+                               "Altium .PrjPcb / .PcbDoc, a KiCad .kicad_pcb or an Allegro .brd.")
         self.canvas.update()
 
     def _on_open(self) -> None:
@@ -1975,7 +1976,7 @@ class FysaWindow(TitledWindow):
         if self.design is None or self.project is None:
             return
         pv = read_variants(self.design)
-        tool = "KiCad" if self.board is not None and self.board.kind == "kicad" else "Altium"
+        tool = TOOL_NAMES[self.board.kind if self.board is not None else ALTIUM]
         default = f"{tool} default: {pv.current or '[No Variations]'}"
         self.variant_combo.addItem(default, None)
         self.variant_combo.addItem("[No Variations]", "")

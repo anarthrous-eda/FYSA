@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from fysa.board import NET_GROUND, NET_POWER, NET_SIGNAL, Board
 from fysa.importers.altium.extract import STACK_PLY_COPPER
+from fysa.importers.design_source import TOOL_NAMES
 from fysa.impedance import ImpedanceRow, impedance_rows
 from fysa.project_file import ProjectFile
 from fysa.report.model import (
@@ -262,7 +263,7 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
     variant = board.variant.label if board.variant is not None else "-"
     return Report(
         settings=s, project_name=board.path.stem, design_path=str(board.path),
-        tool="KiCad" if board.kind == "kicad" else "Altium",
+        tool=TOOL_NAMES[board.kind],
         generated=_dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
         fysa_version=FYSA_VERSION, variant=variant,
         layer_count=len(st.copper), board_thickness_mm=st.total_thickness_mm,

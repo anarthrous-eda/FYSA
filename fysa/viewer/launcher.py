@@ -39,9 +39,10 @@ from fysa.viewer.fypa_copies.theme import (
 )
 from fysa.viewer.recent_panel import RecentPanel
 
-DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro);;"
+DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd);;"
                  "Altium project or board (*.PrjPcb *.PcbDoc);;"
-                 "KiCad board or project (*.kicad_pcb *.kicad_pro)")
+                 "KiCad board or project (*.kicad_pcb *.kicad_pro);;"
+                 "Allegro board (*.brd)")
 
 
 def _main_windows(app) -> list:
@@ -201,8 +202,8 @@ class LauncherWindow(TitledWindow):
             "Board", "modes/mark_board.svg", "modes/hero_board.svg",
             "Analyse an Altium or KiCad design: crosstalk, supply noise, reflections, "
             "timing and channels.",
-            [("Open Design…", "Ctrl+O: an Altium .PrjPcb / .PcbDoc or a KiCad .kicad_pcb / "
-              ".kicad_pro", lambda _b: self.pick_design(clean=False)),
+            [("Open Design…", "Ctrl+O: an Altium .PrjPcb / .PcbDoc, a KiCad .kicad_pcb / "
+              ".kicad_pro or an Allegro .brd", lambda _b: self.pick_design(clean=False)),
              ("Open (Clean)…", "Ctrl+Shift+L: read the design again, without the caches",
               lambda _b: self.pick_design(clean=True))],
             more=("Try an example board…", "Open one of the small boards that ship with "

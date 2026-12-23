@@ -1,7 +1,12 @@
-# Copied from FYPA (github.com/anarthrous-eda/FYPA) fypa/kicad/extract.py at commit a2c931c.
+# Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/importers/kicad/extract.py at commit b2ab0a4,
+# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
+# Copied from FYPA (github.com/anarthrous-eda/FYPA) fypa/kicad/extract.py at commit a2c931c,
+# brought up to date with FYPA at commit 2a038cd.
 # Changes are limited to import paths and the FYSA notes marked "FYSA:", so the
 # file can be diffed against FYPA when the shared import package is extracted.
 # AGPL-3.0-or-later; see NOTICE.
+# The file checks and size limits are from FYPA's fix/security-audit branch (from
+# commit a0b699c).
 """KiCad ``.kicad_pcb`` (+ optional ``.kicad_sch``) → :class:`ExtractedProject`.
 
 Adapts a KiCad 9 board (and, when present, its schematic) into the same frozen
@@ -45,9 +50,12 @@ from __future__ import annotations
 import logging
 import math
 import re
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
+from fysa.limits import MAX_NET_NUMBER, MAX_SLOT_STAMPS
+from fysa.safe_paths import on_other_share
 from fysa.importers.altium.extract import (
     NO_NET,
     NO_POLYGON,
@@ -60,8 +68,10 @@ from fysa.importers.altium.extract import (
     RawHole,
     RawNet,
     RawPad,
+    RawComponentBody,
     RawPcbComponent,
     RawRegionVertex,
+    RawText,
     RawSchComponent,
     RawShapeBasedRegion,
     RawStackPly,
@@ -193,8 +203,10 @@ def _rotate_local(px: float, py: float, deg: float) -> tuple[float, float]:
         gx = px·cos(-θ) - py·sin(-θ)
         gy = px·sin(-θ) + py·cos(-θ)
 
-    NOTE: rotation sign is the top field-verification risk for KiCad import; it
-    is exercised only by rotated footprints (the bundled example uses 0°).
+    The sign is verified on KiCad's own demo boards: with it, routed track
+    ends and vias land on the pads of 90° and 270° footprints on both sides
+    (bottom footprints are written already flipped, so no extra mirroring).
+    ``test_pad_position_rotation_sign`` pins it.
     """
     a = math.radians(-deg)
     ca, sa = math.cos(a), math.sin(a)
@@ -237,13 +249,17 @@ def _arc_from_three_points(
     return center, radius, math.degrees(a_start), math.degrees(a_end)
 
 
+_MAX_STITCH_LOOKS = 5_000_000
+
+
 def _stitch_outline(segments: list[tuple[Pt2D, Pt2D]]) -> tuple[Pt2D, ...]:
     """Greedily chain unordered edge segments into a single ordered polyline.
 
     Returns the ordered vertices of the largest chain found (endpoints matched
     within :data:`_OUTLINE_STITCH_TOL_MM`); an empty tuple when there are no
     segments. Robust to arbitrary segment order; good enough for the common
-    single closed outline.
+    single closed outline. Ends are looked up in a grid of the tolerance's
+    size, so an outline of many segments in any order stays quick.
     """
     if not segments:
         return ()
@@ -252,25 +268,45 @@ def _stitch_outline(segments: list[tuple[Pt2D, Pt2D]]) -> tuple[Pt2D, ...]:
     def close(p: Pt2D, q: Pt2D) -> bool:
         return (p.x - q.x) ** 2 + (p.y - q.y) ** 2 <= tol2
 
-    remaining = list(segments)
-    chain: list[Pt2D] = list(remaining.pop(0))
-    progressed = True
-    while remaining and progressed:
-        progressed = False
-        for i, (p, q) in enumerate(remaining):
+    def cell(p: Pt2D) -> tuple[int, int]:
+        return (math.floor(p.x / _OUTLINE_STITCH_TOL_MM),
+                math.floor(p.y / _OUTLINE_STITCH_TOL_MM))
+
+    grid: dict[tuple[int, int], dict[int, None]] = {}
+    for i, seg in enumerate(segments[1:], 1):
+        for end in seg:
+            grid.setdefault(cell(end), {})[i] = None
+
+    looked = 0
+    chain: deque[Pt2D] = deque(segments[0])
+    while looked < _MAX_STITCH_LOOKS:
+        near: set[int] = set()
+        for end in (chain[-1], chain[0]):
+            cx, cy = cell(end)
+            for x in (cx - 1, cx, cx + 1):
+                for y in (cy - 1, cy, cy + 1):
+                    near.update(grid.get((x, y), ()))
+        looked += len(near) + 1
+        for i in sorted(near):          # the first in file order wins
+            p, q = segments[i]
             if close(chain[-1], p):
                 chain.append(q)
             elif close(chain[-1], q):
                 chain.append(p)
             elif close(chain[0], q):
-                chain.insert(0, p)
+                chain.appendleft(p)
             elif close(chain[0], p):
-                chain.insert(0, q)
+                chain.appendleft(q)
             else:
                 continue
-            remaining.pop(i)
-            progressed = True
+            for end in (p, q):
+                grid[cell(end)].pop(i, None)
             break
+        else:
+            break
+    else:
+        log.warning("The board outline has too many overlapping edges; only "
+                    "part of it is used")
     return tuple(chain)
 
 
@@ -292,6 +328,11 @@ def _slot_stamp_centers(
     x2, y2 = center.x + ux * half, center.y + uy * half
     step = max(bore_mm / 2.0, 1e-3)
     n = max(2, int(math.ceil((2.0 * half) / step)) + 1)
+    if n > MAX_SLOT_STAMPS:
+        log.warning("Drill slot at (%.3f, %.3f) is %.4g mm long and %.4g mm "
+                    "wide; only part of it is drawn", center.x, center.y,
+                    major_mm, bore_mm)
+        n = MAX_SLOT_STAMPS
     out: list[Pt2D] = []
     for i in range(n):
         t = i / (n - 1)
@@ -342,6 +383,9 @@ class _NetTable:
             names[num] = n.atom(1, "") or ""
         self.numbered = bool(names)
         top = max(names) if names else 0
+        if top > MAX_NET_NUMBER:
+            raise ValueError(f"The board numbers a net {top}; the most FYPA "
+                             f"reads is {MAX_NET_NUMBER}")
         self._names: list[str] = [names.get(k, "") for k in range(top + 1)]
         self._by_name: dict[str, int] = {}
         for i, nm in enumerate(self._names):
@@ -471,6 +515,30 @@ def via_ipc4761_type(via: SNode, defaults: SNode | None = None) -> int:
     return 0
 
 
+def _board_tenting(setup: SNode | None) -> tuple[bool, bool]:
+    """FYSA: whether the board tents its vias, front and back: its
+    ``(tenting …)`` (KiCad 9: ``front`` / ``back`` / ``none``; KiCad 10:
+    ``(front yes)``), else KiCad 8's plot option ``(viasonmask yes)`` (vias
+    open), else KiCad's default, tented."""
+    n = setup.node("tenting") if setup is not None else None
+    if setup is not None and n is not None:
+        if n.node("front") is not None or n.node("back") is not None:
+            f, b = _front_back(setup, "tenting")
+            return f is True, b is True
+        return "front" in n.atoms, "back" in n.atoms
+    plot = setup.node("pcbplotparams") if setup is not None else None
+    if plot is not None and _flag(plot, "viasonmask") is True:
+        return False, False
+    return True, True
+
+
+def _via_tented(via: SNode, board: tuple[bool, bool], side: int) -> bool:
+    """FYSA: whether the solder mask covers *via* on *side* (0 front, 1
+    back): its own ``(tenting …)`` (KiCad 10), else the board's."""
+    own = _front_back(via, "tenting")[side]
+    return own if own is not None else board[side]
+
+
 # How a via treats copper layers it doesn't connect to (KiCad's padstack
 # "unconnected layer mode").
 VIA_KEEP_ALL = "keep_all"
@@ -507,8 +575,11 @@ def _unconnected_via_layers(vias: list, modes: list, stackup, tracks, arcs,
         return vias
     from dataclasses import replace
 
+    import numpy as np
+    from scipy.spatial import KDTree
     from shapely.geometry import Point, Polygon
     from shapely.prepared import prep
+    from fysa.geometry._pour_repair import is_valid
 
     order = [row.layer_id for row in stackup]
     name_of = {row.layer_id: row.name for row in stackup}
@@ -516,21 +587,32 @@ def _unconnected_via_layers(vias: list, modes: list, stackup, tracks, arcs,
     for r in regions:
         if r.polygon_index != NO_POLYGON and len(r.outline) >= 3:
             poly = Polygon([(v.pos.x, v.pos.y) for v in r.outline])
-            if not poly.is_valid:
+            if not is_valid(poly):
                 poly = poly.buffer(0)
             zones.setdefault((r.layer_id, r.net_index), []).append(prep(poly))
 
-    def ends(layer: int, net: int):
-        for t in tracks:
-            if t.layer_id == layer and t.net_index == net:
-                yield t.a
-                yield t.b
-        for a in arcs:
-            if a.layer_id == layer and a.net_index == net:
-                for ang in (a.start_angle_deg, a.end_angle_deg):
-                    r = math.radians(ang)
-                    yield Pt2D(a.center.x + a.radius_mm * math.cos(r),
-                               a.center.y + a.radius_mm * math.sin(r))
+    # Grouped once, so that each via only looks at its own net's copper.
+    end_points: dict[tuple[int, int], list[tuple[float, float]]] = {}
+    for t in tracks:
+        end_points.setdefault((t.layer_id, t.net_index), []).extend(
+            ((t.a.x, t.a.y), (t.b.x, t.b.y)))
+    for a in arcs:
+        for ang in (a.start_angle_deg, a.end_angle_deg):
+            r = math.radians(ang)
+            end_points.setdefault((a.layer_id, a.net_index), []).append(
+                (a.center.x + a.radius_mm * math.cos(r),
+                 a.center.y + a.radius_mm * math.sin(r)))
+    end_trees = {key: KDTree(pts) for key, pts in end_points.items()}
+    pad_rows: dict[tuple[int, int], list[tuple[float, float, float]]] = {}
+    for pd in pads:
+        pad_rows.setdefault((pd.layer_id, pd.net_index), []).append(
+            (pd.center.x, pd.center.y, max(pd.width_mm, pd.height_mm) / 2.0))
+    pad_arrays = {key: np.asarray(rows) for key, rows in pad_rows.items()}
+
+    def on_pad(layer: int, net: int, x: float, y: float) -> bool:
+        rows = pad_arrays.get((layer, net))
+        return rows is not None and bool(
+            (np.hypot(rows[:, 0] - x, rows[:, 1] - y) <= rows[:, 2]).any())
 
     out = []
     for via, (mode, zone_layers) in zip(vias, modes):
@@ -547,14 +629,11 @@ def _unconnected_via_layers(vias: list, modes: list, stackup, tracks, arcs,
             net = _via.net_index
             if net == NO_NET:
                 return False
-            if any(math.hypot(q.x - _c.x, q.y - _c.y) <= _r + 1e-6
-                   for q in ends(layer, net)):
+            tree = end_trees.get((layer, net))
+            if tree is not None and tree.query((_c.x, _c.y))[0] <= _r + 1e-6:
                 return True
-            if any(pd.net_index == net
-                   and pd.layer_id in (layer, MULTI_LAYER_PAD_LAYER_ID)
-                   and math.hypot(pd.center.x - _c.x, pd.center.y - _c.y)
-                   <= max(pd.width_mm, pd.height_mm) / 2.0
-                   for pd in pads):
+            if (on_pad(layer, net, _c.x, _c.y)
+                    or on_pad(MULTI_LAYER_PAD_LAYER_ID, net, _c.x, _c.y)):
                 return True
             if _zl is not None:
                 return name_of.get(layer) in _zl
@@ -751,16 +830,81 @@ class _CopperShapes:
                         component_index=comp, is_keepout=False))
 
 
+# FYSA: the silkscreen and solder mask layers, as Altium's layer ids (33 / 34
+# Top / Bottom Overlay, 37 / 38 Top / Bottom Solder): what is drawn there
+# becomes the board's silkscreen and its mask openings.
+_ART_LAYER_IDS = {"F.SilkS": 33, "B.SilkS": 34, "F.Mask": 37, "B.Mask": 38}
+
+
+class _LayerArt:
+    """FYSA: graphics on the silkscreen and mask layers, collected while the
+    file is read and turned into regions (filled shapes) and tracks (stroked
+    edges and lines) on those layers, with no net."""
+
+    def __init__(self) -> None:
+        self.items: list[tuple[int, list[list[Pt2D]], list[tuple[Pt2D, Pt2D]], float]] = []
+        self.texts: list[RawText] = []
+
+    @staticmethod
+    def layer_id(g: SNode) -> int | None:
+        return _ART_LAYER_IDS.get(g.s("layer") or "")
+
+    def add(self, layer_id: int, rings, segs, width: float) -> None:
+        if rings or segs:
+            self.items.append((layer_id, rings, segs, width))
+
+    def emit(self, regions: list, tracks: list) -> None:
+        for lid, rings, segs, w in self.items:
+            for ring in rings:
+                regions.append(RawShapeBasedRegion(
+                    outline=tuple(RawRegionVertex(pos=q) for q in ring),
+                    holes=(), layer_id=lid, net_index=NO_NET, kind=0,
+                    is_polygon_outline=False, is_keepout=False,
+                    is_board_cutout=False))
+            if w > 0.0:
+                for a, b in segs:
+                    tracks.append(RawTrack(
+                        a=a, b=b, width_mm=w, layer_id=lid, net_index=NO_NET,
+                        polygon_index=NO_POLYGON, is_polygon_outline=False,
+                        component_index=-1, is_keepout=False))
+
+    def add_text(self, t: SNode, text: str, center: Pt2D, rotation: float,
+                 component_index: int = -1, is_designator: bool = False) -> None:
+        """A text on a silkscreen layer, unless hidden."""
+        lid = self.layer_id(t)
+        if lid not in (33, 34) or not text or _text_hidden(t):
+            return
+        effects = t.node("effects")
+        font = effects.node("font") if effects is not None else None
+        size = font.node("size") if font is not None else None
+        height = size.f_at(0) if size is not None else 1.0
+        thick = font.f("thickness") if font is not None else 0.0
+        self.texts.append(RawText(
+            text=text, center=center, height_mm=height, rotation_deg=rotation,
+            layer_id=lid, component_index=component_index,
+            is_designator=is_designator, is_comment=False, is_mirrored=lid == 34,
+            stroke_width_mm=thick))
+
+
+def _text_hidden(t: SNode) -> bool:
+    """A KiCad text's hide flag, on the text or in its effects."""
+    if _flag(t, "hide") is True:
+        return True
+    effects = t.node("effects")
+    return effects is not None and _flag(effects, "hide") is True
+
+
 def _shape_touches_pad(rings, segs, width: float, pad: dict) -> bool:
     """True when a footprint shape overlaps the middle of a pad (a disc of the
     pad's smaller half-size) - enough to say whose net the shape carries."""
     from shapely.geometry import LineString, Point, Polygon
+    from fysa.geometry._pour_repair import is_valid
     c = pad["center"]
     disc = Point(c.x, c.y).buffer(
         max(1e-3, min(pad["width_mm"], pad["height_mm"]) / 2.0), quad_segs=4)
     for ring in rings:
         poly = Polygon([(q.x, q.y) for q in ring])
-        if not poly.is_valid:
+        if not is_valid(poly):
             poly = poly.buffer(0)
         if poly.intersects(disc):
             return True
@@ -845,11 +989,80 @@ def footprint_is_dnp(fp: SNode) -> bool:
     return attr is not None and "dnp" in attr.atoms
 
 
+def _footprint_body(fp: SNode, comp_index: int) -> RawComponentBody | None:
+    """FYSA: a footprint's 3D body, in KiCad's frame (flipped with the rest).
+
+    The outline is the courtyard's hull (``F.CrtYd`` / ``B.CrtYd``), else the
+    fabrication drawing's (``*.Fab``); the model is the first shown
+    ``(model ...)``, its path as written (``${VARS}`` unexpanded), with its
+    ``(offset)`` (or KiCad 5's ``(at)``, in inches), ``(rotate)`` and
+    ``(scale)``. KiCad stores no height: ``z_top_mm`` is 0 until a model
+    gives one."""
+    import shapely
+
+    at = fp.node("at")
+    fx, fy = (at.f_at(0), at.f_at(1)) if at else (0.0, 0.0)
+    frot = at.f_at(2) if at else 0.0
+    side = "B." if (fp.s("layer", 0, "F.Cu") or "").startswith("B.") else "F."
+    outline: tuple[Pt2D, ...] = ()
+    for layer in (side + "CrtYd", side + "Fab"):
+        pts: list[tuple[float, float]] = []
+        for tag in _FOOTPRINT_SHAPES:
+            for g in fp.nodes(tag):
+                if (g.s("layer") or "") != layer:
+                    continue
+                for key in ("start", "mid", "end", "center"):
+                    q = g.node(key)
+                    if q is not None:
+                        pts.append((q.f_at(0), q.f_at(1)))
+                if tag == "fp_circle" and g.node("center") and g.node("end"):
+                    c, e = _xy(g.node("center")), _xy(g.node("end"))
+                    r = math.hypot(e.x - c.x, e.y - c.y)
+                    pts.extend((c.x + dx, c.y + dy) for dx, dy in
+                               ((r, 0), (-r, 0), (0, r), (0, -r)))
+                if tag == "fp_rect" and g.node("start") and g.node("end"):
+                    a, b = _xy(g.node("start")), _xy(g.node("end"))
+                    pts.extend(((a.x, b.y), (b.x, a.y)))
+                pn = g.node("pts")
+                if pn is not None:
+                    pts.extend((q.x, q.y) for q in _pts_with_arcs(pn))
+        if len(pts) >= 3:
+            hull = shapely.MultiPoint(pts).convex_hull
+            if hull.geom_type == "Polygon" and hull.area > 1e-6:
+                ring = list(hull.exterior.coords)[:-1]
+                outline = tuple(Pt2D(fx + _rotate_local(x, y, frot)[0],
+                                     fy + _rotate_local(x, y, frot)[1]) for x, y in ring)
+                break
+    model, xf = "", ()
+    for m in fp.nodes("model"):
+        if "hide" in m.atoms[1:] or (m.s("hide") or "") == "yes":
+            continue
+        def xyz(tag: str, default: float, scale: float = 1.0,
+                node: SNode | None = m) -> tuple[float, float, float]:
+            n = node.node(tag) if node is not None else None
+            v = n.node("xyz") if n is not None else None
+            if v is None:
+                return (default, default, default)
+            return (v.f_at(0, default) * scale, v.f_at(1, default) * scale,
+                    v.f_at(2, default) * scale)
+        off = xyz("offset", 0.0) if m.node("offset") is not None else xyz("at", 0.0, 25.4)
+        model = m.atom(0, "") or ""
+        xf = (*off, *xyz("rotate", 0.0), *xyz("scale", 1.0))
+        break
+    if not outline and not model:
+        return None
+    return RawComponentBody(component_index=comp_index, outline=outline, z_bottom_mm=0.0,
+                            z_top_mm=0.0, source="kicad footprint", model=model,
+                            model_transform=xf)
+
+
 def _parse_footprint(
     fp: SNode,
     comp_index: int,
     net_index: _NetTable,
     shapes: _CopperShapes | None = None,
+    art: _LayerArt | None = None,
+    mask_margin: float = 0.0,
 ) -> tuple[RawPcbComponent, list[RawVia], list[RawHole], list[dict]]:
     """Parse one ``(footprint ...)`` into a component + its pad-derived records.
 
@@ -859,6 +1072,8 @@ def _parse_footprint(
     """
     if shapes is None:
         shapes = _CopperShapes()
+    if art is None:
+        art = _LayerArt()
     at = fp.node("at")
     fx, fy = (at.f_at(0), at.f_at(1)) if at else (0.0, 0.0)
     frot = at.f_at(2) if at else 0.0
@@ -988,12 +1203,25 @@ def _parse_footprint(
             pad_layer = _CopperShapes.ALL if is_tht else lid
             for kind, tag in zip(_SHAPE_KINDS, _BOARD_SHAPES):
                 for g in prims.nodes(tag):
-                    rings, segs, w = _shape_geometry(g, kind)
+                    rings, segs, stroke_width = _shape_geometry(g, kind)
                     shapes.add(pad_layer, pad_net,
                                [[pad_xf(q) for q in r] for r in rings],
-                               [(pad_xf(a), pad_xf(b)) for a, b in segs], w,
+                               [(pad_xf(a), pad_xf(b)) for a, b in segs], stroke_width,
                                comp_index)
+        # FYSA: the solder mask over the pad: open on a side whose mask layer
+        # the pad names, by its own margin, else the footprint's, else the
+        # board's.
+        pad_layers = set(pad.node("layers").atoms) if pad.node("layers") else set()
+        if pad.node("solder_mask_margin") is not None:
+            pad_margin = pad.f("solder_mask_margin")
+        elif fp.node("solder_mask_margin") is not None:
+            pad_margin = fp.f("solder_mask_margin")
+        else:
+            pad_margin = mask_margin
         pad_dicts.append({
+            "mask_open_top": bool(pad_layers & {"F.Mask", "*.Mask"}),
+            "mask_open_bottom": bool(pad_layers & {"B.Mask", "*.Mask"}),
+            "mask_expansion_mm": float(pad_margin),
             "center": center,
             "width_mm": w,
             "height_mm": h,
@@ -1051,6 +1279,32 @@ def _parse_footprint(
                 if net == NO_NET and (rings or segs):
                     shapes.netless += 1
                 shapes.add(glid, net, rings, segs, w, comp_index)
+            # FYSA: silkscreen and mask openings the footprint draws.
+            alid = _LayerArt.layer_id(g)
+            if alid is not None:
+                rings, segs, w = _shape_geometry(g, kind)
+                art.add(alid, [[fp_xf(q) for q in r] for r in rings],
+                        [(fp_xf(a), fp_xf(b)) for a, b in segs], w)
+    # FYSA: the footprint's texts on the silkscreen (KiCad 8+ properties,
+    # older fp_text): the reference is the designator. Their positions are
+    # the footprint's; their angles absolute, as the pads'.
+    for t in [*fp.nodes("property"), *fp.nodes("fp_text")]:
+        kind_tok = t.atom(0, "") or ""
+        text = t.atom(1, "") or ""
+        if t.tag == "property":
+            if kind_tok != "Reference":
+                continue
+            is_ref = True
+        else:
+            if kind_tok not in ("reference", "user"):
+                continue
+            is_ref = kind_tok == "reference"
+        if text == "${REFERENCE}" or is_ref:
+            text = designator or text
+        tat = t.node("at")
+        tx, ty = (tat.f_at(0), tat.f_at(1)) if tat else (0.0, 0.0)
+        art.add_text(t, text, fp_xf(Pt2D(tx, ty)), tat.f_at(2) if tat else 0.0,
+                     comp_index, is_ref)
     return comp, fp_vias, npth, pad_dicts
 
 
@@ -1316,8 +1570,12 @@ def _collect_symbols(root: SNode, path: Path,
     for sheet in root.nodes("sheet"):
         for p in sheet.nodes("property"):
             if p.atom(0) in ("Sheetfile", "Sheet file"):
-                sub = path.parent / (p.atom(1, "") or "")
-                if sub.exists():
+                name = p.atom(1, "") or ""
+                if on_other_share(name, path):
+                    log.warning("Skipped the sheet %s: it is on another computer", name)
+                    continue
+                sub = path.parent / name
+                if sub.is_file():
                     try:
                         _collect_symbols(sexpr.parse_file(sub), sub, out, dnp,
                                          seen, root_refs, power)
@@ -1456,6 +1714,12 @@ def extract_kicad_project(
     # --- vias ---
     vias: list[RawVia] = []
     via_modes: list[tuple[str, frozenset[str] | None]] = []
+    # FYSA: the board's mask margin, and its via tenting (a via's own, else the
+    # board's, see _board_tenting).
+    setup = pcb.node("setup")
+    mask_margin = setup.f("pad_to_mask_clearance") if setup is not None else 0.0
+    board_tent = _board_tenting(setup)
+    art = _LayerArt()
     for via in pcb.nodes("via"):
         layers = via.node("layers")
         lnames = layers.atoms if layers else []
@@ -1469,6 +1733,9 @@ def extract_kicad_project(
             layer_end=le if le is not None else LAYER_ID_BOTTOM,
             net_index=nets.of(via, "via net"),
             ipc4761_via_type=via_ipc4761_type(via, pcb.node("setup")),
+            mask_open_top=not _via_tented(via, board_tent, 0),
+            mask_open_bottom=not _via_tented(via, board_tent, 1),
+            mask_expansion_mm=float(mask_margin),
         ))
         via_modes.append(via_layer_mode(via))
 
@@ -1487,8 +1754,14 @@ def extract_kicad_project(
             unfilled_nets.append(zone.s("net_name") or "(no net)")
             continue
         for fpoly in filled:
-            lid = kicad_layer_to_fypa_id(fpoly.s("layer") or zone.s("layer") or "")
+            lname = fpoly.s("layer") or zone.s("layer") or ""
+            lid = kicad_layer_to_fypa_id(lname)
             if lid is None:
+                # FYSA: a zone filled on a mask or silkscreen layer.
+                alid = _ART_LAYER_IDS.get(lname)
+                pts_node = fpoly.node("pts")
+                if alid is not None and pts_node is not None:
+                    art.add(alid, [_pts_with_arcs(pts_node)], [], 0.0)
                 continue
             pts_node = fpoly.node("pts")
             if pts_node is None:
@@ -1514,13 +1787,18 @@ def extract_kicad_project(
 
     # --- footprints → components + pads + npth holes ---
     pcb_components: list[RawPcbComponent] = []
+    bodies: list[RawComponentBody] = []  # FYSA
     pads: list[RawPad] = []
     npth_holes: list[RawHole] = []
     dnp: set[str] = set()
     for fp in pcb.nodes("footprint"):
         idx = len(pcb_components)
-        comp, fp_vias, npth, pad_dicts = _parse_footprint(fp, idx, nets, shapes)
+        comp, fp_vias, npth, pad_dicts = _parse_footprint(fp, idx, nets, shapes, art,
+                                                          mask_margin)
         pcb_components.append(comp)
+        body = _footprint_body(fp, idx)  # FYSA
+        if body is not None:
+            bodies.append(body)
         if footprint_is_dnp(fp) and comp.designator:
             dnp.add(comp.designator)
         npth_holes.extend(npth)
@@ -1548,6 +1826,17 @@ def extract_kicad_project(
                 rings, segs, w = _shape_geometry(g, kind)
                 shapes.add(glid, nets.of(g, "shape net") if g.node("net")
                            else NO_NET, rings, segs, w)
+            # FYSA: board graphics on the silkscreen and mask layers.
+            alid = _LayerArt.layer_id(g)
+            if alid is not None:
+                rings, segs, w = _shape_geometry(g, kind)
+                art.add(alid, rings, segs, w)
+    for t in pcb.nodes("gr_text"):     # FYSA: free texts on the silkscreen
+        tat = t.node("at")
+        art.add_text(t, t.atom(0, "") or "",
+                     Pt2D(tat.f_at(0), tat.f_at(1)) if tat else Pt2D(0.0, 0.0),
+                     tat.f_at(2) if tat else 0.0)
+    art.emit(shape_based_regions, tracks)
 
     # --- stackup ---
     for lid, *_ in shapes.items:
@@ -1606,12 +1895,13 @@ def extract_kicad_project(
         compiled_netlist=None,
         board_origin_mm=Pt2D(0.0, 0.0),
         board_outline=board_outline,
-        texts=(),
+        texts=tuple(art.texts),  # FYSA
         npth_holes=tuple(npth_holes),
         load_notes=tuple(load_notes),
         not_fitted_designators=not_fitted,
         power_port_nets=power_nets,
         stack_plies=_parse_stack_plies(pcb),  # FYSA
+        component_bodies=tuple(bodies),  # FYSA
     ))
 
 
@@ -1669,6 +1959,9 @@ def _to_fypa_frame(proj: ExtractedProject) -> ExtractedProject:
         board_outline=tuple(_flip_pt(p) for p in proj.board_outline),
         npth_holes=tuple(replace(h, center=_flip_pt(h.center))
                          for h in proj.npth_holes),
+        texts=tuple(replace(t, center=_flip_pt(t.center)) for t in proj.texts),  # FYSA
+        component_bodies=tuple(replace(b, outline=tuple(_flip_pt(p) for p in b.outline))
+                               for b in proj.component_bodies),  # FYSA
     )
 
 

@@ -1,3 +1,5 @@
+# Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/importers/altium/variants.py at commit b2ab0a4,
+# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
 # Copied from FYPA (github.com/anarthrous-eda/FYPA) fypa/altium/variants.py at commit a2c931c.
 # Changes are limited to import paths, so the file can be diffed against FYPA
 # when the shared import package is extracted. AGPL-3.0-or-later; see NOTICE.
@@ -263,11 +265,13 @@ def variant_metadata(loaded) -> dict | None:
     on_board = {c.designator.upper()
                 for c in getattr(getattr(loaded, "extracted", None),
                                  "pcb_components", ()) or ()}
+    from fysa.importers.allegro import is_allegro_path
     from fysa.importers.kicad import is_kicad_path
     prj = getattr(getattr(loaded, "extracted", None), "prjpcb_path", None)
     return {
         # The design's tool, for the picker's wording ("KiCad default").
-        "tool": "KiCad" if is_kicad_path(prj) else "Altium",
+        "tool": ("KiCad" if is_kicad_path(prj) else
+                 "Allegro" if is_allegro_path(prj) else "Altium"),
         "requested": choice.requested,          # None = follow Altium
         "name": choice.name,                    # "" = base design
         "label": choice.label,

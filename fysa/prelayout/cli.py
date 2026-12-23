@@ -17,6 +17,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from fysa.atomic_write import write_text
 from fysa.prelayout.topology import CORNERS, ENGINES, EXTENSION, Topology, coerce, spec
 
 
@@ -45,7 +46,7 @@ def add_parser(sub) -> None:
                     "waveforms, eyes)")
     sp.add_argument("--html", type=Path, help="Write the same report as one HTML file")
     sp = ws.add_parser("from-board", help="A board signal or differential pair as a topology")
-    sp.add_argument("design", type=Path, help="Altium .PrjPcb / .PcbDoc or KiCad .kicad_pcb")
+    sp.add_argument("design", type=Path, help="Altium .PrjPcb / .PcbDoc, KiCad .kicad_pcb or Allegro .brd")
     sp.add_argument("file", type=Path, help=f"The {EXTENSION} file to write")
     g = sp.add_mutually_exclusive_group(required=True)
     g.add_argument("--net", help="A net of the signal (its extended net is taken)")
@@ -111,7 +112,7 @@ def run(args: argparse.Namespace) -> int:
         return 2
     print(format_result(res))
     if args.csv:
-        args.csv.write_text(res.to_csv(), encoding="utf-8")
+        write_text(args.csv, res.to_csv())
         print(f"Wrote {args.csv}")
     if args.plot:
         plot_result(res, args.plot)

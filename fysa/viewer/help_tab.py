@@ -41,7 +41,7 @@ SECTIONS: tuple[tuple[str, str], ...] = (
     ("Getting started", """
 <ol>
 <li><b>File &gt; Open Design</b> (<kbd>Ctrl</kbd>+<kbd>O</kbd>): an Altium <i>.PrjPcb</i>
-or <i>.PcbDoc</i>, or a KiCad <i>.kicad_pcb</i>. No board to hand? <b>File &gt; Open
+or <i>.PcbDoc</i>, a KiCad <i>.kicad_pcb</i> or an Allegro <i>.brd</i>. No board to hand? <b>File &gt; Open
 Example</b> opens a small one that ships with FYSA.</li>
 <li>Read the <b>Checklist</b> tab: what the design does not say and FYSA has filled
 with a default, most important first, each with a button to the tab that sets it.</li>
@@ -152,6 +152,22 @@ double-click shows a signal on the board.</p>
 <p>The layers and dielectrics read from the design. Edit a thickness, Dk or Df to
 override it (saved in the project); &#9998; marks an override, * a Dk the design did
 not store.</p>
+"""),
+    ("Allegro boards", """
+<p><b>File &gt; Open Design…</b> also opens a Cadence Allegro board file (<i>.brd</i>,
+Allegro 16.0 to 17.5) directly, with no Allegro install. Files from Allegro 18.0 and
+later, and from before 16.0, are refused with a message naming the version; save such a
+board as 17.x in Allegro. Eagle also uses <i>.brd</i>: FYSA tells the two apart from the
+file's first bytes.</p>
+<p><b>Stackup.</b> The file's layer thicknesses and materials are not read yet, so the
+board opens with a default stackup (1 oz copper, 1.6 mm board). Type the real one on the
+<i>Stackup</i> tab before you trust an impedance; the Checklist keeps the item open until
+you do.</p>
+<p><b>Plane layers.</b> Allegro stores a negative plane as its outline only; FYSA cuts
+each pad's and via's antipad out of the plane where they are on another net, and joins
+pads of the plane's own net to it solidly.</p>
+<p>There is no schematic. Not affiliated with or endorsed by Cadence. Allegro is a
+trademark of Cadence Design Systems.</p>
 """),
     ("Simulation", """
 <p>The setup every simulation uses, on three pages:</p>

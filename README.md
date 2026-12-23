@@ -1,7 +1,7 @@
 # FYSA - FEM Y-parameter Signal Analyser
 
 **Free, open-source signal-integrity (SI) analysis for PCBs.** FYSA reads an
-Altium or KiCad design directly and tells you how much noise reaches your
+Altium, KiCad or Cadence Allegro design directly and tells you how much noise reaches your
 sensitive signals, by which path (crosstalk, the supply, the return path),
 and whether your fast signals arrive cleanly and on time.
 
@@ -106,7 +106,7 @@ On Linux or macOS, or to work on the code, see
 ## Quick start
 
 1. **Open your design.** *File > Open Design* (`Ctrl+O`): an Altium
-   `.PrjPcb` or `.PcbDoc`, or a KiCad `.kicad_pcb`.
+   `.PrjPcb` or `.PcbDoc`, a KiCad `.kicad_pcb` or an Allegro `.brd`.
 2. **Read the Checklist tab.** It lists what the design does not say (a Dk,
    which signals matter, target impedances, driver models) with a button to
    the tab that sets each. An analysis is ready when nothing of high or
@@ -314,6 +314,17 @@ the file. No KiCad installation is needed - FYSA reads the S-expression files
 itself. See [`ExampleDesigns/KiCad_Sandbox/`](ExampleDesigns/KiCad_Sandbox)
 for a minimal example.
 
+## Allegro boards
+
+FYSA opens a Cadence Allegro `.brd` (16.0 to 17.5) with no Allegro install,
+through [allegro-brd-decoder](https://github.com/anarthrous-eda/allegro-brd-decoder).
+The board's layer thicknesses and materials are not read yet: it opens with a
+default stackup (1 oz copper, 1.6 mm), so type the real one on the *Stackup*
+tab before you trust an impedance; the Checklist keeps the item open until you
+do. There is no schematic. Newer (18.0+) and older (pre-16.0) files are refused
+by name. Not affiliated with or endorsed by Cadence. Allegro is a trademark of
+Cadence Design Systems.
+
 ## Running from source
 
 FYSA uses [uv](https://docs.astral.sh/uv/) for dependency and Python-version
@@ -396,7 +407,8 @@ python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels
 `--json`: the whole result as one JSON document on standard output, with the
 settings and assumptions it rests on (progress goes to standard error). With
 `--fail-exit` they exit with status 1 when something fails or is flagged, as
-`report --fail-exit` does:
+`report --fail-exit` does. `report --json` without an output file prints the
+report's numbers and writes no report:
 
 ```sh
 python FYSA.py gaps    YourBoard.PrjPcb --for channels --fail-exit   # is the setup complete?
@@ -408,11 +420,15 @@ python FYSA.py channel YourBoard.PrjPcb --json --fail-exit > channels.json
 `.PcbDoc` is accepted in place of the `.PrjPcb` when you don't have the
 project; use the `.PrjPcb` whenever you have it.
 
+A design or its `.fysa` that names a file on another computer is refused,
+because Windows would sign in to that computer with your account. Add
+`--allow-share //server/share` when you know the server.
+
 ## Project file and cache
 
 Everything you set up - tags, rules, settings, models, stackup overrides,
 class targets and profiles, dismissed checklist items, scenarios - is saved on every change in a small `<design>.fysa` JSON file
-beside the design. It never modifies the Altium or KiCad files.
+beside the design. It never modifies the design's own files.
 
 FYSA was called TYSA before. A `<design>.tysa` from then is still opened
 when there is no `<design>.fysa` (the next save writes the `.fysa`), and
