@@ -293,6 +293,10 @@ class ViewCube(QWidget):
         """The cube shows in 3D only, and neither control without a board."""
         on = self.viewer.has_board()
         self.setVisible(on and self.win.view3d_act.isChecked())
+        # The messages in this corner stack above the cube.
+        toasts = getattr(self.win, "_toast_bar", None)
+        if toasts is not None:
+            toasts._place()
         self.flip.setVisible(on)
         self.position()
 

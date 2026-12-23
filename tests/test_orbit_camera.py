@@ -277,8 +277,9 @@ def test_scale_bar_keeps_clear_of_the_legend(canvas):
     box, bar, label = canvas.scale_bar_layout()
     assert (bar, label) == (pytest.approx(100.0), "10 mm")
     assert box.center().x() == pytest.approx(200.0)
-    canvas.resize(700, 300)
     canvas.legend = [("#ff0000", "A label wide enough to reach towards the middle")]
+    # Its width in pixels depends on the fonts of the computer.
+    canvas.resize(int(canvas._legend_rect().right() * 1.6), 300)
     box = canvas.scale_bar_layout()[0]
     assert box.left() > canvas._legend_rect().right()
     canvas.show_scale_bar = False

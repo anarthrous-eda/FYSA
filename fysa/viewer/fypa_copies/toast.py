@@ -1,5 +1,6 @@
 # Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/viewer/fypa_copies/toast.py at commit b2ab0a4,
-# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
+# with names changed for FYSA, and the cards kept above its view cube. AGPL-3.0-or-later;
+# see NOTICE.
 # Copied from FYPA (github.com/anarthrous-eda/FYPA) fypa/viewer/toast.py at commit 9a991e6;
 # its progress cards (ToastBar.progress / end_progress) brought over at d48cd93.
 # Changes: import paths, swiping a card off to the right, and help tip cards
@@ -767,7 +768,12 @@ class ToastBar(QObject):
         for anchor in (getattr(win, "_gl_viewer", None),
                        getattr(win, "tabs", None), win.centralWidget()):
             if isinstance(anchor, QWidget) and anchor.isVisible():
-                return anchor.mapTo(win, anchor.rect().bottomRight())
+                corner = anchor.mapTo(win, anchor.rect().bottomRight())
+                # FYSA: above the view cube, which has the board view's corner in 3D.
+                cube = getattr(win, "view_cube", None)
+                if isinstance(cube, QWidget) and cube.isVisible():
+                    corner.setY(cube.mapTo(win, cube.rect().topRight()).y())
+                return corner
         return win.rect().bottomRight()
 
     def _place(self) -> None:

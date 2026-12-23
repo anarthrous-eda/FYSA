@@ -726,3 +726,19 @@ def test_scale_bar_setting_is_kept(window):
     prefs.save_show_scale_bar(True)
     window.apply_saved_prefs()
     assert window.canvas.show_scale_bar
+
+
+def test_messages_stack_above_the_view_cube(window):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    window.tabs.setCurrentWidget(window.board_page)
+    window.view3d_act.setChecked(True)
+    window.statusBar().showMessage("Saved", 5000)
+    QTest.qWait(20)
+    card = window._toast_bar._status
+    cube = window.view_cube
+    assert card.isVisible() and cube.isVisible()
+    top = cube.mapTo(window, QPoint(0, 0)).y()
+    assert card.y() + card.height() <= top
+    window.view3d_act.setChecked(False)
+    assert card.y() + card.height() > top
