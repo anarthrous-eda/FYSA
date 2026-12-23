@@ -73,6 +73,7 @@ from fysa.viewer.about import add_website_actions, show_about
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.plain_text import plain
 from fysa.viewer.share_prompt import apply_allowed_shares, ask_shares
+from fysa.viewer.update_ui import update_session
 from fysa.viewer.prelayout.ibis_picker import IbisPicker
 from fysa.viewer.prelayout.inspector import Inspector
 from fysa.viewer.prelayout.results import ResultsPanel
@@ -575,6 +576,7 @@ class PrelayoutWindow(TitledWindow):
         self._act(h, "What-if &Help", self.show_help, QKeySequence("F1"))
         h.addSeparator()
         add_website_actions(h, self)
+        self._act(h, "Check for &Updates…", lambda: update_session().check_now(self))
         self._act(h, "&About FYSA", lambda: show_about(self))
 
     def _build_toolbar(self) -> None:

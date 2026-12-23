@@ -312,6 +312,16 @@ What-if's Live engine re-runs to a file, to use on another computer or across a 
 recent designs and what is saved with a design stay out. <b>Import Settings…</b> reads
 one back: it lists the settings that differ from yours, untick any to keep, and nothing
 changes before OK. A file from another tool (FYTA, FYPA) is imported in that tool.</p>
+<p>A FYSA set up with its Windows installer looks for a new version on GitHub at most once a
+day. It asks before it downloads or installs anything, and shows the release notes and the
+download size. <b>Later</b> asks again another day; <b>Skip this version</b> waits for the next
+one. <i>Help &gt; Check for Updates</i> looks straight away, and offers a skipped version again.
+Settings turns the automatic check off and picks the <b>Update channel</b>: <b>Stable</b> for
+finished releases, <b>Pre-release</b> for test versions of the next one too, or <b>Latest
+commit</b> for the newest code that passed the tests, which can be unfinished. FYSA won't
+update while a run, report, import or other task is going, or while another FYSA window or
+command is open. The version in the zip, and FYSA run from source, don't update
+themselves.</p>
 """),
     ("Design changed on disk", """
 <p>After you save the design in Altium or KiCad, FYSA notices when it comes back to the

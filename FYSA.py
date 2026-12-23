@@ -73,6 +73,14 @@ if __name__ == "__main__":
 
     multiprocessing.freeze_support()
 
+    # An installed build is also started by its installer, to finish an
+    # install, update or uninstall. Answer that before loading the program.
+    # After freeze_support(), so worker processes never get here.
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        from fysa.updates import run_startup_hook
+
+        run_startup_hook()
+
     if opens_a_window(sys.argv[1:]):
         load_behind_splash()
 

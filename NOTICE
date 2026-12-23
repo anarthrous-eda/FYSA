@@ -49,6 +49,11 @@ FYPA source in its header:
   fysa/spreadsheet.py                  <- fypa/spreadsheet.py
   fysa/app_dirs.py                     <- fypa/app_dirs.py
   fysa/surface_format.py               <- fypa/surface_format.py
+  fysa/updates.py                      <- fypa/updates.py
+  fysa/update_guard.py                 <- fypa/update_guard.py
+  fysa/viewer/update_ui.py             <- fypa/viewer/update_ui.py (adapted)
+  packaging/release_version.py         <- packaging/release_version.py
+  .github/workflows/                   <- .github/workflows/ (adapted)
   fysa/startup.py                      <- fypa/startup.py
   fysa/splash.py                       <- fypa/splash.py
   fysa/examples.py                     <- fypa/examples.py (working_copy)
@@ -68,6 +73,7 @@ License v3.0 or later. Each such file names both in its header. These files are
 FYTA's own:
 
   fysa/importers/allegro/              <- fyta/importers/allegro/
+  packaging/ci_passed.py               <- packaging/ci_passed.py (its rule is FYPA's)
   fysa/viewer/about.py                 <- fyta/viewer/about.py
   fysa/viewer/colour_schemes.py        <- fyta/viewer/colour_schemes.py
   fysa/viewer/example_open.py          <- fyta/viewer/example_open.py

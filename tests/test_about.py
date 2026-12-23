@@ -48,8 +48,8 @@ def test_launcher_help_menu_has_website_and_about(monkeypatch):
     lw = launcher.LauncherWindow()
     acts = [a for a in _help_menu(lw).actions() if not a.isSeparator()]
     assert [a.text() for a in acts] == [
-        "FYSA &website", "&About FYSA"]
-    acts[1].trigger()
+        "FYSA &website", "Check for &Updates…", "&About FYSA"]
+    acts[2].trigger()
     assert shown == [lw]
     lw.close()
 

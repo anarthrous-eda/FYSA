@@ -90,15 +90,38 @@ one.
 
 ## Download
 
-Windows, no Python needed. Get `FYSA_v<version>.zip` from the
-[latest release](https://github.com/anarthrous-eda/FYSA/releases/latest),
-extract it somewhere permanent, and double-click `FYSA.exe`.
+Windows, no Python needed. Every release is on the
+[releases page](https://github.com/anarthrous-eda/FYSA/releases), the
+[latest](https://github.com/anarthrous-eda/FYSA/releases/latest) first. A
+release without an installer predates it: use its zip (see *Without installing*
+below).
 
-- On first launch Windows SmartScreen shows a blue warning: click
-  **More info**, then **Run anyway**. The exe is unsigned; this is a one-time
-  prompt per machine.
-- Keep `FYSA.exe` and the `_internal\` folder together. Make a desktop
-  shortcut rather than moving the exe.
+**Installing.** Download `Anarthrous.FYSA-win-Setup.exe` from the release and
+run it. It installs FYSA for your user account, without administrator rights,
+and adds shortcuts to the desktop and Start menu.
+
+- Windows SmartScreen may show a blue warning, because the installer is
+  unsigned: click **More info**, then **Run anyway**.
+- To uninstall, use *Windows Settings > Apps > Installed apps*. Your settings,
+  caches and example copies stay.
+
+**Updates.** An installed FYSA looks for a new version on GitHub at most once
+a day, and asks before it downloads or installs anything. *Help > Check for
+Updates* looks straight away. The *Settings* tab turns the automatic check off
+and picks the channel:
+
+| Channel | You are offered |
+|---------|-----------------|
+| Stable (the default) | Finished releases |
+| Pre-release | Test versions of the next release, and finished releases |
+| Latest commit | The newest code that passed the tests; it can be unfinished |
+
+FYSA won't update while a run or another task is going, or while another FYSA
+window or command is open.
+
+**Without installing.** `FYSA_v<version>.zip`, in every release, is the whole
+program: extract it somewhere permanent and double-click `FYSA.exe`. Keep
+`FYSA.exe` and the `_internal\` folder together. It doesn't update itself.
 
 On Linux or macOS, or to work on the code, see
 [Running from source](#running-from-source).
@@ -366,7 +389,7 @@ Day-to-day commands:
 
 ```sh
 uv run python FYSA.py gui path\to\YourBoard.PrjPcb   # run the app
-uv run pytest                                        # test suite
+uv run pytest -n 4 --dist loadfile                   # test suite
 uv run ruff check .                                  # lint
 uv run ty check                                      # type check
 ```

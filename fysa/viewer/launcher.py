@@ -174,9 +174,17 @@ class LauncherWindow(TitledWindow):
         m.addAction(act)
         h = self.menuBar().addMenu("&Help")
         add_website_actions(h, self)
+        act = QAction("Check for &Updates…", self)
+        act.setToolTip("See whether a newer version of FYSA is available")
+        act.triggered.connect(self._on_check_updates)
+        h.addAction(act)
         act = QAction("&About FYSA", self)
         act.triggered.connect(self._on_about)
         h.addAction(act)
+
+    def _on_check_updates(self) -> None:
+        from fysa.viewer.update_ui import update_session
+        update_session().check_now(self)
 
     def _on_about(self) -> None:
         from fysa.viewer.about import show_about
@@ -363,6 +371,8 @@ class LauncherWindow(TitledWindow):
         w = QWidget()
         f = QFormLayout(w)
         self.theme_combo, self.scheme_combo = add_theme_controls(f)
+        from fysa.viewer.update_ui import add_update_controls
+        self.update_channel_combo = add_update_controls(f, self)
         return w
 
     def apply_theme(self) -> None:

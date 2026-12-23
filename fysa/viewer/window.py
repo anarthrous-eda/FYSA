@@ -112,6 +112,7 @@ from fysa.viewer.prefs import (
     load_tag_colour,
     save_tag_colour,
 )
+from fysa.viewer.update_ui import add_update_controls, update_session
 from fysa.xnets import (
     DEFAULT_MAX_SERIES_OHM,
     DEFAULT_MIN_SERIES_FARAD,
@@ -389,6 +390,10 @@ class FysaWindow(TitledWindow):
         h.addAction(act)
         h.addSeparator()
         add_website_actions(h, self)
+        act = QAction("Check for &Updates…", self)
+        act.setToolTip("See whether a newer version of FYSA is available")
+        act.triggered.connect(lambda: update_session().check_now(self))
+        h.addAction(act)
         act = QAction("&About FYSA", self)
         act.triggered.connect(self._on_about)
         h.addAction(act)
@@ -911,6 +916,10 @@ class FysaWindow(TitledWindow):
         self.variant_combo.activated.connect(self._on_variant)
         f.addRow("Variant", self.variant_combo)
         outer.addWidget(g)
+
+        g = QGroupBox("Updates")
+        self.update_channel_combo = add_update_controls(QFormLayout(g), self)
+        outer.addWidget(g)
         outer.addStretch(1)
         return w
 
@@ -921,7 +930,7 @@ class FysaWindow(TitledWindow):
         lay = QVBoxLayout(g)
         note = QLabel("Save FYSA's settings to a file, or read them from one, to use the same "
                       "settings on another computer or across a team. Theme, colour scheme, aggressor and "
-                      "victim colours, table export and What-if's Live re-runs; not recent "
+                      "victim colours, the scale bar, table export and What-if's Live re-runs; not recent "
                       "designs, nor what is saved with a design. You see what an import "
                       "changes before it does.")
         note.setWordWrap(True)
@@ -1221,14 +1230,17 @@ class FysaWindow(TitledWindow):
         for x in self.tags.conflicts:
             log.warning("%s is tagged both aggressor and victim; the tag is not used.", x)
 
-    def _save_project(self) -> None:
+    def _save_project(self) -> bool:
+        """Save the setup beside the design. False when that failed."""
         if self.project is None or self.design is None:
-            return
+            return True
         try:
             where = save_beside(self.project, self.design)
             self.statusBar().showMessage(f"Saved {where.name}", 3000)
         except OSError as e:
             log.error("Could not save the project: %s", e)
+            return False
+        return True
 
     def _xnet(self, name: str | None) -> ExtendedNet | None:
         if name is None or self.xnets is None:

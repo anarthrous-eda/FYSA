@@ -127,3 +127,18 @@ def test_every_shipped_example_opens_from_its_copy(monkeypatch, tmp_path):
         assert copy == tmp_path / path.parent.name / path.name
         assert examples._hashes(copy.parent) == examples._hashes(path.parent)
 
+
+
+def test_updates_are_off_in_a_source_checkout():
+    """Neither needs the velopack package, which only Windows installs."""
+    from fysa import updates
+    updates.run_startup_hook()
+    with pytest.raises(updates.UpdatesUnavailable):
+        updates.check("stable")
+
+
+def test_startup_hook_without_velopack(monkeypatch):
+    from fysa import updates
+    monkeypatch.setattr(updates, "is_packaged_windows", lambda: True)
+    monkeypatch.setitem(sys.modules, "velopack", None)
+    updates.run_startup_hook()

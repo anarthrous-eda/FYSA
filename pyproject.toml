@@ -46,6 +46,9 @@ dependencies = [
     "matplotlib==3.10.9",
     # --- Frameless window: the menu bar in the title bar (viewer/title_bar.py, from FYTA) ---
     "pysidesix-frameless-window==0.8.2",
+    # --- Windows installer and updates (fysa/updates.py) ---
+    # Used only by a packaged Windows build; a source checkout runs without it.
+    "velopack==1.2.161; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -110,6 +113,10 @@ ignore = [
 "fysa/units.py" = ["B"]
 "fysa/geometry/*.py" = ["B"]
 "fysa/viewer/fypa_copies/*.py" = ["B"]
+
+[tool.ty.analysis]
+# velopack is installed only on Windows.
+allowed-unresolved-imports = ["velopack", "velopack.**"]
 
 [tool.ty.src]
 # FYPA excludes its importers and geometry from ty too (pre-typed code), and
