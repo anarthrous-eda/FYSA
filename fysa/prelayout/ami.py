@@ -59,6 +59,8 @@ from pathlib import Path
 
 import numpy as np
 
+from fysa.safe_paths import on_other_share
+
 log = logging.getLogger(__name__)
 
 #: Cap on the samples fed through AMI_GetWave for one receiver.
@@ -252,6 +254,9 @@ def pick_executable(executables, base: Path) -> tuple[Path, Path] | None:
         if not p.startswith(osname[:5]) and not (osname == "darwin" and "mac" in p):
             continue
         if not p.endswith(str(bits)) and str(bits) not in p:
+            continue
+        if on_other_share(lib, base) or on_other_share(ami, base):
+            log.warning("The algorithmic model %s is on another computer; it is not loaded", lib)
             continue
         best = (base / lib, base / ami)
         break

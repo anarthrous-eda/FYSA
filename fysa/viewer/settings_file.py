@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from fysa import __version__
+from fysa.atomic_write import write_text
 from fysa.viewer import prefs
 from fysa.viewer.prelayout import settings_tab as whatif_prefs
 
@@ -167,7 +168,7 @@ def export_settings(path: str | Path) -> Path:
     doc = {"format": FORMAT, "version": VERSION, "app": f"FYSA {__version__}",
            "exported": datetime.now().isoformat(timespec="seconds"),
            "settings": current_settings()}
-    p.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_text(p, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
     return p
 
 

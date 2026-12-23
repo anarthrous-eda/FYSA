@@ -365,6 +365,8 @@ def load_or_build_features(board: Board, cache_dir, read_cache: bool = True) -> 
     import hashlib
     import logging
     import pickle
+
+    from fysa.atomic_write import replacing
     from pathlib import Path
 
     from fysa.viewer.copper import _copper_fingerprint
@@ -392,11 +394,9 @@ def load_or_build_features(board: Board, cache_dir, read_cache: bool = True) -> 
     if fp is not None and path is not None:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            with open(tmp, "wb") as f:
+            with replacing(path) as f:
                 pickle.dump(fp, f, protocol=pickle.HIGHEST_PROTOCOL)
                 pickle.dump(feats, f, protocol=pickle.HIGHEST_PROTOCOL)
-            tmp.replace(path)
         except Exception as e:  # noqa: BLE001
             log.warning("Couldn't write the features cache (%s); ignoring.", e)
     return feats

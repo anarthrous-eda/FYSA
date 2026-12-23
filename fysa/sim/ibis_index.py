@@ -31,6 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from fysa.atomic_write import write_text
 from fysa.sim.ibis import (
     Component,
     IbisFile,
@@ -280,7 +281,7 @@ def _open_indexed(p: Path, st, cache_dir: Path | None,
         data.update(version=_INDEX_VERSION, size=st.st_size, mtime_ns=st.st_mtime_ns)
         try:
             ipath.parent.mkdir(parents=True, exist_ok=True)
-            ipath.write_text(json.dumps(data), encoding="utf-8")
+            write_text(ipath, json.dumps(data))
         except OSError as e:
             log.debug("could not write the IBIS index %s: %s", ipath, e)
     # The non-model text (header, components, selectors) is small: parse it.

@@ -51,6 +51,16 @@ def test_cli_report_fail_exit(tmp_path, capsys):
     assert main(["report", str(SANDBOX), str(out)]) == 0
 
 
+def test_cli_report_json_alone_prints_the_numbers(tmp_path, capsys, monkeypatch):
+    import json
+    monkeypatch.chdir(tmp_path)
+    assert main(["report", str(SANDBOX), "--json", "--target", "30"]) == 0
+    assert json.loads(capsys.readouterr().out)["project_name"]
+    assert list(tmp_path.iterdir()) == []
+    assert main(["report", str(SANDBOX)]) == 2          # nothing asked for
+    assert "--json" in capsys.readouterr().err
+
+
 def test_report_coupling_section(tmp_path):
     from fysa.scan import run_phase1
 

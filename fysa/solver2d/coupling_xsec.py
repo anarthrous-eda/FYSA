@@ -31,6 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
+from fysa.atomic_write import replacing
 from fysa.importers.altium.extract import STACK_PLY_COPPER
 from fysa.solver2d.board_xsec import build_trace_section
 from fysa.solver2d.fem import CrossSection, Slab, Strip
@@ -222,10 +223,8 @@ def save_curves(curves: CouplingCurves, cache_dir: Path | None) -> None:
     path = Path(cache_dir) / CACHE_NAME
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        with open(tmp, "wb") as f:
+        with replacing(path) as f:
             pickle.dump({"key": stackup_key(curves.st), "same": curves.same,
                          "broad": curves.broad}, f, protocol=pickle.HIGHEST_PROTOCOL)
-        tmp.replace(path)
     except OSError as e:
         log.warning("Couldn't save coupling curves (%s)", e)

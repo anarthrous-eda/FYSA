@@ -21,9 +21,11 @@ stackup overrides, extended-net rules and tags; options override it. Only
 ``path`` take ``--json``: the full result on stdout as one JSON document
 (:mod:`fysa.cli_json`), with progress on stderr. With ``--fail-exit`` they
 exit with status 1 when something fails or is flagged; a missing design or
-bad arguments exit with 2.
+bad arguments exit with 2. ``report --json`` without an output file prints the
+report's numbers the same way and writes no report.
 
-DESIGN is an Altium .PrjPcb / .PcbDoc or a KiCad .kicad_pcb / .kicad_pro.
+DESIGN is an Altium .PrjPcb / .PcbDoc, a KiCad .kicad_pcb / .kicad_pro or an
+Allegro .brd.
 """
 from __future__ import annotations
 
@@ -37,6 +39,7 @@ from pathlib import Path
 
 from fysa.board import NET_GROUND, NET_POWER, NET_SIGNAL, Board, load_board
 from fysa.project_file import NET_TAGS, TAG_AGGRESSOR, ProjectFile, load_beside, save_beside
+from fysa.safe_paths import OtherComputerError, allow_share
 from fysa.stackup import Stackup
 from fysa.tags import resolve_tags, suggest_aggressors, tag_xnet
 from fysa.xnets import (
@@ -46,7 +49,7 @@ from fysa.xnets import (
     build_extended_nets,
 )
 
-_DESIGN_HELP = "Altium .PrjPcb / .PcbDoc, or KiCad .kicad_pcb / .kicad_pro"
+_DESIGN_HELP = "Altium .PrjPcb / .PcbDoc, KiCad .kicad_pcb / .kicad_pro, or Allegro .brd"
 
 
 def _layer_name(board: Board, layer_id: int) -> str:
@@ -88,6 +91,13 @@ def format_plies(st: Stackup) -> str:
         lines.append(f"  {p.name:<34} {p.kind:<11} {p.z_top_mm:8.4f} {p.thickness_mm:8.4f} "
                      f"{_fmt_dk(p.dk, p.dk_assumed):>6} {df:>7}")
     return "\n".join(lines)
+
+
+def _shown(text: str) -> str:
+    """Text from a design, for the console: a terminal acts on the control
+    characters in it, so they are written out."""
+    return "".join(c if c in "\n\t" or not (ord(c) < 32 or 127 <= ord(c) < 160)
+                   else f"\\x{ord(c):02x}" for c in text)
 
 
 def cmd_summary(board: Board) -> str:
@@ -401,6 +411,8 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("design", type=Path, help=_DESIGN_HELP)
         sp.add_argument("--clean", action="store_true",
                         help="Ignore the extract cache and read the design again")
+        sp.add_argument("--allow-share", action="append", metavar="//SERVER/SHARE",
+                        help="A server's share that the design and its setup may name files on")
         sp.add_argument("--variant", default=None,
                         help="Assembly variant to apply (default: the one Altium "
                              "has selected; \"\" for the base design)")
@@ -453,7 +465,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="TDR edge, 10-90 %%, ps (default 35)")
     sp.add_argument("--json", action="store_true", help="Print the result as JSON")
     sp = design_cmd("report", "Write a design report (HTML or PDF)")
-    sp.add_argument("output", type=Path, help="Report file; .html or .pdf picks the format")
+    sp.add_argument("output", type=Path, nargs="?", default=None,
+                    help="Report file; .html or .pdf picks the format. Omit it with --json "
+                         "to print only the numbers")
     sp.add_argument("--target", type=float, help="Target impedance, ohms (default: the "
                     "project's, else unchecked)")
     sp.add_argument("--tol", type=float, help="Impedance tolerance, %% (default 10)")
@@ -462,7 +476,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--detail", choices=("all", "failing"), help="Impedance rows to list")
     sp.add_argument("--author", help="Prepared by")
     sp.add_argument("--revision", help="Design revision")
-    sp.add_argument("--json", action="store_true", help="Also write the numbers as JSON")
+    sp.add_argument("--json", action="store_true",
+                    help="Also write the numbers as JSON. Without an output file, print them "
+                         "and write no report")
     sp.add_argument("--noise", action="store_true",
                     help="Include the crosstalk and supply noise simulation")
     sp.add_argument("--si", action="store_true",
@@ -497,16 +513,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         log_buffer.install()
         from fysa.viewer.app import main as gui_main
         return gui_main(None)
-    args = build_parser().parse_args(argv)
-    # Part values carry characters such as "Ω" that the Windows console code
+    # Part values and the help text carry characters such as "Ω" that the Windows console code
     # page can't encode: write UTF-8 when redirected, and never fail on one.
     # (pytest's capture replaces stdout with an object that is not a
     # TextIOWrapper; leave that alone.)
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        if sys.stdout.isatty():
-            sys.stdout.reconfigure(errors="replace")
-        else:
-            sys.stdout.reconfigure(encoding="utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            if stream.isatty():
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8")
+    args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
     from fysa import log_buffer
@@ -520,7 +537,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.design.exists():
         print(f"FYSA: design not found: {args.design}", file=sys.stderr)
         return 2
-    project = load_beside(args.design)
+    if args.command == "report" and args.output is None and not args.json:
+        print("FYSA: give a report file to write, or --json to print the numbers.",
+              file=sys.stderr)
+        return 2
+    for share in args.allow_share or ():
+        allow_share(share.replace("\\", "/").rstrip("/"))
+    try:
+        project = load_beside(args.design)
+    except OtherComputerError as e:
+        print(f"FYSA: {e}\nTo use it as it is, add --allow-share {e.share}", file=sys.stderr)
+        return 2
     variant = args.variant if args.variant is not None else project.variant
     board = load_board(args.design, read_cache=not args.clean, variant=variant)
     board.set_stackup_overrides(project.stackup_overrides)
@@ -542,7 +569,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command == "path":
         out = cmd_path(board, project, args.net, args.rise, args.json)
     elif args.command == "report":
-        from fysa.report import ReportSettings, build_report, write_report
+        from fysa.report import ReportSettings, build_report, report_to_json, write_report
         from fysa.report.model import FAIL
         settings = ReportSettings.from_dict(project.report_settings)
         for key, value in (("z0_target", args.target), ("z0_tol_pct", args.tol),
@@ -554,11 +581,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             if value is not None:
                 setattr(settings, key, value)
         report = build_report(board, project, settings)
-        written = write_report(report, args.output, json_sidecar=args.json)
         sev, head, _ = report.verdict()
-        print(f"{sev}: {head}")
-        for path in written:
-            print(f"Wrote {path}")
+        if args.output is None:
+            # Nothing else may go to stdout: the caller parses it.
+            print(report_to_json(report))
+        else:
+            written = write_report(report, args.output, json_sidecar=args.json)
+            print(_shown(f"{sev}: {head}"))
+            for path in written:
+                print(f"Wrote {path}")
         return 1 if args.fail_exit and sev == FAIL else 0
     elif args.command in ("rules", "noise", "si", "channel", "sparams"):
         from fysa.cli_sim import run as run_sim
@@ -580,5 +611,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         if changed:
             where = save_beside(project, args.design)
             out += f"\nSaved {where}"
-    print(out)
+    print(out if getattr(args, "json", False) else _shown(out))
     return 1 if failed and getattr(args, "fail_exit", False) else 0

@@ -15,7 +15,6 @@ Problems, run notes and errors are on the window's Messages tab.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt, Signal
@@ -38,6 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fysa.atomic_write import write_text
 from fysa.prelayout.run import RunResult
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.plotting import SERIES, PlotCanvas, style_axes
@@ -354,4 +354,4 @@ class ResultsPanel(QWidget):
         path, _ = QFileDialog.getSaveFileName(self, "Export results", f"{self.result.name}.csv",
                                               "CSV (*.csv)")
         if path:
-            Path(path).write_text(self.result.to_csv(), encoding="utf-8")
+            write_text(path, self.result.to_csv())

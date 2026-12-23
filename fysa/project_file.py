@@ -29,6 +29,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from fysa.atomic_write import write_text
+from fysa.safe_paths import OtherComputerError, network_share, on_other_share, refuse_other_share
+
 log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
@@ -156,13 +159,13 @@ class ProjectFile:
 
     def save(self, path: str | Path) -> None:
         path = Path(path)
-        doc = self.to_dict(path.parent)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(doc, indent=2), encoding="utf-8")
-        tmp.replace(path)
+        write_text(path, json.dumps(self.to_dict(path.parent), indent=2))
 
     @classmethod
-    def load(cls, path: str | Path) -> ProjectFile:
+    def load(cls, path: str | Path, *, allow_shares: bool = False) -> ProjectFile:
+        """Read the file. Raises :class:`~fysa.safe_paths.OtherComputerError`
+        when it names files on another computer that the user has not allowed
+        (:func:`fysa.safe_paths.allow_share`), unless *allow_shares*."""
         path = Path(path)
         doc = json.loads(path.read_text(encoding="utf-8"))
         ver = int(doc.get("schema_version", 0))
@@ -170,6 +173,9 @@ class ProjectFile:
             raise ValueError(
                 f"{path.name} was written by a newer version of FYSA (schema "
                 f"{ver}; this build understands {SCHEMA_VERSION}). Please update FYSA.")
+        if not allow_shares:
+            for linked in _linked_paths(doc):
+                refuse_other_share(linked, path)
         tags = {str(k): str(v) for k, v in (doc.get("net_tags") or {}).items()
                 if str(v) in NET_TAGS}
         pins = [p for p in (PinRole.from_dict(d) for d in doc.get("pin_roles") or ()
@@ -194,6 +200,35 @@ class ProjectFile:
             dismissed_gaps=[str(g) for g in doc.get("dismissed_gaps") or ()
                             if isinstance(g, str)],
         )
+
+
+def _linked_paths(doc: Any) -> list[str]:
+    """Every file path stored in a ``.fysa`` document, as written."""
+    if not isinstance(doc, dict):
+        return []
+    paths: list[Any] = [doc.get("design_path")]
+    # Model files (IBIS, Touchstone), and whatever a scenario or the report
+    # settings name under the same keys.
+    left: list[Any] = [doc.get("models"), doc.get("what_ifs"), doc.get("report_settings")]
+    while left:
+        v = left.pop()
+        if isinstance(v, dict):
+            paths += [v.get(k) for k in ("ibis", "touchstone", "file", "folder")]
+            left += v.values()
+        elif isinstance(v, list):
+            left += v
+    return [p for p in paths if isinstance(p, str) and p]
+
+
+def other_shares(path: str | Path) -> list[str]:
+    """The shares on other computers (``//server/share``) that the project
+    file at *path* names and the user has not allowed."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return sorted({network_share(p) or "" for p in _linked_paths(doc)
+                   if on_other_share(p, path)})
 
 
 # --- where it lives ------------------------------------------------------------
@@ -225,6 +260,8 @@ def load_beside(design: str | Path) -> ProjectFile:
         if p.is_file():
             try:
                 return ProjectFile.load(p)
+            except OtherComputerError:
+                raise       # not a file to start over from, or to save over
             except (OSError, ValueError) as e:
                 log.warning("Could not read %s (%s); starting a new project.", p, e)
                 break
@@ -323,4 +360,4 @@ def _abs(p: str | None, base: Path) -> str | None:
     if not p:
         return None
     pp = Path(p)
-    return str(pp if pp.is_absolute() else (base / pp).resolve())
+    return str(pp if pp.is_absolute() or network_share(p) else (base / pp).resolve())

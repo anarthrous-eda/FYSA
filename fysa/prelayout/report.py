@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from fysa.atomic_write import write_text
 from fysa.prelayout.metrics import ReceiverMetrics
 from fysa.prelayout.run import RunResult
 from fysa.prelayout.topology import (
@@ -415,7 +416,7 @@ def write_html(topo: Topology, res: RunResult, path: str | Path, *,
     parts.append('<p class="muted">FYSA is a design-aid tool. Treat its results as guidance '
                  "and validate against measurement.</p></body></html>")
     out = Path(path)
-    out.write_text("\n".join(parts), encoding="utf-8")
+    write_text(out, "\n".join(parts))
     return out
 
 

@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
+from fysa.atomic_write import write_text
 from fysa.sim import netparams
 
 _UNITS = {"HZ": 1.0, "KHZ": 1e3, "MHZ": 1e6, "GHZ": 1e9}
@@ -375,4 +376,4 @@ def write_touchstone(
         out += _data_lines(float(f) / scale, m, fmt)
     if version == 2:
         out.append("[End]")
-    Path(path).write_text("\n".join(out) + "\n", encoding="utf-8")
+    write_text(path, "\n".join(out) + "\n")
