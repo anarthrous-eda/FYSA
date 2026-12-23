@@ -1,6 +1,12 @@
+# Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/viewer/fypa_copies/table_export.py at commit b2ab0a4,
+# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
 # Copied from FYPA (github.com/anarthrous-eda/FYPA) fypa/viewer/table_export.py at commit a2c931c.
-# Changes are limited to import paths, so the file can be diffed against FYPA.
+# Changes are limited to import paths, so the file can be diffed against FYPA,
+# and the button's drop-down mark, which FYSA paints (_MenuButton) instead of
+# the "▾" character.
 # AGPL-3.0-or-later; see NOTICE.
+# excel_text is in fysa/spreadsheet.py, and text goes to Qt through plain(), as on
+# FYPA's fix/security-audit branch (from commit a0b699c).
 """CSV export and clipboard copy for the viewer's QTableWidgets.
 
 A :class:`TableCsvExport` reads one table and offers, from an "Export table"
@@ -35,54 +41,85 @@ from __future__ import annotations
 import csv
 import io
 import math
-import re
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPoint, Qt
-from PySide6.QtGui import QActionGroup, QGuiApplication
+from PySide6.QtCore import QObject, QPoint, QPointF, QSize, Qt
+from PySide6.QtGui import (
+    QActionGroup,
+    QColor,
+    QGuiApplication,
+    QPainter,
+    QPalette,
+    QPen,
+    QPolygonF,
+)
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QMenu,
     QPushButton,
+    QStyle,
     QStyledItemDelegate,
+    QStyleOptionButton,
+    QStylePainter,
     QTableWidget,
     QTableWidgetItem,
     QWidget,
 )
 
-BUTTON_TEXT = "Export table ▾"
+from fysa.spreadsheet import excel_text
+from fysa.viewer.plain_text import plain
+
+BUTTON_TEXT = "Export table"
+
+# The drop-down chevron, drawn rather than typed: the UI font has no "▾", so
+# Windows took it from a fallback font that rendered it small and jagged.
+_MARK_W = 7.0
+_MARK_GAP = 6
+
+
+class _MenuButton(QPushButton):
+    """A push button with a painted drop-down chevron after its label."""
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        hint = super().sizeHint()
+        return QSize(hint.width() + _MARK_GAP + int(_MARK_W), hint.height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        hint = super().minimumSizeHint()
+        return QSize(hint.width() + _MARK_GAP + int(_MARK_W), hint.height())
+
+    def paintEvent(self, _e) -> None:  # noqa: N802 - Qt override
+        p = QStylePainter(self)
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        p.drawControl(QStyle.ControlElement.CE_PushButtonBevel, opt)
+        # The label centred in the button less the chevron's room, so label
+        # and chevron sit together as one centred group.
+        extra = _MARK_GAP + int(_MARK_W)
+        opt.rect = opt.rect.adjusted(0, 0, -extra, 0)
+        p.drawControl(QStyle.ControlElement.CE_PushButtonLabel, opt)
+        text_w = self.fontMetrics().horizontalAdvance(self.text())
+        right = self.width() / 2 + (text_w + extra) / 2
+        cx = right - _MARK_W / 2
+        cy = self.height() / 2 + 0.5
+        ink = QColor(self.palette().color(QPalette.ColorRole.ButtonText))
+        if not self.isEnabled():
+            ink.setAlphaF(0.4)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(ink, 1.5)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        h = 1.75
+        p.drawPolyline(QPolygonF([QPointF(cx - _MARK_W / 2, cy - h), QPointF(cx, cy + h),
+                                  QPointF(cx + _MARK_W / 2, cy - h)]))
 
 # Marks the tables put round a number: fallback (~), lower bound (≥), set by
 # hand (✎). Dropped in plain-number mode.
 _MARKS = str.maketrans("", "", "~≥≤✎")
-
-
-# Text Excel would turn into a number, a date or a time: a leading zero
-# (0603), or digits joined by - / : or an exponent (1-4, 1/2, 10:30, 1E5).
-_EXCEL_COERCED = re.compile(r"0\d[\d.]*|\d[\d.]*(?:[-/:eE][\d.]+)+")
-
-
-def excel_text(text: str) -> str:
-    """``text`` as Excel will keep it. A cell Excel would read as a formula
-    (a leading = + - @, as in the net +3V3) or coerce (0603, 1-4) becomes
-    the formula ``="…"``, whose value is the text; a number, and anything
-    Excel leaves alone, is returned unchanged."""
-    t = text.strip()
-    if len(t) < 2:
-        return text         # "", "-", a single digit: all safe
-    coerced = _EXCEL_COERCED.fullmatch(t) is not None
-    if not coerced:
-        try:
-            float(t)
-            return text     # a number stays a number
-        except ValueError:
-            pass
-    if coerced or t[0] in "=+-@":
-        return '="' + text.replace('"', '""') + '"'
-    return text
 
 
 def _plain(value: float) -> str:
@@ -417,11 +454,11 @@ class TableCsvExport(QObject):
         menu.deleteLater()
 
     def make_button(self) -> QPushButton:
-        btn = QPushButton(BUTTON_TEXT)
+        btn = _MenuButton(BUTTON_TEXT)
         btn.setToolTip(
-            f"Save the {self._name} table as CSV - the rows the filters "
+            plain(f"Save the {self._name} table as CSV - the rows the filters "
             "show or all of them, in the current sort order - or copy it "
-            "for pasting into a spreadsheet.")
+            "for pasting into a spreadsheet."))
         btn.clicked.connect(lambda: self.open_menu(btn))
         return btn
 

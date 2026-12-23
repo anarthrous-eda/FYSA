@@ -62,7 +62,7 @@ def qapp(tmp_path_factory):
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from fysa.viewer.canvas import install_default_surface_format
+    from fysa.surface_format import install_default_surface_format
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
                       str(tmp_path_factory.mktemp("qsettings")))
@@ -237,7 +237,7 @@ def test_channel_tab_shows_a_verdict_and_selects_the_net(window):
 
 
 def test_kpi_strip_and_status_cells(qapp):
-    from fysa.viewer.kpi import STATUS_COLOUR, KpiStrip, status_item
+    from fysa.viewer.kpi import KpiStrip, status_colour, status_item
     k = KpiStrip()
     assert not k.isVisibleTo(k) or not k.tiles
     k.set_tiles([("3", "pass", "pass"), ("1", "fail", "fail")])
@@ -245,7 +245,7 @@ def test_kpi_strip_and_status_cells(qapp):
     k.clear()
     assert k.tiles == []
     f, p = status_item("FAIL"), status_item("PASS")
-    assert f.text().endswith("fail") and f.foreground().color().name() == STATUS_COLOUR["FAIL"]
+    assert f.text().endswith("fail") and f.foreground().color().name() == status_colour("FAIL")
     assert f.data(0x0100) < p.data(0x0100)                # fails sort first
 
 

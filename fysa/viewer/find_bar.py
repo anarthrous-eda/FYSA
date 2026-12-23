@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.fypa_copies.widgets import _ClickAbsorbingPanel
+from fysa.viewer.plain_text import plain
 
 #: The bar's distance from the board view's top edge.
 _TOP = 8
@@ -147,7 +148,7 @@ class FindBar(_ClickAbsorbingPanel):
         def button(text: str, tip: str, slot) -> QToolButton:
             b = QToolButton(self)
             b.setText(text)
-            b.setToolTip(tip)
+            b.setToolTip(plain(tip))
             b.setAutoRaise(True)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.clicked.connect(slot)
@@ -211,7 +212,11 @@ class FindBar(_ClickAbsorbingPanel):
         self.move(max(_clear_of_left_buttons(self, _TOP), (width - self.width()) // 2), _TOP)
         self.raise_()
 
+    def apply_theme(self) -> None:
+        self._apply_theme(self._error)
+
     def _apply_theme(self, error: bool = False) -> None:
+        self._error = error
         t = _T()
         edge = t["err"] if error else t["border"]
         self.setStyleSheet(
@@ -257,7 +262,7 @@ class FindBar(_ClickAbsorbingPanel):
             text = f"{self.current}   {found.index(self.current) + 1} of {len(found)}"
         else:
             text = "1 match" if len(found) == 1 else f"{len(found)} matches"
-        self.count.setText(text)
+        self.count.setText(plain(text))
         self.prev_btn.setEnabled(bool(found))
         self.next_btn.setEnabled(bool(found))
         self._apply_theme(error=typed and not found)

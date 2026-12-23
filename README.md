@@ -327,6 +327,9 @@ Cadence Design Systems.
 
 ## Running from source
 
+On Windows, double-click `FYSA-Sandbox.cmd` to open this copy of FYSA with the
+Sandbox board, once `uv sync` has run.
+
 FYSA uses [uv](https://docs.astral.sh/uv/) for dependency and Python-version
 management. Install uv once (Windows):
 

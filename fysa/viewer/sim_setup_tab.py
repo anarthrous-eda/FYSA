@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
 from fysa.signals import SignalRules, rule_nets
 from fysa.sim.models import ModelSet
 from fysa.sim.settings import SimSettings, settings_fields
+from fysa.viewer.plain_text import plain
 
 log = logging.getLogger(__name__)
 
@@ -143,8 +144,8 @@ class SimSetupTab(QWidget):
         if self.main.board is None:
             return
         a, v = rule_nets(self.main.board, rules)
-        self.rules_count.setText(f"The rules match {len(a)} aggressor nets and {len(v)} "
-                                 "victim nets.")
+        self.rules_count.setText(plain(f"The rules match {len(a)} aggressor nets and {len(v)} "
+                                 "victim nets."))
 
     # --- settings --------------------------------------------------------------------
 
@@ -179,9 +180,9 @@ class SimSetupTab(QWidget):
                 wdg = QLineEdit()
                 wdg.setMaximumWidth(160)
                 wdg.editingFinished.connect(self._on_settings_changed)
-            wdg.setToolTip(meta.get("help", ""))
-            lab = QLabel(label)
-            lab.setToolTip(meta.get("help", ""))
+            wdg.setToolTip(plain(meta.get("help", "")))
+            lab = QLabel(plain(label))
+            lab.setToolTip(plain(meta.get("help", "")))
             groups[group].addRow(lab, wdg)
             self.setting_widgets[name] = wdg
         for c in cols:
@@ -268,7 +269,7 @@ class SimSetupTab(QWidget):
         self.parts = QTableWidget(0, len(PART_COLUMNS))
         self.parts.setHorizontalHeaderLabels(PART_COLUMNS)
         if (hdr := self.parts.horizontalHeaderItem(6)) is not None:
-            hdr.setToolTip(EDGE_TIP)
+            hdr.setToolTip(plain(EDGE_TIP))
         self.parts.verticalHeader().setVisible(False)
         self.parts.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.parts.itemChanged.connect(self._on_models_changed)
@@ -294,7 +295,7 @@ class SimSetupTab(QWidget):
         self.pins = QTableWidget(0, len(PIN_COLUMNS))
         self.pins.setHorizontalHeaderLabels(PIN_COLUMNS)
         if (hdr := self.pins.horizontalHeaderItem(4)) is not None:
-            hdr.setToolTip(EDGE_TIP)
+            hdr.setToolTip(plain(EDGE_TIP))
         self.pins.verticalHeader().setVisible(False)
         self.pins.itemChanged.connect(self._on_models_changed)
         gl.addWidget(self.pins)
@@ -467,7 +468,7 @@ class SimSetupTab(QWidget):
                 for c, text in enumerate(cells):
                     it = QTableWidgetItem(text)
                     if c == 0:
-                        it.setToolTip(e["touchstone"])
+                        it.setToolTip(plain(e["touchstone"]))
                     self.pdn_files.setItem(r, c, it)
             if self._pdn_entries:
                 self.pdn_files.selectRow(max(select, 0))

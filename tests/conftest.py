@@ -9,6 +9,8 @@ import sys
 # As fysa/__init__.py: one BLAS thread (set before anything imports numpy).
 for _var in ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_var, "1")
+# No test opens a window on the screen, whichever file runs first.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from pathlib import Path  # noqa: E402
 
@@ -19,6 +21,19 @@ from fysa.board import Board, load_board  # noqa: E402
 REPO = Path(__file__).resolve().parent.parent
 SANDBOX = REPO / "ExampleDesigns" / "Sandbox" / "Sandbox.PrjPcb"
 KICAD_SANDBOX = REPO / "ExampleDesigns" / "KiCad_Sandbox" / "KiCad_Sandbox.kicad_pcb"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _keep_out_of_the_users_settings(tmp_path_factory):
+    """The tests' preferences (recent designs, theme, allowed servers) go in a
+    temporary file, not in the settings of whoever runs them."""
+    try:
+        from PySide6.QtCore import QSettings
+    except ImportError:
+        return
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+                      str(tmp_path_factory.mktemp("user_settings")))
 
 
 @pytest.fixture(scope="session", autouse=True)

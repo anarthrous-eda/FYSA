@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 
+from fysa.app_dirs import user_data_dir
 from fysa.importers.altium.extract import NO_NET, ExtractedProject, Pt2D, extract_project
 from fysa.importers.altium.variants import (
     VariantChoice,
@@ -41,9 +42,38 @@ _EMPTY_VALUES = frozenset({"", "*", "-", "~", "?"})
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 if getattr(sys, "frozen", False):
-    CACHE_ROOT: Path = Path(sys.executable).parent / ".cache"
+    # Not beside FYSA.exe: an update replaces the program folder.
+    CACHE_ROOT: Path = user_data_dir() / "cache"
 else:
     CACHE_ROOT = _REPO_ROOT / ".cache"
+
+
+#: :func:`writable_cache_root`'s answer for each :data:`CACHE_ROOT` asked
+#: about: its write probe (a file made and deleted) is made once, not on
+#: every model read.
+_ROOT_CHOSEN: dict[Path, Path] = {}
+
+
+def writable_cache_root() -> Path:
+    """:data:`CACHE_ROOT`, or a per-user folder when it cannot be written
+    (a working copy in a read-only folder), as FYPA falls back."""
+    chosen = _ROOT_CHOSEN.get(CACHE_ROOT)
+    if chosen is not None:
+        try:   # cheap; puts back a folder deleted since
+            chosen.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        return chosen
+    try:
+        CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+        probe = CACHE_ROOT / ".write_test"
+        probe.write_bytes(b"")
+        probe.unlink()
+        chosen = CACHE_ROOT
+    except OSError:
+        chosen = user_data_dir() / "cache"
+    _ROOT_CHOSEN[CACHE_ROOT] = chosen
+    return chosen
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,7 +155,7 @@ def unique_net_names(proj: ExtractedProject) -> tuple[str, ...]:
 def project_cache_dir(design: Path) -> Path:
     """``.cache/<stem>_<hash>/`` for a design, as FYPA lays its cache out."""
     digest = hashlib.sha1(str(design.resolve()).encode("utf-8")).hexdigest()[:16]
-    return CACHE_ROOT / f"{design.stem}_{digest}"
+    return writable_cache_root() / f"{design.stem}_{digest}"
 
 
 def netlist_power_port_nets(compiled_netlist) -> frozenset[str]:

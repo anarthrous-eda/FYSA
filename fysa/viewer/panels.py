@@ -62,6 +62,8 @@ from fysa.viewer.fypa_copies.widgets import (
     TransparencyButton,
     _transparency_alpha,
 )
+from fysa.viewer.live_theme import themed_style
+from fysa.viewer.plain_text import plain
 
 SIGNALS = "signals"
 ALL = "all"
@@ -71,13 +73,12 @@ def style_list(lst: QListWidget) -> None:
     """FYPA's sidebar list look (fypa/viewer/ui_build.py): themed background,
     a 1 px border, alternating rows, a hover tint, no selection or focus
     frame."""
-    t = _T()
     lst.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-    lst.setStyleSheet(
+    themed_style(lst, lambda t: (
         f"QListWidget {{ background-color: {t['bg']}; color: {t['fg']};"
         f"              border: 1px solid {t['border']}; padding: 2px;"
         f"              alternate-background-color: {t['bg_alt']}; }}"
-        f"QListWidget::item:hover {{ background-color: {t['bg_hover']}; }}")
+        f"QListWidget::item:hover {{ background-color: {t['bg_hover']}; }}"))
     lst.setAlternatingRowColors(True)
 
 
@@ -178,10 +179,9 @@ class LayersPanel(QWidget):
             pix.fill(QColor(colour))
             sw.setPixmap(pix)
         h.addWidget(sw)
-        name = QLabel(text)
-        fg = _T()["fg"]
-        name.setStyleSheet(f"QLabel {{ color: {fg}; font-weight: bold; }}" if bold
-                           else f"QLabel {{ color: {fg}; }}")
+        name = QLabel(plain(text))
+        weight = " font-weight: bold;" if bold else ""
+        themed_style(name, lambda t: f"QLabel {{ color: {t['fg']};{weight} }}")
         h.addWidget(name)
         h.addStretch(1)
         h.addWidget(transp)
@@ -276,6 +276,9 @@ class LayersPanel(QWidget):
 
     def set_active(self, lid: int | None) -> None:
         self.active = lid
+        self._highlight()
+
+    def apply_theme(self) -> None:
         self._highlight()
 
     def _highlight(self) -> None:
@@ -439,8 +442,8 @@ class FeaturesPanel(QWidget):
         colour = OverlayColorButton(rgb=self._swatch(key, variant))
         colour.colorChanged.connect(lambda rgb: self._on_colour(key, variant, rgb))
         h.addWidget(colour)
-        name = QLabel(text)
-        name.setStyleSheet(f"QLabel {{ color: {_T()['fg']}; }}")
+        name = QLabel(plain(text))
+        themed_style(name, lambda t: f"QLabel {{ color: {t['fg']}; }}")
         h.addWidget(name)
         if len(kinds) > 1:
             fold = QToolButton()
@@ -486,7 +489,7 @@ class FeaturesPanel(QWidget):
             if len(states) == 1:
                 st[BOTH]["vis"] = states.pop()
                 st["kinds"] = {}
-            QTimer.singleShot(0, self.rebuild)
+            QTimer.singleShot(0, self, self.rebuild)
             self.changed.emit()
 
         sig_slot, all_eye = self._eye_pair(self._kind_vis(kind), True,
@@ -496,8 +499,8 @@ class FeaturesPanel(QWidget):
         colour = OverlayColorButton(rgb=self.kind_colours.get(kind, self.colours["vias"]))
         colour.colorChanged.connect(lambda rgb: self._on_kind_colour(kind, rgb))
         h.addWidget(colour)
-        name = QLabel(f"{label} ({count})")
-        name.setStyleSheet(f"QLabel {{ color: {_T()['fg']}; }}")
+        name = QLabel(plain(f"{label} ({count})"))
+        themed_style(name, lambda t: f"QLabel {{ color: {t['fg']}; }}")
         h.addWidget(name)
         h.addStretch(1)
         return w
@@ -513,7 +516,7 @@ class FeaturesPanel(QWidget):
 
     def _toggle_kinds(self) -> None:
         self.st["vias"]["kinds_open"] = not self.st["vias"].get("kinds_open")
-        QTimer.singleShot(0, self.rebuild)
+        QTimer.singleShot(0, self, self.rebuild)
 
     def _on_split(self, key: str, split: bool) -> None:
         e = self.st[key]
@@ -524,7 +527,7 @@ class FeaturesPanel(QWidget):
         else:
             e[BOTH] = dict(e[TOP])
         e["split"] = split
-        QTimer.singleShot(0, self.rebuild)
+        QTimer.singleShot(0, self, self.rebuild)
         self.changed.emit()
 
     def _swatch(self, key: str, variant: str) -> tuple[float, float, float]:

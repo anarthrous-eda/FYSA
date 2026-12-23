@@ -1,5 +1,9 @@
+# Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/viewer/fypa_copies/tab_strip.py at commit b2ab0a4,
+# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
 # Copied from FYPA (github.com/anarthrous-eda/FYPA) fypa/viewer/tab_strip.py at commit a2c931c.
 # Changes are limited to import paths. AGPL-3.0-or-later; see NOTICE.
+# Text goes to Qt through plain(), as on FYPA's fix/security-audit branch (from
+# commit a0b699c).
 """Grouped navigation strip that stands in for the main window's tab bar.
 
 A plain ``QTabBar`` is one flat row, which left the tabs that set a solve up
@@ -52,6 +56,7 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.plain_text import plain
 
 
 @dataclass
@@ -162,7 +167,23 @@ class _GroupCaption(QWidget):
             tone_end = self._tone_end
         if (text, tone, tone_end) != (self._text, self._tone, self._tone_end):
             self._text, self._tone, self._tone_end = text, tone, tone_end
+            self._sync_tooltip()
             self.update()
+
+    def _shown_text(self) -> str:
+        """The caption as drawn: cut short with "…" when the bracket is
+        narrower than the text."""
+        fm = QFontMetrics(self.font())
+        return fm.elidedText(self._text, Qt.ElideRight, max(0, self.width() - 16))
+
+    def _sync_tooltip(self) -> None:
+        """FYSA: a caption cut short (``RESULTS (CORRELATIONS) - OU…``)
+        gives the whole of it on hover; one shown in full has no tooltip."""
+        self.setToolTip(plain(self._text if self._shown_text() != self._text else ""))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt name
+        super().resizeEvent(event)
+        self._sync_tooltip()
 
     def text(self) -> str:
         return self._text
@@ -185,7 +206,7 @@ class _GroupCaption(QWidget):
             p.setPen(QPen(QColor(_tone_color(self._tone)), 1))
         y = h // 2
         fm = QFontMetrics(self.font())
-        text = fm.elidedText(self._text, Qt.ElideRight, max(0, w - 16))
+        text = self._shown_text()
         tw = fm.horizontalAdvance(text) + 10
         x0 = (w - tw) // 2
         # Bracket: a line each side of the text, with a tick down at each
@@ -294,7 +315,6 @@ class TabStrip(QWidget):
         """Lay the strip out from *items*: :class:`TabGroup` entries plus the
         :data:`STRETCH` marker, in display order. Tab
         indices below zero (a tab this window doesn't have) are skipped."""
-        t = _T()
         self._buttons = {}
         self._captions = {}
         self._group_buttons = {}
@@ -327,50 +347,8 @@ class TabStrip(QWidget):
             # Pack the groups to the left; the spare width goes after them.
             row.addStretch(1)
 
-        qss = (
-            "QWidget#fypaTabStrip {{ background-color: {bg}; }}"
-            "QToolButton[stripTab=\"true\"] {{"
-            "  background-color: {bg_alt}; color: {fg}; padding: 6px 12px;"
-            "  border: 1px solid {border}; border-bottom: none;"
-            "  border-right: none; }}"
-            "QToolButton[stripTab=\"true\"][lastInGroup=\"true\"] {{"
-            "  border-right: 1px solid {border}; }}"
-            "QToolButton[stripTab=\"true\"]:hover {{"
-            "  background-color: {bg_hover}; }}"
-            "QToolButton[stripTab=\"true\"][tabState=\"empty\"] {{"
-            "  color: {fg_dim}; }}"
-            "QToolButton[stripTab=\"true\"][tabState=\"stale\"] {{"
-            "  font-style: italic; }}"
-            # After the state rules, so the open tab stays readable whatever
-            # its state (a stale one keeps its italics).
-            "QToolButton[stripTab=\"true\"]:checked {{"
-            "  background-color: {bg}; color: {fg_strong};"
-            "  border-top: 2px solid {tab_bar_setup}; padding-top: 5px; }}"
-        )
-        # The open tab's bar takes its group caption's colour.
-        for tone, token in _TONES.items():
-            qss += (
-                "QToolButton[stripTab=\"true\"][barTone=\"" + tone + "\"]"
-                ":checked {{ border-top-color: {" + token + "}; }}")
-        inner.setStyleSheet(qss.format(**t))
-        arrow_qss = (
-            f"QToolButton {{ background-color: {t['bg_alt']};"
-            f" color: {t['fg']}; border: 1px solid {t['border']};"
-            f" padding: 6px 4px; }}"
-            f"QToolButton:hover {{ background-color: {t['bg_hover']}; }}"
-            f"QToolButton:disabled {{ color: {t['fg_dim']}; }}"
-        )
-        self._left.setStyleSheet(arrow_qss)
-        self._right.setStyleSheet(arrow_qss)
-        self._scroll.setStyleSheet(
-            f"QScrollArea {{ background-color: {t['bg']}; }}")
-        # The same colour behind the pinned corner widget, so the row reads
-        # as one band from the first tab to the window edge.
-        self.setObjectName("fypaTabStripRow")
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet(
-            f"QWidget#fypaTabStripRow {{ background-color: {t['bg']}; }}")
-
+        # Styled before it goes in, so its size hint below counts the padding.
+        self._apply_styles(inner)
         old = self._scroll.takeWidget()
         if old is not None:
             old.deleteLater()
@@ -432,6 +410,65 @@ class TabStrip(QWidget):
     def tab_button(self, index: int) -> QToolButton | None:
         return self._buttons.get(index)
 
+    def _apply_styles(self, inner: QWidget) -> None:
+        """The strip's stylesheets, from the theme (FYSA: split out of
+        :meth:`rebuild` so a theme switch can run it again)."""
+        t = _T()
+        qss = (
+            "QWidget#fypaTabStrip {{ background-color: {bg}; }}"
+            "QToolButton[stripTab=\"true\"] {{"
+            "  background-color: {bg_alt}; color: {fg}; padding: 6px 12px;"
+            "  border: 1px solid {border}; border-bottom: none;"
+            "  border-right: none; }}"
+            "QToolButton[stripTab=\"true\"][lastInGroup=\"true\"] {{"
+            "  border-right: 1px solid {border}; }}"
+            "QToolButton[stripTab=\"true\"]:hover {{"
+            "  background-color: {bg_hover}; }}"
+            "QToolButton[stripTab=\"true\"][tabState=\"empty\"] {{"
+            "  color: {fg_dim}; }}"
+            "QToolButton[stripTab=\"true\"][tabState=\"stale\"] {{"
+            "  font-style: italic; }}"
+            # After the state rules, so the open tab stays readable whatever
+            # its state (a stale one keeps its italics).
+            "QToolButton[stripTab=\"true\"]:checked {{"
+            "  background-color: {bg}; color: {fg_strong};"
+            "  border-top: 2px solid {tab_bar_setup}; padding-top: 5px; }}"
+        )
+        # The open tab's bar takes its group caption's colour.
+        for tone, token in _TONES.items():
+            qss += (
+                "QToolButton[stripTab=\"true\"][barTone=\"" + tone + "\"]"
+                ":checked {{ border-top-color: {" + token + "}; }}")
+        inner.setStyleSheet(qss.format(**t))
+        arrow_qss = (
+            f"QToolButton {{ background-color: {t['bg_alt']};"
+            f" color: {t['fg']}; border: 1px solid {t['border']};"
+            f" padding: 6px 4px; }}"
+            f"QToolButton:hover {{ background-color: {t['bg_hover']}; }}"
+            f"QToolButton:disabled {{ color: {t['fg_dim']}; }}"
+        )
+        self._left.setStyleSheet(arrow_qss)
+        self._right.setStyleSheet(arrow_qss)
+        self._scroll.setStyleSheet(
+            f"QScrollArea {{ background-color: {t['bg']}; }}")
+        # The same colour behind the pinned corner widget, so the row reads
+        # as one band from the first tab to the window edge.
+        self.setObjectName("fypaTabStripRow")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet(
+            f"QWidget#fypaTabStripRow {{ background-color: {t['bg']}; }}")
+
+
+    def apply_theme(self) -> None:
+        """FYSA: after a theme switch, the sheets and the pending icons again."""
+        inner = self._scroll.widget()
+        if inner is None:
+            return
+        self._apply_styles(inner)
+        for btn in self._buttons.values():
+            if btn.property("pending"):
+                btn.setIcon(_pending_icon(_T()["fg_muted"]))
+
     def tab_order(self) -> list[int]:
         """Tab indices in display order, left to right."""
         return list(self._buttons)
@@ -442,7 +479,7 @@ class TabStrip(QWidget):
         btn = self._buttons.get(index)
         if btn is None:
             return
-        btn.setToolTip(tooltip)
+        btn.setToolTip(plain(tooltip))
         if btn.property("tabState") == state:
             return
         btn.setProperty("tabState", state)

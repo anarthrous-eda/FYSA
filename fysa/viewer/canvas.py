@@ -30,7 +30,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QSurfaceFormat
+from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from fysa.viewer.copper import BoardCopper
@@ -61,19 +61,6 @@ uniform vec4 color;
 out vec4 frag;
 void main() { frag = color; }
 """
-
-
-def install_default_surface_format() -> None:
-    """Request an OpenGL 3.3 core context with 4x MSAA before the first
-    QOpenGLWidget is made (as FYPA's ``_install_default_surface_format``)."""
-    fmt = QSurfaceFormat()
-    fmt.setVersion(3, 3)
-    fmt.setProfile(QSurfaceFormat.OpenGLContextProfile.CoreProfile)
-    fmt.setDepthBufferSize(24)
-    fmt.setStencilBufferSize(0)
-    fmt.setSamples(4)
-    fmt.setSwapInterval(1)
-    QSurfaceFormat.setDefaultFormat(fmt)
 
 
 def _rgba(colour: str, alpha: float = 1.0) -> tuple[float, float, float, float]:

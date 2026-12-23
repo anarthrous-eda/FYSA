@@ -21,6 +21,7 @@ Esc clear the selection.
 """
 from __future__ import annotations
 
+import html
 import logging
 from pathlib import Path
 
@@ -62,7 +63,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fysa import __version__
 from fysa.viewer.title_bar import TitledWindow
 from fysa.board import NET_SIGNAL, Board, load_board
 from fysa.importers.altium.extract import STACK_PLY_COPPER
@@ -87,6 +87,7 @@ from fysa.viewer.copper import BoardCopper, load_or_build_copper
 from fysa.viewer.features import BoardFeatures, load_or_build_features
 from fysa.viewer.panels import FeaturesPanel, LayersPanel, style_list
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
+from fysa.viewer.about import add_website_actions
 from fysa.viewer.assets import apply_window_icon
 from fysa.viewer.coupling_tab import CouplingTab
 from fysa.viewer.sim_setup_tab import SimSetupTab
@@ -100,10 +101,11 @@ from fysa.viewer.whatif_tab import WhatIfTab
 from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
 from fysa.viewer.fypa_copies.theme import (
     _T,
-    apply_app_theme,
+    current_colour_scheme,
     current_theme_mode,
-    save_theme_mode,
 )
+from fysa.viewer.live_theme import add_theme_controls, switch_theme, sync_theme_controls, themed_style
+from fysa.viewer.plain_text import plain
 from fysa.viewer.prefs import (
     DEFAULT_SELECTION_COLOUR,
     add_recent_design,
@@ -262,13 +264,14 @@ class FysaWindow(TitledWindow):
         act.triggered.connect(self._on_open_recent)
         m.addAction(act)
         from fysa.examples import example_designs
+        from fysa.viewer.example_open import open_example
         examples = example_designs()
         if examples:
             ex = m.addMenu("Open &Example")
             for label, path, desc in examples:
                 act = QAction(label, self)
-                act.setToolTip(desc)
-                act.triggered.connect(lambda _c=False, p=path: self.open_design(p))
+                act.setToolTip(plain(desc))
+                act.triggered.connect(lambda _c=False, p=path: open_example(self, p))
                 ex.addAction(act)
             ex.setToolTipsVisible(True)
         self.reload_act = QAction("Re&load Design", self)
@@ -366,6 +369,8 @@ class FysaWindow(TitledWindow):
         act.setShortcut("F1")
         act.triggered.connect(lambda: self.tabs.setCurrentWidget(self.help_tab))
         h.addAction(act)
+        h.addSeparator()
+        add_website_actions(h, self)
         act = QAction("&About FYSA", self)
         act.triggered.connect(self._on_about)
         h.addAction(act)
@@ -421,7 +426,7 @@ class FysaWindow(TitledWindow):
         self.sidebar.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.sidebar.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.sidebar.setFixedWidth(self._SIDEBAR_DEFAULT_W + self._SIDEBAR_SCROLLBAR_W)
-        self.sidebar.setStyleSheet(f"QScrollArea {{ background-color: {_T()['bg']}; }}")
+        themed_style(self.sidebar, lambda t: f"QScrollArea {{ background-color: {t['bg']}; }}")
         outer.addWidget(self.sidebar)
         self._sidebar_toggle_btn = SidebarToggleButton()
         self._sidebar_toggle_btn.setToolTip(
@@ -440,11 +445,10 @@ class FysaWindow(TitledWindow):
         plot_lay.setSpacing(0)
         plot_lay.addWidget(self.canvas, 1)
         self.pos_label = QLabel("Hover the board to read the position and net")
-        t = _T()
-        self.pos_label.setStyleSheet(
+        themed_style(self.pos_label, lambda t: (
             f"QLabel {{ font-family: Consolas, monospace; padding: 6px 10px;"
             f" color: {t['fg']}; background-color: {t['bg']};"
-            f" border-top: 1px solid {t['border']}; }}")
+            f" border-top: 1px solid {t['border']}; }}"))
         # A long readout must not set the board's minimum width.
         self.pos_label.setSizePolicy(QSizePolicy.Policy.Ignored,
                                      QSizePolicy.Policy.Preferred)
@@ -770,6 +774,9 @@ class FysaWindow(TitledWindow):
         strip.set_group_caption("views", "VIEWS", "accent", caption[1])
         for t in tabs:
             state = self._results_state.get(t)
+            page = self.tabs.widget(t)
+            if isinstance(page, (ImpedanceTab, CouplingTab, NoiseTab, SITab, ChannelTab)):
+                page.set_stale(state == "stale")
             strip.set_tab_pending(t, state is None)
             if state is None:
                 strip.set_tab_state(t, "", "Not run yet for this design - open the tab "
@@ -855,11 +862,7 @@ class FysaWindow(TitledWindow):
 
         g = QGroupBox("Appearance")
         f = QFormLayout(g)
-        self.theme_combo = QComboBox()
-        self.theme_combo.addItems(["Dark", "Light"])
-        self.theme_combo.setCurrentIndex(0 if current_theme_mode() == "dark" else 1)
-        self.theme_combo.currentIndexChanged.connect(self._on_theme)
-        f.addRow("Theme", self.theme_combo)
+        self.theme_combo, self.scheme_combo = add_theme_controls(f)
         self.colour_btns: dict[str, QPushButton] = {}
         for tag in (TAG_AGGRESSOR, TAG_VICTIM):
             b = QPushButton()
@@ -898,12 +901,12 @@ class FysaWindow(TitledWindow):
         g = QGroupBox("Share settings")
         lay = QVBoxLayout(g)
         note = QLabel("Save FYSA's settings to a file, or read them from one, to use the same "
-                      "settings on another computer or across a team. Theme, aggressor and "
+                      "settings on another computer or across a team. Theme, colour scheme, aggressor and "
                       "victim colours, table export and What-if's Live re-runs; not recent "
                       "designs, nor what is saved with a design. You see what an import "
                       "changes before it does.")
         note.setWordWrap(True)
-        note.setStyleSheet(f"QLabel {{ color: {_T()['fg_label']}; }}")
+        themed_style(note, lambda t: f"QLabel {{ color: {t['fg_label']}; }}")
         lay.addWidget(note)
         row = QHBoxLayout()
         btn = QPushButton("Export Settings…")
@@ -939,18 +942,10 @@ class FysaWindow(TitledWindow):
         """Show the saved preferences again after they changed underneath
         (Import Settings). Table export and What-if's Live re-runs read
         theirs each time they are used."""
-        from fysa.viewer.fypa_copies.theme import load_saved_theme_mode
-        from fysa.viewer.prefs import _THEME_QS_KEY, _settings
-        try:
-            mode = str(_settings().value(_THEME_QS_KEY, load_saved_theme_mode()))
-        except Exception:  # noqa: BLE001
-            mode = current_theme_mode()
-        if mode in ("dark", "light") and mode != current_theme_mode():
-            index = 0 if mode == "dark" else 1
-            if self.theme_combo.currentIndex() != index:
-                self.theme_combo.setCurrentIndex(index)                 # -> _on_theme
-            else:
-                self._on_theme(index)        # the combo is already there (another window)
+        from fysa.viewer.prefs import load_colour_scheme, load_theme_mode
+        mode, scheme = load_theme_mode(), load_colour_scheme()
+        if (mode, scheme) != (current_theme_mode(), current_colour_scheme()):
+            switch_theme(mode, scheme)
         self._update_colour_buttons()
         if self.project is not None:
             self._refresh_all()              # the tag colours on the board and in the lists
@@ -1016,9 +1011,9 @@ class FysaWindow(TitledWindow):
         if pair is not None and ask:
             r = QMessageBox.question(
                 self, "Send to What-if",
-                f"{net} is one leg of the pair {pair.name}. Send the pair?\n\n"
+                plain(f"{net} is one leg of the pair {pair.name}. Send the pair?\n\n"
                 "Yes: both legs, with their coupled stretches, a differential driver and "
-                "receiver. No: this net alone.",
+                "receiver. No: this net alone."),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
                 | QMessageBox.StandardButton.Cancel)
             if r == QMessageBox.StandardButton.Cancel:
@@ -1027,8 +1022,8 @@ class FysaWindow(TitledWindow):
         if not use_pair and ask:
             r = QMessageBox.question(
                 self, "Send to What-if",
-                f"Also bring the signals coupled to {net} (its three strongest aggressors, "
-                "on coupled lines, each with its own pattern)?",
+                plain(f"Also bring the signals coupled to {net} (its three strongest aggressors, "
+                "on coupled lines, each with its own pattern)?"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
                 | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.No)
             if r == QMessageBox.StandardButton.Cancel:
@@ -1042,7 +1037,7 @@ class FysaWindow(TitledWindow):
                 topo = topology_from_net(self.board, self.project, net,
                                          aggressors=aggressors)
         except (ValueError, KeyError) as e:
-            QMessageBox.warning(self, "Send to What-if", str(e).strip("'\""))
+            QMessageBox.warning(self, "Send to What-if", plain(str(e).strip("'\"")))
             return None
         from fysa.viewer.prelayout.window import open_whatif_window
         win = open_whatif_window(topology=topo)
@@ -1057,10 +1052,12 @@ class FysaWindow(TitledWindow):
             open_whatif_window(path)
             return
         if not is_design_path(path) or not path.exists():
-            QMessageBox.warning(self, "FYSA", f"Not a design FYSA can open:\n{path}")
+            QMessageBox.warning(self, "FYSA", plain(f"Not a design FYSA can open:\n{path}"))
             return
         if self._thread is not None:
             self.statusBar().showMessage("Still loading the previous design…", 4000)
+            return
+        if not self._shares_allowed(path):
             return
         self.canvas.message = f"Loading {path.name}…"
         self.canvas.update()
@@ -1078,6 +1075,15 @@ class FysaWindow(TitledWindow):
         self._thread, self._worker = thread, worker
         self._pending_path = path
         thread.start()
+
+    def _shares_allowed(self, path: Path) -> bool:
+        """Ask before the setup beside *path* makes Windows sign in to a
+        server. False: don't open the design."""
+        from fysa.project_file import fallback_path_for, other_shares, project_path_for
+        from fysa.viewer.share_prompt import apply_allowed_shares, ask_shares
+        apply_allowed_shares()
+        return all(ask_shares(self, f.name, other_shares(f))
+                   for f in (project_path_for(path), fallback_path_for(path)))
 
     def wait_loaded(self, timeout_ms: int = 300000) -> bool:
         """Block (processing events) until a load started by
@@ -1152,7 +1158,7 @@ class FysaWindow(TitledWindow):
         self.features_panel.reset_state()
         self.features_panel.set_features(features)
         self.features_panel.set_state(project.viewer_settings.get("board_features") or {})
-        QTimer.singleShot(0, lambda: self.canvas.fit())
+        QTimer.singleShot(0, self, lambda: self.canvas.fit())
         self._refresh_all()
         n_x = sum(1 for x in self.xnets.xnets if x.is_extended) if self.xnets else 0
         msg = (f"Opened {path.name}: {len(board.stackup.copper)} layers, "
@@ -1513,40 +1519,40 @@ class FysaWindow(TitledWindow):
             shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8
                                             else "")
             self.sel_label.setText(
-                f"<b>{len(names)} signals selected</b><br>{shown}<br>"
+                f"<b>{len(names)} signals selected</b><br>{html.escape(shown)}<br>"
                 "<i>The tag buttons apply to all of them; Ctrl+click adds or removes "
                 "one.</i>")
             self._set_selection_enabled(True)
         elif x is None:
             text = (model.describe_net(board, self.selected_net) if self.selected_net
                     else "Click copper on the board, or a signal in the list.")
-            self.sel_label.setText(text)
+            self.sel_label.setText(html.escape(text).replace("\n", "<br>"))
             self._set_selection_enabled(False)
         else:
             tag = self.tags.of(x.name) if self.tags else None
             length, used = model.routed_length(board, x)
             names = {c.layer_id: c.name for c in board.stackup.copper}
-            parts = [f"<b>{x.name}</b>"
+            parts = [f"<b>{html.escape(x.name)}</b>"
                      + (f" &nbsp;<i>{TAG_LABEL[tag]}</i>" if tag else "")]
             if x.is_extended:
-                parts.append("Nets: " + ", ".join(x.nets))
+                parts.append("Nets: " + html.escape(", ".join(x.nets)))
             for lk in x.links:
-                parts.append(f"Series {lk.designator} {lk.value_text}")
+                parts.append(html.escape(f"Series {lk.designator} {lk.value_text}"))
             for s_ in x.shunts:
-                parts.append(f"Shunt {s_.designator} {s_.value_text} to {s_.to_net}")
+                parts.append(html.escape(f"Shunt {s_.designator} {s_.value_text} to {s_.to_net}"))
             parts.append(f"Routed {length:.1f} mm"
-                         + (" on " + ", ".join(names.get(lid, str(lid)) for lid in used)
+                         + (" on " + html.escape(", ".join(names.get(lid, str(lid)) for lid in used))
                             if used else ""))
             sugg = next((s_ for s_ in self.suggestions if s_.xnet == x.name), None)
             if sugg is not None:
-                parts.append(f"<i>Suggested aggressor: {sugg.reason}</i>")
+                parts.append(f"<i>Suggested aggressor: {html.escape(sugg.reason)}</i>")
             self.sel_label.setText("<br>".join(parts))
             self._set_selection_enabled(True)
         pin = self.selected_pin
         if pin is not None and self.project is not None:
             role = self.project.pin_role(pin.designator, pin.pin)
-            self.pin_label.setText(f"Pin {pin.designator}.{pin.pin} on {pin.net or '(no net)'}"
-                                   + (f" - {role}" if role else ""))
+            self.pin_label.setText(plain(f"Pin {pin.designator}.{pin.pin} on {pin.net or '(no net)'}"
+                                   + (f" - {role}" if role else "")))
         else:
             self.pin_label.setText("Click a pad to set a driver or receiver.")
         for b in (self.btn_drv, self.btn_rcv, self.btn_pin_clear):
@@ -1838,7 +1844,7 @@ class FysaWindow(TitledWindow):
             return
         text = self.hover_text(*self._hover_xy)
         if text:
-            QToolTip.showText(QCursor.pos(), text, self.canvas)
+            QToolTip.showText(QCursor.pos(), plain(text), self.canvas)
         else:
             QToolTip.hideText()
 
@@ -1857,7 +1863,7 @@ class FysaWindow(TitledWindow):
                             if self.board and self.board.stackup.has_layer(lid) else lid)
                     text += f"   {net or '(no net)'} on {name}"
                     break
-        self.pos_label.setText(text)
+        self.pos_label.setText(plain(text))
 
     # --- stackup editor ---------------------------------------------------------
 
@@ -1892,8 +1898,8 @@ class FysaWindow(TitledWindow):
         t.blockSignals(False)
         t.resizeColumnsToContents()
         self.stack_summary.setText(
-            f"Board thickness {st.total_thickness_mm:.3f} mm"
-            + ("" if not st.notes else "  -  " + " ".join(st.notes)))
+            plain(f"Board thickness {st.total_thickness_mm:.3f} mm"
+            + ("" if not st.notes else "  -  " + " ".join(st.notes))))
 
     def _on_stack_edit(self, item: QTableWidgetItem) -> None:
         if self.board is None or self.project is None:
@@ -1912,7 +1918,7 @@ class FysaWindow(TitledWindow):
             try:
                 value = float(text)
             except ValueError:
-                QMessageBox.warning(self, "FYSA", f"{text!r} is not a number.")
+                QMessageBox.warning(self, "FYSA", plain(f"{text!r} is not a number."))
                 self._fill_stackup()
                 return
             if value < 0:
@@ -1928,7 +1934,7 @@ class FysaWindow(TitledWindow):
         self._save_project()
         self.imp_tab.set_board(self.board)       # impedances depend on the stackup
         self._mark_results_stale()
-        QTimer.singleShot(0, self._fill_stackup)
+        QTimer.singleShot(0, self, self._fill_stackup)
         log.info("Stackup: %s %s set to %s", ply, key, text or "the design's value")
 
     def _on_stack_reset(self) -> None:
@@ -1961,7 +1967,7 @@ class FysaWindow(TitledWindow):
             try:
                 rules[key] = parse_si_value(text)
             except ValueError:
-                QMessageBox.warning(self, "FYSA", f"{text!r} is not a value.")
+                QMessageBox.warning(self, "FYSA", plain(f"{text!r} is not a value."))
                 return
         self.project.xnet_rules = rules
         self._save_project()
@@ -1995,12 +2001,11 @@ class FysaWindow(TitledWindow):
         self._save_project()
         self._reload(clean=False)
 
-    def _on_theme(self, index: int) -> None:
-        mode = "dark" if index == 0 else "light"
-        app = QApplication.instance()
-        if app is not None:
-            apply_app_theme(app, mode)
-        save_theme_mode(mode)
+    def apply_theme(self) -> None:
+        """After a theme switch: what the theme's stylesheet does not reach."""
+        sync_theme_controls(self.theme_combo, self.scheme_combo)
+        if self.project is not None:
+            self._refresh_all()
 
     def _update_colour_buttons(self) -> None:
         for tag, b in self.colour_btns.items():
@@ -2028,8 +2033,8 @@ class FysaWindow(TitledWindow):
                 if len(self.suggestions) > 40 else "")
         box = QMessageBox(self)
         box.setWindowTitle("Suggest Aggressors")
-        box.setText(f"{len(self.suggestions)} untagged signals have SPI or clock names. "
-                    "Tag them all as aggressors?")
+        box.setText(plain(f"{len(self.suggestions)} untagged signals have SPI or clock names. "
+                    "Tag them all as aggressors?"))
         box.setDetailedText(listing + more)
         box.setStandardButtons(QMessageBox.StandardButton.Yes
                                | QMessageBox.StandardButton.No)
@@ -2040,7 +2045,7 @@ class FysaWindow(TitledWindow):
         if self.project is None or not self.project.net_tags:
             return
         if QMessageBox.question(self, "Clear All Tags",
-                                f"Remove all {len(self.project.net_tags)} tags?") \
+                                plain(f"Remove all {len(self.project.net_tags)} tags?")) \
                 != QMessageBox.StandardButton.Yes:
             return
         self.project.net_tags.clear()
@@ -2049,12 +2054,8 @@ class FysaWindow(TitledWindow):
         self._refresh_all()
 
     def _on_about(self) -> None:
-        QMessageBox.about(
-            self, "About FYSA",
-            f"<b>FYSA</b> {__version__} - FEM Y-parameter Signal Analyser<br>"
-            "Signal-integrity analysis for Altium and KiCad PCB designs.<br><br>"
-            "Free software under the GNU AGPL v3 or later. Contains code from "
-            "FYPA; see NOTICE.")
+        from fysa.viewer.about import show_about
+        show_about(self)
 
     def showEvent(self, e) -> None:
         super().showEvent(e)

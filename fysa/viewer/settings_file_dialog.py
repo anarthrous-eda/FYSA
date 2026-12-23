@@ -1,6 +1,7 @@
-"""File > Export Settings… / Import Settings… (and the Settings tab's
-buttons): the file dialogs and the import preview
-(:mod:`fysa.viewer.settings_file` does the work)."""
+# Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/viewer/settings_file_dialog.py at commit b2ab0a4,
+# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
+"""Settings > Export Settings… / Import Settings…: the file dialogs and the
+import preview (:mod:`fysa.viewer.settings_file` does the work)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from fysa.viewer import settings_file as sf
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.plain_text import plain
 
 
 class ImportSettingsDialog(QDialog):
@@ -40,9 +42,9 @@ class ImportSettingsDialog(QDialog):
         if parsed.app or parsed.exported:
             src += " (" + ", ".join(x for x in (parsed.app, parsed.exported) if x) + ")"
         same = len(parsed.changes) - len(self._changes)
-        head = QLabel(f"From {src}. {len(self._changes)} setting(s) differ from yours"
+        head = QLabel(plain(f"From {src}. {len(self._changes)} setting(s) differ from yours"
                       + (f"; {same} are the same and are left as they are." if same else ".")
-                      + " Untick any you want to keep.")
+                      + " Untick any you want to keep."))
         head.setWordWrap(True)
         lay.addWidget(head)
 
@@ -65,13 +67,13 @@ class ImportSettingsDialog(QDialog):
             for col, value in ((self.C_NOW, c.current), (self.C_FILE, c.incoming)):
                 text = c.setting.show(value)
                 item = QTableWidgetItem(text)
-                item.setToolTip(text)
+                item.setToolTip(plain(text))
                 t.setItem(r, col, item)
         t.itemChanged.connect(self._refresh_ok)
         lay.addWidget(t, 1)
 
         if parsed.notes:
-            notes = QLabel("\n".join(parsed.notes))
+            notes = QLabel(plain("\n".join(parsed.notes)))
             notes.setWordWrap(True)
             notes.setStyleSheet(f"QLabel {{ color: {_T()['fg_muted']}; }}")
             lay.addWidget(notes)
@@ -85,8 +87,8 @@ class ImportSettingsDialog(QDialog):
 
     def chosen(self) -> list[sf.Change]:
         return [c for r, c in enumerate(self._changes)
-                if (item := self.table.item(r, self.C_TICK)) is not None
-                and item.checkState() == Qt.CheckState.Checked]
+                if (it := self.table.item(r, self.C_TICK)) is not None
+                and it.checkState() == Qt.CheckState.Checked]
 
     def _refresh_ok(self, *_args) -> None:
         n = len(self.chosen())
@@ -105,7 +107,7 @@ def export_settings_interactive(parent: QWidget, start_dir: str = "") -> Path | 
         return sf.export_settings(path)
     except OSError as e:
         QMessageBox.warning(parent, "Export Settings",
-                            f"Could not write {Path(path).name}: {e.strerror or e}.")
+                            plain(f"Could not write {Path(path).name}: {e.strerror or e}."))
         return None
 
 
@@ -119,13 +121,13 @@ def import_settings_interactive(parent: QWidget, start_dir: str = "") -> list[st
     try:
         parsed = sf.read_settings_file(path)
     except sf.SettingsFileError as e:
-        QMessageBox.warning(parent, "Import Settings", str(e))
+        QMessageBox.warning(parent, "Import Settings", plain(str(e)))
         return None
     if not parsed.differing:
         extra = ("\n\n" + "\n".join(parsed.notes)) if parsed.notes else ""
         QMessageBox.information(parent, "Import Settings",
-                                f"Every setting in {parsed.path.name} is the same as "
-                                f"yours already; nothing to import.{extra}")
+                                plain(f"Every setting in {parsed.path.name} is the same as "
+                                f"yours already; nothing to import.{extra}"))
         return None
     dlg = ImportSettingsDialog(parsed, parent)
     if dlg.exec() != QDialog.DialogCode.Accepted:

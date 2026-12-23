@@ -40,6 +40,7 @@ from PySide6.QtWidgets import (
 from fysa.atomic_write import write_text
 from fysa.prelayout.run import RunResult
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.plain_text import plain
 from fysa.viewer.plotting import SERIES, PlotCanvas, style_axes
 
 _STYLES = ("-", "--", ":", "-.")
@@ -140,7 +141,7 @@ class ResultsPanel(QWidget):
         self.wave_plot.clear(message)
         self.eye_plot.clear(message)
         self.table.setRowCount(0)
-        self.summary.setText(message)
+        self.summary.setText(plain(message))
 
     def set_result(self, res: RunResult, thresholds: dict[str, tuple[float, float, bool]],
                    default_probes: list[str]) -> None:
@@ -327,8 +328,8 @@ class ResultsPanel(QWidget):
         t.blockSignals(False)
         n_fail = sum(1 for r in rows if r.get("Result") in ("FAIL", "error"))
         n_pass = sum(1 for r in rows if r.get("Result") == "pass")
-        self.summary.setText(f"{len(res.cases)} run(s), {res.engine}, {res.elapsed_s:.2f} s - "
-                             f"{n_pass} pass, {n_fail} fail")
+        self.summary.setText(plain(f"{len(res.cases)} run(s), {res.engine}, {res.elapsed_s:.2f} s - "
+                             f"{n_pass} pass, {n_fail} fail"))
 
     def _on_table_pick(self) -> None:
         rows = self.table.selectionModel().selectedRows()

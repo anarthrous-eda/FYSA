@@ -7,6 +7,7 @@ worker thread and fills the comparison table.
 """
 from __future__ import annotations
 
+import html
 import logging
 from collections.abc import Callable
 
@@ -32,6 +33,7 @@ from fysa.board import Board
 from fysa.importers.altium.extract import STACK_PLY_COPPER
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
+from fysa.viewer.plain_text import plain
 from fysa.whatif import WhatIf, WhatIfResult, WidthChange, run_whatif
 
 log = logging.getLogger(__name__)
@@ -202,7 +204,7 @@ class WhatIfTab(QWidget):
             self.stack.setRowCount(0)
             self.widths.clear()
             return
-        self.desc.setText(f"<b>{s.name}</b>: {s.describe()}")
+        self.desc.setText(f"<b>{html.escape(s.name)}</b>: {html.escape(s.describe())}")
         self._fill_stack(s)
         self._fill_width_list(s)
         res = self.results.get(s.id)
@@ -224,7 +226,7 @@ class WhatIfTab(QWidget):
                 text = f"{ov[key]:g}" if key in ov else ""
                 it = QTableWidgetItem(text)
                 tip = "the design's value" + (f": {base:g}" if base is not None else "")
-                it.setToolTip(tip)
+                it.setToolTip(plain(tip))
                 if copper:
                     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 if key in ov:
@@ -254,7 +256,7 @@ class WhatIfTab(QWidget):
                 if v < 0:
                     raise ValueError
             except ValueError:
-                QMessageBox.warning(self, "Scenarios", f"{text!r} is not a positive number.")
+                QMessageBox.warning(self, "Scenarios", plain(f"{text!r} is not a positive number."))
                 self._fill_stack(s)
                 return
             ov[key] = v
@@ -264,7 +266,7 @@ class WhatIfTab(QWidget):
             s.stackup_overrides.pop(ply, None)
         self.results.pop(s.id, None)
         self._save()
-        self.desc.setText(f"<b>{s.name}</b>: {s.describe()}")
+        self.desc.setText(f"<b>{html.escape(s.name)}</b>: {html.escape(s.describe())}")
 
     def _fill_widths(self) -> None:
         self.w_from.clear()
@@ -292,7 +294,7 @@ class WhatIfTab(QWidget):
         self.results.pop(s.id, None)
         self._save()
         self._fill_width_list(s)
-        self.desc.setText(f"<b>{s.name}</b>: {s.describe()}")
+        self.desc.setText(f"<b>{html.escape(s.name)}</b>: {html.escape(s.describe())}")
 
     def _add_width(self) -> None:
         try:
@@ -382,7 +384,7 @@ class WhatIfTab(QWidget):
         self.progress.setValue(done)
 
     def _on_failed(self, msg: str) -> None:
-        self.summary.setText(f"Scenario failed: {msg}")
+        self.summary.setText(plain(f"Scenario failed: {msg}"))
 
     def wait(self, timeout_s: float = 600.0) -> bool:
         import time
@@ -418,7 +420,7 @@ class WhatIfTab(QWidget):
             self.summary.setText("Not run yet.")
             t.setSortingEnabled(True)
             return
-        self.summary.setText(res.summary())
+        self.summary.setText(plain(res.summary()))
         t.setRowCount(len(res.rows))
         for i, r in enumerate(res.rows):
             t.setItem(i, 0, _ro(r.net))

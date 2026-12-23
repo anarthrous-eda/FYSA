@@ -10,6 +10,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QTextBrowser, QVBoxLayout, QWidget
 
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.live_theme import themed_style
 
 
 def _style() -> str:
@@ -293,11 +294,12 @@ amber with ! a warning, red with &#10007; a failure; the same three mark a row's
 and the board's <i>Verdict</i> colours.</p>
 """),
     ("Messages and Settings", """
-<p><b>Messages</b> keeps the log. <b>Settings</b>: theme, the aggressor / victim
+<p><b>Messages</b> keeps the log. <b>Settings</b>: theme and colour
+scheme (every open window changes at once), the aggressor / victim
 colours, and how extended nets are joined (the largest series resistor and smallest
 series capacitor that still join two nets into one signal).</p>
 <p><b>File &gt; Export Settings…</b> (or <i>Share settings</i> on the Settings tab)
-saves the theme, the aggressor / victim colours, the table export choices and how
+saves the theme, colour scheme, aggressor / victim colours, the table export choices and how
 What-if's Live engine re-runs to a file, to use on another computer or across a team;
 recent designs and what is saved with a design stay out. <b>Import Settings…</b> reads
 one back: it lists the settings that differ from yours, untick any to keep, and nothing
@@ -393,11 +395,17 @@ class HelpTab(QWidget):
         self.browser.setOpenExternalLinks(False)
         self.browser.setOpenLinks(False)
         self.browser.anchorClicked.connect(self._on_anchor)
-        t = _T()
-        self.browser.setStyleSheet(
-            f"QTextBrowser {{ background-color: {t['bg']}; color: {t['fg']}; }}")
+        themed_style(self.browser, lambda t: (
+            f"QTextBrowser {{ background-color: {t['bg']}; color: {t['fg']}; }}"))
         self.browser.setHtml(help_html(self.expanded, self.sections))
         lay.addWidget(self.browser)
+
+    def apply_theme(self) -> None:
+        """The page again: its colours are written into the HTML."""
+        bar = self.browser.verticalScrollBar()
+        pos = bar.value()
+        self.browser.setHtml(help_html(self.expanded, self.sections))
+        bar.setValue(pos)
 
     def _on_anchor(self, url) -> None:
         href = url.toString()

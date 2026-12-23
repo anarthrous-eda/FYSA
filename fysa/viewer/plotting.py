@@ -46,7 +46,8 @@ class PlotCanvas(QWidget):
         self.rows, self.cols = rows, cols
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(NavigationToolbar2QT(self.canvas, self))
+        self.toolbar = NavigationToolbar2QT(self.canvas, self)
+        lay.addWidget(self.toolbar)
         lay.addWidget(self.canvas, 1)
         self.clear()
 
@@ -61,6 +62,17 @@ class PlotCanvas(QWidget):
             ax.text(0.5, 0.5, message, ha="center", va="center", transform=ax.transAxes,
                     color=_T()["fg_dim"])
         self.canvas.draw_idle()
+
+    def apply_theme(self) -> None:
+        # The toolbar tints its icons once, for the theme it is made in.
+        old = self.toolbar
+        self.toolbar = NavigationToolbar2QT(self.canvas, self)
+        lay = self.layout()
+        if lay is not None:
+            lay.replaceWidget(old, self.toolbar)
+        old.setParent(None)
+        old.deleteLater()
+        self.draw()
 
     def axes(self, i: int = 0):
         return self._axes[i]

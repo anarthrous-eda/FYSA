@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.report import ReportSettings, build_report, write_report
+from fysa.viewer.plain_text import plain
 
 log = logging.getLogger(__name__)
 
@@ -134,7 +135,7 @@ class _Receiver(QObject):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(written[0])))
 
     def failed(self, msg: str) -> None:
-        QMessageBox.warning(self.window, "Generate Report", msg)
+        QMessageBox.warning(self.window, "Generate Report", plain(msg))
 
 
 def generate_report(window, path: str | None = None, settings: ReportSettings | None = None,

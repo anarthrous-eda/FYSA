@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from fysa.viewer.kpi import FAIL, PASS, STATUS_COLOUR, UNCHECKED, WARN
+from fysa.viewer.kpi import FAIL, PASS, UNCHECKED, WARN
 
 MODE_TAGS = "tags"
 MODE_IMPEDANCE = "impedance"
@@ -31,6 +31,8 @@ MODES = ((MODE_TAGS, "Tags and selection"), (MODE_IMPEDANCE, "Impedance deviatio
          (MODE_CROSSTALK, "Crosstalk"), (MODE_VERDICT, "Verdict"))
 
 GREY = "#7d7d7d"
+#: The verdict colours on the board, whose background no theme changes.
+STATUS_COLOUR = {PASS: "#2e9e5b", WARN: "#d99a1c", FAIL: "#d9443a", UNCHECKED: "#8a8a8a"}
 #: Impedance buckets: (upper bound of the deviation in %, colour, label).
 IMPEDANCE_BUCKETS = (
     (-10.0, "#2c6fd6", "more than 10 % low"),

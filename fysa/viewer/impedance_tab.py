@@ -59,7 +59,9 @@ from fysa.impedance import (
 from fysa.solver2d.board_xsec import pair_impedance, trace_impedance
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
-from fysa.viewer.kpi import KpiStrip, status_item
+from fysa.viewer.item_colours import recolour, set_flagged, status_item
+from fysa.viewer.kpi import KpiStrip
+from fysa.viewer.plain_text import plain
 
 log = logging.getLogger(__name__)
 
@@ -133,7 +135,7 @@ class _PathOwner(QObject):
 
     def _on_failed(self, msg: str) -> None:
         self.tab.profile = None
-        self.tab.path_note.setText(f"Path failed: {msg}")
+        self.tab.path_note.setText(plain(f"Path failed: {msg}"))
 
     def _on_finished(self) -> None:
         self.tab._path_finished()
@@ -284,6 +286,7 @@ class ImpedanceTab(QWidget):
         self.checks: list[RowCheck] = []
         self.nets: dict[str, NetCheck] = {}
         self.zdiff: dict[tuple[str, int], float] = {}
+        self.stale = False
         self.profile = None                       # fysa.sim.tdr.PathProfile
         self._profile_for: tuple[str, ...] = ()
         self._thread: QThread | None = None
@@ -410,11 +413,11 @@ class ImpedanceTab(QWidget):
 
     def _set_note(self, extra: str = "") -> None:
         self.note.setText(
-            "Reference planes are the adjacent copper layers, taken as solid; conductor "
+            plain("Reference planes are the adjacent copper layers, taken as solid; conductor "
             "loss is not in the impedance. A net's target comes from its net class "
             "(Class targets…), else the fallback. A differential target compares Zdiff of "
             "the coupled stretches (twice Z0 where the legs run apart). Accuracy is the "
-            "solver's typical deviation for that kind of section." + extra)
+            "solver's typical deviation for that kind of section." + extra))
 
     def set_board(self, board: Board, project=None) -> None:
         self.board = board
@@ -529,10 +532,8 @@ class ImpedanceTab(QWidget):
         cells and the tiles (no solve)."""
         if self.board is None or not self.rows:
             return
-        from PySide6.QtGui import QBrush, QColor
 
         from fysa.targets import net_targets
-        from fysa.viewer.fypa_copies.theme import _T
         try:
             targets = net_targets(self.board, self.project)
         except Exception:  # noqa: BLE001 - classes are optional
@@ -553,7 +554,7 @@ class ImpedanceTab(QWidget):
             else:
                 tgt = _txt(f"{c.target.z_ohm:g}{' diff' if c.is_diff else ''} "
                            f"± {c.target.tol_pct:g} %")
-                tgt.setToolTip(c.target.describe())
+                tgt.setToolTip(plain(c.target.describe()))
                 comp = _num(f"{c.z:.1f}" + ("" if c.coupled else " (uncoupled)"), c.z)
                 if not c.coupled:
                     comp.setToolTip("No coupled stretch of the pair on this layer: twice Z0.")
@@ -563,9 +564,7 @@ class ImpedanceTab(QWidget):
             t.setItem(row, COL_STATUS, status_item(c.status))
             z = t.item(row, 4)
             if z is not None:
-                off = c.status == FAIL
-                z.setBackground(QBrush(QColor(_T()["warn_bg"])) if off else QBrush())
-                z.setForeground(QBrush(QColor(_T()["warn_fg"])) if off else QBrush())
+                set_flagged(z, c.status == FAIL)
         t.setSortingEnabled(sorting)
         judged = [n for n in self.nets.values() if n.status != UNCHECKED]
         fails = [n for n in judged if n.status == FAIL]
@@ -582,6 +581,17 @@ class ImpedanceTab(QWidget):
         else:
             tiles.append(("0", "judged: no targets set", "warn"))
         self.kpi.set_tiles(tiles)
+        if self.stale:
+            recolour(self.table, dimmed=True)
+
+    def set_stale(self, stale: bool) -> None:
+        """Grey the verdicts: they are from before a setup change."""
+        self.stale = stale
+        self.kpi.set_dimmed(stale)
+        recolour(self.table, dimmed=stale)
+
+    def apply_theme(self) -> None:
+        self.set_stale(self.stale)
 
     def _mark_target(self) -> None:
         """Kept for callers of the old name: re-judge the rows."""
@@ -664,7 +674,7 @@ class ImpedanceTab(QWidget):
 
     def _start_path(self, nets: tuple[str, ...]) -> None:
         self._profile_for = nets
-        self.path_note.setText(f"Working out the path of {' / '.join(nets)}…")
+        self.path_note.setText(plain(f"Working out the path of {' / '.join(nets)}…"))
         self.path_runner.start(_path_job, board=self.board, project=self.project,
                                nets=list(nets))
 
@@ -684,7 +694,7 @@ class ImpedanceTab(QWidget):
             return
         if not p.sections:
             self.path_plot.clear("No routed path joins the net's two ends.")
-            self.path_note.setText(" ".join(p.notes))
+            self.path_note.setText(plain(" ".join(p.notes)))
             return
         ax = self.path_plot.axes()
         what = "Zdiff" if p.is_pair else "Z0"
@@ -720,7 +730,7 @@ class ImpedanceTab(QWidget):
             parts.append(f"TDR {tr[0]:.1f} to {tr[1]:.1f} Ω (series loss lifts it along the "
                          "line, as on an instrument).")
         parts.append("Move the cursor over the plot to mark that position on the board.")
-        self.path_note.setText(" ".join(parts + list(p.notes)))
+        self.path_note.setText(plain(" ".join(parts + list(p.notes))))
 
     def _target_of(self, net: str):
         try:
@@ -773,7 +783,7 @@ class ImpedanceTab(QWidget):
             text += (f"\nPair: Zdiff {q.zdiff:.2f} Ω, Zodd {q.z_odd:.2f} Ω, "
                      f"Zeven {q.z_even:.2f} Ω, kL {q.k_l:.4f}, kC {q.k_c:.4f}, "
                      f"NEXT coefficient {q.next_coefficient:.4f}")
-        self.calc_out.setText(text)
+        self.calc_out.setText(plain(text))
         self.calc_mode.setEnabled(gap is not None)
         self._field_args = {"stackup": self.board.stackup, "layer_id": lid, "width": w,
                             "gap": gap}

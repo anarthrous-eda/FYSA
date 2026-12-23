@@ -1,3 +1,5 @@
+# Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/viewer/wheel_guard.py at commit b2ab0a4,
+# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
 """The mouse wheel changes a value control only when that control has focus.
 
 Scrolling a page with the wheel used to change whichever spin box, combo box
@@ -11,6 +13,13 @@ the default dielectric). One application-wide filter stops that:
 
 Click a control (or Tab to it) and the wheel steps it as before. Scroll bars
 are not value controls here: they still scroll under the pointer.
+
+Being the one filter that meets every spin box before it is shown, it also has
+:mod:`fysa.viewer.input_limits` watch each for an entry outside its limits. For
+the same reason it lets the Tab key leave every table: Qt's tables keep it for
+moving between cells, which traps anyone working from the keyboard. The arrow
+keys still move between cells, and Tab while typing in a cell still goes on to
+the next one.
 """
 from __future__ import annotations
 
@@ -23,8 +32,11 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QScrollBar,
+    QTableView,
     QWidget,
 )
+
+from fysa.viewer.input_limits import watch
 
 _GUARDED = (QAbstractSpinBox, QComboBox, QAbstractSlider)
 
@@ -53,6 +65,10 @@ class WheelGuard(QObject):
             # Before the widget is first shown, so before any wheel reaches it.
             if _is_guarded(obj):
                 _no_wheel_focus(obj)
+                if isinstance(obj, QAbstractSpinBox):
+                    watch(obj)
+            elif isinstance(obj, QTableView):
+                obj.setTabKeyNavigation(False)
         return False
 
 
@@ -73,4 +89,8 @@ def install_wheel_guard(app: QCoreApplication | None = None) -> WheelGuard | Non
     for w in QApplication.allWidgets():
         if _is_guarded(w):
             _no_wheel_focus(w)
+            if isinstance(w, QAbstractSpinBox):
+                watch(w)
+        elif isinstance(w, QTableView):
+            w.setTabKeyNavigation(False)
     return _guard

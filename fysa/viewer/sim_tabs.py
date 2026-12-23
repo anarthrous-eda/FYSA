@@ -10,6 +10,7 @@ flagged.
 """
 from __future__ import annotations
 
+import html
 import logging
 from collections.abc import Callable
 
@@ -36,7 +37,9 @@ from fysa.sim.settings import SimSettings
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
 from fysa.viewer.fypa_copies.theme import _T
-from fysa.viewer.kpi import KpiStrip, status_item
+from fysa.viewer.item_colours import recolour, set_flagged, status_item
+from fysa.viewer.kpi import KpiStrip
+from fysa.viewer.plain_text import plain
 from fysa.viewer.plotting import SERIES, PlotCanvas
 from fysa.viewer.sim_worker import BackgroundRun
 
@@ -55,9 +58,7 @@ def _item(text: str, value: float | None = None, flag: bool = False) -> QTableWi
         it.setData(Qt.ItemDataRole.UserRole, float(value))
     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
     if flag:
-        from PySide6.QtGui import QBrush, QColor
-        it.setBackground(QBrush(QColor(_T()["warn_bg"])))
-        it.setForeground(QBrush(QColor(_T()["warn_fg"])))
+        set_flagged(it, True)
     return it
 
 
@@ -126,6 +127,7 @@ class _SimTab(QWidget):
         self.start_dir = start_dir
         self.runner = BackgroundRun(self)
         self.result = None
+        self.stale = False
         lay = QVBoxLayout(self)
         self.top = QHBoxLayout()
         self.run_btn = QPushButton(run_label)
@@ -160,16 +162,30 @@ class _SimTab(QWidget):
         self.status.setText("Not run yet.")
         self.kpi.clear()
 
+    def set_stale(self, stale: bool) -> None:
+        """Grey the verdicts: they are from before a setup change."""
+        self.stale = stale
+        self.kpi.set_dimmed(stale)
+        for table in self.findChildren(QTableWidget):
+            recolour(table, dimmed=stale)
+
+    def apply_theme(self) -> None:
+        self.set_stale(self.stale)
+        self._restyle_detail()
+
+    def _restyle_detail(self) -> None:
+        """Redo what a tab writes in the theme's colours besides its tables."""
+
     def statuses(self) -> dict[str, str]:
         """Net -> PASS / WARN / FAIL from this tab's last run (for colouring
         the board); empty before a run."""
         return {}
 
     def _on_progress(self, msg: str) -> None:
-        self.status.setText(msg)
+        self.status.setText(plain(msg))
 
     def _on_failed(self, msg: str) -> None:
-        self.status.setText(f"Failed: {msg}")
+        self.status.setText(plain(f"Failed: {msg}"))
 
     def _on_finished(self) -> None:
         self.run_btn.setEnabled(True)
@@ -312,9 +328,9 @@ class NoiseTab(_SimTab):
             self.whatif_result = data
             self._plot_whatif()
             self.views.setCurrentWidget(self.whatif_plot)
-            self.status.setText(f"What-if ({data.whatif}) on {data.victim}: peak at the "
+            self.status.setText(plain(f"What-if ({data.whatif}) on {data.victim}: peak at the "
                                 f"receiver {eng(data.peak_rx_v, 'V')}, on the victim "
-                                f"{eng(data.peak_victim_v, 'V')}.")
+                                f"{eng(data.peak_victim_v, 'V')}."))
             return
         self.result = data
         p1, noise, sup = data
@@ -342,11 +358,11 @@ class NoiseTab(_SimTab):
         self.victims.table.selectRow(0)
         s = noise.settings
         self.status.setText(
-            f"{len(noise.victims)} victims (aggressors {p1.coupling.aggressors_from}, victims "
+            plain(f"{len(noise.victims)} victims (aggressors {p1.coupling.aggressors_from}, victims "
             f"{p1.coupling.victims_from}); {s.clock_hz / 1e6:g} MHz, {s.rise_s * 1e9:g} ns "
             f"edges, {s.pattern} activity. "
             + (f"{len(noise.skipped)} skipped. " if noise.skipped else "")
-            + " ".join(sup.notes))
+            + " ".join(sup.notes)))
         if self.victims.table.rowCount():
             self.victims.table.selectRow(0)
         over = [v for v in noise.victims
@@ -424,10 +440,10 @@ class NoiseTab(_SimTab):
                              _item(detail)])
                 keys.append(str(i))
             self.budget_note.setText(
-                f"Total at the receiver: {eng(b.peak_v, 'V')} peak (paths added, edges "
+                plain(f"Total at the receiver: {eng(b.peak_v, 'V')} peak (paths added, edges "
                 f"aligned), {eng(b.inband_rms_v, 'V')} rms in band (to "
                 f"{eng(v.band_hz, 'Hz')}, {v.band_from}). Rectified-offset estimate "
-                f"{eng(v.rectified_v, 'V')}. " + " ".join(b.notes + v.notes[:3]))
+                f"{eng(v.rectified_v, 'V')}. " + " ".join(b.notes + v.notes[:3])))
         self.budget.fill(rows, keys)
         self.pins.setRowCount(len(v.pins))
         for i, (pin, desc) in enumerate(v.pins):
@@ -555,9 +571,9 @@ class SITab(_SimTab):
         self.stubs.fill(rows, keys)
         flagged = sum(r.flagged for r in res.nets)
         self.status.setText(
-            f"{len(res.nets)} nets ({flagged} flagged), {len(res.buses)} buses, "
+            plain(f"{len(res.nets)} nets ({flagged} flagged), {len(res.buses)} buses, "
             f"{len(res.stubs)} via stubs ({sum(v.flagged for v in res.stubs)} flagged)."
-            + (f" {len(res.skipped)} skipped." if res.skipped else ""))
+            + (f" {len(res.skipped)} skipped." if res.skipped else "")))
         if self.nets.table.rowCount():
             self.nets.table.selectRow(0)
         bus_flag = sum(b.flagged for b in res.buses)
@@ -726,12 +742,12 @@ class ChannelTab(_SimTab):
             (str(n_fail), "fail", "fail" if n_fail else "pass"),
             (str(sum(1 for c in res.channels if c.profile)), "judged against a profile", "")])
         self.status.setText(
-            f"{len(res.channels)} channels at {eng(s.data_rate_bps, 'b/s')} (a profile sets "
+            plain(f"{len(res.channels)} channels at {eng(s.data_rate_bps, 'b/s')} (a profile sets "
             f"its own rate), PRBS"
             f"{s.prbs_order}." + (f" {len(res.skipped)} skipped: "
                                   + "; ".join(res.skipped[:3]) if res.skipped else "")
             + ("" if res.channels else " The design declares no differential pairs and none "
-               "are named _P/_N or +/-; add single-ended nets above."))
+               "are named _P/_N or +/-; add single-ended nets above.")))
         if self.chans.table.rowCount():
             self.chans.table.selectRow(0)
         self.computed.emit()
@@ -771,24 +787,29 @@ class ChannelTab(_SimTab):
 
     def _describe(self, c) -> None:
         """What the channel was run with and each check behind its verdict."""
-        from fysa.viewer.kpi import STATUS_COLOUR, STATUS_GLYPH
-        col = STATUS_COLOUR.get(c.verdict, "")
+        from fysa.viewer.kpi import STATUS_GLYPH, status_colour
+        col = status_colour(c.verdict)
         head = (f"<b style='color:{col}'>{STATUS_GLYPH.get(c.verdict, '')} {c.verdict}</b> "
-                f"{c.name}: {c.tx} to {c.rx} at {eng(c.data_rate, 'b/s')}, "
+                f"{html.escape(f'{c.name}: {c.tx} to {c.rx}')} at {eng(c.data_rate, 'b/s')}, "
                 f"{eng(c.swing_v, 'V')} swing"
-                + (f", judged as {c.profile_label}" if c.profile_label
+                + (f", judged as {html.escape(c.profile_label)}" if c.profile_label
                    else ", no interface profile (simulation settings)") + ".")
         checks = " &nbsp;·&nbsp; ".join(
-            f"<span style='color:{STATUS_COLOUR.get(k.status, '')}'>"
-            f"{STATUS_GLYPH.get(k.status, '')} {k.name} {k.value}</span> ({k.limit})"
+            f"<span style='color:{status_colour(k.status)}'>"
+            f"{STATUS_GLYPH.get(k.status, '')} {html.escape(f'{k.name} {k.value}')}</span> ({html.escape(str(k.limit))})"
             for k in c.checks)
         extra = []
         if c.mode_conv_db_nyquist is not None:
             extra.append(f"Mode conversion {c.mode_conv_db_nyquist:.0f} dB at Nyquist "
                          "(information: skew and asymmetry turn the signal into common "
                          "mode).")
-        extra += c.verdict_notes + c.notes[:3]
+        extra += [html.escape(n) for n in c.verdict_notes + c.notes[:3]]
         self.detail.setText(head + "<br>" + checks + "<br>" + " ".join(extra))
+
+    def _restyle_detail(self) -> None:
+        c = self._selected()
+        if c is not None:
+            self._describe(c)
 
     def clear(self) -> None:
         super().clear()

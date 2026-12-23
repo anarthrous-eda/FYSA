@@ -14,10 +14,14 @@ _THEME_QS_APP = "FYSA"
 #: The application name before the rename to FYSA (the tool was TYSA).
 _LEGACY_QS_APP = "TYSA"
 _THEME_QS_KEY = "ui/theme"
+_COLOUR_SCHEME_QS_KEY = "ui/colour_scheme"
+THEME_MODES = ("dark", "light")
+COLOUR_SCHEMES = ("original", "blue")
 
 _TABLE_EXPORT_PLAIN_QS_KEY = "ui/table_export_plain_numbers"
 _TABLE_EXPORT_EXCEL_QS_KEY = "ui/table_export_excel_text"
 _RECENT_QS_KEY = "files/recent_designs"
+_ALLOWED_SHARES_QS_KEY = "files/allowed_shares"
 RECENT_MAX = 10
 
 log = logging.getLogger(__name__)
@@ -71,6 +75,46 @@ def _save(key: str, value) -> None:
         _settings().setValue(key, value)
     except Exception as e:  # noqa: BLE001
         log.debug("Could not persist preference %s (%s); ignoring.", key, e)
+
+
+def _load_choice(key: str, choices: tuple[str, ...]) -> str:
+    try:
+        value = _settings().value(key, choices[0])
+        if value in choices:
+            return value
+    except Exception as e:  # noqa: BLE001
+        log.debug("Could not read preference %s (%s), using default.", key, e)
+    return choices[0]
+
+
+def load_theme_mode() -> str:
+    return _load_choice(_THEME_QS_KEY, THEME_MODES)
+
+
+def save_theme_mode(mode: str) -> None:
+    _save(_THEME_QS_KEY, mode)
+
+
+def load_colour_scheme() -> str:
+    return _load_choice(_COLOUR_SCHEME_QS_KEY, COLOUR_SCHEMES)
+
+
+def save_colour_scheme(scheme: str) -> None:
+    _save(_COLOUR_SCHEME_QS_KEY, scheme)
+
+
+def load_allowed_shares() -> list[str]:
+    """The servers' shares the user let designs name files on."""
+    try:
+        got = _settings().value(_ALLOWED_SHARES_QS_KEY, "")
+        return [s for s in str(got or "").split("\n") if s]
+    except Exception as e:  # noqa: BLE001 - asked again
+        log.debug("Could not read the allowed shares (%s).", e)
+        return []
+
+
+def save_allowed_share(share: str) -> None:
+    _save(_ALLOWED_SHARES_QS_KEY, "\n".join(sorted({*load_allowed_shares(), share})))
 
 
 _FIND_ZOOM_QS_KEY = "ui/find_zoom_to"

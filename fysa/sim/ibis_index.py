@@ -257,8 +257,8 @@ def _from_parsed(p: Path, ibis: IbisFile) -> IbisLibrary:
 
 def _index_path(p: Path, cache_dir: Path | None) -> Path:
     if cache_dir is None:
-        from fysa.board import CACHE_ROOT
-        cache_dir = CACHE_ROOT / "ibis"
+        from fysa.board import writable_cache_root
+        cache_dir = writable_cache_root() / "ibis"
     h = hashlib.sha1(str(p).lower().encode()).hexdigest()[:10]
     return cache_dir / f"{p.stem}_{h}.json"
 

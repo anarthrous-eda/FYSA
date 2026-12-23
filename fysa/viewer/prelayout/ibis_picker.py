@@ -14,6 +14,7 @@ algorithmic part).
 """
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QThread, Signal
@@ -38,6 +39,7 @@ from PySide6.QtWidgets import (
 
 from fysa.sim.ibis_index import IbisLibrary, open_library
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.plain_text import plain
 
 _RECENT_KEY = "prelayout/recent_ibis"
 
@@ -180,11 +182,11 @@ class IbisPicker(QDialog):
             return
         p = self._resolve(text)
         if not p.exists():
-            self.status.setText(f"Not found: {p}")
+            self.status.setText(plain(f"Not found: {p}"))
             return
         if self._thread is not None:
             return
-        self.status.setText(f"Reading {p.name}…")
+        self.status.setText(plain(f"Reading {p.name}…"))
         self.table.setRowCount(0)
         self._thread = QThread(self)
         self._worker = _Indexer(p)
@@ -212,14 +214,14 @@ class IbisPicker(QDialog):
         return self.lib is not None
 
     def _on_failed(self, msg: str) -> None:
-        self.status.setText(f"Could not read the file: {msg}")
+        self.status.setText(plain(f"Could not read the file: {msg}"))
 
     def _on_loaded(self, lib: IbisLibrary) -> None:
         self.lib = lib
         remember_ibis_file(str(lib.path))
         comps = ", ".join(lib.components) or "no [Component]"
-        self.status.setText(f"{lib.file_name}: IBIS {lib.version}, {len(lib.summaries)} "
-                            f"models ({comps})" + (" - indexed" if lib.indexed else ""))
+        self.status.setText(plain(f"{lib.file_name}: IBIS {lib.version}, {len(lib.summaries)} "
+                            f"models ({comps})" + (" - indexed" if lib.indexed else "")))
         self._fill()
         if self._want:
             self.select(self._want)
@@ -245,7 +247,7 @@ class IbisPicker(QDialog):
         t.resizeColumnsToContents()
         shown = f"{len(found)} of {len(self.lib.summaries)} models"
         base = self.status.text().split(" | ")[0]
-        self.status.setText(f"{base} | {shown}")
+        self.status.setText(plain(f"{base} | {shown}"))
 
     def select(self, name: str) -> None:
         for r in range(self.table.rowCount()):
@@ -286,7 +288,7 @@ def model_html(lib: IbisLibrary, name: str) -> str:
     try:
         m = lib.model(name)
     except Exception as e:  # noqa: BLE001
-        return f"<p style='color:{t['err']}'>Could not read {name}: {e}</p>"
+        return f"<p style='color:{t['err']}'>Could not read {html.escape(name)}: {html.escape(str(e))}</p>"
     rows: list[tuple[str, str]] = [("Type", m.model_type)]
 
     def tmm(x, unit: str, scale: float = 1.0) -> str:
@@ -328,7 +330,7 @@ def model_html(lib: IbisLibrary, name: str) -> str:
     if users:
         sig = ", ".join(f"{comp.pins[p].signal_name} ({p})" for comp, p in users[:6])
         rows.append(("Used by", sig + (" …" if len(users) > 6 else "")))
-    body = "".join(f"<tr><td style='color:{t['fg_dim']}; padding-right:8px'>{k}</td>"
-                   f"<td>{v}</td></tr>" for k, v in rows)
-    return f"<h3>{name}</h3><table>{body}</table>"
+    body = "".join(f"<tr><td style='color:{t['fg_dim']}; padding-right:8px'>{html.escape(k)}</td>"
+                   f"<td>{html.escape(v)}</td></tr>" for k, v in rows)
+    return f"<h3>{html.escape(name)}</h3><table>{body}</table>"
 

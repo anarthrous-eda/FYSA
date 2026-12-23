@@ -90,7 +90,7 @@ def qapp(tmp_path_factory):
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from fysa.viewer.canvas import install_default_surface_format
+    from fysa.surface_format import install_default_surface_format
     # Keep the tests' preferences (recent designs, theme) out of the user's
     # real settings.
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
