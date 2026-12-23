@@ -80,9 +80,17 @@ design, on every change.</p>
   set a driver or receiver pin</td></tr>
   <tr><td><kbd>Ctrl</kbd>+click</td><td>Add a signal to the selection, or take it out; the
   tag buttons then apply to every selected signal</td></tr>
-  <tr><td>Left or right drag</td><td>Pan (in 3D, <kbd>Shift</kbd>+drag orbits)</td></tr>
-  <tr><td>Wheel, or middle drag up / down</td><td>Zoom</td></tr>
+  <tr><td>Left or right drag</td><td>Pan; in 3D, <kbd>Shift</kbd>+drag orbits about the
+  point under the cursor</td></tr>
+  <tr><td>Wheel, or middle drag up / down</td><td>Zoom about the cursor</td></tr>
 </table>
+<h3>Views</h3>
+<p>The <b>turn button</b> at the bottom right of the board (or View &gt; Turn Board Over)
+shows it from the other side, in 2D and 3D; the button is highlighted while you look from
+below. If an outer layer was selected, the outer layer now facing you is selected instead.
+The <b>view cube</b> beside it in 3D turns with the board: click a face for that side, an
+edge or a corner for a view from there, or the house for the default view.
+View &gt; Scale Bar shows or hides the scale at the bottom of the 2D view.</p>
 <h3>Find a part</h3>
 <p><kbd>Ctrl</kbd>+<kbd>F</kbd> (or View &gt; Find Part&hellip;, on the Board tab) opens a
 bar above the board: type a designator or a part number and press <kbd>Enter</kbd>.

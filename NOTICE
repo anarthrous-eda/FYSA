@@ -73,8 +73,12 @@ FYTA's own:
   fysa/viewer/example_open.py          <- fyta/viewer/example_open.py
   fysa/viewer/input_limits.py          <- fyta/viewer/input_limits.py (part)
   fysa/viewer/live_theme.py            <- fyta/viewer/live_theme.py
+  fysa/viewer/offscreen_gl.py          <- fyta/viewer/offscreen_gl.py
+  fysa/viewer/orbit_camera.py          <- fyta/viewer/fypa_copies/gl_mesh_viewer.py (3D camera, rewritten)
+  fysa/viewer/scale_bar.py             <- fyta/viewer/scale_bar.py
   fysa/viewer/sort_item.py             <- fyta/viewer/sort_item.py
   fysa/viewer/title_bar.py             <- fyta/viewer/title_bar.py, by way of FYPA's copy
+  fysa/viewer/view_cube.py             <- fyta/viewer/view_cube.py (board turn from FYPA)
   fysa/viewer/wheel_guard.py           <- fyta/viewer/wheel_guard.py
 
 The report package (fysa/report/), the What-If model (fysa/whatif.py), the

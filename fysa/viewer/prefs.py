@@ -20,6 +20,7 @@ COLOUR_SCHEMES = ("original", "blue")
 
 _TABLE_EXPORT_PLAIN_QS_KEY = "ui/table_export_plain_numbers"
 _TABLE_EXPORT_EXCEL_QS_KEY = "ui/table_export_excel_text"
+_SHOW_SCALE_BAR_QS_KEY = "ui/show_scale_bar"
 _RECENT_QS_KEY = "files/recent_designs"
 _ALLOWED_SHARES_QS_KEY = "files/allowed_shares"
 RECENT_MAX = 10
@@ -294,3 +295,12 @@ def load_tag_colour(tag: str) -> str:
 
 def save_tag_colour(tag: str, colour: str) -> None:
     _save(_COLOUR_QS_KEYS[tag], colour)
+
+
+def load_show_scale_bar() -> bool:
+    """Whether the 2D board view shows its scale bar. Default: yes."""
+    return _load_bool(_SHOW_SCALE_BAR_QS_KEY, True)
+
+
+def save_show_scale_bar(enabled: bool) -> None:
+    _save(_SHOW_SCALE_BAR_QS_KEY, bool(enabled))

@@ -41,6 +41,8 @@ class NavlibMixin:
     cam_dist: float
     layer_z: dict[int, float]
     layer_order: list[int]
+    from_bottom: bool
+    _x_direction: int
     _legend_right_inset = 0
     _last_hover_pixel: tuple[float, float] = (0.0, 0.0)
 
@@ -89,7 +91,8 @@ class NavlibMixin:
     if TYPE_CHECKING:
         def width(self) -> int: ...
         def height(self) -> int: ...
-        def update(self, *args) -> None: ...
+        def view_changed(self) -> None: ...
+        def stop_animation(self) -> None: ...
         def mvp(self) -> np.ndarray: ...
         def screen_to_world(self, px: float, py: float) -> tuple[float, float]: ...
         def _bounds(self) -> tuple[float, float, float, float] | None: ...
@@ -100,7 +103,7 @@ class NavlibMixin:
 
     def set_view_center_scale(self, cx: float, cy: float, mpp: float) -> None:
         self.cx, self.cy, self.mpp = cx, cy, max(min(mpp, 1e6), 1e-9)
-        self.update()
+        self.view_changed()
 
     def screen_to_world_at_z(self, px: float, py: float, z: float) -> tuple[float, float]:
         if self.mode == "2d":
@@ -128,7 +131,7 @@ class NavlibMixin:
             return camera_matrix_3d(self._cam_target, self.cam_yaw, self.cam_pitch,
                                     self.cam_dist)
         return camera_matrix_2d(self.cx, self.cy, self.mpp, max(1, self.width()),
-                                max(1, self.height()))
+                                max(1, self.height()), bottom=self.from_bottom)
 
     def navlib_pivot_world(self) -> tuple[float, float, float]:
         if self.mode == "3d":
@@ -142,6 +145,7 @@ class NavlibMixin:
     def apply_navlib_3d_pose(self, pivot, matrix) -> None:
         if self.mode != "3d":
             return
+        self.stop_animation()
         from fysa.viewer.fypa_copies.navlib_camera import parse_camera_matrix_3d
         if pivot is not None:
             self.cam_target = np.array([float(pivot[0]), float(pivot[1]), float(pivot[2])])
@@ -150,7 +154,7 @@ class NavlibMixin:
             self.cam_yaw = max(-180.0, min(180.0, yaw))
             self.cam_pitch = max(-89.0, min(89.0, pitch))
             self.cam_dist = max(min(dist, 1e7), 0.01)
-        self.update()
+        self.view_changed()
 
     def navlib_model_extents(self) -> tuple[tuple[float, float, float],
                                             tuple[float, float, float]]:
@@ -175,7 +179,7 @@ class NavlibMixin:
         centre, radius = self.navlib_scene_center_radius()
         cx, cy = parse_camera_center_2d(adjust_ortho_navlib_camera(matrix, centre, radius))
         self.cx, self.cy = cx, cy
-        self.update()
+        self.view_changed()
 
     def navlib_view_extents(self):
         from fysa.viewer.fypa_copies.navlib_camera import view_extents_2d, view_extents_3d
@@ -210,20 +214,22 @@ class NavlibMixin:
         tx, ty, tz, rx, ry, rz = (dead(v) for v in (tx, ty, tz, rx, ry, rz))
         if not any((tx, ty, tz, rx, ry, rz)):
             return
+        self.stop_animation()
         dt = max(dt, 1e-3)
         if self.mode == "2d":
             scale = _SPACEMOUSE_PAN_SPEED_2D * self.mpp * dt
-            self.cx -= tx * scale
+            self.cx -= tx * scale * self._x_direction
             self.cy += ty * scale
             if tz:
                 factor = math.exp(-tz * _SPACEMOUSE_ZOOM_SPEED * dt)
                 hx, hy = self._last_hover_pixel
                 wx, wy = self.screen_to_world(hx, hy)
                 mpp = max(min(self.mpp * factor, 1e6), 1e-9)
-                self.set_view_center_scale(wx - (hx - self.width() * 0.5) * mpp,
+                self.set_view_center_scale(wx - (hx - self.width() * 0.5) * mpp
+                                           * self._x_direction,
                                            wy + (hy - self.height() * 0.5) * mpp, mpp)
                 return
-            self.update()
+            self.view_changed()
             return
         k = 2.0 * self.cam_dist * math.tan(math.radians(self._cam_fov_deg) / 2) \
             / max(1, self.height())
@@ -239,4 +245,4 @@ class NavlibMixin:
             self.cam_yaw -= rx * _SPACEMOUSE_ORBIT_SPEED * dt
             self.cam_pitch = max(-89.0, min(89.0,
                                             self.cam_pitch + ry * _SPACEMOUSE_ORBIT_SPEED * dt))
-        self.update()
+        self.view_changed()

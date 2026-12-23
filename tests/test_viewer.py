@@ -689,3 +689,40 @@ def test_import_settings_preview_and_live_apply(window, tmp_path):
     finally:
         prefs.save_tag_colour(TAG_AGGRESSOR, before[0])
         w.apply_saved_prefs()
+
+
+def test_board_turns_over_and_the_outer_layer_follows(window):
+    from PySide6.QtCore import Qt
+    c, order = window.canvas, window.canvas.layer_order
+    bottom, top = order[0], order[-1]
+    cube = window.view_cube
+    assert not cube.isVisibleTo(c) and cube.flip.isVisibleTo(c)
+    assert window.layers_panel.active == top
+    window.turn_act.trigger()
+    assert c.from_bottom and cube.flip.isChecked()
+    assert c.active_layer == window.layers_panel.active == bottom
+    assert window._pick_layers()[0] == bottom
+    # In 3D the view cube shows, and its house goes back above the board.
+    window.view3d_act.setChecked(True)
+    assert cube.isVisibleTo(c) and c.from_bottom
+    cube.activate("home")
+    c.stop_animation()
+    c.set_view_angles(0.0, 89.0, animate=False)
+    assert not cube.flip.isChecked() and c.active_layer == top
+    # An inner layer stays selected.
+    window.layers_panel.set_active(order[1])
+    window._on_active_layer(order[1])
+    cube.flip.click()
+    assert c.from_bottom and c.active_layer == order[1]
+    assert cube.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+
+def test_scale_bar_setting_is_kept(window):
+    from fysa.viewer import prefs
+    assert window.canvas.scale_bar_layout() is not None
+    window.scale_bar_act.setChecked(False)
+    assert window.canvas.scale_bar_layout() is None
+    assert prefs.load_show_scale_bar() is False
+    prefs.save_show_scale_bar(True)
+    window.apply_saved_prefs()
+    assert window.canvas.show_scale_bar

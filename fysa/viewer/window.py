@@ -242,6 +242,12 @@ class FysaWindow(TitledWindow):
         from fysa.viewer.find_bar import FindBar
         self.find_bar = FindBar(self)
         self.view3d_act.toggled.connect(lambda _on: self.find_bar.sync())
+        from fysa.viewer.view_cube import ViewCube
+        self.view_cube = ViewCube(self)
+        self.loaded.connect(self.view_cube.sync)
+        self.loaded.connect(lambda: self.turn_act.setEnabled(True))
+        self._board_side = self.canvas.from_bottom
+        self.canvas.viewChanged.connect(self._follow_board_side)
         self.tabs.currentChanged.connect(lambda _i: self._sync_find_act())
         self.loaded.connect(self._sync_find_act)
         self.loaded.connect(self.find_bar.refresh)
@@ -331,6 +337,18 @@ class FysaWindow(TitledWindow):
         act.triggered.connect(lambda: self.canvas.reset_3d_view()
                               if self.canvas.mode == "3d" else None)
         v.addAction(act)
+        self.turn_act = QAction("Turn Board &Over", self)
+        self.turn_act.setToolTip("Look at the board from the other side, in 2D or 3D")
+        self.turn_act.triggered.connect(self.flip_board)
+        self.turn_act.setEnabled(False)
+        v.addAction(self.turn_act)
+        from fysa.viewer.prefs import load_show_scale_bar
+        self.scale_bar_act = QAction("Scale &Bar", self)
+        self.scale_bar_act.setCheckable(True)
+        self.scale_bar_act.setChecked(load_show_scale_bar())
+        self.scale_bar_act.setToolTip("Show the scale at the bottom of the 2D board view")
+        self.scale_bar_act.toggled.connect(self._on_scale_bar)
+        v.addAction(self.scale_bar_act)
         self.tooltip_act = QAction("Cursor &Tooltip", self)
         self.tooltip_act.setCheckable(True)
         self.tooltip_act.setChecked(True)
@@ -400,6 +418,7 @@ class FysaWindow(TitledWindow):
         # under it) while it shows; FYPA's toast bar looks for this name.
         self._gl_viewer = self.canvas
         self.canvas.background = "#101010"
+        self.canvas.show_scale_bar = self.scale_bar_act.isChecked()
         self.canvas.clicked.connect(self._on_canvas_click)
         self.canvas.hovered.connect(self._on_canvas_hover)
         # 3Dconnexion SpaceMouse (FYPA's controller): active while this window
@@ -942,10 +961,15 @@ class FysaWindow(TitledWindow):
         """Show the saved preferences again after they changed underneath
         (Import Settings). Table export and What-if's Live re-runs read
         theirs each time they are used."""
-        from fysa.viewer.prefs import load_colour_scheme, load_theme_mode
+        from fysa.viewer.prefs import (
+            load_colour_scheme,
+            load_show_scale_bar,
+            load_theme_mode,
+        )
         mode, scheme = load_theme_mode(), load_colour_scheme()
         if (mode, scheme) != (current_theme_mode(), current_colour_scheme()):
             switch_theme(mode, scheme)
+        self.scale_bar_act.setChecked(load_show_scale_bar())
         self._update_colour_buttons()
         if self.project is not None:
             self._refresh_all()              # the tag colours on the board and in the lists
@@ -1789,9 +1813,34 @@ class FysaWindow(TitledWindow):
 
     # --- canvas ----------------------------------------------------------------
 
+    def _on_scale_bar(self, on: bool) -> None:
+        from fysa.viewer.prefs import save_show_scale_bar
+        save_show_scale_bar(on)
+        self.canvas.show_scale_bar = on
+        self.canvas.update()
+
+    def flip_board(self) -> None:
+        """Turn the board over; the framing and the layers shown stay."""
+        self.canvas.flip_board()
+
+    def _follow_board_side(self) -> None:
+        """The view went to the other side of the board (turned over, orbited or
+        by the view cube): with an outer layer selected, select the one now
+        facing the view. An inner layer stays selected, and a hidden layer is
+        never shown."""
+        side = self.canvas.from_bottom
+        if side == self._board_side:
+            return
+        self._board_side = side
+        order = self.canvas.layer_order
+        if (len(order) > 1 and self.canvas.active_layer in (order[0], order[-1])
+                and {order[0], order[-1]} <= self.canvas.visible_layers):
+            near = order[0] if side else order[-1]
+            self.layers_panel.set_active(near)
+            self._on_active_layer(near)
+
     def _pick_layers(self) -> list[int]:
-        order = list(reversed(self.canvas.layer_order))      # top first
-        vis = [lid for lid in order if lid in self.canvas.visible_layers]
+        vis = self.canvas.near_first_layers()
         act = self.canvas.active_layer
         if act in vis:
             vis.remove(act)

@@ -11,7 +11,7 @@ _installed = False
 
 
 def install_default_surface_format() -> None:
-    """Request an OpenGL 3.3 Core context BEFORE the first QOpenGLWidget
+    """Request an OpenGL 3.3 Core context BEFORE the board view
     is constructed. Idempotent - call from the module that creates the
     widget once at application startup."""
     global _installed
@@ -30,7 +30,7 @@ def install_default_surface_format() -> None:
     # keeps it where a triangle happens to cover the pixel centre - the
     # trace breaks up / partly vanishes. Multisampling tests 4 sub-samples
     # per pixel, so sub-pixel copper renders as a (coverage-weighted)
-    # antialiased fragment instead of dropping out. QOpenGLWidget honours
+    # antialiased fragment instead of dropping out. The board view honours
     # this by allocating a multisample FBO and resolving on composition.
     fmt.setSamples(4)
     fmt.setSwapInterval(1)  # vsync on - smoother and easier on the GPU

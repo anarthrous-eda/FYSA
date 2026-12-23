@@ -121,6 +121,8 @@ SETTINGS: tuple[Setting, ...] = (
             _choice(*prefs.COLOUR_SCHEMES), str.capitalize),
     _colour_setting("aggressor", "aggressor"),
     _colour_setting("victim", "victim"),
+    Setting("view", "show_scale_bar", "View: scale bar",
+            prefs.load_show_scale_bar, prefs.save_show_scale_bar, _bool, _on_off),
     Setting("table_export", "plain_numbers", "Table export: plain numbers",
             prefs.load_table_export_plain_numbers, prefs.save_table_export_plain_numbers,
             _bool, _on_off),

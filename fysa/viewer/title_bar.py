@@ -216,14 +216,14 @@ class TitledWindow(FramelessMainWindow):
             return
         super().showMaximized()
 
-    def nativeEvent(self, event_type, message):  # noqa: N802 (Qt override)
+    def nativeEvent(self, eventType, message):  # noqa: N802, N803 (Qt override)
         if sys.platform == "win32":
             result = _client_area(int(message))
             if result is not None:
                 return True, result
             if self._first_erase(int(message)):
                 return True, 1
-        return super().nativeEvent(event_type, message)
+        return super().nativeEvent(eventType, message)
 
     def _first_erase(self, message: int) -> bool:
         """A new native window's first WM_ERASEBKGND: clear it (see
