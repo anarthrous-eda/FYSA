@@ -61,12 +61,20 @@ if __name__ == "__main__":
 
     _sync_venv_if_stale()
 
+    from fysa.startup import keep_matplotlib_cache, load_behind_splash, opens_a_window
+
+    # Before freeze_support(), so worker processes get it too.
+    keep_matplotlib_cache()
+
     # Required on Windows when frozen with PyInstaller: worker processes
     # started with 'spawn' would otherwise re-enter main(). No-op in a dev
     # checkout and on POSIX.
     import multiprocessing
 
     multiprocessing.freeze_support()
+
+    if opens_a_window(sys.argv[1:]):
+        load_behind_splash()
 
     from fysa.cli import main
 

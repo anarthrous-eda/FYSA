@@ -8,15 +8,16 @@ from pathlib import Path
 def main(design: Path | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
-    from fysa.viewer.canvas import install_default_surface_format
+    from fysa import splash
+    from fysa.surface_format import install_default_surface_format
     from fysa.viewer.fypa_copies.theme import apply_app_theme, load_saved_theme_mode
-    from fysa.viewer.window import FysaWindow
 
     install_default_surface_format()
     # Before any window: Windows then shows FYSA's icon in the taskbar, not
     # python.exe's (FYPA's AppUserModelID approach).
     from fysa.viewer.assets import _set_windows_app_user_model_id, load_app_icon
     _set_windows_app_user_model_id()
+    # The splash panel, when there is one, has already made it.
     existing = QApplication.instance()
     app = existing if isinstance(existing, QApplication) else QApplication(sys.argv)
     app.setApplicationName("FYSA")
@@ -33,14 +34,21 @@ def main(design: Path | None = None) -> int:
     if design is None:
         # No design: the launcher, as FYPA starts.
         from fysa.viewer.launcher import LauncherWindow
+        splash.step("Opening the launcher", 0.9)
         launcher = LauncherWindow()
         launcher.show()
+        splash.close()
         return app.exec()
     if design.suffix.lower() == ".whatif":
         from fysa.viewer.prelayout.window import open_whatif_window
+        splash.step("Opening the What-if window", 0.9)
         open_whatif_window(design)
+        splash.close()
         return app.exec()
+    from fysa.viewer.window import FysaWindow
+    splash.step("Opening the board window", 0.9)
     win = FysaWindow()
     win.show()
+    splash.close()
     win.open_design(design)
     return app.exec()
