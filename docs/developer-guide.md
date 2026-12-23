@@ -57,19 +57,26 @@ FYSA\
 The standard distribution channel is **GitHub Releases**, and publishing one
 is automated - pushing a version tag runs
 [`.github/workflows/release.yml`](../.github/workflows/release.yml), which lints,
-type-checks, tests, stamps the tag into `__version__` (`fysa/__init__.py`),
-builds the PyInstaller bundle, and uploads `FYSA_v<version>.zip` with
-auto-generated release notes:
+type-checks, tests, stamps the tag into
+`__version__` (`fysa/__init__.py`), builds the PyInstaller bundle, packs it
+with [Velopack](https://velopack.io), and uploads the installer, the update
+packages and `FYSA_v<version>.zip` with auto-generated release notes. The
+second of its two jobs, which publishes, is the only one that may write to the
+repository, and runs none of its code:
 
 ```
 git tag -a v0.1.0 -m "FYSA v0.1.0"
 git push origin v0.1.0
 ```
 
-Run `uv run ruff check .`, `uv run ty check` and `uv run pytest` **before**
-tagging - the workflow runs the same gate, and a failure there means no
-release is created and the tag has to be deleted locally and on GitHub
-before the version number can be reused:
+Push `main` first, and check that its CI run passes, **before** tagging. The
+release looks for a successful CI run from a push to `main` of exactly the
+tagged commit (`packaging/ci_passed.py`), waiting up to 45 minutes for one
+that is still going, and then builds without repeating the checks. With no
+such run, a failed one or any trouble reading it, the release runs lint, type
+check and all the tests itself. A failure there means no release is created
+and the tag has to be deleted locally and on GitHub before the version number
+can be reused:
 
 ```
 git tag -d v0.1.0
@@ -77,9 +84,33 @@ git push origin :refs/tags/v0.1.0
 ```
 
 Everything in the release must already be on `main`; the tag is only a
-pointer to a commit. The release publishes live immediately (add `--draft`
-to the `gh release create` step if you'd rather review first). The run is
+pointer to a commit. The release publishes live immediately (leave out
+the last `gh release edit` command if you'd rather review first). The run is
 under the repository's **Actions** tab on GitHub.
+
+A tag with a suffix, such as `v0.2.0-beta.1` or `v0.2.0-rc.1`, becomes a
+GitHub **pre-release**, offered only to people on the Pre-release channel. Put
+a dot before the number: `rc.10` sorts after `rc.9`, but `rc10` sorts before
+`rc9`. Always go up: FYSA offers a version only when it is higher than the
+installed one, by the rules of [semver.org](https://semver.org/#spec-item-11).
+Don't delete or rename a release's `.nupkg`, `.json` and `RELEASES` files:
+installed copies read them.
+
+[`.github/workflows/latest-commit.yml`](../.github/workflows/latest-commit.yml)
+does the same for every push to `main`, for the Latest commit channel, unless
+only documentation or screenshots changed. There is only ever one such release,
+the pre-release tagged `latest-commit`, which each build replaces: Velopack
+looks through the ten newest releases only. This workflow doesn't repeat CI's
+checks and tests. It builds while CI runs, then publishes only if CI passed on
+the same commit (`ci_passed.py --required`). If CI fails and passes when run
+again, run this workflow's failed jobs again too. A newer push cancels an
+unfinished build, and a build never replaces one of a newer commit. Builds from
+before the first release are numbered from 0.0.1.
+
+Both workflows start the release page with a download table (*Write the release
+page*), so people can tell the installer and the zip from the updater's files.
+Don't delete or rename those files: installed copies read them. The update
+prompt shows only the notes below the table.
 
 Users follow the [Download](../README.md#download) instructions in the
 README.
@@ -87,17 +118,57 @@ README.
 To build and share a zip without publishing a release, run
 `packaging\build_dist.bat` and send `dist\FYSA.zip` directly.
 
-The extract caches (`.cache\`) are written next to `FYSA.exe`, so they
-survive re-extracting a new build over the old folder; a new release's
-version is part of each cache's fingerprint, so a cache from an older
-release is rebuilt rather than reused.
+A packaged FYSA writes nothing beside `FYSA.exe`, because an installer
+replaces that folder on every update. The caches go to
+`%LOCALAPPDATA%\FYSA\cache`, and an example opens as a copy in
+`%LOCALAPPDATA%\FYSA\ExampleDesigns` (`examples.working_copy`), which is
+never overwritten once the user has changed it. A new release's version is
+part of each cache's fingerprint, so a cache from an older release is
+rebuilt rather than reused.
+
+### Updates
+
+An installed copy updates itself through Velopack:
+
+| File | Role |
+|------|------|
+| `fysa/updates.py` | The channels, the check, the download and the hand-over to Velopack. `REPOSITORY` is the only source; no setting, argument or environment variable changes it |
+| `fysa/update_guard.py` | Finds every other process of this install |
+| `fysa/viewer/update_ui.py` | The automatic check, *Help > Check for updates*, the prompt and the *Settings* tab's Updates |
+| `packaging/release_version.py` | Version numbers for release and latest-commit builds |
+
+`updates.is_installed()` is true only for a packaged build in Velopack's
+`current` folder beside its `Update.exe`. Everything else, such as a source
+checkout or the zip, never contacts anything.
+
+Velopack force-closes **every** process running from the install folder when it
+applies an update. So FYSA hands over only when it is the only process of its
+install, nothing is running in it and its windows are saved and closed. It
+checks before the download, after it, and again right before the hand-over.
+Another window or a command-line run holds the update back even when it is
+idle: FYSA can't see from outside whether that one has changes that were not
+applied. A process or thread it can't identify counts as one too. A window
+that refuses to close stops the update. New background work needs nothing
+added, unless it is a thread that may be stopped at any time
+(`_HARMLESS` in `update_ui.py`).
+
+Velopack can't stop a download once it has started, so the download runs in a
+process of its own, which Cancel ends. Its own progress is coarse (steps of 5 %,
+and for deltas nothing until each one is complete), so `updates._Meter` reads the
+size of the `.partial` file it writes in the install's `packages` folder. That
+gives the amount, speed and time left in the window. The window says *Preparing*
+once everything has arrived and Velopack rebuilds the package from the deltas.
 
 ### Continuous integration
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs the same lint,
-type check and tests on every push to `main` and every pull request. Tests
-marked `private` need a design that is not in the repository and skip
-themselves there.
+type check and tests on every push to `main` and every pull request, with the
+test files spread over four processes (`uv run pytest -n 4 --dist loadfile`).
+Tests marked `private` need a design that is not in the repository and skip
+themselves there. The tests draw their windows off screen and keep the
+settings they change in a temporary file, away from yours. To see the board
+view's real OpenGL picture tested as well, run them on a computer with a
+display.
 
 ### Customising the build
 
@@ -106,8 +177,8 @@ All PyInstaller settings live in **`packaging\FYSA.spec`**. Notable options:
 | Setting | Default | Notes |
 |---|---|---|
 | `console` | `False` | No terminal window. CLI subcommands still run, but their output is not shown when launched from Explorer. Set to `True` for a build whose console shows errors on a crash. |
-| `datas` | `assets/icon.ico`, `assets/logo/fysa_*` | Named file by file so working folders under `assets/logo` never ship. Add extra data files here if needed. |
-| `hiddenimports` | PyOpenGL, PySide6 GL, scipy, matplotlib, pyclipr, pynavlib, the KiCad reader | Extend if the app crashes on launch with `ModuleNotFoundError` - add the missing module name here. |
+| `datas` | `assets/icon.ico`, `assets/logo/fysa_*` and `copperhead_*.svg` | Named file by file so working folders under `assets/logo` never ship. Add extra data files here if needed. |
+| `hiddenimports` | PyOpenGL, PySide6 GL, scipy, matplotlib, pyclipr, pynavlib, the KiCad and Allegro readers, velopack | Extend if the app crashes on launch with `ModuleNotFoundError` - add the missing module name here. |
 | `excludes` | `tkinter`, `cadquery`/`OCP`/`vtk`/`casadi`, unused PySide6 modules | Trims ~400 MB by dropping the `altium_monkey` STEP-bounds 3D stack (never used by FYSA) and QML/PDF Qt modules. |
 
 After editing the spec, re-run `packaging\build_dist.bat` to rebuild.
