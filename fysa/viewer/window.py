@@ -2161,6 +2161,8 @@ class FysaWindow(TitledWindow):
         if not aggressor or res is None:
             self.coupling_pair = None
             self.canvas.overlay_lines = np.zeros((0, 2), np.float32)
+        elif self._run_queue.running:
+            return      # a table picking its first row as it fills, not the user
         else:
             from fysa.coupling import overlay_lines
             self.coupling_pair = (aggressor, victim)
@@ -2183,7 +2185,7 @@ class FysaWindow(TitledWindow):
             self._save_project()
 
     def _on_impedance_pick(self, net: str) -> None:
-        if self.xnets is None:
+        if self.xnets is None or self._run_queue.running:
             return
         try:
             self.select(self.xnets.of(net).name, net)

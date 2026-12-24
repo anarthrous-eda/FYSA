@@ -92,9 +92,16 @@ def test_run_gives_every_tab_results(demo):
     w = demo
     assert not [g.title for g in find_gaps(w.board, w.project, w.xnets) if g.priority != "low"]
     assert w.run_btn.isEnabled() and not w.run_btn.up_to_date
+    fitted, selected = [], w.selected
+    w.canvas.fit = lambda *a: fitted.append(a)
     QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton)
     assert not w.run_btn.isEnabled()
     wait_until(lambda: not w._run_queue.running)
+
+    # The board stays where it was: only a row the user picks moves it.
+    assert fitted == [] and w.selected == selected and w.coupling_pair is None
+    w.coupling_tab.pairPicked.emit("SPI_SCK", "AIN")
+    assert len(fitted) == 1
 
     assert w._nothing_to_check() == []
     assert w.run_btn.isEnabled() and w.run_btn.up_to_date
