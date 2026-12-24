@@ -257,7 +257,8 @@ def test_grid_jumps_respect_mask_and_both_axes(graph):
     assert grid.extreme(False, (1, 2), (4.2, 5)) == Point(2, 5)
     assert grid.extreme(True, (0, 1), (3, 4)) is None
     eye = SimpleNamespace(t_edges=np.arange(4), v_edges=np.arange(3), n_traces_total=50,
-                          extent=(0, 3, 0, 2), counts=np.nan_to_num(v).astype(int))
+                          extent=(0, 3, 0, 2), counts=np.nan_to_num(v).astype(int),
+                          t_ui=np.arange(4.0), folds=np.ones((50, 6)), centre_ui=1.5)
     g.set_eye("Clock", eye, thresholds=(0.3, 1.7))
     g.jump(0, 0, True)
     assert g.current == Point(1.5, 0.5)

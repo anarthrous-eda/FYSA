@@ -15,6 +15,7 @@ from fysa.sim.eye import (
     peak_distortion,
     prbs,
     pulse_from_step,
+    view_density,
     waveform_from_pulse,
 )
 
@@ -188,3 +189,65 @@ def test_eye_density_draws_edges_as_lines() -> None:
         b = int(np.clip(np.searchsorted(ed.v_edges, tr[k], side="right") - 1,
                         0, len(ed.v_edges) - 2))
         assert hit[b, j] or hit[b, j - 1]
+
+
+def test_eye_is_centred_between_its_crossings() -> None:
+    # A slow clock's eye is flat nearly all the way across, so its tallest
+    # opening can be beside an edge; the middle of the eye is what is centred.
+    pulse = rc_pulse(0.04)
+    wave = waveform_from_pulse(pulse, prbs(7, 127 * 3), SPU, v_high=3.3, v_low=0.0)
+    ed = eye_diagram(wave, SPU)
+    assert ed.centre_ui == 1.0
+    step = np.diff(np.signbit(ed.traces - 1.65).astype(int), axis=1)
+    _rows, at = np.nonzero(step)
+    assert len(at)
+    crossings = np.unique(np.round(ed.t_ui[at], 3))
+    for t in crossings:
+        assert min(abs(t - 0.5), abs(t - 1.5)) <= 1.0 / SPU
+
+
+def test_view_density_is_as_fine_as_the_view() -> None:
+    wave = waveform_from_pulse(rc_pulse(0.2), prbs(7, 127 * 3), SPU, v_high=1.0, v_low=-1.0)
+    ed = eye_diagram(wave, SPU)
+    # A tiny part of one edge fills a whole screen: it stays a thin line, with
+    # no gap down any column it is in.
+    hits = view_density(ed, (0.49, 0.51), (-0.05, 0.05), 400, 300)
+    assert hits.shape == (300, 400) and 0 < hits.max() <= ed.n_traces_total
+    assert (hits > 0).mean() < 0.1
+    # Every fold is in every column of the full view, and none outside the eye.
+    full = view_density(ed, (-0.5, 2.5), ed.extent[2:], 600, 200)
+    t = np.linspace(-0.5, 2.5, 601)
+    inside = (t[:-1] >= 0.0) & (t[1:] <= 2.0)
+    assert full[:, inside].sum(axis=0).min() >= ed.n_traces_total
+    assert not full[:, (t[1:] < 0.0) | (t[:-1] > 2.0)].any()
+
+
+def test_eye_is_drawn_smoothly_at_any_zoom() -> None:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    from fysa.plot_style import draw_eye
+    wave = waveform_from_pulse(rc_pulse(0.2), prbs(7, 127 * 3), SPU, v_high=1.0, v_low=-1.0)
+    ed = eye_diagram(wave, SPU)
+    fig = Figure(figsize=(6, 4), dpi=100)
+    canvas = FigureCanvasAgg(fig)
+    ax = fig.add_axes((0, 0, 1, 1))
+    ax.set_axis_off()
+    image, _levels = draw_eye(ax, ed)
+    assert ax.get_xlim() == pytest.approx((0.0, 2.0))
+
+    def bright() -> np.ndarray:
+        canvas.draw()
+        return np.asarray(canvas.buffer_rgba())[..., 1] > 120
+
+    assert 0.005 < bright().mean() < 0.1
+    # The right way up: zoomed on the top half of the first edges only, there
+    # is nothing below the lowest trace in view.
+    ax.set_xlim(0.9, 1.1)
+    ax.set_ylim(0.0, float(ed.v_edges[-1]))
+    rows = np.nonzero(bright().any(axis=1))[0]
+    assert len(rows) and rows.max() < 200          # row 0 is the top
+    # One picture serves every redraw of the same view.
+    drawn = image._drawn
+    canvas.draw()
+    assert image._drawn is drawn

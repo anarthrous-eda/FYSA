@@ -47,6 +47,24 @@ def test_pair_channel(board):
     assert r.pda is not None and r.pda.height_v <= r.eye.height_v + 1e-6
 
 
+def test_a_pairs_swing_is_each_legs_and_matches_pre_layout(board):
+    """0.35 V a leg is an LVDS driver's |VOD|: Vp - Vn runs from -0.35 V to
+    +0.35 V. The same pair sent to the pre-layout editor must agree."""
+    from fysa.prelayout.from_board import topology_from_pair
+    from fysa.prelayout.run import simulate
+    s = SimSettings(data_rate_bps=655e6, tx_rise_s=260e-12, tx_swing_v=0.35)
+    r = simulate_channel(board, ProjectFile(), ["LNK_P", "LNK_N"], settings=s)
+    assert r is not None and r.eye is not None
+    assert r.eye.level_one == pytest.approx(0.35, rel=0.05)
+    assert r.eye.level_zero == pytest.approx(-0.35, rel=0.05)
+    assert any(c.name == "eye" and int(c.value.split("%")[0]) in range(90, 101)
+               for c in r.checks)
+    case = simulate(topology_from_pair(board, ProjectFile(), "LNK_P", "LNK_N",
+                                       settings=s)).cases[0]
+    rx = next(m for m in case.metrics if m.probe and m.probe.startswith("U2"))
+    assert rx.eye_height_v == pytest.approx(r.eye.height_v, rel=0.05)
+
+
 def test_losses_close_the_eye_at_higher_rates(board):
     slow = simulate_channel(board, ProjectFile(), ["LNK_P", "LNK_N"],
                             settings=SimSettings(data_rate_bps=1e9))

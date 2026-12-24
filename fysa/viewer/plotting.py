@@ -476,7 +476,7 @@ class PlotCanvas(QWidget):
         _, levels = draw_eye(ax, eye, thresholds)
         ax.set_xlabel("Time (UI)")
         ax.set_ylabel("Vp − Vn (V)" if differential else "Voltage (V)")
-        centre = ax.axvline(1.0, color="#ffcb70", lw=0.9, ls="--", alpha=0.86)
+        centre = ax.axvline(eye.centre_ui, color="#ffcb70", lw=0.9, ls="--", alpha=0.86)
         self.layers = {"Centre": [centre], "VIL / VIH": levels}
         self.grids = [Grid("Bin count", (eye.t_edges[1:] + eye.t_edges[:-1]) / 2,
                            (eye.v_edges[1:] + eye.v_edges[:-1]) / 2, eye.counts, "")]

@@ -5,7 +5,12 @@ from dataclasses import dataclass
 
 import numpy as np
 from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.image import AxesImage
 from matplotlib.ticker import MaxNLocator
+from matplotlib.transforms import Affine2D
+from scipy.ndimage import maximum_filter
+
+from fysa.sim.eye import view_density
 
 
 @dataclass(frozen=True)
@@ -53,10 +58,60 @@ def style_axes(ax, palette: Palette, *, image: bool = False, field: bool = False
         ax.yaxis.set_major_locator(MaxNLocator(nbins="auto", min_n_ticks=3, steps=[1, 2, 2.5, 5, 10]))
 
 
+class EyeImage(AxesImage):
+    """An eye's density, drawn from its folds at the resolution of the screen
+    or page each time the view changes. A picture of the bins shows them as
+    steps along every edge, and larger ones the further it is zoomed in."""
+
+    #: Width of a trace, in points.
+    LINE = 1.15
+    #: Drawn finer than the output by this factor and averaged, which smooths
+    #: the edges; by the second one where the output is large.
+    FINE, FINE_LARGE, LARGE = 3, 2, 1_500_000
+
+    def __init__(self, ax, eye) -> None:
+        super().__init__(ax, cmap=EYE_MAP, origin="lower", extent=eye.extent)
+        self._eye = eye
+        self._drawn: tuple | None = None
+        self.set_data(np.log1p(eye.counts))
+        self.set_clip_path(ax.patch)
+
+    def make_image(self, renderer, magnification=1.0, unsampled=False):
+        box = self.axes.bbox
+        width = max(1, round(box.width * magnification))
+        height = max(1, round(box.height * magnification))
+        key = (width, height, self.axes.get_xlim(), self.axes.get_ylim(),
+               renderer.points_to_pixels(1.0) * magnification)
+        if self._drawn is None or self._drawn[0] != key:
+            self._drawn = (key, self._render(*key))
+        return self._drawn[1], box.x0, box.y0, Affine2D()
+
+    def _render(self, width, height, xlim, ylim, point) -> np.ndarray:
+        fine = self.FINE if width * height <= self.LARGE else self.FINE_LARGE
+        hits = view_density(self._eye, xlim, ylim, width * fine, height * fine)
+        # A round pen, near enough: two crossed bars, each the densest trace
+        # under it, so a line keeps its own colour across its width.
+        pen = max(1, round(self.LINE * point * fine))
+        short = max(1, round(pen * 0.45))
+        hits = np.maximum(maximum_filter(hits, (pen, short), mode="constant"),
+                          maximum_filter(hits, (short, pen), mode="constant"))
+        top = int(hits.max())
+        levels = np.log1p(np.arange(top + 1)) / np.log1p(max(top, 1))
+        table = self.get_cmap()(levels, bytes=True)[:, :3].astype(np.uint16)
+        out = np.empty((height, width, 4), np.uint8)
+        for c in range(3):
+            cells = table[:, c][hits].reshape(height, fine, width, fine)
+            out[..., c] = cells.sum(axis=(1, 3)) // (fine * fine)
+        out[..., 3] = 255
+        return out
+
+
 def draw_eye(ax, eye, thresholds=()):
-    """Colour shows occupancy. Keep raw bin counts for probing and export."""
-    image = ax.imshow(np.log1p(eye.counts.astype(float)), origin="lower", aspect="auto",
-                      extent=eye.extent, cmap=EYE_MAP, interpolation="nearest")
+    """Colour shows occupancy. Raw bin counts stay in *eye* for probing and export."""
+    image = EyeImage(ax, eye)
+    ax.add_image(image)
+    ax.set_xlim(*eye.extent[:2])
+    ax.set_ylim(*eye.extent[2:])
     levels = [ax.axhline(y, color="#ffdb92", lw=0.9, ls="--") for y in thresholds
               if np.isfinite(y)]
     return image, levels
