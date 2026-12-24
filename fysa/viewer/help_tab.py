@@ -383,8 +383,8 @@ What-if's Live engine re-runs to a file, to use on another computer or across a 
 recent designs and what is saved with a design stay out. <b>Import Settings…</b> reads
 one back: it lists the settings that differ from yours, untick any to keep, and nothing
 changes before OK. A file from another tool (FYTA, FYPA) is imported in that tool.</p>
-<p>A FYSA set up with its Windows installer looks for a new version on GitHub at most once a
-day. It asks before it downloads or installs anything, and shows the release notes and the
+<p>A FYSA set up with its Windows installer looks for a new version on GitHub each time
+it starts. It asks before it downloads or installs anything, and shows the release notes and the
 download size. <b>Later</b> asks again another day; <b>Skip this version</b> waits for the next
 one. <i>Help &gt; Check for Updates</i> looks straight away, and offers a skipped version again.
 Settings turns the automatic check off and picks the <b>Update channel</b>: <b>Stable</b> for

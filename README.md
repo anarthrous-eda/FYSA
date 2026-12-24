@@ -105,8 +105,8 @@ and adds shortcuts to the desktop and Start menu.
 - To uninstall, use *Windows Settings > Apps > Installed apps*. Your settings,
   caches and example copies stay.
 
-**Updates.** An installed FYSA looks for a new version on GitHub at most once
-a day, and asks before it downloads or installs anything. *Help > Check for
+**Updates.** An installed FYSA looks for a new version on GitHub each time
+it starts, and asks before it downloads or installs anything. *Help > Check for
 Updates* looks straight away. The *Settings* tab turns the automatic check off
 and picks the channel:
 
