@@ -514,6 +514,8 @@ class PrelayoutWindow(TitledWindow):
             a.triggered.connect(lambda _c=False, k=key: self.new_from_template(k))
             new.addAction(a)
         self._act(f, "&Open…", self.open_dialog, QKeySequence.StandardKey.Open)
+        self._act(f, "Open &Recent…", self._open_recent,
+                  tip="Recent designs, projects and What-ifs")
         self._act(f, "&Save", self.save, QKeySequence.StandardKey.Save)
         self._act(f, "Save &As…", self.save_as, QKeySequence("Ctrl+Shift+S"))
         f.addSeparator()
@@ -1246,11 +1248,23 @@ class PrelayoutWindow(TitledWindow):
         from fysa.viewer.launcher import DESIGN_FILTER
         path, _ = QFileDialog.getOpenFileName(self, "Open Design", "", DESIGN_FILTER)
         if path:
-            from fysa.viewer.window import FysaWindow
-            win = FysaWindow()
-            win.show()
-            win.open_design(Path(path))
-            _open_windows.append(win)
+            self.open_design(Path(path))
+
+    def _open_recent(self) -> None:
+        from fysa.viewer.recent_panel import RecentDialog
+        RecentDialog(self).exec()
+
+    def open_design(self, path: Path, clean: bool = False) -> None:
+        """Open an entry of the Recent list: a What-if or a board, in a
+        window of its own."""
+        if path.suffix.lower() == ".whatif":
+            open_whatif_window(path)
+            return
+        from fysa.viewer.window import FysaWindow
+        win = FysaWindow()
+        win.show()
+        win.open_design(path, clean=clean)
+        _open_windows.append(win)
 
     def _close_to_launcher(self) -> None:
         from fysa.viewer.launcher import close_to_launcher

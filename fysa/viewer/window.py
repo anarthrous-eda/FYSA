@@ -69,10 +69,16 @@ from fysa.importers.altium.variants import read_variants
 from fysa.project_file import (
     PIN_DRIVER,
     PIN_RECEIVER,
+    PROJECT_FILE_SUFFIX,
     TAG_AGGRESSOR,
     TAG_VICTIM,
     ProjectFile,
+    design_of,
+    is_default_project_path,
+    is_setup_file,
     load_beside,
+    project_path_for,
+    save_copy,
     save_beside,
 )
 from fysa.tags import ResolvedTags, Suggestion, resolve_tags, suggest_aggressors, tag_xnet
@@ -130,10 +136,11 @@ from fysa.xnets import (
 
 log = logging.getLogger(__name__)
 
-DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd);;"
+DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.fysa);;"
                  "Altium project or board (*.PrjPcb *.PcbDoc);;"
                  "KiCad board or project (*.kicad_pcb *.kicad_pro);;"
-                 "Allegro board (*.brd)")
+                 "Allegro board (*.brd);;"
+                 "FYSA project (*.fysa *.tysa)")
 TAG_LABEL = {TAG_AGGRESSOR: "Aggressor", TAG_VICTIM: "Victim", "": ""}
 #: A layer whose copper covers more of the board than this is drawn faint.
 POUR_FILL = 0.4
@@ -156,15 +163,17 @@ class _LoadWorker(QObject):
     done = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, path: Path, clean: bool) -> None:
+    def __init__(self, path: Path, clean: bool, project_path: Path | None = None) -> None:
         super().__init__()
         self.path = path
         self.clean = clean
+        self.project_path = project_path
 
     def run(self) -> None:
         try:
             self.progress.emit(f"Reading {self.path.name}…")
-            project = load_beside(self.path)
+            project = (load_beside(self.path) if self.project_path is None
+                       else ProjectFile.load(self.project_path))
             board = load_board(self.path, read_cache=not self.clean,
                                variant=project.variant)
             board.set_stackup_overrides(project.stackup_overrides)
@@ -232,6 +241,10 @@ class FysaWindow(TitledWindow):
         self.selected_net: str | None = None          # the clicked net itself
         self.selected_pin: model.PinHit | None = None
         self.coupling_pair: tuple[str, str] | None = None
+        #: The project file in use when it is not the one beside the design
+        #: (File > Save Project As…, or a .fysa opened); None: beside it.
+        self.project_path: Path | None = None
+        self._pending_project_path: Path | None = None
         self._thread: QThread | None = None
         self._worker: _LoadWorker | None = None
         self._last_rows: list[model.NetRow] = []
@@ -296,6 +309,27 @@ class FysaWindow(TitledWindow):
         self.reload_act.triggered.connect(lambda: self._reload(clean=True))
         self.reload_act.setEnabled(False)
         m.addAction(self.reload_act)
+        m.addSeparator()
+        # Changes save as they are made; these choose where, and make copies.
+        self.save_acts: list[QAction] = []
+        for text, key, tip, slot in (
+                ("&Save", QKeySequence.StandardKey.Save,
+                 "Changes are saved as you make them; this saves now and says where",
+                 self._on_save_now),
+                ("Save Project &As…", QKeySequence("Ctrl+Shift+S"),
+                 "Save the setup to a .fysa of your choosing and go on working in it (the "
+                 "design stays where it is)", lambda: self._on_save_as(keep_working=False)),
+                ("Save a Cop&y…", None,
+                 "Save a copy of the setup to a .fysa of your choosing, and go on working in "
+                 "this one", lambda: self._on_save_as(keep_working=True))):
+            act = QAction(text, self)
+            if key is not None:
+                act.setShortcut(key)
+            act.setToolTip(plain(tip))
+            act.triggered.connect(slot)
+            act.setEnabled(False)
+            m.addAction(act)
+            self.save_acts.append(act)
         m.addSeparator()
         act = QAction("Export &Settings…", self)
         act.setToolTip("Save FYSA's settings to a file, to use them on another computer or "
@@ -1112,7 +1146,7 @@ class FysaWindow(TitledWindow):
 
     def _reload(self, clean: bool) -> None:
         if self.design is not None:
-            self.open_design(self.design, clean=clean)
+            self.open_design(self.design, clean=clean, project_path=self.project_path)
 
     def _quit_app(self) -> None:
         from fysa.viewer.launcher import quit_app
@@ -1177,25 +1211,40 @@ class FysaWindow(TitledWindow):
                                      8000)
         return win
 
-    def open_design(self, path: Path, clean: bool = False) -> None:
+    def open_design(self, path: Path, clean: bool = False,
+                    project_path: Path | None = None) -> None:
+        """Open a design, or a project file (``.fysa``) saved anywhere: then
+        its design, with that file as the project file. *project_path*: a
+        project file for *path* other than the one beside it."""
         if path.suffix.lower() == ".whatif":
             # A What-if topology (from the Recent list): its own window.
             from fysa.viewer.prelayout.window import open_whatif_window
             open_whatif_window(path)
             return
-        if not is_design_path(path) or not path.exists():
-            QMessageBox.warning(self, "FYSA", plain(f"Not a design FYSA can open:\n{path}"))
-            return
         if self._thread is not None:
             self.statusBar().showMessage("Still loading the previous design…", 4000)
             return
-        if not self._shares_allowed(path):
+        if project_path is None and path.is_file() and is_setup_file(path):
+            # Before anything else reads it: its design may be on a server.
+            if not self._shares_allowed(path, path):
+                return
+            design = self._design_for_setup_file(path)
+            if design is None:
+                return
+            path, project_path = design, path
+        if project_path is not None and is_default_project_path(path, project_path):
+            project_path = None
+        if not is_design_path(path) or not path.exists():
+            QMessageBox.warning(self, "FYSA", plain(f"Not a design FYSA can open:\n{path}"))
             return
+        if not self._shares_allowed(path, project_path):
+            return
+        self._flush_view_save()
         self.canvas.message = f"Loading {path.name}…"
         self.canvas.update()
         self.statusBar().showMessage(f"Loading {path.name}…")
         thread = QThread(self)
-        worker = _LoadWorker(path, clean)
+        worker = _LoadWorker(path, clean, project_path)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.progress.connect(self._on_progress)
@@ -1206,16 +1255,51 @@ class FysaWindow(TitledWindow):
         thread.finished.connect(self._on_thread_finished)
         self._thread, self._worker = thread, worker
         self._pending_path = path
+        self._pending_project_path = project_path
         thread.start()
 
-    def _shares_allowed(self, path: Path) -> bool:
-        """Ask before the setup beside *path* makes Windows sign in to a
-        server. False: don't open the design."""
-        from fysa.project_file import fallback_path_for, other_shares, project_path_for
+    def _shares_allowed(self, path: Path, project_path: Path | None = None) -> bool:
+        """Ask before the setup (*project_path*, else the one beside *path*)
+        makes Windows sign in to a server. False: don't open the design."""
+        from fysa.project_file import fallback_path_for, legacy_project_path_for, other_shares
         from fysa.viewer.share_prompt import apply_allowed_shares, ask_shares
         apply_allowed_shares()
-        return all(ask_shares(self, f.name, other_shares(f))
-                   for f in (project_path_for(path), fallback_path_for(path)))
+        files = [project_path] if project_path is not None else [
+            project_path_for(path), legacy_project_path_for(path), fallback_path_for(path)]
+        return all(ask_shares(self, f.name, other_shares(f)) for f in files)
+
+    def _design_for_setup_file(self, setup: Path) -> Path | None:
+        """The design a project file saved anywhere belongs to. When it is
+        not where the file says (a file someone sent), ask where it is and
+        note the answer in the file. None: not opened."""
+        try:
+            design = design_of(setup)
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "FYSA", plain(f"Could not read {setup.name}: {e}"))
+            return None
+        if design is not None and design.is_file():
+            return design
+        named = f"names {design.name}, which is not at\n{design.parent}" if design else \
+            "doesn't name its design"
+        box = QMessageBox(QMessageBox.Icon.Question, "Find the Design",
+                          plain(f"{setup.name} {named}.\n\nFind the design it belongs to?"),
+                          QMessageBox.StandardButton.Open | QMessageBox.StandardButton.Cancel,
+                          self)
+        if box.exec() != QMessageBox.StandardButton.Open:
+            return None
+        picked, _ = QFileDialog.getOpenFileName(
+            self, f"Find the Design for {setup.name}", str(setup.parent),
+            "Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd)")
+        if not picked:
+            return None
+        picked_path = Path(picked)
+        try:
+            pf = ProjectFile.load(setup)
+            pf.design_path = str(picked_path.resolve())
+            pf.save(setup)
+        except (OSError, ValueError) as e:
+            log.warning("Couldn't note the design's new place in %s (%s).", setup, e)
+        return picked_path
 
     def wait_loaded(self, timeout_ms: int = 300000) -> bool:
         """Block (processing events) until a load started by
@@ -1248,11 +1332,14 @@ class FysaWindow(TitledWindow):
 
     def _on_worker_done(self, res: _Loaded) -> None:
         self.show_loaded(self._pending_path, res.board, res.project, res.copper,
-                         res.features)
+                         res.features, project_path=self._pending_project_path)
 
     def show_loaded(self, path: Path, board: Board, project: ProjectFile,
-                    copper: BoardCopper, features: BoardFeatures | None = None) -> None:
+                    copper: BoardCopper, features: BoardFeatures | None = None,
+                    project_path: Path | None = None) -> None:
         self.design = path
+        self.project_path = project_path
+        self._saved_to: Path | None = None
         self.board = board
         self.project = project
         self.copper = copper
@@ -1260,12 +1347,13 @@ class FysaWindow(TitledWindow):
         self.selected = self.selected_net = None
         self.selected_pin = None
         self.canvas.find_point = None
-        # FYPA's title form: "FYPA -- <project name>".
-        self.setWindowTitle(f"FYSA -- {path.stem}")
+        self._refresh_title()
+        for act in self.save_acts:
+            act.setEnabled(True)
         self.reload_act.setEnabled(True)
         self.report_act.setEnabled(True)
         self.design_watch.record(path)
-        add_recent_design(str(path.resolve()))
+        add_recent_design(str((project_path or path).resolve()))
         self._recompute_xnets()
         self._fill_layers()
         self._fill_stackup()
@@ -1333,16 +1421,92 @@ class FysaWindow(TitledWindow):
             log.warning("%s is tagged both aggressor and victim; the tag is not used.", x)
 
     def _save_project(self) -> bool:
-        """Save the setup beside the design. False when that failed."""
+        """Save the setup to the open project file. False when that failed."""
         if self.project is None or self.design is None:
             return True
+        self._view_save_timer.stop()
         try:
-            where = save_beside(self.project, self.design)
-            self.statusBar().showMessage(f"Saved {where.name}", 3000)
+            if self.project_path is not None:
+                self.project.save(self.project_path)
+                where = self.project_path
+            else:
+                where = save_beside(self.project, self.design)
         except OSError as e:
             log.error("Could not save the project: %s", e)
+            self.statusBar().showMessage(f"Could not save the project: {e}", 8000)
             return False
+        self._saved_to = where
+        self.statusBar().showMessage(f"Saved {where.name}", 3000)
         return True
+
+    def _flush_view_save(self) -> None:
+        """Save now what the view's timer was about to: the timer would
+        otherwise save it to whichever project is open by then."""
+        if self._view_save_timer.isActive():
+            self._save_project()
+
+    def _project_file(self) -> Path:
+        """The open project file: the version saved elsewhere, else the one
+        beside the design (or its per-user copy, when that is where it went)."""
+        assert self.design is not None, "no design open"
+        return self.project_path or self._saved_to or project_path_for(self.design)
+
+    def _refresh_title(self) -> None:
+        # FYPA's title form: "FYPA -- <project name>".
+        title = "FYSA" if self.design is None else f"FYSA -- {self.design.stem}"
+        if self.project_path is not None:
+            title += f" -- {self.project_path.name}"
+        self.setWindowTitle(title)
+
+    # --- File > Save… (FYTA's, fyta/viewer/window.py at commit b2ab0a4) ------------
+
+    def _on_save_now(self) -> None:
+        """File > Save (Ctrl+S): changes are already saved; save now and say where."""
+        if self.design is not None and self._save_project():
+            self.statusBar().showMessage(f"Saved to {self._project_file()}", 6000)
+
+    def _on_save_as(self, keep_working: bool) -> Path | None:
+        """File > Save Project As… (*keep_working* False: go on in the new
+        file) or Save a Copy… (True: go on in this one). Returns the file
+        written."""
+        if self.project is None or self.design is None:
+            return None
+        self._save_project()
+        current = self._project_file()
+        title = "Save a Copy" if keep_working else "Save Project As"
+        picked, _ = QFileDialog.getSaveFileName(
+            self, title, str(current.with_name(f"{self.design.stem}_copy{PROJECT_FILE_SUFFIX}")),
+            "FYSA project (*.fysa)")
+        return self.save_project_as(Path(picked), keep_working=keep_working) if picked else None
+
+    def save_project_as(self, target: Path, keep_working: bool = False) -> Path | None:
+        """Write the setup to *target* (see :meth:`_on_save_as`); tests call it
+        directly."""
+        if self.project is None or self.design is None:
+            return None
+        title = "Save a Copy" if keep_working else "Save Project As"
+        # A setup copied beside another design can still name the first one.
+        self.project.design_path = str(self.design.resolve())
+        try:
+            written = save_copy(self.project, target)
+        except OSError as e:
+            QMessageBox.warning(self, title, plain(f"Could not write {target.name}: "
+                                                   f"{e.strerror or e}."))
+            return None
+        if written.resolve() == self._project_file().resolve():
+            self.statusBar().showMessage(f"Saved to {written}", 6000)
+        elif keep_working:
+            self.notify(f"Saved a copy to {written}; still working in "
+                        f"{self._project_file().name}.", 10000)
+        else:
+            beside = is_default_project_path(self.design, written)
+            self.project_path = None if beside else written
+            self._saved_to = written
+            self._refresh_title()
+            add_recent_design(str((self.design if beside else written).resolve()))
+            self.notify(f"Now working in {written} (the design stays at {self.design}).", 10000)
+        log.info("%s: %s", title, written)
+        return written
 
     def _xnet(self, name: str | None) -> ExtendedNet | None:
         if name is None or self.xnets is None:
@@ -2319,6 +2483,7 @@ class FysaWindow(TitledWindow):
         if self._thread is not None:
             self._thread.quit()
             self._thread.wait(2000)
+        self._flush_view_save()
         super().closeEvent(ev)
 
     # Themed text colour for labels that need it.

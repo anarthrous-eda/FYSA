@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.importers.design_source import is_board_only_path, kind_of_path
+from fysa.project_file import is_setup_file
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
 from fysa.viewer.prefs import (
@@ -67,6 +68,7 @@ _KIND_CHIPS: dict[str, tuple[str, str]] = {
     "kicad":    ("KiCad",    "#bcd8f0"),
     "allegro":  ("Allegro",  "#cfe6e2"),     # a Cadence Allegro board (.brd)
     "board":    ("Board",    "#f6e2a6"),     # an Altium .PcbDoc without its project
+    "setup":    ("Project",  "#d6e9d0"),     # a design's .fysa saved anywhere
     "whatif":   ("What-if",  "#c9e8c3"),     # a pre-layout topology (.whatif)
 }
 _CHIP_FG = "#2a2a2a"
@@ -85,6 +87,8 @@ def _chip_kind(entry: dict) -> str:
         return "whatif"
     if is_board_only_path(path):
         return "board"
+    if path and is_setup_file(path):
+        return "setup"
     return kind_of_path(path)
 
 

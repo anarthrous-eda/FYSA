@@ -37,12 +37,13 @@ from fysa.viewer.fypa_copies.theme import (
 )
 from fysa.viewer.live_theme import add_theme_controls, sync_theme_controls
 from fysa.viewer.plain_text import plain
-from fysa.viewer.recent_panel import RecentPanel
+from fysa.viewer.recent_panel import RecentDialog, RecentPanel
 
-DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd);;"
+DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.fysa);;"
                  "Altium project or board (*.PrjPcb *.PcbDoc);;"
                  "KiCad board or project (*.kicad_pcb *.kicad_pro);;"
-                 "Allegro board (*.brd)")
+                 "Allegro board (*.brd);;"
+                 "FYSA project (*.fysa *.tysa)")
 
 
 def _main_windows(app) -> list:
@@ -143,6 +144,10 @@ class LauncherWindow(TitledWindow):
         act.setShortcut("Ctrl+Shift+L")
         act.setToolTip("Open without the extract and copper caches")
         act.triggered.connect(lambda: self.pick_design(clean=True))
+        m.addAction(act)
+        act = QAction("Open &Recent…", self)
+        act.setToolTip("Recent designs, projects and What-ifs")
+        act.triggered.connect(lambda: RecentDialog(self).exec())
         m.addAction(act)
         from fysa.examples import example_designs
         from fysa.viewer.example_open import open_example

@@ -18,6 +18,11 @@ file, and an atomic save. It holds:
 When the design's folder can't be written, :func:`save_beside` falls back to
 the design's per-user cache folder, as FYPA's setup sidecar does.
 
+A project file can also be saved anywhere else (File > Save Project As…): a
+version of the setup, which names its design (:func:`is_setup_file`,
+:func:`design_of`, :func:`save_copy`, from FYTA's fyta/project_file.py at
+commit b2ab0a4).
+
 No Qt and no design-parser imports, so the CLI and tests use it freely.
 """
 from __future__ import annotations
@@ -250,6 +255,53 @@ def fallback_path_for(design: str | Path) -> Path:
     """The per-user copy, in the design's cache folder."""
     from fysa.board import project_cache_dir
     return project_cache_dir(Path(design)) / FALLBACK_NAME
+
+
+def is_setup_file(path: str | Path) -> bool:
+    """True for a ``.fysa`` (or ``.tysa``) holding a design's setup, saved
+    beside it or anywhere else (File > Save Project As…): the design is the
+    file its ``design_path`` names. Reads the file."""
+    p = Path(path)
+    if p.suffix.lower() not in (PROJECT_FILE_SUFFIX, LEGACY_PROJECT_FILE_SUFFIX):
+        return False
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(doc, dict) and "schema_version" in doc
+
+
+def design_of(path: str | Path) -> Path | None:
+    """The design a setup file (:func:`is_setup_file`) belongs to, as it
+    names it (None when it names none); it may no longer be there."""
+    pf = ProjectFile.load(path)
+    return Path(pf.design_path) if pf.design_path else None
+
+
+def is_default_project_path(design: str | Path, project_path: str | Path | None) -> bool:
+    """True when *project_path* is where the design's own project file is
+    kept (:func:`project_path_for`, the ``.tysa`` from before the rename or
+    the per-user copy), or None."""
+    if project_path is None:
+        return True
+    key = _path_key(project_path)
+    return key in {_path_key(project_path_for(design)), _path_key(legacy_project_path_for(design)),
+                   _path_key(fallback_path_for(design))}
+
+
+def save_copy(project: ProjectFile, target: str | Path) -> Path:
+    """Write *project* to *target*, a ``.fysa`` anywhere, with its paths
+    relative to *target*; the design stays where it is. Returns the path
+    written."""
+    target = Path(target)
+    if target.suffix.lower() != PROJECT_FILE_SUFFIX:
+        target = target.with_name(target.name + PROJECT_FILE_SUFFIX)
+    project.save(target)
+    return target
+
+
+def _path_key(p: str | Path) -> str:
+    return str(Path(p).resolve()).replace("\\", "/").lower()
 
 
 def load_beside(design: str | Path) -> ProjectFile:
