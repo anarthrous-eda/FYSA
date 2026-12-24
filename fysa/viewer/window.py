@@ -810,10 +810,13 @@ class FysaWindow(TitledWindow):
             side, "signals", "Signals", "rails",
             "Every signal, as extended nets (nets joined through series parts). "
             "▲ marks an aggressor, ◆ a victim; (+n) the extra nets a signal spans.",
-            body, 1)
+            body, 1000)
 
-        # Holds the sections at the top once Signals is folded.
-        side.addStretch()
+        # Takes the spare height once Signals is folded, so each title stays
+        # with its section as the window is resized. It needs a stretch of
+        # its own, or Qt shares that height among the lists above. The open
+        # Signals list outweighs it.
+        side.addStretch(1)
         self._set_selection_enabled(False)
         return w
 
