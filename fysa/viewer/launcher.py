@@ -36,6 +36,7 @@ from fysa.viewer.fypa_copies.theme import (
     current_theme_mode,
 )
 from fysa.viewer.live_theme import add_theme_controls, sync_theme_controls
+from fysa.viewer.viewer_icons import tab_icon
 from fysa.viewer.plain_text import plain
 from fysa.viewer.recent_panel import RecentDialog, RecentPanel
 
@@ -124,7 +125,10 @@ class LauncherWindow(TitledWindow):
         self._build_menubar()
 
     def _style_launcher_tabs(self) -> None:
-        """The open-tab bar in the neutral APP-group colour (FYPA's launcher)."""
+        """The tabs' icons, and the open-tab bar in the neutral APP-group
+        colour (FYPA's launcher)."""
+        for i in range(self.tabs.count()):
+            self.tabs.setTabIcon(i, tab_icon(self.tabs.tabText(i)))
         self.tabs.setStyleSheet(
             f"QTabBar::tab:selected {{ border-top-color: {_T()['tab_bar_neutral']}; }}")
 

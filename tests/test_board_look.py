@@ -35,6 +35,53 @@ def test_every_tab_has_its_icon(window):
         assert not window._tab_strip.tab_button(i).icon().isNull(), title
 
 
+def test_a_tab_that_has_not_run_has_a_dot_on_its_own_icon(window):
+    from fysa.viewer import viewer_icons
+    images = {}
+    for title in ("Impedance", "Coupling", "Noise", "SI", "Channels"):
+        plain, dot = (viewer_icons.tab_icon(title, p).pixmap(28, 28).toImage()
+                      for p in (False, True))
+        assert plain != dot, title
+        images[title] = dot
+    assert all(images[a] != images[b] for a in images for b in images if a < b)
+    strip = window._tab_strip
+    i = window.tabs.indexOf(window.imp_tab)
+    for pending in (True, False):
+        strip.set_tab_pending(i, pending)
+        assert strip.tab_button(i).icon().pixmap(28, 28).toImage() == \
+            viewer_icons.tab_icon("Impedance", pending).pixmap(28, 28).toImage()
+
+
+def test_the_side_panel_stays_together_as_the_window_grows(window):
+    """With Signals folded, spare height goes below the sections."""
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    sections = [(window.layers_section, window.layers_panel),
+                (window.features_section, window.features_panel),
+                (window.colour_by_section, window.colour_combo)]
+    side = window._sidebar_widget
+
+    def places():
+        app.processEvents()
+        return [w.mapTo(side, w.rect().topLeft()).y() for pair in sections for w in pair]
+
+    size = window.size()
+    window.signals_section.set_expanded(False)
+    window.show()
+    try:
+        window.resize(1200, 900)
+        before = places()
+        window.resize(1200, 1700)
+        assert places() == before
+        window.signals_section.set_expanded(True)
+        assert places() == before
+        assert window.signal_list.height() > 600        # the open list takes the height
+    finally:
+        window.hide()
+        window.signals_section.set_expanded(True)
+        window.resize(size)
+
+
 def test_sections_fold_and_are_remembered(window):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest

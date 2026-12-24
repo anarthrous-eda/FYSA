@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtCore import QByteArray, QPointF, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 from fysa.viewer.fypa_copies import theme
@@ -43,16 +43,21 @@ PATHS = {
     ),
     "eye": "M2 12Q12 -2 22 12Q12 26 2 12ZM9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
     "rails": "M2 6h15m-11 0 9 12h2M17 4h4v4h-4zM17 16h4v4h-4z",
-    "imp": "M3 3v18h18M6 10q5 15 8 2t7-3",
     "pins": "M4 5h16v14H4zM8 9h.1m4 0h.1m4 0h.1M8 15h.1m4 0h.1m4 0h.1",
     # FYSA's own.
     "colours": "M12 2a10 10 0 1 0 0 20q3 0 2-3t2-3h3q3 0 3-4 0-10-10-10M7 11h.1M10 7h.1M15 7h.1",
     "pointer": "M5 3v15l4-4 3 7 3-1-3-7h6z",
-    "signal": "M2 16h4V7h6v9h6V7h4",
-    "coupling": "M2 6h20M2 18h20M7 9v6m-2-2 2 2 2-2M17 15V9m-2 2 2-2 2 2",
+    "imp": "M3 5h11L3 17h11M19 14a2 3 0 1 0 .01 0",
+    "signal": "M2 4h20v13H2zM8 21h8M6 13h3V8h6v5h3",
+    "coupling": "M8.5 5.5a6.5 6.5 0 1 0 .01 0M15.5 5.5a6.5 6.5 0 1 0 .01 0",
     "noise": "M2 12h3l2-6 3 12 3-9 2 6 2-3h5",
-    "eye_diagram": "M2 5q5 0 10 7t10 7M2 19q5 0 10-7t10-7M9 12h6",
-    "channel": "M2 12h4m12 0h4M6 6h12v12H6zM9 12h6",
+    "eye_diagram": "M2 5h3l5 14h4l5-14h3M2 19h3l5-14h4l5 14h3",
+    "channel": "M2 4h7l8 8h5M2 11h4l8 8h8",
+    "junction": (
+        "M4.5 9.5a2.5 2.5 0 1 0 .01 0M19.5 2.5a2.5 2.5 0 1 0 .01 0"
+        "M19.5 16.5a2.5 2.5 0 1 0 .01 0M7 12h5M17 5h-5v14h5"
+    ),
+    "home": "M3 11l9-8 9 8M5 9.5V21h14V9.5M8 17h2v-5h4v5h2",
     "origin": "M12 2v20M2 12h20M5 12a7 7 0 1 0 14 0a7 7 0 1 0-14 0",
 }
 
@@ -71,9 +76,9 @@ TAB_ICONS = {
     "Messages": "chat",
     "Settings": "tune",
     "Help": "help",
-    # The What-if window's.
-    "Schematic": "signal",
-    "Results": "eye_diagram",
+    # The What-if window's and the start window's.
+    "Schematic": "junction",
+    "Home": "home",
 }
 
 _PIXELS = 72
@@ -108,8 +113,34 @@ def swatch(colour: str) -> QPixmap:
         f'<path fill="{colour}" fill-opacity=".6" d="M0 12H11L16 5V7L11 14H0Z"/></svg>', 42, 3)
 
 
-def tab_icon(text: str) -> QIcon:
-    """The icon of the tab whose title begins the caption (``Checklist (4)``)."""
+@lru_cache(maxsize=64)
+def dotted(name: str, colour: str, dot: str) -> QIcon:
+    """An icon with a small dot in its top right corner. The lines stop short
+    of the dot, so it stays clear at a tab's size."""
+    pix = icon(name, colour).pixmap(_PIXELS, _PIXELS).copy()
+    pix.setDevicePixelRatio(1)
+    unit = pix.width() / 24
+    centre = QPointF(20.4 * unit, 3.6 * unit)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Clear)
+    painter.setBrush(Qt.GlobalColor.black)
+    painter.drawEllipse(centre, 5.2 * unit, 5.2 * unit)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+    painter.setBrush(QColor(dot))
+    painter.drawEllipse(centre, 3.4 * unit, 3.4 * unit)
+    painter.end()
+    pix.setDevicePixelRatio(2)
+    return QIcon(pix)
+
+
+def tab_icon(text: str, pending: bool = False) -> QIcon:
+    """The icon of the tab whose title begins the caption (``Checklist (4)``),
+    with a dot while its analysis has not been run."""
     title = text.partition(" (")[0]
     name = TAB_ICONS.get(title)
-    return icon(name, theme.current_theme()["accent"]) if name else QIcon()
+    if name is None:
+        return QIcon()
+    t = theme.current_theme()
+    return dotted(name, t["accent"], t["warn"]) if pending else icon(name, t["accent"])

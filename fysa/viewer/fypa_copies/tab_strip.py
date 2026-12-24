@@ -1,5 +1,6 @@
 # Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/viewer/fypa_copies/tab_strip.py at commit b2ab0a4,
 # with names changed for FYSA, and the look and tab icons of FYPA's strip at commit 3f5fcfc.
+# FYSA: a tab that has not run keeps its own icon, with a dot, in place of a ring with three dots.
 # AGPL-3.0-or-later; see NOTICE.
 # Copied from FYPA (github.com/anarthrous-eda/FYPA) fypa/viewer/tab_strip.py at commit a2c931c.
 # Changes are limited to import paths. AGPL-3.0-or-later; see NOTICE.
@@ -21,7 +22,7 @@ out as a pipeline, left to right::
   date, or not there yet, and takes a colour to match;
 * a results tab is dimmed while it has nothing to show and italic while its
   numbers pre-date a setup change; one whose analysis runs on demand carries
-  a pending icon (a ring with three dots) until it has run;
+  a small dot on its icon until it has run;
 * the window's Solve button is pinned at the right-hand end, on every tab.
 
 The pages still live in a ``QTabWidget`` (:class:`GroupedTabWidget`, whose own
@@ -32,17 +33,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
     QFontMetrics,
-    QIcon,
     QLinearGradient,
     QPainter,
     QPen,
-    QPixmap,
 )
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -102,35 +101,7 @@ def tone_color(tone: str) -> str:
 _tone_color = tone_color
 
 
-_PENDING_ICON_PX = 14
-
-
-def _pending_icon(color: str, size: int = _PENDING_ICON_PX,
-                  scale: float = 2.0) -> QIcon:
-    """A ring with three dots - "pending: not run yet". Painted rather than
-    loaded so it follows the theme and stays sharp; drawn at ``scale`` times
-    the logical size for high-DPI screens."""
-    px = QPixmap(round(size * scale), round(size * scale))
-    px.setDevicePixelRatio(scale)
-    px.fill(Qt.transparent)
-    p = QPainter(px)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    c = QColor(color)
-    ring = max(1.2, size * 0.1)
-    pen = QPen(c)
-    pen.setWidthF(ring)
-    p.setPen(pen)
-    p.setBrush(Qt.NoBrush)
-    inset = ring / 2 + 0.5
-    p.drawEllipse(QRectF(inset, inset, size - 2 * inset, size - 2 * inset))
-    p.setPen(Qt.NoPen)
-    p.setBrush(c)
-    r = size * 0.085
-    cy = size / 2
-    for cx in (size * 0.3, size * 0.5, size * 0.7):
-        p.drawEllipse(QRectF(cx - r, cy - r, 2 * r, 2 * r))
-    p.end()
-    return QIcon(px)
+_TAB_ICON_PX = 14
 
 
 class GroupedTabWidget(QTabWidget):
@@ -386,7 +357,7 @@ class TabStrip(QWidget):
             btn.setProperty("pending", False)
             btn.setLayoutDirection(Qt.LeftToRight)
             btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-            btn.setIconSize(QSize(_PENDING_ICON_PX, _PENDING_ICON_PX))
+            btn.setIconSize(QSize(_TAB_ICON_PX, _TAB_ICON_PX))
             btn.setProperty("barTone", group.tone)
             if group.key:
                 self._group_buttons.setdefault(group.key, []).append(btn)
@@ -408,8 +379,7 @@ class TabStrip(QWidget):
         btn = self._buttons.get(index)
         if btn is not None:
             btn.setText(self._tabs.tabText(index))
-            if not btn.property("pending"):
-                btn.setIcon(tab_icon(btn.text()))
+            btn.setIcon(tab_icon(btn.text(), bool(btn.property("pending"))))
 
     def tab_button(self, index: int) -> QToolButton | None:
         return self._buttons.get(index)
@@ -449,14 +419,13 @@ class TabStrip(QWidget):
 
 
     def apply_theme(self) -> None:
-        """FYSA: after a theme switch, the sheets and the pending icons again."""
+        """FYSA: after a theme switch, the sheets and the icons again."""
         inner = self._scroll.widget()
         if inner is None:
             return
         self._apply_styles(inner)
         for btn in self._buttons.values():
-            btn.setIcon(_pending_icon(_T()["fg_muted"]) if btn.property("pending")
-                        else tab_icon(btn.text()))
+            btn.setIcon(tab_icon(btn.text(), bool(btn.property("pending"))))
 
     def tab_order(self) -> list[int]:
         """Tab indices in display order, left to right."""
@@ -507,12 +476,12 @@ class TabStrip(QWidget):
 
     def set_tab_pending(self, index: int, pending: bool) -> None:
         """Mark a tab whose analysis hasn't run yet for the loaded design
-        with the pending icon (a ring with three dots) in place of its own."""
+        with a small dot on its icon."""
         btn = self._buttons.get(index)
         if btn is None or bool(btn.property("pending")) == pending:
             return
         btn.setProperty("pending", pending)
-        btn.setIcon(_pending_icon(_T()["fg_muted"]) if pending else tab_icon(btn.text()))
+        btn.setIcon(tab_icon(btn.text(), pending))
 
     def tab_pending(self, index: int) -> bool:
         btn = self._buttons.get(index)
