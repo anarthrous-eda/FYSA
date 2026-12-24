@@ -44,6 +44,19 @@ ExampleDesigns/KiCad_Sandbox/*
 !ExampleDesigns/KiCad_Sandbox/*.kicad_sch
 !ExampleDesigns/KiCad_Sandbox/*.kicad_pro
 
+# ...and the demo board (tools/make_example_board.py) and the starting setups.
+# A .fysa beside an example is the setup of whoever opened it.
+!ExampleDesigns/Demo_Board/
+ExampleDesigns/Demo_Board/*
+!ExampleDesigns/Demo_Board/README.md
+!ExampleDesigns/Demo_Board/*.kicad_pcb
+!ExampleDesigns/Demo_Board/*.kicad_pro
+!ExampleDesigns/Demo_Board/*.example.fysa
+!ExampleDesigns/Demo_Board/3dmodels/
+!ExampleDesigns/Validation_FR4_Microstrip/
+ExampleDesigns/Validation_FR4_Microstrip/*
+!ExampleDesigns/Validation_FR4_Microstrip/*.example.fysa
+
 # Editor metadata
 .vscode/
 .idea/

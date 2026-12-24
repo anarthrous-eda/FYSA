@@ -11,24 +11,60 @@ A scenario is a named set of changes on top of the base design (as FYPA's
 
 Running a scenario solves every routed signal's cross-section with the
 changes applied and compares each against the base solve, never against
-another scenario. Later phases add what-ifs that need simulation (spacing,
-guard traces, series R, edge rate).
+another scenario. :func:`compare_scenario` can also run the coupling scan,
+the noise simulation and the signal-integrity check on the changed board
+(:func:`scenario_board`) and compare those. They are the same analyses the
+other tabs run: a scenario only hands them another stackup and other widths.
+A width change keeps every trace's centre-line, so gaps close by half of
+each trace's change; the copper read for the supply and return-path parts of
+the noise budget stays as drawn.
 
 Qt-free; scenarios are stored in the project file as plain dicts.
 """
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from typing import Any
+import hashlib
+import json
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any
 
 from fysa.board import Board
 from fysa.impedance import ImpedanceRow, impedance_rows
 from fysa.solver2d.board_xsec import trace_impedance
 from fysa.stackup import Stackup, build_stackup
 
+if TYPE_CHECKING:
+    from fysa.project_file import ProjectFile
+
 STACKUP_KEYS = ("thickness_mm", "dk", "df")
+_KEY_LABEL = {"thickness_mm": "thickness", "dk": "Dk", "df": "Df"}
+
+#: The analyses a scenario can compare besides the impedances.
+COUPLING = "coupling"
+NOISE = "noise"
+SI = "si"
+ANALYSES = (COUPLING, NOISE, SI)
+ANALYSIS_LABEL = {COUPLING: "Coupling", NOISE: "Noise", SI: "Signal integrity"}
+#: What each compares, and its unit.
+ANALYSIS_METRIC = {COUPLING: ("Worst crosstalk estimate", "%"),
+                   NOISE: ("Total peak at the receiver", "µV"),
+                   SI: ("Worst overshoot", "%")}
+
+
+class Cancelled(BaseException):
+    """The user stopped the run. Not an ``Exception``, so an analysis that
+    carries on past a net it can't simulate doesn't carry on past this."""
+
+
+@dataclass(frozen=True)
+class Change:
+    """One change of a scenario, for the list that can take each back."""
+    text: str
+    ply: str | None = None
+    key: str | None = None
+    width: WidthChange | None = None
 
 
 @dataclass
@@ -69,6 +105,31 @@ class WhatIf:
             parts.append(f"{w.layer}: {w.from_mm:g} mm traces at {w.to_mm:g} mm")
         return "; ".join(parts) or "no changes"
 
+    def changes(self, stackup: Stackup | None = None) -> list[Change]:
+        """Each change on its own, with the value it replaces when
+        *stackup* (the base design's) is given."""
+        base = {p.name: p for p in stackup.plies} if stackup is not None else {}
+        out = []
+        for ply, ov in sorted(self.stackup_overrides.items()):
+            for k, v in sorted(ov.items()):
+                old = getattr(base.get(ply), k, None)
+                was = "" if old is None else f"{old:.4g} → "
+                unit = " mm" if k == "thickness_mm" else ""
+                out.append(Change(f"{ply}: {_KEY_LABEL[k]} {was}{v:g}{unit}", ply=ply, key=k))
+        out += [Change(f"{w.layer}: {w.from_mm:g} mm traces → {w.to_mm:g} mm", width=w)
+                for w in self.width_changes]
+        return out
+
+    def undo(self, change: Change) -> None:
+        """Take one of :meth:`changes` back to the base design's value."""
+        if change.width is not None:
+            self.width_changes = [w for w in self.width_changes if w != change.width]
+        elif change.ply is not None and change.key is not None:
+            ov = self.stackup_overrides.get(change.ply, {})
+            ov.pop(change.key, None)
+            if not ov:
+                self.stackup_overrides.pop(change.ply, None)
+
     def new_width(self, layer: str, width_mm: float) -> float:
         for w in self.width_changes:
             if w.layer == layer and abs(w.from_mm - width_mm) < 1e-6:
@@ -102,13 +163,39 @@ class WhatIf:
                    width_changes=widths, id=str(d.get("id") or uuid.uuid4().hex[:12]))
 
 
-def scenario_stackup(board: Board, scenario: WhatIf) -> Stackup:
-    """The board's stackup with the project's overrides, then the
-    scenario's, applied (a scenario value wins)."""
+def merged_overrides(board: Board, scenario: WhatIf) -> dict[str, dict[str, float]]:
+    """The project's stackup overrides with the scenario's on top."""
     merged: dict[str, dict[str, float]] = {k: dict(v) for k, v in board.stackup_overrides.items()}
     for ply, ov in scenario.stackup_overrides.items():
         merged.setdefault(ply, {}).update(ov)
-    return build_stackup(board.extract, merged)
+    return merged
+
+
+def scenario_stackup(board: Board, scenario: WhatIf) -> Stackup:
+    """The board's stackup with the project's overrides, then the
+    scenario's, applied (a scenario value wins)."""
+    return build_stackup(board.extract, merged_overrides(board, scenario))
+
+
+def scenario_board(board: Board, scenario: WhatIf | None = None) -> Board:
+    """A board of its own with the scenario's stackup and trace widths, for
+    any analysis to run on; *board* is not touched. With no scenario, the
+    board as it is now: later stackup edits don't reach the copy."""
+    s = scenario or WhatIf("base")
+    b = replace(board, stackup_overrides=merged_overrides(board, s))
+    # What the scenario can't change is worked out once, on the real board.
+    for name in ("net_names", "nets", "power_nets", "not_fitted", "components"):
+        b.__dict__[name] = getattr(board, name)
+    if board.copper_shapes is not None:
+        b.attach_copper(board.copper_shapes)
+    names = {c.layer_id: c.name for c in board.stackup.copper}
+    traces = board.traces
+    if s.width_changes:
+        traces = {(net, lid): [replace(t, segments=tuple(
+            replace(g, width_mm=s.new_width(names.get(lid, ""), round(g.width_mm, 4)))
+            for g in t.segments)) for t in runs] for (net, lid), runs in traces.items()}
+    b.__dict__["traces"] = traces
+    return b
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,10 +216,49 @@ class CompareRow:
         return (self.z0 - self.base_z0) / self.base_z0 * 100.0
 
 
+@dataclass(frozen=True, slots=True)
+class MetricRow:
+    """One net (or aggressor and victim) of an analysis, base against
+    scenario. A value is None when that side has none (no coupling found, or
+    the net could not be simulated)."""
+    name: str
+    base: float | None
+    value: float | None
+    base_flag: bool = False
+    flag: bool = False
+    note: str = ""
+
+    @property
+    def change(self) -> float | None:
+        return None if self.base is None or self.value is None else self.value - self.base
+
+
 @dataclass(frozen=True)
 class WhatIfResult:
     scenario: WhatIf
     rows: tuple[CompareRow, ...]
+    #: Analysis (:data:`ANALYSES`) -> its rows, largest change first.
+    metrics: Mapping[str, tuple[MetricRow, ...]] = field(default_factory=dict)
+    notes: tuple[str, ...] = ()
+    #: What the base design was when this ran (:func:`base_fingerprint`).
+    fingerprint: str = ""
+
+    def is_stale(self, board: Board, project: ProjectFile) -> bool:
+        """The base design has changed in something this result rests on."""
+        return self.fingerprint != base_fingerprint(board, project, self.metrics)
+
+    @property
+    def largest(self) -> CompareRow | None:
+        return max(self.rows, key=lambda r: abs(r.delta_pct)) if self.rows else None
+
+    def net_changes(self) -> dict[str, float]:
+        """Net -> its impedance change (%), weighted by routed length."""
+        total: dict[str, float] = {}
+        acc: dict[str, float] = {}
+        for r in self.rows:
+            total[r.net] = total.get(r.net, 0.0) + r.length_mm
+            acc[r.net] = acc.get(r.net, 0.0) + r.length_mm * r.delta_pct
+        return {n: acc[n] / t for n, t in total.items() if t > 0}
 
     def summary(self) -> str:
         if not self.rows:
@@ -165,3 +291,168 @@ def run_whatif(board: Board, scenario: WhatIf,
                                base_z0=r.z0, z0=z.z0, base_delay_ps=r.delay_ps,
                                delay_ps=z.delay_ps_per_mm * r.length_mm))
     return WhatIfResult(scenario=scenario, rows=tuple(rows))
+
+
+# --- against the base design, with the other analyses -----------------------------
+
+def base_fingerprint(board: Board, project: ProjectFile, analyses: Sequence[str] | Mapping = ()
+                     ) -> str:
+    """A key for what a comparison rests on in the base design. Impedances
+    depend on the stackup (and the board); the other analyses on the tags,
+    models and simulation settings too."""
+    doc: dict[str, Any] = {"board": [str(board.path), id(board.extract)],
+                           "stackup": board.stackup_overrides}
+    if any(a in analyses for a in ANALYSES):
+        doc.update(net_tags=project.net_tags, signal_rules=project.signal_rules,
+                   pin_roles=sorted((p.designator, p.pin, p.role) for p in project.pin_roles),
+                   xnet_rules=project.xnet_rules, sim_settings=project.sim_settings,
+                   models=project.models,
+                   scan=project.viewer_settings.get("coupling_scan"))
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, default=str).encode()).hexdigest()
+
+
+@dataclass
+class BaseResults:
+    """The base design's side of the comparison, kept between scenarios."""
+    rows: list[ImpedanceRow]
+    #: Analysis -> name -> (value, flagged).
+    metrics: dict[str, dict[str, tuple[float, bool]]] = field(default_factory=dict)
+    #: The same-layer coupled stretches, to see which gaps a scenario closes.
+    stretches: list[Any] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    fingerprint: str = ""
+
+
+def _run_analyses(board: Board, project: ProjectFile, analyses: Sequence[str], copper,
+                  say: Callable[[str], None], *, use_cache: bool
+                  ) -> tuple[dict[str, dict[str, tuple[float, bool]]], list[Any], list[str]]:
+    """The chosen analyses on *board*, as their own tabs run them: values and
+    flags by name, the coupled stretches, and what was skipped."""
+    from fysa.board import project_cache_dir
+    from fysa.coupling import choose_signals, run_scan
+    from fysa.xnets import XnetRules, build_extended_nets
+    r = project.xnet_rules
+    xnets = build_extended_nets(board, XnetRules(r.get("max_series_ohm", 1000.0),
+                                                 r.get("min_series_farad", 10e-9)))
+    out: dict[str, dict[str, tuple[float, bool]]] = {}
+    stretches: list[Any] = []
+    notes: list[str] = []
+    scan = None
+    if NOISE in analyses:
+        from fysa.scan import run_phase1
+        from fysa.sim.crosstalk import run_noise
+        from fysa.sim.supply import run_supply
+        p1 = run_phase1(board, project, copper=copper, progress=say, use_cache=use_cache)
+        scan = p1.coupling
+        noise = run_noise(board, project, xnets, scan, progress=say)
+        supply = run_supply(board, project, xnets, scan, noise, returns=p1.returns,
+                            copper=copper, progress=say)
+        totals = {b.victim: b.peak_v for b in supply.budgets}
+        limit = noise.settings.noise_limit_v
+        out[NOISE] = {}
+        for v in noise.victims:
+            peak = totals.get(v.victim, v.peak_rx_v)
+            out[NOISE][v.victim] = (peak * 1e6, v.flagged or peak > limit)
+        notes += [f"Noise skipped {x}" for x in noise.skipped]
+    elif COUPLING in analyses:
+        scan = run_scan(board, project, xnets=xnets, progress=say,
+                        cache_dir=project_cache_dir(board.path) if use_cache else None)
+    if scan is not None:
+        from fysa.coupling import SAME
+        stretches = [x for p in scan.pairs for x in p.stretches if x.kind == SAME]
+        if COUPLING in analyses:
+            limit_pct = _xtalk_limit(project)
+            out[COUPLING] = {f"{p.aggressor} → {p.victim}":
+                             (100.0 * p.score, 100.0 * p.score > limit_pct)
+                             for p in scan.pairs}
+    if SI in analyses:
+        from fysa.sim.si import run_si
+        names, *_ = choose_signals(board, project, xnets)
+        si = run_si(board, project, xnets, names, eyes=0, progress=say)
+        out[SI] = {n.net: (100.0 * n.worst_overshoot, n.flagged) for n in si.nets}
+        notes += [f"Signal integrity skipped {x}" for x in si.skipped]
+    return out, stretches, notes
+
+
+def _xtalk_limit(project: ProjectFile) -> float:
+    from fysa.report.model import ReportSettings
+    return ReportSettings.from_dict(project.report_settings).xtalk_limit_pct
+
+
+def solve_base(board: Board, project: ProjectFile, analyses: Sequence[str] = (), *,
+               copper=None, base: BaseResults | None = None,
+               progress: Callable[[str], None] | None = None) -> BaseResults:
+    """The base design's results for the *analyses*. *base*, when it is of
+    the same design, supplies what was run before."""
+    say = progress or (lambda _m: None)
+    want = base_fingerprint(board, project, ANALYSES)
+    if base is not None and base.fingerprint != want:
+        base = None
+    if base is None:
+        base = BaseResults(impedance_rows(board, progress=lambda i, n: say(
+            f"Base design: impedance {i} of {n}")), fingerprint=want)
+    missing = [a for a in ANALYSES if a in analyses and a not in base.metrics]
+    if missing:
+        got, stretches, notes = _run_analyses(
+            board, project, missing, copper, lambda m: say(f"Base design: {m}"), use_cache=True)
+        base.metrics.update(got)
+        base.stretches = stretches or base.stretches
+        base.notes += notes
+    return base
+
+
+def closed_gaps(board: Board, scenario: WhatIf, stretches: Sequence[Any]) -> set[str]:
+    """The aggressor and victim pairs whose gap the wider traces would close.
+    The coupling scan can't value them (the traces touch), so they are named
+    instead of quietly leaving the comparison."""
+    names = {c.layer_id: c.name for c in board.stackup.copper}
+    out = set()
+    for x in stretches:
+        layer = names.get(x.agg_layer, "")
+        grown = sum(scenario.new_width(layer, round(w, 4)) - w
+                    for w in (x.agg_width_mm, x.vic_width_mm)) / 2
+        if grown > 0 and x.spacing_mm - grown <= 1e-9:
+            out.add(f"{x.aggressor} → {x.victim}")
+    return out
+
+
+def compare_scenario(board: Board, project: ProjectFile, scenario: WhatIf,
+                     analyses: Sequence[str] = (), *, copper=None,
+                     base: BaseResults | None = None,
+                     progress: Callable[[str], None] | None = None
+                     ) -> tuple[WhatIfResult, BaseResults]:
+    """Run the scenario's impedances and the chosen *analyses*, and compare
+    each with the base design. Returns the base's results too, to hand to
+    the next scenario. *progress* may raise :class:`Cancelled` to stop."""
+    say = progress or (lambda _m: None)
+    base = solve_base(board, project, analyses, copper=copper, base=base, progress=say)
+    res = run_whatif(board, scenario, base_rows=base.rows, progress=lambda i, n: say(
+        f"{scenario.name}: impedance {i} of {n}"))
+    metrics: dict[str, tuple[MetricRow, ...]] = {}
+    notes: list[str] = []
+    picked = [a for a in ANALYSES if a in analyses]
+    if picked:
+        # The coupling curves' cache holds one stackup, the base design's.
+        got, _stretches, skipped = _run_analyses(
+            scenario_board(board, scenario), project, picked, copper,
+            lambda m: say(f"{scenario.name}: {m}"), use_cache=not scenario.stackup_overrides)
+        notes += [n for n in skipped if n not in base.notes]
+        touching = closed_gaps(board, scenario, base.stretches)
+        if touching:
+            notes.append(f"{len(touching)} coupled pairs would touch at the new widths, "
+                         f"such as {min(touching)}: they need more room, and their "
+                         "crosstalk can't be estimated.")
+        for a in picked:
+            before, after = base.metrics[a], got[a]
+            rows = []
+            for name in dict.fromkeys([*before, *after]):
+                b, v = before.get(name), after.get(name)
+                shut = a == COUPLING and name in touching
+                rows.append(MetricRow(
+                    name, None if b is None else b[0], None if v is None or shut else v[0],
+                    b is not None and b[1], shut or (v is not None and v[1]),
+                    "the traces would touch" if shut else ""))
+            rows.sort(key=lambda r: (not r.note, r.change is not None, -abs(r.change or 0.0)))
+            metrics[a] = tuple(rows)
+    return replace(res, metrics=metrics, notes=tuple(notes),
+                   fingerprint=base_fingerprint(board, project, picked)), base

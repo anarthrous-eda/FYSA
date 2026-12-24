@@ -12,6 +12,7 @@ models, variant), so an item goes away when it is fixed.
 """
 from __future__ import annotations
 
+import html
 import logging
 
 from PySide6.QtCore import Qt, Signal
@@ -30,13 +31,14 @@ from PySide6.QtWidgets import (
 
 from fysa import readiness as rd
 from fysa.viewer.fypa_copies.theme import _T
-from fysa.viewer.kpi import FAIL, PASS, STATUS_COLOUR, WARN, KpiStrip
+from fysa.viewer.kpi import FAIL, PASS, WARN, KpiStrip, status_colour
+from fysa.viewer.live_theme import themed_style
+from fysa.viewer.plain_text import plain
 
 log = logging.getLogger(__name__)
 
 COLUMNS = ["Priority", "Item", "Affects", "Fix on", ""]
-_PRIORITY_COLOUR = {rd.HIGH: STATUS_COLOUR[FAIL], rd.MEDIUM: STATUS_COLOUR[WARN],
-                    rd.LOW: STATUS_COLOUR[PASS]}
+_PRIORITY_STATUS = {rd.HIGH: FAIL, rd.MEDIUM: WARN, rd.LOW: PASS}
 _PRIORITY_GLYPH = {rd.HIGH: "●●●", rd.MEDIUM: "●●", rd.LOW: "●"}
 
 
@@ -88,9 +90,9 @@ class ChecklistTab(QWidget):
         self.detail.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.detail.setMinimumHeight(110)
-        t = _T()
-        self.detail.setStyleSheet(f"QLabel {{ background-color: {t['bg_alt']}; border: 1px "
-                                  f"solid {t['border']}; border-radius: 4px; padding: 8px; }}")
+        themed_style(self.detail, lambda t: (
+            f"QLabel {{ background-color: {t['bg_alt']}; border: 1px "
+            f"solid {t['border']}; border-radius: 4px; padding: 8px; }}"))
         lay.addWidget(self.detail, 1)
 
     # --- data --------------------------------------------------------------------
@@ -113,13 +115,21 @@ class ChecklistTab(QWidget):
         except Exception as e:  # noqa: BLE001 - the checklist must not stop the app
             log.exception("Checklist failed")
             self.gaps = []
-            self.summary.setText(f"The checklist could not be built: {e}")
+            self.summary.setText(plain(f"The checklist could not be built: {e}"))
             self.counted.emit(0)
             return
         self._fill()
 
     def _visible(self) -> list[rd.Gap]:
         return [g for g in self.gaps if self.show_dismissed.isChecked() or not g.dismissed]
+
+    def apply_theme(self) -> None:
+        """Refill: the priority column's colours are the theme's. The same row
+        stays selected."""
+        row = self.table.currentRow()
+        self._fill()
+        if 0 <= row < self.table.rowCount():
+            self.table.selectRow(row)
 
     def _fill(self) -> None:
         gaps = self._visible()
@@ -145,13 +155,14 @@ class ChecklistTab(QWidget):
             pr = _ro(f"{_PRIORITY_GLYPH[g.priority]} {g.priority}"
                      + (" (dismissed)" if g.dismissed else ""))
             pr.setForeground(QBrush(QColor(
-                _T()["fg_dim"] if g.dismissed else _PRIORITY_COLOUR[g.priority])))
+                _T()["fg_dim"] if g.dismissed
+                else status_colour(_PRIORITY_STATUS[g.priority]))))
             pr.setData(Qt.ItemDataRole.UserRole + 1, g.id)
             t.setItem(i, 0, pr)
             t.setItem(i, 1, _ro(g.title))
             t.setItem(i, 2, _ro(", ".join(rd.ANALYSIS_LABEL[a] for a in g.affects)))
             go = QPushButton(f"Open {g.tab}")
-            go.setToolTip(g.action)
+            go.setToolTip(plain(g.action))
             go.clicked.connect(lambda _c=False, tab=g.tab: self.goTo.emit(tab))
             t.setCellWidget(i, 3, go)
             dis = QPushButton("Restore" if g.dismissed else "Dismiss")
@@ -190,8 +201,8 @@ class ChecklistTab(QWidget):
         g = next((x for x in self.gaps if x.id == gid), None)
         if g is None:
             return
-        items = ("<br><b>Concerns:</b> " + ", ".join(g.items)) if g.items else ""
+        items = ("<br><b>Concerns:</b> " + html.escape(", ".join(g.items))) if g.items else ""
         self.detail.setText(
-            f"<b>{g.title}</b><br>{g.detail}{items}<br>"
+            f"<b>{html.escape(g.title)}</b><br>{html.escape(g.detail)}{items}<br>"
             f"<b>Affects:</b> {', '.join(rd.ANALYSIS_LABEL[a] for a in g.affects)}<br>"
-            f"<b>To fix, on the {g.tab} tab:</b> {g.action}")
+            f"<b>To fix, on the {g.tab} tab:</b> {html.escape(g.action)}")

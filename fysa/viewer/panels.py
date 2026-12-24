@@ -6,7 +6,8 @@ colour; :mod:`fysa.viewer.fypa_copies.widgets`):
 
 * **Physical layers** - an "All layers" row whose controls apply to every
   layer, then one row per copper layer: eye (show / hide the layer's
-  copper), swatch, name, transparency, wire / solid. Shift+click an eye to
+  copper), swatch (click it to change the layer's colour), name,
+  transparency, wire / solid. Shift+click an eye to
   show only that layer; Shift+click it again to invert. Click a row to make
   that layer the active one (drawn on top, picked first); click it again to
   clear. FYPA's per-layer rail eye has no meaning in FYSA and is left out.
@@ -25,9 +26,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
+    QApplication,
+    QColorDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -62,6 +65,13 @@ from fysa.viewer.fypa_copies.widgets import (
     TransparencyButton,
     _transparency_alpha,
 )
+from fysa.viewer.live_theme import themed_style
+from fysa.viewer.plain_text import plain
+from fysa.viewer.realistic import RealisticLook
+from fysa.viewer.realistic_features import DEFAULT_COLOURS as REALISTIC_COLOURS
+from fysa.viewer.realistic_features import ROWS as REALISTIC_ROWS
+from fysa.viewer.realistic_features import Artwork, FeatureStyle
+from fysa.viewer.viewer_icons import swatch
 
 SIGNALS = "signals"
 ALL = "all"
@@ -71,13 +81,12 @@ def style_list(lst: QListWidget) -> None:
     """FYPA's sidebar list look (fypa/viewer/ui_build.py): themed background,
     a 1 px border, alternating rows, a hover tint, no selection or focus
     frame."""
-    t = _T()
     lst.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-    lst.setStyleSheet(
+    themed_style(lst, lambda t: (
         f"QListWidget {{ background-color: {t['bg']}; color: {t['fg']};"
         f"              border: 1px solid {t['border']}; padding: 2px;"
         f"              alternate-background-color: {t['bg_alt']}; }}"
-        f"QListWidget::item:hover {{ background-color: {t['bg_hover']}; }}")
+        f"QListWidget::item:hover {{ background-color: {t['bg_hover']}; }}"))
     lst.setAlternatingRowColors(True)
 
 
@@ -116,6 +125,8 @@ class LayersPanel(QWidget):
         self.list.itemClicked.connect(self._on_item_clicked)
         lay.addWidget(self.list)
         self.layers: list[tuple[int, str, str]] = []
+        self.colours: dict[int, str] = {}
+        self.swatches: dict[int, QToolButton] = {}
         self.eyes: dict[int, EyeButton] = {}
         self.transp: dict[int, TransparencyButton] = {}
         self.fills: dict[int, FillToggleButton] = {}
@@ -129,6 +140,8 @@ class LayersPanel(QWidget):
     def set_layers(self, layers: list[tuple[int, str, str]], active: int | None) -> None:
         """``layers`` = (layer id, name, swatch colour), top to bottom."""
         self.layers = list(layers)
+        self.colours = {lid: colour for lid, _name, colour in layers}
+        self.swatches.clear()
         self.list.clear()
         self.eyes.clear()
         self.transp.clear()
@@ -145,7 +158,7 @@ class LayersPanel(QWidget):
         self._all_fill.toggled_fill.connect(self._on_all_fill)
         _row_item(self.list, self._row(self._all_eye, None, "All layers", True,
                                        self._all_transp, self._all_fill))
-        for lid, name, colour in layers:
+        for lid, name, _colour in layers:
             eye = EyeButton(visible=True, tip_show="Show this layer's copper",
                             tip_hide="Hide this layer's copper", shift_isolatable=True)
             eye.toggled_visible.connect(self._on_eye)
@@ -154,15 +167,14 @@ class LayersPanel(QWidget):
             tr.toggled_transparency.connect(lambda _s: self.changed.emit())
             fill = FillToggleButton(solid=True)
             fill.toggled_fill.connect(lambda _s: self._sync_all())
-            row = self._row(eye, colour, name, False, tr, fill)
+            row = self._row(eye, lid, name, False, tr, fill)
             self.items[lid] = _row_item(self.list, row)
             self.eyes[lid], self.transp[lid], self.fills[lid] = eye, tr, fill
         rows = len(layers) + 1
         self.list.setFixedHeight(min(rows, 18) * (self.list.sizeHintForRow(0) or 24) + 6)
         self._highlight()
 
-    @staticmethod
-    def _row(eye: EyeButton, colour: str | None, text: str, bold: bool,
+    def _row(self, eye: EyeButton, lid: int | None, text: str, bold: bool,
              transp: TransparencyButton, fill: FillToggleButton) -> QWidget:
         w = QWidget()
         w.setObjectName("layerRow")
@@ -171,22 +183,51 @@ class LayersPanel(QWidget):
         h.setContentsMargins(2, 1, 6, 1)
         h.setSpacing(6)
         h.addWidget(eye)
-        sw = QLabel()
-        sw.setFixedSize(14, 14)
-        if colour is not None:
-            pix = QPixmap(14, 14)
-            pix.fill(QColor(colour))
-            sw.setPixmap(pix)
-        h.addWidget(sw)
-        name = QLabel(text)
-        fg = _T()["fg"]
-        name.setStyleSheet(f"QLabel {{ color: {fg}; font-weight: bold; }}" if bold
-                           else f"QLabel {{ color: {fg}; }}")
+        if lid is None:
+            blank = QWidget()
+            blank.setFixedSize(14, 14)
+            h.addWidget(blank)
+        else:
+            sw = QToolButton()
+            sw.setFixedSize(14, 14)
+            sw.setIconSize(QSize(14, 14))
+            sw.setCursor(Qt.CursorShape.PointingHandCursor)
+            sw.setStyleSheet("QToolButton { border: none; padding: 0; background: transparent; }")
+            sw.setAccessibleName(plain(f"{text} layer colour"))
+            sw.clicked.connect(lambda: self._pick_colour(lid))
+            self.swatches[lid] = sw
+            self._set_colour(lid, self.colours[lid])
+            h.addWidget(sw)
+        name = QLabel(plain(text))
+        weight = " font-weight: bold;" if bold else ""
+        themed_style(name, lambda t: f"QLabel {{ color: {t['fg']};{weight} }}")
         h.addWidget(name)
         h.addStretch(1)
         h.addWidget(transp)
         h.addWidget(fill)
         return w
+
+    def _default_colour(self, lid: int) -> str:
+        return next(colour for k, _name, colour in self.layers if k == lid)
+
+    def _set_colour(self, lid: int, colour: str) -> None:
+        self.colours[lid] = colour
+        button = self.swatches[lid]
+        button.setIcon(QIcon(swatch(colour)))
+        button.setToolTip(plain(
+            f"Change this layer's colour ({colour}). Shift+click to reset it."))
+
+    def _pick_colour(self, lid: int) -> None:
+        if QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier:
+            colour = self._default_colour(lid)
+        else:
+            chosen = QColorDialog.getColor(QColor(self.colours[lid]), self, "Layer Colour")
+            if not chosen.isValid():
+                return
+            colour = chosen.name()
+        if colour != self.colours[lid]:
+            self._set_colour(lid, colour)
+            self.changed.emit()
 
     # --- state -------------------------------------------------------------------
 
@@ -203,6 +244,8 @@ class LayersPanel(QWidget):
         return {"visible": sorted(self.visible()),
                 "steps": {str(k): t.step() for k, t in self.transp.items()},
                 "solid": {str(k): f.isSolid() for k, f in self.fills.items()},
+                "colours": {str(k): c for k, c in self.colours.items()
+                            if c != self._default_colour(k)},
                 "active": self.active}
 
     def set_state(self, st: dict) -> None:
@@ -219,6 +262,9 @@ class LayersPanel(QWidget):
             f = self.fills.get(int(k))
             if f is not None:
                 f.setSolid(bool(v), emit=False)
+        for k, v in (st.get("colours") or {}).items():
+            if int(k) in self.swatches and QColor(str(v)).isValid():
+                self._set_colour(int(k), QColor(str(v)).name())
         act = st.get("active")
         if act in self.eyes:
             self.active = act
@@ -278,6 +324,9 @@ class LayersPanel(QWidget):
         self.active = lid
         self._highlight()
 
+    def apply_theme(self) -> None:
+        self._highlight()
+
     def _highlight(self) -> None:
         bg = _T()["bg_selection"]
         for lid, item in self.items.items():
@@ -291,15 +340,13 @@ class LayersPanel(QWidget):
 # Board Features
 # =====================================================================
 
-def _default_row(key: str) -> dict:
-    return {"vis": DEFAULT_VISIBLE.get(key), "solid": key not in WIRE_BY_DEFAULT,
-            "alpha_step": 0}
-
-
 class FeaturesPanel(QWidget):
     """Pads, components, silkscreen, designators, vias, holes, outline."""
 
     changed = Signal()
+    ROWS = FEATURE_ROWS
+    NO_NET = NO_NET_ROWS
+    NO_FILL = NO_FILL_ROWS
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -309,26 +356,31 @@ class FeaturesPanel(QWidget):
         self.list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         style_list(self.list)
         lay.addWidget(self.list)
-        self.features: BoardFeatures | None = None
+        self.features: BoardFeatures | Artwork | None = None
         self.st: dict[str, dict] = {}
         self.colours: dict[str, tuple[float, float, float]] = dict(DEFAULT_COLOURS)
         self.bottom_colours: dict[str, tuple[float, float, float]] = dict(DEFAULT_BOTTOM_COLOURS)
         self.kind_colours: dict[str, tuple[float, float, float]] = {}
         self.reset_state()
 
+    @staticmethod
+    def _default_row(key: str) -> dict:
+        return {"vis": DEFAULT_VISIBLE.get(key), "solid": key not in WIRE_BY_DEFAULT,
+                "alpha_step": 0}
+
     def reset_state(self) -> None:
         self.st = {}
-        for key, _label, sides in FEATURE_ROWS:
-            entry: dict = {"split": False, BOTH: _default_row(key)}
+        for key, _label, sides in self.ROWS:
+            entry: dict = {"split": False, BOTH: self._default_row(key)}
             if sides:
-                entry[TOP] = _default_row(key)
-                entry[BOTTOM] = _default_row(key)
+                entry[TOP] = self._default_row(key)
+                entry[BOTTOM] = self._default_row(key)
             if key == "vias":
                 entry["kinds"] = {}
                 entry["kinds_open"] = False
             self.st[key] = entry
 
-    def set_features(self, features: BoardFeatures | None) -> None:
+    def set_features(self, features: BoardFeatures | Artwork | None) -> None:
         self.features = features
         self.rebuild()
 
@@ -368,7 +420,7 @@ class FeaturesPanel(QWidget):
     def rebuild(self) -> None:
         self.list.clear()
         n = 0
-        for key, label, sides in FEATURE_ROWS:
+        for key, label, sides in self.ROWS:
             if sides and self.st[key]["split"]:
                 _row_item(self.list, self._row(key, TOP, f"Top {label}", splittable=True))
                 _row_item(self.list, self._row(key, BOTTOM, f"Bottom {label}",
@@ -427,7 +479,7 @@ class FeaturesPanel(QWidget):
                 self.st["vias"]["kinds"] = {}
             self.changed.emit()
 
-        sig_slot, all_eye = self._eye_pair(sub["vis"], key not in NO_NET_ROWS,
+        sig_slot, all_eye = self._eye_pair(sub["vis"], key not in self.NO_NET,
                                            text.lower(), set_vis)
         if mixed:
             kv = {self._kind_vis(k) for k in kinds}
@@ -439,8 +491,8 @@ class FeaturesPanel(QWidget):
         colour = OverlayColorButton(rgb=self._swatch(key, variant))
         colour.colorChanged.connect(lambda rgb: self._on_colour(key, variant, rgb))
         h.addWidget(colour)
-        name = QLabel(text)
-        name.setStyleSheet(f"QLabel {{ color: {_T()['fg']}; }}")
+        name = QLabel(plain(text))
+        themed_style(name, lambda t: f"QLabel {{ color: {t['fg']}; }}")
         h.addWidget(name)
         if len(kinds) > 1:
             fold = QToolButton()
@@ -461,7 +513,7 @@ class FeaturesPanel(QWidget):
         tr = TransparencyButton(step=int(sub.get("alpha_step", 0) or 0))
         tr.toggled_transparency.connect(lambda s: self._set(sub, "alpha_step", s))
         h.addWidget(tr)
-        if key in NO_FILL_ROWS:
+        if key in self.NO_FILL:
             h.addWidget(_spacer(all_eye))
         else:
             fill = FillToggleButton(solid=bool(sub.get("solid", True)))
@@ -486,18 +538,18 @@ class FeaturesPanel(QWidget):
             if len(states) == 1:
                 st[BOTH]["vis"] = states.pop()
                 st["kinds"] = {}
-            QTimer.singleShot(0, self.rebuild)
+            QTimer.singleShot(0, self, self.rebuild)
             self.changed.emit()
 
         sig_slot, all_eye = self._eye_pair(self._kind_vis(kind), True,
                                            f"{label.lower()} vias", set_vis)
         h.addWidget(sig_slot)
         h.addWidget(all_eye)
-        colour = OverlayColorButton(rgb=self.kind_colours.get(kind, self.colours["vias"]))
+        colour = OverlayColorButton(rgb=self.kind_colours.get(kind, self._swatch("vias", BOTH)))
         colour.colorChanged.connect(lambda rgb: self._on_kind_colour(kind, rgb))
         h.addWidget(colour)
-        name = QLabel(f"{label} ({count})")
-        name.setStyleSheet(f"QLabel {{ color: {_T()['fg']}; }}")
+        name = QLabel(plain(f"{label} ({count})"))
+        themed_style(name, lambda t: f"QLabel {{ color: {t['fg']}; }}")
         h.addWidget(name)
         h.addStretch(1)
         return w
@@ -513,7 +565,7 @@ class FeaturesPanel(QWidget):
 
     def _toggle_kinds(self) -> None:
         self.st["vias"]["kinds_open"] = not self.st["vias"].get("kinds_open")
-        QTimer.singleShot(0, self.rebuild)
+        QTimer.singleShot(0, self, self.rebuild)
 
     def _on_split(self, key: str, split: bool) -> None:
         e = self.st[key]
@@ -524,7 +576,7 @@ class FeaturesPanel(QWidget):
         else:
             e[BOTH] = dict(e[TOP])
         e["split"] = split
-        QTimer.singleShot(0, self.rebuild)
+        QTimer.singleShot(0, self, self.rebuild)
         self.changed.emit()
 
     def _swatch(self, key: str, variant: str) -> tuple[float, float, float]:
@@ -555,7 +607,7 @@ class FeaturesPanel(QWidget):
         """The canvas draws for the current state; ``signal_nets`` are the
         nets of the selected and tagged signals (the signals eye)."""
         out: list[FeatureDraw] = []
-        if self.features is None:
+        if not isinstance(self.features, BoardFeatures):
             return out
         # Bottom side first so the top reads on top in 2D.
         order = {BOTTOM: 0, BOTH: 1, TOP: 2}
@@ -575,14 +627,14 @@ class FeaturesPanel(QWidget):
             rgb = (self.kind_colours.get(mesh.kind, self.colours["vias"]) if key == "vias"
                    else self._swatch(key, BOTTOM if side == BOTTOM else TOP))
             alpha = _transparency_alpha(int(sub.get("alpha_step", 0) or 0))
-            solid = True if key in NO_FILL_ROWS else bool(sub.get("solid", True))
+            solid = True if key in self.NO_FILL else bool(sub.get("solid", True))
             out.append(FeatureDraw(key=(key, side, kindkey), rgba=(*rgb, alpha),
                                    solid=solid, items=items))
         return out
 
     def text_draws(self, signal_nets: frozenset[str]) -> list[TextDraw]:
         out: list[TextDraw] = []
-        if self.features is None:
+        if not isinstance(self.features, BoardFeatures):
             return out
         for t in self.features.texts:
             sub = self._side_state(t.key, t.side)
@@ -595,4 +647,52 @@ class FeaturesPanel(QWidget):
             alpha = _transparency_alpha(int(sub.get("alpha_step", 0) or 0))
             out.append(TextDraw(t.text, t.x, t.y, t.height_mm, t.rotation_deg, t.mirrored,
                                 (*rgb, alpha)))
+        return out
+
+
+class RealisticFeaturesPanel(FeaturesPanel):
+    """The realistic board's rows, each on every net, in the board's own
+    materials until a colour is picked."""
+
+    ROWS = REALISTIC_ROWS
+    NO_NET = frozenset(key for key, _label, _sides in REALISTIC_ROWS)
+    NO_FILL = NO_NET
+
+    def __init__(self, parent=None) -> None:
+        self._look = RealisticLook()
+        super().__init__(parent)
+
+    @staticmethod
+    def _default_row(key: str) -> dict:
+        return {"vis": ALL, "solid": True, "alpha_step": 0}
+
+    def reset_state(self) -> None:
+        super().reset_state()
+        # Only the colours picked by hand: the rest follow the look.
+        self.colours, self.bottom_colours, self.kind_colours = {}, {}, {}
+
+    def set_look(self, look: RealisticLook) -> None:
+        self._look = look
+        self.rebuild()
+
+    def _swatch(self, key: str, variant: str) -> tuple[float, float, float]:
+        own = self.colours.get(key)
+        if variant == BOTTOM:
+            own = self.bottom_colours.get(key, own)
+        return own or self._look.feature_colour(key, REALISTIC_COLOURS[key])
+
+    def styles(self) -> dict[tuple[str, str], FeatureStyle]:
+        """How the realistic board draws each row: by (row, side), and by
+        (row, via type) for the vias."""
+        out: dict[tuple[str, str], FeatureStyle] = {}
+        for key, _label, sides in self.ROWS:
+            for side in (TOP, BOTTOM) if sides else ("",):
+                sub = self._side_state(key, side)
+                out[key, side] = FeatureStyle(
+                    sub["vis"], self._swatch(key, side),
+                    _transparency_alpha(int(sub.get("alpha_step", 0) or 0)))
+        vias = out.pop(("vias", ""))
+        for kind in BOARD_VIA_KINDS:
+            out["vias", kind] = FeatureStyle(self._kind_vis(kind),
+                                             self.kind_colours.get(kind, vias.rgb), vias.alpha)
         return out

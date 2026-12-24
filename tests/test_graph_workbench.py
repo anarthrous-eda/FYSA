@@ -57,6 +57,47 @@ def waves(g):
                  y_label="Amplitude", unit="V")
 
 
+def test_live_theme_keeps_split_cursors_and_zoom(graph, qapp):
+    from fysa.viewer.fypa_copies.theme import (
+        _T, apply_app_theme, current_colour_scheme, current_theme_mode,
+    )
+    from fysa.viewer.live_theme import retheme
+
+    g = graph
+    waves(g)
+    g.split.trigger()
+    g.panel.click()
+    g.jump(0, 0, True)
+    g.jump(1, 1, False)
+    g._zoom(0.5)
+    bounds = g.axes().get_xlim()
+    mode, scheme = current_theme_mode(), current_colour_scheme()
+    try:
+        for brightness, palette in (("light", "blue"), ("light", "original"), ("dark", "blue")):
+            apply_app_theme(qapp, brightness, scheme=palette)
+            retheme(g)
+            qapp.processEvents()
+            assert _T()["bg_selection"] in g.styleSheet()
+            assert g.axes(1).get_xlim() == pytest.approx(bounds)
+            assert g.axes(1).lines[0].get_color() == g.colours.colours[1]
+            assert g.inspector.isVisible() and g.pin.isChecked()
+            assert g.cursors == [Point(5, 9), Point(3, -6)]
+    finally:
+        apply_app_theme(qapp, mode, scheme=scheme)
+        retheme(g)
+
+
+def test_graph_export_respects_text_setting_and_keeps_numbers(graph, monkeypatch):
+    from fysa.viewer import prefs
+
+    graph.set_traces("Supply", [Trace("+3V3", np.arange(2), np.array([-1, 1]))],
+                     y_label="Amplitude", unit="V")
+    monkeypatch.setattr(prefs, "load_table_export_excel_text", lambda: True)
+    assert rows(graph)[1] == ['="+3V3"', "0", "", "-1"]
+    monkeypatch.setattr(prefs, "load_table_export_excel_text", lambda: False)
+    assert rows(graph)[1] == ["+3V3", "0", "", "-1"]
+
+
 def test_finite_extrema_and_section_gaps():
     t = Trace("measured", np.arange(6.0), np.array([np.nan, -np.inf, -7, 4, 4, np.inf]))
     assert t.extreme(True) == Point(3, 4)

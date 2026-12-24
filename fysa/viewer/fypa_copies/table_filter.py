@@ -1,6 +1,9 @@
+# Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/viewer/fypa_copies/table_filter.py at commit b2ab0a4,
+# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
 # Copied from FYPA (github.com/anarthrous-eda/FYPA) fypa/viewer/table_filter.py at commit a2c931c.
-# Changes are limited to import paths, so the file can be diffed against FYPA.
-# Since updated with FYPA's fix that draws the sort arrow left of the funnel.
+# Changes are import paths, and FYSA left-aligns the header labels with a gap
+# before the funnel (a centred label in a section widened for the funnel ran
+# under it). The sort arrow drawn left of the funnel is FYPA's own later fix.
 # AGPL-3.0-or-later; see NOTICE.
 """Excel-style per-column filters for the viewer's QTableWidgets.
 
@@ -63,6 +66,8 @@ _BUTTON_W = 16
 # reserved on every filterable section, sorted or not, so the column is the
 # same width either way (the style's own arrow sat on top of the funnel).
 _SORT_W = 12
+# FYSA: space between the label and the funnel.
+_BUTTON_GAP = 4
 
 # Label shown in the checklist for an empty / "-" cell.
 BLANK_LABEL = "(Blanks)"
@@ -98,6 +103,9 @@ class FilterHeaderView(QHeaderView):
         super().__init__(Qt.Horizontal, parent)
         self.setSectionsClickable(True)
         self.setHighlightSections(False)
+        # FYSA: labels from the left, so the funnel's strip on the right
+        # stays clear (Excel's layout).
+        self.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self._active: set[int] = set()
         self._skip: set[int] = set()
         self._swallow_release = False
@@ -140,7 +148,7 @@ class FilterHeaderView(QHeaderView):
             opt.fontMetrics = QFontMetrics(font)
         size = self.style().sizeFromContents(
             QStyle.ContentsType.CT_HeaderSection, opt, QSize(), self)
-        size.setWidth(size.width() + _SORT_W + _BUTTON_W)
+        size.setWidth(size.width() + _SORT_W + _BUTTON_W + _BUTTON_GAP)
         return size
 
     def _paint_base(self, painter: QPainter, rect: QRect, logical: int) -> None:
@@ -159,7 +167,7 @@ class FilterHeaderView(QHeaderView):
         painter.setClipRect(rect)
         style.drawControl(QStyle.ControlElement.CE_HeaderSection, opt, painter, self)
         label_opt = QStyleOptionHeader(opt)
-        label_opt.rect = rect.adjusted(0, 0, -(_SORT_W + _BUTTON_W), 0)
+        label_opt.rect = rect.adjusted(0, 0, -(_SORT_W + _BUTTON_W + _BUTTON_GAP), 0)
         label_rect = style.subElementRect(QStyle.SubElement.SE_HeaderLabel,
                                           label_opt, self)
         if label_rect.isValid():

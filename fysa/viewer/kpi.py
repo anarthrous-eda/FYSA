@@ -1,10 +1,12 @@
+# Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/viewer/kpi.py at commit b2ab0a4,
+# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
 """Summary tiles for the result tabs, and the colours of a verdict.
 
 A :class:`KpiStrip` is a row of small tiles above a results table: a count
 or a figure, what it counts, and a tone (pass, warn, fail or neutral), so a
-tab reads at a glance before any row is. The same three colours mark a
-row's status cell (:func:`status_item`) and the board's colour modes
-(:data:`STATUS_COLOUR`), so green, amber and red mean the same everywhere.
+tab reads at a glance before any row is. The same three colours
+(:func:`status_colour`) mark a row's status cell (:func:`status_item`), so
+green, amber and red mean the same everywhere.
 The tones differ in text too (a glyph leads each), not by colour alone.
 """
 from __future__ import annotations
@@ -14,6 +16,8 @@ from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QTableWidgetItem, QVBoxLayout, QWidget
 
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.plain_text import plain
+from fysa.viewer.sort_item import SortItem
 
 PASS = "PASS"
 WARN = "WARN"
@@ -21,25 +25,43 @@ FAIL = "FAIL"
 UNCHECKED = "UNCHECKED"
 INFO = "INFO"
 
-#: Colours that read on the dark and the light theme.
-STATUS_COLOUR = {PASS: "#2e9e5b", WARN: "#d99a1c", FAIL: "#d9443a", UNCHECKED: "#8a8a8a",
-                 INFO: "#8a8a8a"}
+_THEME_KEY = {PASS: "ok", WARN: "warn", FAIL: "err", UNCHECKED: "fg_dim", INFO: "fg_dim"}
 STATUS_GLYPH = {PASS: "✓", WARN: "!", FAIL: "✗", UNCHECKED: "–", INFO: "i"}
 STATUS_TEXT = {PASS: "pass", WARN: "warning", FAIL: "fail", UNCHECKED: "not checked",
                INFO: "info"}
 _TONE = {"pass": PASS, "warn": WARN, "fail": FAIL}
 
 
+def status_colour(status: str) -> str:
+    """The theme's colour for a verdict. Looked up on each use, never kept, so it
+    follows a change of theme."""
+    t = _T()
+    return t[_THEME_KEY.get(status, "fg")]
+
+
 def status_item(status: str, text: str | None = None) -> QTableWidgetItem:
     """A read-only table cell for a status: its glyph and word, in its
     colour; sorts fail, warn, pass, unchecked."""
     label = text if text is not None else STATUS_TEXT.get(status, status.lower())
-    it = QTableWidgetItem(f"{STATUS_GLYPH.get(status, '')} {label}".strip())
+    it = SortItem(f"{STATUS_GLYPH.get(status, '')} {label}".strip())
     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
-    it.setForeground(QBrush(QColor(STATUS_COLOUR.get(status, _T()["fg"]))))
+    it.setForeground(QBrush(QColor(status_colour(status))))
     it.setData(Qt.ItemDataRole.UserRole, float(
         {FAIL: 0, WARN: 1, PASS: 2}.get(status, 3)))
     return it
+
+
+def good_tone(count: int) -> str:
+    """The tone of a tile that counts what passed: none for a count of 0, so
+    that a run that found nothing to check does not look like a pass."""
+    return "pass" if count else ""
+
+
+def bad_tone(count: int, checked: int, tone: str = "warn") -> str:
+    """The tone of a tile that counts what is wrong among *checked*."""
+    if not checked:
+        return ""
+    return tone if count else "pass"
 
 
 class KpiStrip(QWidget):
@@ -53,10 +75,21 @@ class KpiStrip(QWidget):
         self._lay.setSpacing(8)
         self._lay.addStretch(1)
         self.tiles: list[tuple[str, str, str]] = []
+        self._dimmed = False
         self.setVisible(False)
 
     def clear(self) -> None:
         self.set_tiles([])
+
+    def apply_theme(self) -> None:
+        """The tiles again, in the theme's colours."""
+        self.set_tiles(self.tiles)
+
+    def set_dimmed(self, dimmed: bool) -> None:
+        """Grey the verdict colours: the figures are not the setup's any more."""
+        if dimmed != self._dimmed:
+            self._dimmed = dimmed
+            self.set_tiles(self.tiles)
 
     def set_tiles(self, tiles: list[tuple[str, str, str]]) -> None:
         self.tiles = list(tiles)
@@ -67,7 +100,10 @@ class KpiStrip(QWidget):
                 w.deleteLater()
         t = _T()
         for i, (value, label, tone) in enumerate(tiles):
-            colour = STATUS_COLOUR.get(_TONE.get(tone, ""), t.get("fg_strong", t["fg"]))
+            if self._dimmed:
+                colour = t["fg_dim"]
+            else:
+                colour = status_colour(_TONE[tone]) if tone in _TONE else t["fg_strong"]
             box = QFrame()
             box.setObjectName("kpiTile")
             box.setStyleSheet(
@@ -79,10 +115,10 @@ class KpiStrip(QWidget):
             v.setContentsMargins(10, 4, 12, 4)
             v.setSpacing(0)
             glyph = STATUS_GLYPH.get(_TONE.get(tone, ""), "")
-            val = QLabel(f"{glyph} {value}".strip())
+            val = QLabel(plain(f"{glyph} {value}".strip()))
             val.setStyleSheet(f"QLabel {{ color: {colour}; font-size: 15pt; "
                               "font-weight: 600; }")
-            lab = QLabel(label)
+            lab = QLabel(plain(label))
             lab.setStyleSheet(f"QLabel {{ color: {t['fg_dim']}; }}")
             v.addWidget(val)
             v.addWidget(lab)

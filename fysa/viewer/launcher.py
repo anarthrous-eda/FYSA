@@ -16,7 +16,6 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -30,18 +29,22 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.viewer.title_bar import TitledWindow
+from fysa.viewer.about import add_website_actions
 from fysa.viewer.assets import apply_window_icon, eye_pixmap, wordmark_pixmap
 from fysa.viewer.fypa_copies.theme import (
     _T,
-    apply_app_theme,
     current_theme_mode,
-    save_theme_mode,
 )
-from fysa.viewer.recent_panel import RecentPanel
+from fysa.viewer.live_theme import add_theme_controls, sync_theme_controls
+from fysa.viewer.viewer_icons import tab_icon
+from fysa.viewer.plain_text import plain
+from fysa.viewer.recent_panel import RecentDialog, RecentPanel
 
-DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro);;"
+DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.fysa);;"
                  "Altium project or board (*.PrjPcb *.PcbDoc);;"
-                 "KiCad board or project (*.kicad_pcb *.kicad_pro)")
+                 "KiCad board or project (*.kicad_pcb *.kicad_pro);;"
+                 "Allegro board (*.brd);;"
+                 "FYSA project (*.fysa *.tysa)")
 
 
 def _main_windows(app) -> list:
@@ -122,7 +125,10 @@ class LauncherWindow(TitledWindow):
         self._build_menubar()
 
     def _style_launcher_tabs(self) -> None:
-        """The open-tab bar in the neutral APP-group colour (FYPA's launcher)."""
+        """The tabs' icons, and the open-tab bar in the neutral APP-group
+        colour (FYPA's launcher)."""
+        for i in range(self.tabs.count()):
+            self.tabs.setTabIcon(i, tab_icon(self.tabs.tabText(i)))
         self.tabs.setStyleSheet(
             f"QTabBar::tab:selected {{ border-top-color: {_T()['tab_bar_neutral']}; }}")
 
@@ -143,14 +149,19 @@ class LauncherWindow(TitledWindow):
         act.setToolTip("Open without the extract and copper caches")
         act.triggered.connect(lambda: self.pick_design(clean=True))
         m.addAction(act)
+        act = QAction("Open &Recent…", self)
+        act.setToolTip("Recent designs, projects and What-ifs")
+        act.triggered.connect(lambda: RecentDialog(self).exec())
+        m.addAction(act)
         from fysa.examples import example_designs
+        from fysa.viewer.example_open import open_example
         examples = example_designs()
         if examples:
             ex = m.addMenu("Open &Example")
             for label, path, desc in examples:
                 a = QAction(label, self)
-                a.setToolTip(desc)
-                a.triggered.connect(lambda _c=False, p=path: self.open_design(p))
+                a.setToolTip(plain(desc))
+                a.triggered.connect(lambda _c=False, p=path: open_example(self, p))
                 ex.addAction(a)
             ex.setToolTipsVisible(True)
         m.addSeparator()
@@ -158,7 +169,7 @@ class LauncherWindow(TitledWindow):
         new = m.addMenu("&New What-if")
         for key, (label, desc, _fn) in TEMPLATES.items():
             a = QAction(label, self)
-            a.setToolTip(desc)
+            a.setToolTip(plain(desc))
             a.triggered.connect(lambda _c=False, k=key: self.new_whatif(k))
             new.addAction(a)
         act = QAction("Open &What-if…", self)
@@ -170,6 +181,23 @@ class LauncherWindow(TitledWindow):
         act.setToolTip("Quit FYSA")
         act.triggered.connect(quit_app)
         m.addAction(act)
+        h = self.menuBar().addMenu("&Help")
+        add_website_actions(h, self)
+        act = QAction("Check for &Updates…", self)
+        act.setToolTip("See whether a newer version of FYSA is available")
+        act.triggered.connect(self._on_check_updates)
+        h.addAction(act)
+        act = QAction("&About FYSA", self)
+        act.triggered.connect(self._on_about)
+        h.addAction(act)
+
+    def _on_check_updates(self) -> None:
+        from fysa.viewer.update_ui import update_session
+        update_session().check_now(self)
+
+    def _on_about(self) -> None:
+        from fysa.viewer.about import show_about
+        show_about(self)
 
     def _build_home_tab(self) -> QWidget:
         t = _T()
@@ -199,10 +227,10 @@ class LauncherWindow(TitledWindow):
         cards.addStretch(1)
         cards.addWidget(self._mode_card(
             "Board", "modes/mark_board.svg", "modes/hero_board.svg",
-            "Analyse an Altium or KiCad design: crosstalk, supply noise, reflections, "
+            "Analyse an Altium, KiCad or Allegro design: crosstalk, supply noise, reflections, "
             "timing and channels.",
-            [("Open Design…", "Ctrl+O: an Altium .PrjPcb / .PcbDoc or a KiCad .kicad_pcb / "
-              ".kicad_pro", lambda _b: self.pick_design(clean=False)),
+            [("Open Design…", "Ctrl+O: an Altium .PrjPcb / .PcbDoc, a KiCad .kicad_pcb / "
+              ".kicad_pro or an Allegro .brd", lambda _b: self.pick_design(clean=False)),
              ("Open (Clean)…", "Ctrl+Shift+L: read the design again, without the caches",
               lambda _b: self.pick_design(clean=True))],
             more=("Try an example board…", "Open one of the small boards that ship with "
@@ -271,17 +299,17 @@ class LauncherWindow(TitledWindow):
             hl.setPixmap(hp)
             hl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             hl.setCursor(Qt.CursorShape.PointingHandCursor)
-            hl.setToolTip(buttons[0][1])
+            hl.setToolTip(plain(buttons[0][1]))
             hl.setObjectName(f"hero{title.replace('-', '')}")
             v.addWidget(hl)
-        body = QLabel(text)
+        body = QLabel(plain(text))
         body.setWordWrap(True)
         body.setStyleSheet(f"QLabel {{ color: {t['fg_dim']}; }}")
         v.addWidget(body)
         row = QHBoxLayout()
         for label, tip, slot in buttons:
             b = QPushButton(label)
-            b.setToolTip(tip)
+            b.setToolTip(plain(tip))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _c=False, s=slot, btn=b: s(btn))
             row.addWidget(b)
@@ -291,7 +319,7 @@ class LauncherWindow(TitledWindow):
             label, tip, slot = more
             b = QPushButton(label)
             b.setObjectName(f"more{title.replace('-', '')}")
-            b.setToolTip(tip)
+            b.setToolTip(plain(tip))
             b.setFlat(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setStyleSheet(f"QPushButton {{ color: {t['accent']}; text-align: left; "
@@ -313,21 +341,22 @@ class LauncherWindow(TitledWindow):
         menu = QMenu(self)
         for label, path, desc in examples:
             a = menu.addAction(label)
-            a.setToolTip(desc)
+            a.setToolTip(plain(desc))
             a.setData(str(path))
         menu.setToolTipsVisible(True)
         pos = button.mapToGlobal(button.rect().bottomLeft()) if button is not None else \
             self.mapToGlobal(self.rect().center())
         chosen = menu.exec(pos)
         if chosen is not None:
-            self.open_design(Path(str(chosen.data())))
+            from fysa.viewer.example_open import open_example
+            open_example(self, Path(str(chosen.data())))
 
     def _new_whatif_menu(self, button: QPushButton | None = None) -> None:
         from fysa.prelayout.templates import TEMPLATES
         menu = QMenu(self)
         for key, (label, desc, _fn) in TEMPLATES.items():
             a = menu.addAction(label)
-            a.setToolTip(desc)
+            a.setToolTip(plain(desc))
             a.setData(key)
         menu.setToolTipsVisible(True)
         pos = button.mapToGlobal(button.rect().bottomLeft()) if button is not None else \
@@ -350,26 +379,21 @@ class LauncherWindow(TitledWindow):
     def _build_settings_tab(self) -> QWidget:
         w = QWidget()
         f = QFormLayout(w)
-        self.theme_combo = QComboBox()
-        self.theme_combo.addItems(["Dark", "Light"])
-        self.theme_combo.setCurrentIndex(0 if current_theme_mode() == "dark" else 1)
-        self.theme_combo.currentIndexChanged.connect(self._on_theme)
-        f.addRow("Theme", self.theme_combo)
+        self.theme_combo, self.scheme_combo = add_theme_controls(f)
+        from fysa.viewer.update_ui import add_update_controls
+        self.update_channel_combo = add_update_controls(f, self)
         return w
 
-    def _on_theme(self, index: int) -> None:
-        mode = "dark" if index == 0 else "light"
-        app = QApplication.instance()
-        if isinstance(app, QApplication):
-            apply_app_theme(app, mode)
-        save_theme_mode(mode)
+    def apply_theme(self) -> None:
+        sync_theme_controls(self.theme_combo, self.scheme_combo)
+        selected = self.tabs.currentIndex()
         # Rebuild the Home tab: its inline colours and the wordmark follow the theme.
         old = self.tabs.widget(0)
         self.tabs.removeTab(0)
         self.tabs.insertTab(0, self._build_home_tab(), "Home")
         if old is not None:
             old.deleteLater()
-        self.tabs.setCurrentIndex(1)
+        self.tabs.setCurrentIndex(selected)
         self._style_launcher_tabs()
 
     # --- opening -------------------------------------------------------------------

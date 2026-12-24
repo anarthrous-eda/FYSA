@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
+from fysa.viewer.plain_text import plain
 from fysa.viewer.plot_data import Grid, Trace, quantity
 
 
@@ -67,7 +68,7 @@ class ElidedLabel(QLabel):
         self._full = text
         short = self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, self.width())
         self.setText(short)
-        self.setToolTip(text if short != text else "")
+        self.setToolTip(plain(text if short != text else ""))
 
     def measurements(self, parts: list[tuple[str, str]]) -> None:
         """Keep each reading in its trace colour without laying out rich text on hover."""
@@ -147,7 +148,7 @@ class Inspector(QScrollArea):
         self.signal_box = QComboBox()
         self.signal_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.signal_box.setAccessibleName("Trace for maximum and minimum")
-        self.signal_box.currentTextChanged.connect(self.signal_box.setToolTip)
+        self.signal_box.currentTextChanged.connect(lambda text: self.signal_box.setToolTip(plain(text)))
         layout.addWidget(self.signal_box)
         self.readings = QLabel()
         self.readings.setTextFormat(Qt.TextFormat.RichText)
@@ -228,7 +229,7 @@ class Inspector(QScrollArea):
             icon = swatch(palette.colours[tr.colour % len(palette.colours)], tr.style)
             item = QListWidgetItem(icon, tr.name)
             item.setCheckState(Qt.CheckState.Unchecked if i in hidden else Qt.CheckState.Checked)
-            item.setToolTip(f"{tr.name}\nDouble-click a visible trace to measure it.")
+            item.setToolTip(plain(f"{tr.name}\nDouble-click a visible trace to measure it."))
             self.listing.addItem(item)
             if i not in hidden:
                 self.signal_box.addItem(icon, tr.name, i)

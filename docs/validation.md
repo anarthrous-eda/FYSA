@@ -474,6 +474,25 @@ was the only model before.
 - Back-drilling: a stub is the barrel past the last layer the net uses.
 - A non-round antipad is read as the nearest edge on each layer.
 
+## Scenarios (`fysa/whatif.py`)
+
+A scenario runs the same analyses as the other tabs on a copy of the board
+with another stackup and other trace widths, so there is no new physics to
+check: only that the copy is the board one would have drawn.
+`tests/test_whatif.py` draws that board and compares. A two-net design with
+supplies, its traces changed from 0.15 mm to 0.2 mm and its outer dielectric
+from 0.1 mm to 0.15 mm, gives the same coupling estimate, noise total and
+overshoot either way, to 1 part in 10⁶.
+
+### What it leaves out
+
+- **Copper is not redrawn.** The supply and return-path parts of the noise
+  budget read the copper as drawn. (The comparison above gives both boards
+  the same copper.)
+- **Traces keep their centre-lines.** A wider trace takes half of its change
+  from the gap on each side. Pairs that would touch are named and not valued.
+- **Pads, vias and pours** keep their size.
+
 ## Checklist (`fysa/readiness.py`)
 
 The Checklist reports defaults in force; it computes nothing. Its tests

@@ -1,3 +1,5 @@
+# Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/viewer/messages_tab.py at commit b2ab0a4,
+# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
 # Adapted from FYPA (github.com/anarthrous-eda/FYPA) fypa/viewer/tabs/messages.py at
 # commit e37b443: the same table, glyphs, level filters, auto-scroll, batching, export
 # and Clear, as a standalone widget rather than a viewer mixin, with FYSA's
@@ -50,6 +52,8 @@ from fysa.log_buffer import MessageRecord
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.live_theme import themed_style
+from fysa.viewer.plain_text import plain
 
 COLUMNS = ("Time", "Level", "Source", "Message")
 FILTER_LEVELS: tuple[tuple[str, int], ...] = (
@@ -139,7 +143,7 @@ class MessagesTab(QWidget):
         row.addWidget(self.autoscroll)
         row.addStretch(1)
         self.summary = QLabel("")
-        self.summary.setStyleSheet(f"QLabel {{ color: {_T()['fg_muted']}; }}")
+        themed_style(self.summary, lambda t: f"QLabel {{ color: {t['fg_muted']}; }}")
         row.addWidget(self.summary)
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(list(COLUMNS))
@@ -154,13 +158,12 @@ class MessagesTab(QWidget):
         header = t.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
-        th = _T()
-        t.setStyleSheet(
+        themed_style(t, lambda th: (
             f"QTableWidget {{ background-color: {th['bg']}; color: {th['fg']};"
             f" gridline-color: {th['gridline']}; alternate-background-color: {th['bg_alt']}; }}"
             f"QHeaderView::section {{ background-color: {th['bg_header']};"
             f" color: {th['fg_strong']}; padding: 4px; border: 1px solid {th['border']}; }}"
-            f"QTableWidget::item:selected {{ background-color: {th['bg_selection']}; }}")
+            f"QTableWidget::item:selected {{ background-color: {th['bg_selection']}; }}"))
         self.export = TableCsvExport(
             t, name=name, cell_text={1: lambda item: item.toolTip()},
             full_view=self._all_levels, full_count=self._total,
@@ -215,6 +218,10 @@ class MessagesTab(QWidget):
 
     def allowed_levels(self) -> set[int]:
         return {lv for lv, box in self.level_boxes.items() if box.isChecked()}
+
+    def apply_theme(self) -> None:
+        """Rebuild the rows: the level column's colours are the theme's."""
+        self.populate()
 
     def populate(self) -> None:
         """Rebuild the rows from the records and the level filter."""
@@ -281,7 +288,7 @@ class MessagesTab(QWidget):
         t.setItem(row, 0, ti)
         li = _SortItem(level_glyph(rec.level))
         li.setData(Qt.ItemDataRole.UserRole, int(rec.level))
-        li.setToolTip(rec.level_name)
+        li.setToolTip(plain(rec.level_name))
         li.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         if rec.level >= logging.ERROR:
             li.setForeground(QBrush(QColor(th["err"])))
@@ -291,10 +298,10 @@ class MessagesTab(QWidget):
             li.setForeground(QBrush(QColor(th["fg_dim"])))
         t.setItem(row, 1, li)
         si = QTableWidgetItem(rec.name)
-        si.setToolTip(rec.name)
+        si.setToolTip(plain(rec.name))
         t.setItem(row, 2, si)
         mi = QTableWidgetItem(rec.message.replace("\r\n", " | ").replace("\n", " | "))
-        mi.setToolTip(rec.message)
+        mi.setToolTip(plain(rec.message))
         t.setItem(row, 3, mi)
 
     # --- filters and counts ------------------------------------------------------------

@@ -26,7 +26,7 @@ import shapely
 from shapely.geometry.base import BaseGeometry
 
 from fysa.board import Board
-from fysa.importers.altium.extract import NO_NET, RawPad
+from fysa.importers.altium.extract import NO_NET, RawPad, RawText
 from fysa.viewer.fypa_copies.via_kinds import classify_via, via_layer_span
 
 TOP = "top"
@@ -208,6 +208,44 @@ def _pad_sides(p: RawPad, top_id: int, bottom_id: int) -> list[str]:
     return []
 
 
+def silk_lines(x) -> dict[str, list[BaseGeometry]]:
+    """The tracks and arcs on each silkscreen layer, at a width that shows."""
+    silk: dict[str, list] = {TOP: [], BOTTOM: []}
+    for t in x.tracks:
+        if t.layer_id in (TOP_OVERLAY_LAYER_ID, BOTTOM_OVERLAY_LAYER_ID):
+            side = TOP if t.layer_id == TOP_OVERLAY_LAYER_ID else BOTTOM
+            silk[side].append(shapely.LineString([(t.a.x, t.a.y), (t.b.x, t.b.y)])
+                              .buffer(max(t.width_mm, _SILK_MIN_WIDTH_MM) / 2, quad_segs=2))
+    for a in x.arcs:
+        if a.layer_id in (TOP_OVERLAY_LAYER_ID, BOTTOM_OVERLAY_LAYER_ID):
+            side = TOP if a.layer_id == TOP_OVERLAY_LAYER_ID else BOTTOM
+            sweep = (a.end_angle_deg - a.start_angle_deg) % 360.0 or 360.0
+            n = max(4, int(sweep / 10))
+            pts = [(a.center.x + a.radius_mm * math.cos(math.radians(a.start_angle_deg
+                                                                     + sweep * i / n)),
+                    a.center.y + a.radius_mm * math.sin(math.radians(a.start_angle_deg
+                                                                     + sweep * i / n)))
+                   for i in range(n + 1)]
+            silk[side].append(shapely.LineString(pts)
+                              .buffer(max(a.width_mm, _SILK_MIN_WIDTH_MM) / 2, quad_segs=2))
+    return silk
+
+
+def text_row(t: RawText) -> tuple[str, str] | None:
+    """The row and side *t* is printed in, None for a text that is not on the
+    silkscreen (a comment, or a special string Altium fills in later)."""
+    if not t.text:
+        return None
+    if t.is_designator:
+        below = (t.layer_id == BOTTOM_OVERLAY_LAYER_ID
+                 or (t.layer_id != TOP_OVERLAY_LAYER_ID and t.is_mirrored))
+        return "designators", BOTTOM if below else TOP
+    if (t.layer_id in (TOP_OVERLAY_LAYER_ID, BOTTOM_OVERLAY_LAYER_ID)
+            and not t.is_comment and not t.text.startswith(".")):
+        return "silkscreen", TOP if t.layer_id == TOP_OVERLAY_LAYER_ID else BOTTOM
+    return None
+
+
 def build_features(board: Board) -> BoardFeatures:
     import shapely.affinity  # noqa: F401 - pad_polygon uses it
 
@@ -258,24 +296,7 @@ def build_features(board: Board) -> BoardFeatures:
         meshes[("components", side, "")] = m
 
     # Silkscreen: overlay-layer tracks and arcs.
-    silk: dict[str, list] = {TOP: [], BOTTOM: []}
-    for t in x.tracks:
-        if t.layer_id in (TOP_OVERLAY_LAYER_ID, BOTTOM_OVERLAY_LAYER_ID):
-            side = TOP if t.layer_id == TOP_OVERLAY_LAYER_ID else BOTTOM
-            silk[side].append(shapely.LineString([(t.a.x, t.a.y), (t.b.x, t.b.y)])
-                              .buffer(max(t.width_mm, _SILK_MIN_WIDTH_MM) / 2, quad_segs=2))
-    for a in x.arcs:
-        if a.layer_id in (TOP_OVERLAY_LAYER_ID, BOTTOM_OVERLAY_LAYER_ID):
-            side = TOP if a.layer_id == TOP_OVERLAY_LAYER_ID else BOTTOM
-            sweep = (a.end_angle_deg - a.start_angle_deg) % 360.0 or 360.0
-            n = max(4, int(sweep / 10))
-            pts = [(a.center.x + a.radius_mm * math.cos(math.radians(a.start_angle_deg
-                                                                     + sweep * i / n)),
-                    a.center.y + a.radius_mm * math.sin(math.radians(a.start_angle_deg
-                                                                     + sweep * i / n)))
-                   for i in range(n + 1)]
-            silk[side].append(shapely.LineString(pts)
-                              .buffer(max(a.width_mm, _SILK_MIN_WIDTH_MM) / 2, quad_segs=2))
+    silk = silk_lines(x)
     for side, g in silk.items():
         meshes[("silkscreen", side, "")] = _mesh_from("silkscreen", side, g, ["" for _ in g])
 
@@ -325,19 +346,14 @@ def build_features(board: Board) -> BoardFeatures:
     # Texts.
     texts: list[TextRecord] = []
     for t in x.texts:
-        if not t.text:
+        row = text_row(t)
+        if row is None:
             continue
-        if t.is_designator:
-            side = (BOTTOM if t.layer_id == BOTTOM_OVERLAY_LAYER_ID
-                    or (t.layer_id != TOP_OVERLAY_LAYER_ID and t.is_mirrored) else TOP)
-            nets = tuple(sorted(comp_nets.get(t.component_index, set())))
-            texts.append(TextRecord("designators", side, t.text, t.center.x, t.center.y,
-                                    t.height_mm, t.rotation_deg, t.is_mirrored, nets))
-        elif (t.layer_id in (TOP_OVERLAY_LAYER_ID, BOTTOM_OVERLAY_LAYER_ID)
-              and not t.is_comment and not t.text.startswith(".")):
-            side = TOP if t.layer_id == TOP_OVERLAY_LAYER_ID else BOTTOM
-            texts.append(TextRecord("silkscreen", side, t.text, t.center.x, t.center.y,
-                                    t.height_mm, t.rotation_deg, t.is_mirrored))
+        key, side = row
+        nets = (tuple(sorted(comp_nets.get(t.component_index, set())))
+                if key == "designators" else ())
+        texts.append(TextRecord(key, side, t.text, t.center.x, t.center.y,
+                                t.height_mm, t.rotation_deg, t.is_mirrored, nets))
     return BoardFeatures(meshes=meshes, texts=texts, via_kind_counts=counts)
 
 
@@ -365,6 +381,8 @@ def load_or_build_features(board: Board, cache_dir, read_cache: bool = True) -> 
     import hashlib
     import logging
     import pickle
+
+    from fysa.atomic_write import replacing
     from pathlib import Path
 
     from fysa.viewer.copper import _copper_fingerprint
@@ -392,11 +410,9 @@ def load_or_build_features(board: Board, cache_dir, read_cache: bool = True) -> 
     if fp is not None and path is not None:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            with open(tmp, "wb") as f:
+            with replacing(path) as f:
                 pickle.dump(fp, f, protocol=pickle.HIGHEST_PROTOCOL)
                 pickle.dump(feats, f, protocol=pickle.HIGHEST_PROTOCOL)
-            tmp.replace(path)
         except Exception as e:  # noqa: BLE001
             log.warning("Couldn't write the features cache (%s); ignoring.", e)
     return feats

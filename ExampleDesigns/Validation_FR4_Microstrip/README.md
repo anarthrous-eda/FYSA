@@ -26,6 +26,10 @@ launches and ground beside them are left out, as the calibration removes them.
 The board's Dk (4.849) and loss tangent (0.0213) are fitted, see below. The
 author's Altium files give a nominal 4.8 on one board and 4.4 on the other.
 
+`FR4_Microstrip.example.fysa` sets a 50 ohm target, so the Impedance tab judges
+the lines: the 50 ohm ones pass and the narrow section fails, as designed. The
+board has no parts, so the other analyses have nothing to work on.
+
 ## Measured results (`reference/`)
 
 * `line_50ohm_eeff_loss.csv`: effective Dk and loss of the 50 ohm line.

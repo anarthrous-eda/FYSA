@@ -234,6 +234,8 @@ def load_or_build_copper(board: Board, cache_dir, read_cache: bool = True,
     """:func:`build_copper`, through a pickle cache in *cache_dir* (``None``
     disables it). ``read_cache=False`` rebuilds and rewrites the cache."""
     import pickle
+
+    from fysa.atomic_write import replacing
     from pathlib import Path
 
     fp = _copper_fingerprint(board) if cache_dir is not None else None
@@ -255,19 +257,13 @@ def load_or_build_copper(board: Board, cache_dir, read_cache: bool = True,
             log.warning("Copper cache at %s couldn't be read (%s); rebuilding.", path, e)
     copper = build_copper(board, progress)
     if fp is not None and path is not None:
-        tmp = path.with_name(path.name + ".tmp")
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             copper._trees.clear()          # STRtrees are rebuilt on demand
-            with open(tmp, "wb") as f:
+            with replacing(path) as f:
                 pickle.dump(fp, f, protocol=pickle.HIGHEST_PROTOCOL)
                 pickle.dump(copper, f, protocol=pickle.HIGHEST_PROTOCOL)
-            tmp.replace(path)
         except Exception as e:  # noqa: BLE001
             log.warning("Couldn't write the copper cache (%s); ignoring.", e)
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
     board.attach_copper(copper.shapes)
     return copper

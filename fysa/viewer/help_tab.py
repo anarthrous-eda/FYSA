@@ -10,6 +10,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QTextBrowser, QVBoxLayout, QWidget
 
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.live_theme import themed_style
 
 
 def _style() -> str:
@@ -41,20 +42,25 @@ SECTIONS: tuple[tuple[str, str], ...] = (
     ("Getting started", """
 <ol>
 <li><b>File &gt; Open Design</b> (<kbd>Ctrl</kbd>+<kbd>O</kbd>): an Altium <i>.PrjPcb</i>
-or <i>.PcbDoc</i>, or a KiCad <i>.kicad_pcb</i>. No board to hand? <b>File &gt; Open
-Example</b> opens a small one that ships with FYSA.</li>
+or <i>.PcbDoc</i>, a KiCad <i>.kicad_pcb</i> or an Allegro <i>.brd</i>. No board to hand? <b>File &gt; Open
+Example</b> opens one that ships with FYSA: the demo board gives every results tab something to show.</li>
 <li>Read the <b>Checklist</b> tab: what the design does not say and FYSA has filled
 with a default, most important first, each with a button to the tab that sets it.</li>
 <li>Pick the <b>aggressors</b> (fast switching signals) and <b>victims</b> (sensitive
 signals): tag them on the board or in the Nets tab, or set rules by net class and
 name pattern on the <i>Simulation</i> tab.</li>
-<li>Run <b>Coupling</b> for a quick geometric scan, then <b>Noise</b>, <b>SI</b> and
-<b>Channels</b> for simulations. Each result tab says what it assumed.</li>
+<li>Press <b>Run</b>, at the right of the tabs: it runs <b>Impedance</b>, <b>Coupling</b>,
+<b>Noise</b>, <b>SI</b> and <b>Channels</b> in turn, skipping any that are up to date. It is
+grey when they all are; <kbd>Ctrl</kbd>+click then runs them again. Each tab also has a
+button to run it by itself, and says what it assumed.</li>
 <li>Set <b>Colour by</b> on the Board tab to paint a result onto the copper.</li>
 <li><b>Reports &gt; Generate Report</b> writes HTML or PDF.</li>
 </ol>
 <p class='muted'>Everything you set is saved in a <i>.fysa</i> project file beside the
-design, on every change.</p>
+design, on every change. <i>File &gt; Save Project As&hellip;</i> writes the setup to a
+<i>.fysa</i> of your choosing and goes on in that one; <i>Save a Copy&hellip;</i> writes it
+and stays in the file you have open. Open a <i>.fysa</i> like a design: its design opens
+with that setup. If the design has moved, FYSA asks where it is.</p>
 """),
     ("Board", """
 <h3>Keyboard shortcuts</h3>
@@ -62,6 +68,9 @@ design, on every change.</p>
   <tr><th>Key</th><th>Action</th></tr>
   <tr><td><kbd>2</kbd> / <kbd>3</kbd></td><td>2D / 3D view</td></tr>
   <tr><td><kbd>0</kbd></td><td>Reset the 3D view</td></tr>
+  <tr><td><kbd>R</kbd></td><td>Layers / the realistic board</td></tr>
+  <tr><td><kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Show or hide the parts' bodies in 3D</td></tr>
+  <tr><td><kbd>M</kbd> / <kbd>Shift</kbd>+<kbd>M</kbd></td><td>Next / previous <i>Colour by</i></td></tr>
   <tr><td><kbd>Home</kbd></td><td>Fit the board</td></tr>
   <tr><td><kbd>F</kbd></td><td>Zoom to the selected signal</td></tr>
   <tr><td><kbd>T</kbd></td><td>Cursor tooltip on or off</td></tr>
@@ -79,9 +88,27 @@ design, on every change.</p>
   set a driver or receiver pin</td></tr>
   <tr><td><kbd>Ctrl</kbd>+click</td><td>Add a signal to the selection, or take it out; the
   tag buttons then apply to every selected signal</td></tr>
-  <tr><td>Left or right drag</td><td>Pan (in 3D, <kbd>Shift</kbd>+drag orbits)</td></tr>
-  <tr><td>Wheel, or middle drag up / down</td><td>Zoom</td></tr>
+  <tr><td>Left or right drag</td><td>Pan; in 3D, <kbd>Shift</kbd>+drag orbits about the
+  point under the cursor</td></tr>
+  <tr><td>Wheel, or middle drag up / down</td><td>Zoom about the cursor</td></tr>
 </table>
+<h3>Views</h3>
+<p>The <b>turn button</b> at the bottom right of the board (or View &gt; Turn Board Over)
+shows it from the other side, in 2D and 3D; the button is highlighted while you look from
+below. If an outer layer was selected, the outer layer now facing you is selected instead.
+The <b>view cube</b> beside it in 3D turns with the board: click a face for that side, an
+edge or a corner for a view from there, or the house for the default view.
+View &gt; Scale Bar shows or hides the scale at the bottom of the 2D view, and
+View &gt; Board Origin marks the point the coordinates are read from.</p>
+<p>The buttons over the board switch between <b>2D and 3D</b>, the <b>layers and the
+realistic board</b>, <b>perspective and orthographic</b>, show or hide the parts'
+<b>bodies</b> in 3D, and <b>fit</b> the board; the one at the top left is <i>Colour
+by</i>. When the view is too narrow they fold into a &#8943; menu.</p>
+<p>The <b>realistic board</b> draws the solder mask, the bare finish, the silkscreen and
+the holes. Its colours and finish are on the <i>Settings</i> tab. It is a picture: every
+analysis reads the copper, and none of it. A part's body is its STEP model when the design
+has one, else a plain block the size of its outline, whose height is a guess. The
+<i>3D models</i> section of the side panel lists which parts have a model.</p>
 <h3>Find a part</h3>
 <p><kbd>Ctrl</kbd>+<kbd>F</kbd> (or View &gt; Find Part&hellip;, on the Board tab) opens a
 bar above the board: type a designator or a part number and press <kbd>Enter</kbd>.
@@ -97,10 +124,15 @@ and <b>?</b> for any one, and then the whole designator or part number has to ma
 (<i>U1*</i>); commas separate several (<i>R1, R5, C3</i>). <i>Zoom to</i> also frames the
 part; it is remembered, and greyed in 3D. <kbd>Esc</kbd> closes the bar and leaves the
 selection; a click on the board takes the ring away.</p>
+<h3>Key</h3>
+<p>The key at the top right of the board names the markers and tag colours on it: the
+drivers (purple triangles), the receivers (yellow triangles), aggressors, victims, coupled
+stretches and return path issues. Click a row to hide what it names, and again to show
+it.</p>
 <h3>Side panel</h3>
 <ul>
 <li><b>Physical layers</b>: show, colour, fade or outline each copper layer; Shift+click
-an eye isolates that layer.</li>
+an eye isolates that layer. Click a layer's swatch to change its colour.</li>
 <li><b>Board features</b>: components, pads, overlay, designators, vias and holes,
 everywhere or on the selected and tagged signals only.</li>
 <li><b>Colour by</b>: what the copper's colours mean. <i>Tags and selection</i> is the
@@ -108,7 +140,8 @@ default. <i>Impedance deviation</i> colours every net by how far it is from its 
 (blue low, green on target, amber and red high, grey with no target); run Impedance
 first. <i>Crosstalk</i> colours each victim by its worst coupled pair against the
 report's limit; run Coupling first. <i>Verdict</i> colours each net by the worst status
-any analysis gave it. A legend on the board names every colour, and the selection stays
+any analysis gave it. <i>Scenario change</i> colours each net by how far the scenario
+selected on the Scenarios tab moves its impedance. A legend at the bottom left of the board names every colour, and the selection stays
 highlighted on top.</li>
 <li><b>Selection</b>: what is selected, the tag buttons, and driver / receiver for a
 pin.</li>
@@ -153,6 +186,22 @@ double-click shows a signal on the board.</p>
 override it (saved in the project); &#9998; marks an override, * a Dk the design did
 not store.</p>
 """),
+    ("Allegro boards", """
+<p><b>File &gt; Open Design…</b> also opens a Cadence Allegro board file (<i>.brd</i>,
+Allegro 16.0 to 17.5) directly, with no Allegro install. Files from Allegro 18.0 and
+later, and from before 16.0, are refused with a message naming the version; save such a
+board as 17.x in Allegro. Eagle also uses <i>.brd</i>: FYSA tells the two apart from the
+file's first bytes.</p>
+<p><b>Stackup.</b> The file's layer thicknesses and materials are not read yet, so the
+board opens with a default stackup (1 oz copper, 1.6 mm board). Type the real one on the
+<i>Stackup</i> tab before you trust an impedance; the Checklist keeps the item open until
+you do.</p>
+<p><b>Plane layers.</b> Allegro stores a negative plane as its outline only; FYSA cuts
+each pad's and via's antipad out of the plane where they are on another net, and joins
+pads of the plane's own net to it solidly.</p>
+<p>There is no schematic. Not affiliated with or endorsed by Cadence. Allegro is a
+trademark of Cadence Design Systems.</p>
+"""),
     ("Simulation", """
 <p>The setup every simulation uses, on three pages:</p>
 <ul>
@@ -169,8 +218,28 @@ exported from FYPA, one per rail.</li>
 else its IBIS ramp, else the global edge rate.</p>
 """),
     ("Scenarios", """
-<p>Scenarios that change the stackup or trace widths, compared against the design's
-impedances. Scenarios are saved in the project.</p>
+<p>A scenario changes the stackup or trace widths and is compared against the design as
+it is. The first row of the table is the <b>base design</b>; each scenario below it shows
+its changes, the largest impedance change and whether its numbers are current. Scenarios
+are saved in the project.</p>
+<ul>
+<li><b>New scenario&hellip;</b>, then type a thickness, Dk or Df over the base design's
+value, or pick a layer and a trace width to redraw at another width.</li>
+<li><b>Changes from base</b> lists each change; &#8634; takes that one back.</li>
+<li><b>Run Scenario</b> solves it; <b>Stop</b> ends a run at its next step.</li>
+<li>Tick <b>Coupling</b>, <b>Noise</b> or <b>Signal integrity</b> to compare those too, with
+the tags, models and settings of their own tabs. Noise takes longest. The base design is run
+once and kept for the next scenario.</li>
+<li><b>Show on Board</b> colours each net by its impedance change.</li>
+<li><b>Make this the base&hellip;</b> copies the scenario's stackup to the Stackup tab. A
+scenario that changes trace widths can't become the base: change the widths in the layout.</li>
+</ul>
+<p>When the base design changes, results from before it read <b>Out of date</b> and stay out
+of reports. A report solves such a scenario's impedances again itself; run the scenario to
+bring its other comparisons back.</p>
+<p>A new width keeps the trace's centre-line, so the gap to its neighbours shrinks by half
+the change. Pairs that would touch are named, since their crosstalk can't be estimated. The
+supply and return-path parts of the noise use the copper as drawn.</p>
 """),
     ("Impedance", """
 <p>Every routed signal's impedance per layer and width (Z0, effective Dk, delay) from
@@ -304,15 +373,26 @@ amber with ! a warning, red with &#10007; a failure; the same three mark a row's
 and the board's <i>Verdict</i> colours.</p>
 """),
     ("Messages and Settings", """
-<p><b>Messages</b> keeps the log. <b>Settings</b>: theme, the aggressor / victim
+<p><b>Messages</b> keeps the log. <b>Settings</b>: theme and colour
+scheme (every open window changes at once), the aggressor / victim
 colours, and how extended nets are joined (the largest series resistor and smallest
 series capacitor that still join two nets into one signal).</p>
 <p><b>File &gt; Export Settings…</b> (or <i>Share settings</i> on the Settings tab)
-saves the theme, the aggressor / victim colours, the table export choices and how
+saves the theme, colour scheme, aggressor / victim colours, the table export choices and how
 What-if's Live engine re-runs to a file, to use on another computer or across a team;
 recent designs and what is saved with a design stay out. <b>Import Settings…</b> reads
 one back: it lists the settings that differ from yours, untick any to keep, and nothing
 changes before OK. A file from another tool (FYTA, FYPA) is imported in that tool.</p>
+<p>A FYSA set up with its Windows installer looks for a new version on GitHub at most once a
+day. It asks before it downloads or installs anything, and shows the release notes and the
+download size. <b>Later</b> asks again another day; <b>Skip this version</b> waits for the next
+one. <i>Help &gt; Check for Updates</i> looks straight away, and offers a skipped version again.
+Settings turns the automatic check off and picks the <b>Update channel</b>: <b>Stable</b> for
+finished releases, <b>Pre-release</b> for test versions of the next one too, or <b>Latest
+commit</b> for the newest code that passed the tests, which can be unfinished. FYSA won't
+update while a run, report, import or other task is going, or while another FYSA window or
+command is open. The version in the zip, and FYSA run from source, don't update
+themselves.</p>
 """),
     ("Design changed on disk", """
 <p>After you save the design in Altium or KiCad, FYSA notices when it comes back to the
@@ -404,11 +484,17 @@ class HelpTab(QWidget):
         self.browser.setOpenExternalLinks(False)
         self.browser.setOpenLinks(False)
         self.browser.anchorClicked.connect(self._on_anchor)
-        t = _T()
-        self.browser.setStyleSheet(
-            f"QTextBrowser {{ background-color: {t['bg']}; color: {t['fg']}; }}")
+        themed_style(self.browser, lambda t: (
+            f"QTextBrowser {{ background-color: {t['bg']}; color: {t['fg']}; }}"))
         self.browser.setHtml(help_html(self.expanded, self.sections))
         lay.addWidget(self.browser)
+
+    def apply_theme(self) -> None:
+        """The page again: its colours are written into the HTML."""
+        bar = self.browser.verticalScrollBar()
+        pos = bar.value()
+        self.browser.setHtml(help_html(self.expanded, self.sections))
+        bar.setValue(pos)
 
     def _on_anchor(self, url) -> None:
         href = url.toString()

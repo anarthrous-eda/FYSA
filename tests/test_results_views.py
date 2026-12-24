@@ -62,7 +62,7 @@ def qapp(tmp_path_factory):
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from fysa.viewer.canvas import install_default_surface_format
+    from fysa.surface_format import install_default_surface_format
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
                       str(tmp_path_factory.mktemp("qsettings")))
@@ -197,6 +197,9 @@ def test_board_colour_modes(window):
     painted = {n for nets, c in window.canvas.highlights if c == low for n in nets}
     assert {"P1V_TRACE", "P1V_ARC"} <= painted           # all far below 50 ohm
     assert window.canvas.dim_others
+    # The rest is one grey: a red layer would read as a failure.
+    assert window.canvas.base_colour == bc.NO_RESULT[0]
+    assert window.canvas.legend[-1] == bc.NO_RESULT
     # The selection still shows on top of the result.
     window.select("P1V_TRACE")
     assert window.canvas.highlights[-1][0] == frozenset({"P1V_TRACE"})
@@ -208,6 +211,7 @@ def test_board_colour_modes(window):
     assert "Run coupling scan" in window.canvas.legend[0][1]
     window.set_colour_mode(bc.MODE_TAGS)
     assert window.canvas.legend == [] and window.canvas.legend_title == ""
+    assert window.canvas.base_colour is None
 
 
 def test_crosstalk_mode_and_coupling_tiles(window):
@@ -221,7 +225,7 @@ def test_crosstalk_mode_and_coupling_tiles(window):
     window.set_colour_mode(bc.MODE_CROSSTALK)
     assert window.canvas.legend_title.startswith("Worst crosstalk")
     if window.coupling_tab.victim_scores():
-        assert len(window.canvas.legend) == 4
+        assert len(window.canvas.legend) == 5
     else:                               # these two test traces do not run together
         assert window.canvas.legend == [(bc.GREY, "The scan found no coupled pairs")]
 
@@ -244,7 +248,7 @@ def test_channel_tab_shows_a_verdict_and_selects_the_net(window):
 
 
 def test_kpi_strip_and_status_cells(qapp):
-    from fysa.viewer.kpi import STATUS_COLOUR, KpiStrip, status_item
+    from fysa.viewer.kpi import KpiStrip, status_colour, status_item
     k = KpiStrip()
     assert not k.isVisibleTo(k) or not k.tiles
     k.set_tiles([("3", "pass", "pass"), ("1", "fail", "fail")])
@@ -252,7 +256,7 @@ def test_kpi_strip_and_status_cells(qapp):
     k.clear()
     assert k.tiles == []
     f, p = status_item("FAIL"), status_item("PASS")
-    assert f.text().endswith("fail") and f.foreground().color().name() == STATUS_COLOUR["FAIL"]
+    assert f.text().endswith("fail") and f.foreground().color().name() == status_colour("FAIL")
     assert f.data(0x0100) < p.data(0x0100)                # fails sort first
 
 
@@ -285,7 +289,7 @@ def test_launcher_offers_the_examples(qapp, monkeypatch):
     from fysa.viewer.launcher import LauncherWindow
     examples = example_designs()
     assert [p.name for _l, p, _d in examples] == [
-        SANDBOX.name, KICAD_SANDBOX.name, "FR4_Microstrip.kicad_pcb"]
+        "Demo_Board.kicad_pcb", SANDBOX.name, KICAD_SANDBOX.name, "FR4_Microstrip.kicad_pcb"]
     lw = LauncherWindow()
     lw.show()
     btn = next(b for b in lw.tabs.widget(0).findChildren(QPushButton)

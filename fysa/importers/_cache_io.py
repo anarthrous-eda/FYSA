@@ -1,3 +1,5 @@
+# Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/importers/_cache_io.py at commit b2ab0a4,
+# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
 # Copied from FYPA (github.com/anarthrous-eda/FYPA) fypa/cli.py at commit
 # a2c931c: the _GilYieldingWriter class only, which the extract cache uses.
 # AGPL-3.0-or-later; see NOTICE.

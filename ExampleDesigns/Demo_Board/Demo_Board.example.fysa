@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "design_path": "Demo_Board.kicad_pcb",
+  "source_kind": "kicad",
+  "variant": null,
+  "net_tags": {
+    "AIN": "victim",
+    "SPI_CS": "aggressor",
+    "SPI_MISO": "aggressor",
+    "SPI_MOSI": "aggressor",
+    "SPI_SCK": "aggressor"
+  },
+  "pin_roles": [
+    {
+      "designator": "J2",
+      "pin": "1",
+      "role": "receiver"
+    },
+    {
+      "designator": "J2",
+      "pin": "2",
+      "role": "receiver"
+    },
+    {
+      "designator": "U1",
+      "pin": "1",
+      "role": "driver"
+    },
+    {
+      "designator": "U1",
+      "pin": "10",
+      "role": "driver"
+    },
+    {
+      "designator": "U1",
+      "pin": "2",
+      "role": "driver"
+    },
+    {
+      "designator": "U1",
+      "pin": "3",
+      "role": "receiver"
+    },
+    {
+      "designator": "U1",
+      "pin": "4",
+      "role": "driver"
+    },
+    {
+      "designator": "U1",
+      "pin": "9",
+      "role": "driver"
+    },
+    {
+      "designator": "U2",
+      "pin": "1",
+      "role": "receiver"
+    },
+    {
+      "designator": "U2",
+      "pin": "3",
+      "role": "receiver"
+    },
+    {
+      "designator": "U2",
+      "pin": "4",
+      "role": "receiver"
+    },
+    {
+      "designator": "U2",
+      "pin": "5",
+      "role": "driver"
+    },
+    {
+      "designator": "U2",
+      "pin": "6",
+      "role": "receiver"
+    },
+    {
+      "designator": "U3",
+      "pin": "3",
+      "role": "driver"
+    }
+  ],
+  "stackup_overrides": {},
+  "xnet_rules": {},
+  "viewer_settings": {},
+  "what_ifs": [],
+  "report_settings": {},
+  "signal_rules": {},
+  "sim_settings": {},
+  "models": {
+    "parts": {
+      "U1": {
+        "rise_s": 4e-10
+      },
+      "U2": {
+        "rise_s": 1e-09
+      }
+    },
+    "pins": {
+      "U1.1": {
+        "r": 18.0,
+        "role": "driver"
+      },
+      "U1.2": {
+        "r": 18.0,
+        "role": "driver"
+      }
+    }
+  },
+  "targets": {},
+  "dismissed_gaps": []
+}

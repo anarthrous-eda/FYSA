@@ -1,0 +1,178 @@
+# Copied from FYTA (github.com/anarthrous-eda/FYTA) .github/workflows/latest-commit.yml at commit
+# b2ab0a4, itself from FYPA, without FYTA's compiled libraries and GPU extra.
+# AGPL-3.0-or-later; see NOTICE.
+name: Latest commit
+
+# Build every push to main that passes the tests, for people who chose the
+# "Latest commit" update channel in FYSA (fysa/updates.py).
+#
+# There is only ever ONE of these releases, a pre-release tagged latest-commit
+# that each build replaces: Velopack looks through a repository's ten newest
+# releases only, so a release per commit would hide the real ones. The tag must
+# not start with v, which would start release.yml and confuse git describe.
+
+on:
+  push:
+    branches: [main]
+    # Nothing in these changes the program.
+    paths-ignore: ["**.md", "docs/**", "screenshots/**"]
+
+# The job that runs the repository's code can only read; the one that can
+# publish runs none of it.
+permissions:
+  contents: read
+  # Needed to see whether CI passed on this commit.
+  actions: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    # A newer push makes this build pointless. (Publishing is never cut short:
+    # see its own group.)
+    concurrency:
+      group: latest-commit-build
+      cancel-in-progress: true
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The version counts the commits since the last release tag.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          # Keep in lockstep with ci.yml.
+          version: "0.11.x"
+          enable-cache: true
+
+      - name: Sync dependencies (runtime + dev)
+        # The same environment as ci.yml. With pynavlib installed, every GUI test window starts a
+        # native NavLib client, and on the runner pytest then exited 1 after
+        # all tests had passed.
+        run: uv sync
+
+      - name: Add build + spacemouse for packaging
+        # Mirrors packaging/build_dist.bat: the `build` group pulls in
+        # PyInstaller, the spacemouse extra ships pynavlib in the bundle.
+        run: uv sync --group build --extra spacemouse
+
+      - name: Stamp version from the commit
+        id: version
+        run: uv run python packaging/release_version.py commit
+
+      - name: Build (PyInstaller)
+        run: uv run pyinstaller packaging/FYSA.spec
+
+      - name: Copy README into dist
+        run: Copy-Item README.md dist/FYSA/README.md
+
+      - name: Create zip
+        run: Compress-Archive -Path dist/FYSA -DestinationPath dist/FYSA.zip
+
+      - name: Wait for CI to pass on this commit
+        # ci.yml started on the same push and runs the checks and tests, so they
+        # are not repeated here. Anything but a pass fails this job, and then
+        # nothing is published. Last, so that the build is made meanwhile.
+        timeout-minutes: 50
+        run: uv run python packaging/ci_passed.py --required
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Hand the build to the publish job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build
+          path: dist/FYSA.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  publish:
+    needs: build
+    runs-on: windows-latest
+    concurrency:
+      group: latest-commit-publish
+      cancel-in-progress: false
+    permissions:
+      # Replace the latest-commit release and its tag.
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+
+    steps:
+      - name: Install vpk (Velopack)
+        # Before the build arrives, so that nothing in it can say where vpk
+        # comes from. Keep the version equal to velopack's in pyproject.toml.
+        run: |
+          '<configuration><packageSources><clear /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>' > nuget.config
+          dotnet tool install vpk --version 1.2.161 --tool-path vpk --configfile nuget.config
+
+      - name: Get the build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: build
+          path: build
+
+      - name: Pack the installer and update package
+        # No delta: the package it would build on is deleted below.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "Built from commit $env:GITHUB_SHA. It passed the tests, but it is not a finished release." > notes.md
+          Expand-Archive build/FYSA.zip -DestinationPath app
+          ./vpk/vpk pack --packId Anarthrous.FYSA --packVersion $env:VERSION --packDir app/FYSA --mainExe FYSA.exe --packTitle FYSA --packAuthors Anarthrous --icon app/FYSA/_internal/assets/icon.ico --releaseNotes notes.md --channel commit --delta None --noPortable --outputDir releases
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Replace the latest-commit release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VPK_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = gh release list --limit 100 --json tagName --jq '.[] | select(.tagName == "latest-commit") | .tagName'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($old) {
+            # Re-running an old build must not put it in place of a newer one.
+            $status = gh api "repos/$env:GH_REPO/compare/latest-commit...$env:GITHUB_SHA" --jq .status
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($status -eq 'behind') {
+              "::error::The published build is of a newer commit, so it stays."
+              exit 1
+            }
+            gh release delete latest-commit --cleanup-tag --yes
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          ./vpk/vpk upload github --repoUrl $env:REPO_URL --channel commit --outputDir releases --tag latest-commit --targetCommitish $env:GITHUB_SHA --releaseName "Latest commit ($env:VERSION)" --pre --publish
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Write the release page
+        # Not in notes.md, because the update prompt shows that to people who
+        # already have FYSA.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem releases -Filter *Setup.exe | Select-Object -First 1).Name
+          if (-not $setup) { throw 'There is no installer in releases.' }
+          @(
+            "> **This is an automatic build of unfinished code.** Most people want the [latest finished release]($env:REPO_URL/releases/latest)."
+            ""
+            "## Download"
+            ""
+            "| Windows (64-bit) | Download | Choose this if |"
+            "|---|---|---|"
+            "| **Installer** | [**EXE**]($env:REPO_URL/releases/download/latest-commit/$setup) | You want to try the newest code. It updates to each new build from inside FYSA. |"
+            ""
+            "If Windows SmartScreen shows a blue warning, click **More info**, then **Run anyway**: FYSA is not signed."
+            ""
+            "You don't need the other files under *Assets*. FYSA's updater uses them."
+            ""
+          ) + (Get-Content notes.md -Encoding utf8) | Set-Content page.md -Encoding utf8
+          gh release edit latest-commit --notes-file page.md
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

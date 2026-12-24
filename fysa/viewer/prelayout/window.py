@@ -68,7 +68,12 @@ from fysa.prelayout.topology import (
     sweep_values,
 )
 from fysa.viewer.assets import apply_window_icon
+from fysa.safe_paths import OtherComputerError
+from fysa.viewer.about import add_website_actions, show_about
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.plain_text import plain
+from fysa.viewer.share_prompt import apply_allowed_shares, ask_shares
+from fysa.viewer.update_ui import update_session
 from fysa.viewer.prelayout.ibis_picker import IbisPicker
 from fysa.viewer.prelayout.inspector import Inspector
 from fysa.viewer.prelayout.results import ResultsPanel
@@ -166,8 +171,8 @@ class _Palette(QListWidget):
                   "capacitor", "inductor", "nport", "ground"):
             it = QListWidgetItem(QIcon(symbol_pixmap(t, 34)), BLOCK_LABELS[t])
             it.setData(Qt.ItemDataRole.UserRole, t)
-            it.setToolTip(f"Drag onto the schematic, or double-click to add a "
-                          f"{BLOCK_LABELS[t].lower()}")
+            it.setToolTip(plain(f"Drag onto the schematic, or double-click to add a "
+                          f"{BLOCK_LABELS[t].lower()}"))
             self.addItem(it)
 
     def mimeData(self, items):  # noqa: N802 - Qt override
@@ -256,7 +261,7 @@ class SweepsDialog(QDialog):
             try:
                 values = parse_values(text)
             except ValueError as e:
-                QMessageBox.warning(self, "Sweeps", f"{target}: {e}")
+                QMessageBox.warning(self, "Sweeps", plain(f"{target}: {e}"))
                 return
             out.append(Sweep(target, values))
         self.sweeps = out
@@ -469,7 +474,6 @@ class PrelayoutWindow(TitledWindow):
         self._tab_messages = self.tabs.addTab(self.messages, "Messages")
         self.settings_tab = WhatIfSettingsTab()
         self.settings_tab.settings_changed.connect(self._on_settings)
-        self.settings_tab.theme_changed.connect(self._on_theme)
         self.settings_tab.editing_changed.connect(lambda: self.refresh(rerun=True))
         self._tab_settings = self.tabs.addTab(self.settings_tab, "Settings")
         self.help_tab = HelpTab(sections=help_sections(), expanded={"Getting started"})
@@ -494,8 +498,8 @@ class PrelayoutWindow(TitledWindow):
         if shortcut is not None:
             a.setShortcut(shortcut)
         if tip:
-            a.setToolTip(tip)
-            a.setStatusTip(tip)
+            a.setToolTip(plain(tip))
+            a.setStatusTip(plain(tip))
         a.triggered.connect(lambda _c=False: slot())
         menu.addAction(a)
         return a
@@ -506,10 +510,12 @@ class PrelayoutWindow(TitledWindow):
         new = f.addMenu("&New What-if")
         for key, (label, desc, _fn) in TEMPLATES.items():
             a = QAction(label, self)
-            a.setToolTip(desc)
+            a.setToolTip(plain(desc))
             a.triggered.connect(lambda _c=False, k=key: self.new_from_template(k))
             new.addAction(a)
         self._act(f, "&Open…", self.open_dialog, QKeySequence.StandardKey.Open)
+        self._act(f, "Open &Recent…", self._open_recent,
+                  tip="Recent designs, projects and What-ifs")
         self._act(f, "&Save", self.save, QKeySequence.StandardKey.Save)
         self._act(f, "Save &As…", self.save_as, QKeySequence("Ctrl+Shift+S"))
         f.addSeparator()
@@ -570,6 +576,10 @@ class PrelayoutWindow(TitledWindow):
 
         h = mb.addMenu("&Help")
         self._act(h, "What-if &Help", self.show_help, QKeySequence("F1"))
+        h.addSeparator()
+        add_website_actions(h, self)
+        self._act(h, "Check for &Updates…", lambda: update_session().check_now(self))
+        self._act(h, "&About FYSA", lambda: show_about(self))
 
     def _build_toolbar(self) -> None:
         tb = QToolBar("Run", self)
@@ -627,7 +637,7 @@ class PrelayoutWindow(TitledWindow):
         self.results.clear("Run (F5) to simulate")
         self._sync_controls()
         self.refresh(rerun=True)
-        QTimer.singleShot(0, self.view.fit)
+        QTimer.singleShot(0, self, self.view.fit)
         self._update_title()
 
     def restore(self, data: dict) -> None:
@@ -648,7 +658,7 @@ class PrelayoutWindow(TitledWindow):
             fn(self.topo)
         except (ValueError, KeyError) as e:
             self.topo = Topology.from_dict(before, self.topo.path)
-            QMessageBox.warning(self, text, str(e).strip("'\""))
+            QMessageBox.warning(self, text, plain(str(e).strip("'\"")))
             self.refresh(rerun=False)
             return False
         self.topo.drop_dangling_wires()
@@ -680,10 +690,10 @@ class PrelayoutWindow(TitledWindow):
     def _show_state(self, probs: list[str]) -> None:
         t = _T()
         if probs:
-            self.state_label.setText(f"{len(probs)} problem{'s' if len(probs) > 1 else ''} "
-                                     "- see Messages")
+            self.state_label.setText(plain(f"{len(probs)} problem{'s' if len(probs) > 1 else ''} "
+                                     "- see Messages"))
             self.state_label.setStyleSheet(f"color: {t['warn']}; font-weight: 600;")
-            self.state_label.setToolTip("\n".join(probs))
+            self.state_label.setToolTip(plain("\n".join(probs)))
         else:
             self.state_label.setToolTip("")
             if self.result is None:
@@ -988,16 +998,11 @@ class PrelayoutWindow(TitledWindow):
         self.commit("Settings", fn)
         self._sync_controls()
 
-    def _on_theme(self, mode: str) -> None:
-        from fysa.viewer.fypa_copies.theme import apply_app_theme, save_theme_mode
-        app = QApplication.instance()
-        if isinstance(app, QApplication):
-            apply_app_theme(app, mode)
-        save_theme_mode(mode)
+    def apply_theme(self) -> None:
+        """After a theme switch: the drawings and tables that hold its colours."""
         self.refresh(rerun=False)
         self.results.redraw()
         self.results.draw_eye()
-        self.messages.populate()
 
     def edit_sweeps(self, focus: str | None) -> None:
         dlg = SweepsDialog(self.topo, focus, self)
@@ -1092,13 +1097,13 @@ class PrelayoutWindow(TitledWindow):
         errs = sum(1 for cr in res.cases if cr.error)
         t = _T()
         if errs:
-            self.state_label.setText(f"{errs} run(s) failed - see Messages")
+            self.state_label.setText(plain(f"{errs} run(s) failed - see Messages"))
             self.state_label.setStyleSheet(f"color: {t['err']}; font-weight: 600;")
         elif fails:
-            self.state_label.setText(f"FAIL: {fails} receiver result(s) - see Table")
+            self.state_label.setText(plain(f"FAIL: {fails} receiver result(s) - see Table"))
             self.state_label.setStyleSheet(f"color: {t['err']}; font-weight: 600;")
         else:
-            self.state_label.setText(f"Pass - {len(res.cases)} run(s), {res.elapsed_s:.2f} s")
+            self.state_label.setText(plain(f"Pass - {len(res.cases)} run(s), {res.elapsed_s:.2f} s"))
             self.state_label.setStyleSheet(f"color: {t['ok']}; font-weight: 600;")
         self._show_state([])
         self.statusBar().showMessage(f"{res.engine.capitalize()}: {len(res.cases)} run(s) in "
@@ -1141,7 +1146,7 @@ class PrelayoutWindow(TitledWindow):
         if not self.isWindowModified():
             return True
         r = QMessageBox.question(
-            self, "What-if", f"Save changes to {self.topo.name}?",
+            self, "What-if", plain(f"Save changes to {self.topo.name}?"),
             QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
             | QMessageBox.StandardButton.Cancel)
         if r == QMessageBox.StandardButton.Save:
@@ -1163,10 +1168,18 @@ class PrelayoutWindow(TitledWindow):
             self.open_file(Path(path))
 
     def open_file(self, path: Path) -> bool:
+        apply_allowed_shares()
         try:
-            topo = Topology.load(path)
+            while True:
+                try:
+                    topo = Topology.load(path)
+                    break
+                except OtherComputerError as e:
+                    # One share at a time: the next pass finds the next.
+                    if not e.share or not ask_shares(self, path.name, [e.share]):
+                        return False
         except (OSError, ValueError) as e:
-            QMessageBox.warning(self, "Open What-if", f"{path}\n\n{e}")
+            QMessageBox.warning(self, "Open What-if", plain(f"{path}\n\n{e}"))
             return False
         self.set_topology(topo, path=path)
         self.setWindowModified(False)
@@ -1195,7 +1208,7 @@ class PrelayoutWindow(TitledWindow):
                     else path.stem
             self.topo.save(path)
         except OSError as e:
-            QMessageBox.warning(self, "Save What-if", f"{path}\n\n{e}")
+            QMessageBox.warning(self, "Save What-if", plain(f"{path}\n\n{e}"))
             return False
         self.undo.setClean()
         self.setWindowModified(False)
@@ -1226,7 +1239,7 @@ class PrelayoutWindow(TitledWindow):
             png = render_png(self.topo, self.summaries)
             out = write_report(self.topo, self.result, path, schematic_png=png)
         except OSError as e:
-            QMessageBox.warning(self, "Export Report", f"{path}\n\n{e}")
+            QMessageBox.warning(self, "Export Report", plain(f"{path}\n\n{e}"))
             return None
         self.statusBar().showMessage(f"Wrote {out}", 6000)
         return out
@@ -1235,11 +1248,23 @@ class PrelayoutWindow(TitledWindow):
         from fysa.viewer.launcher import DESIGN_FILTER
         path, _ = QFileDialog.getOpenFileName(self, "Open Design", "", DESIGN_FILTER)
         if path:
-            from fysa.viewer.window import FysaWindow
-            win = FysaWindow()
-            win.show()
-            win.open_design(Path(path))
-            _open_windows.append(win)
+            self._open_window(Path(path))
+
+    def _open_recent(self) -> None:
+        from fysa.viewer.recent_panel import RecentDialog
+        RecentDialog(self, opener=self._open_window).exec()
+
+    def _open_window(self, path: Path, clean: bool = False) -> None:
+        """Open an entry of the Recent list: a What-if or a board, in a
+        window of its own."""
+        if path.suffix.lower() == ".whatif":
+            open_whatif_window(path)
+            return
+        from fysa.viewer.window import FysaWindow
+        win = FysaWindow()
+        win.show()
+        win.open_design(path, clean=clean)
+        _open_windows.append(win)
 
     def _close_to_launcher(self) -> None:
         from fysa.viewer.launcher import close_to_launcher

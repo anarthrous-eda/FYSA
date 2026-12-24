@@ -37,7 +37,7 @@ import heapq
 import logging
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -165,9 +165,14 @@ def _piece_delays(board, g: NetGraph) -> dict[str, list[tuple[str, float]]]:
     return adj
 
 
-def path_delays(board, g: NetGraph, start: str) -> dict[str, float]:
-    """Shortest delay (s) from node *start* to every node."""
+def path_delays(board, g: NetGraph, start: str, links: Iterable[tuple[str, str]] = ()
+                ) -> dict[str, float]:
+    """Shortest delay (s) from node *start* to every node. *links* joins nodes
+    with no delay between them: the two ends of a series part."""
     adj = _piece_delays(board, g)
+    for a, b in links:
+        adj.setdefault(a, []).append((b, 0.0))
+        adj.setdefault(b, []).append((a, 0.0))
     dist = {start: 0.0}
     q = [(0.0, start)]
     while q:
@@ -243,7 +248,10 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
         _add_driver_r(nc, series_r)
     g = nc.graph
     drv_node = nc.pin_nodes[drv]
-    delays = path_delays(board, g, drv_node)
+    # Through the net's series parts, but not through a part to a supply.
+    series = [(a, b) for _label, _kind, a, b, na, nb in nc.passives
+              if na in x.nets and nb in x.nets]
+    delays = path_delays(board, g, drv_node, series)
     rx = [k for k in pins if k != drv and k in nc.pin_nodes and k in nc.pin_models]
     total_delay = max((delays.get(nc.pin_nodes[k], 0.0) for k in rx), default=0.0)
     m = nc.pin_models.get(drv)

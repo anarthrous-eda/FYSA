@@ -165,6 +165,11 @@ def render_pdf(r: Report) -> bytes:
                                  "Change (%)"],
                                 [[a, b, f"{c:g}", f"{d:.1f}", f"{e:.1f}", f"{f:+.1f}"]
                                  for a, b, c, d, e, f in w.rows]))
+            for what, unit, lines in w.metrics:
+                story.append(Paragraph(f"{esc(what)} ({esc(unit)})", st["muted"]))
+                story.append(_table(["Signal", "Base", "Scenario", "Change"],
+                                    [list(x) for x in lines]))
+            story += [Paragraph(esc(x), st["muted"]) for x in w.notes]
         n += 1
     story.append(Paragraph(f"{n} · Assumptions and limits", st["h2"]))
     for a in r.assumptions:

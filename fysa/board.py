@@ -1,7 +1,7 @@
 """The board model FYSA works on, built from an imported design.
 
-:func:`load_board` reads an Altium ``.PrjPcb`` / ``.PcbDoc`` or a KiCad
-``.kicad_pcb`` / ``.kicad_pro`` through the importers and returns a
+:func:`load_board` reads an Altium ``.PrjPcb`` / ``.PcbDoc``, a KiCad
+``.kicad_pcb`` / ``.kicad_pro`` or an Allegro ``.brd`` through the importers and returns a
 :class:`Board`: components with their pins and values, net names with a
 role (signal, power, ground), the SI stackup, and routed traces.
 
@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 
+from fysa.app_dirs import user_data_dir
 from fysa.importers.altium.extract import NO_NET, ExtractedProject, Pt2D, extract_project
 from fysa.importers.altium.variants import (
     VariantChoice,
@@ -41,9 +42,38 @@ _EMPTY_VALUES = frozenset({"", "*", "-", "~", "?"})
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 if getattr(sys, "frozen", False):
-    CACHE_ROOT: Path = Path(sys.executable).parent / ".cache"
+    # Not beside FYSA.exe: an update replaces the program folder.
+    CACHE_ROOT: Path = user_data_dir() / "cache"
 else:
     CACHE_ROOT = _REPO_ROOT / ".cache"
+
+
+#: :func:`writable_cache_root`'s answer for each :data:`CACHE_ROOT` asked
+#: about: its write probe (a file made and deleted) is made once, not on
+#: every model read.
+_ROOT_CHOSEN: dict[Path, Path] = {}
+
+
+def writable_cache_root() -> Path:
+    """:data:`CACHE_ROOT`, or a per-user folder when it cannot be written
+    (a working copy in a read-only folder), as FYPA falls back."""
+    chosen = _ROOT_CHOSEN.get(CACHE_ROOT)
+    if chosen is not None:
+        try:   # cheap; puts back a folder deleted since
+            chosen.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        return chosen
+    try:
+        CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+        probe = CACHE_ROOT / ".write_test"
+        probe.write_bytes(b"")
+        probe.unlink()
+        chosen = CACHE_ROOT
+    except OSError:
+        chosen = user_data_dir() / "cache"
+    _ROOT_CHOSEN[CACHE_ROOT] = chosen
+    return chosen
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,7 +155,7 @@ def unique_net_names(proj: ExtractedProject) -> tuple[str, ...]:
 def project_cache_dir(design: Path) -> Path:
     """``.cache/<stem>_<hash>/`` for a design, as FYPA lays its cache out."""
     digest = hashlib.sha1(str(design.resolve()).encode("utf-8")).hexdigest()[:16]
-    return CACHE_ROOT / f"{design.stem}_{digest}"
+    return writable_cache_root() / f"{design.stem}_{digest}"
 
 
 def netlist_power_port_nets(compiled_netlist) -> frozenset[str]:
@@ -215,11 +245,22 @@ class Board:
                 by_des[pad.designator] = Pin(designator=pad.designator, net=net,
                                              center=pad.center, layer_id=pad.layer_id)
         not_fitted = self.not_fitted
+        # An Altium board keeps a component's Comment as its comment text, not
+        # as a parameter: read it as the "Comment" parameter, so a board
+        # imported without its schematic still has it (a value, often).
+        comments: dict[int, str] = {}
+        for t in getattr(x, "texts", ()) or ():
+            text = (t.text or "").strip()
+            if t.is_comment and t.component_index >= 0 and text \
+                    and not text.startswith((".", "=")):
+                comments.setdefault(t.component_index, text)
         out: list[Component] = []
         for i, c in enumerate(x.pcb_components):
             lookup = (c.source_designator or c.designator).upper()
             params = dict(c.parameters or {})
             params.update(sch_params.get(lookup, {}))
+            if i in comments and not any(str(k).strip().lower() == "comment" for k in params):
+                params["Comment"] = comments[i]
             out.append(Component(
                 designator=c.designator,
                 footprint=c.footprint,

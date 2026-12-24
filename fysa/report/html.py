@@ -212,6 +212,15 @@ def _whatifs(r: Report, n: int) -> str:
                    "<th class='num'>Change (%)</th></tr></thead>"
                    f"<tbody>{rows}</tbody></table></div>"
                    "<p class='note'>The largest changes, up to 15 rows.</p>")
+        for what, unit, lines in w.metrics:
+            rows = "".join(f"<tr><td>{esc(a)}</td>" + "".join(
+                f"<td class='num'>{esc(x)}</td>" for x in rest) + "</tr>"
+                for a, *rest in lines)
+            out.append(f"<h4>{esc(what)} ({esc(unit)})</h4><div class='scroll'><table><thead>"
+                       "<tr><th>Signal</th><th class='num'>Base</th>"
+                       "<th class='num'>Scenario</th><th class='num'>Change</th></tr></thead>"
+                       f"<tbody>{rows}</tbody></table></div>")
+        out += [f"<p class='note'>{esc(x)}</p>" for x in w.notes]
     return "\n".join(out)
 
 

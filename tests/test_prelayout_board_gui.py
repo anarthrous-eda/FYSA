@@ -20,7 +20,7 @@ def qapp(tmp_path_factory):
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
                       str(tmp_path_factory.mktemp("qsettings")))
-    from fysa.viewer.canvas import install_default_surface_format
+    from fysa.surface_format import install_default_surface_format
     install_default_surface_format()
     app = QApplication.instance() or QApplication([])
     yield app

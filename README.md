@@ -1,7 +1,7 @@
 # FYSA - FEM Y-parameter Signal Analyser
 
 **Free, open-source signal-integrity (SI) analysis for PCBs.** FYSA reads an
-Altium or KiCad design directly and tells you how much noise reaches your
+Altium, KiCad or Cadence Allegro design directly and tells you how much noise reaches your
 sensitive signals, by which path (crosstalk, the supply, the return path),
 and whether your fast signals arrive cleanly and on time.
 
@@ -90,15 +90,38 @@ one.
 
 ## Download
 
-Windows, no Python needed. Get `FYSA_v<version>.zip` from the
-[latest release](https://github.com/anarthrous-eda/FYSA/releases/latest),
-extract it somewhere permanent, and double-click `FYSA.exe`.
+Windows, no Python needed. Every release is on the
+[releases page](https://github.com/anarthrous-eda/FYSA/releases), the
+[latest](https://github.com/anarthrous-eda/FYSA/releases/latest) first. A
+release without an installer predates it: use its zip (see *Without installing*
+below).
 
-- On first launch Windows SmartScreen shows a blue warning: click
-  **More info**, then **Run anyway**. The exe is unsigned; this is a one-time
-  prompt per machine.
-- Keep `FYSA.exe` and the `_internal\` folder together. Make a desktop
-  shortcut rather than moving the exe.
+**Installing.** Download `Anarthrous.FYSA-win-Setup.exe` from the release and
+run it. It installs FYSA for your user account, without administrator rights,
+and adds shortcuts to the desktop and Start menu.
+
+- Windows SmartScreen may show a blue warning, because the installer is
+  unsigned: click **More info**, then **Run anyway**.
+- To uninstall, use *Windows Settings > Apps > Installed apps*. Your settings,
+  caches and example copies stay.
+
+**Updates.** An installed FYSA looks for a new version on GitHub at most once
+a day, and asks before it downloads or installs anything. *Help > Check for
+Updates* looks straight away. The *Settings* tab turns the automatic check off
+and picks the channel:
+
+| Channel | You are offered |
+|---------|-----------------|
+| Stable (the default) | Finished releases |
+| Pre-release | Test versions of the next release, and finished releases |
+| Latest commit | The newest code that passed the tests; it can be unfinished |
+
+FYSA won't update while a run or another task is going, or while another FYSA
+window or command is open.
+
+**Without installing.** `FYSA_v<version>.zip`, in every release, is the whole
+program: extract it somewhere permanent and double-click `FYSA.exe`. Keep
+`FYSA.exe` and the `_internal\` folder together. It doesn't update itself.
 
 On Linux or macOS, or to work on the code, see
 [Running from source](#running-from-source).
@@ -106,7 +129,7 @@ On Linux or macOS, or to work on the code, see
 ## Quick start
 
 1. **Open your design.** *File > Open Design* (`Ctrl+O`): an Altium
-   `.PrjPcb` or `.PcbDoc`, or a KiCad `.kicad_pcb`.
+   `.PrjPcb` or `.PcbDoc`, a KiCad `.kicad_pcb` or an Allegro `.brd`.
 2. **Read the Checklist tab.** It lists what the design does not say (a Dk,
    which signals matter, target impedances, driver models) with a button to
    the tab that sets each. An analysis is ready when nothing of high or
@@ -114,20 +137,27 @@ On Linux or macOS, or to work on the code, see
 3. **Say which signals matter.** Click a signal on the board and tag it
    **Aggressor** (`A`) or **Victim** (`V`); `Ctrl`+click to tag several at
    once. Or set rules by net class and name pattern on the *Simulation* tab.
-4. **Run the results tabs.** *Impedance* needs nothing set; *Coupling* is the
-   quick scan, then *Noise*, *SI* and *Channels*. Each starts with tiles that
+4. **Press Run**, at the right of the tabs. It runs *Impedance*, *Coupling*,
+   *Noise*, *SI* and *Channels* in turn, skipping any whose results are up to
+   date; each tab can also be run by itself. Each starts with tiles that
    count what passed and what was flagged, lists the worst first and says
    what it assumed.
 5. **Look at the board.** *Colour by* on the Board tab paints a result onto
-   the copper, with a legend.
+   the copper, with a legend. The buttons over the board switch between 2D and
+   3D, and between the layers and a realistic picture of the finished board
+   with its parts' 3D bodies.
+6. **Try a change.** On the *Scenarios* tab, change the stackup or trace
+   widths and compare the impedances - and, if you tick them, the coupling,
+   noise and signal integrity - with the design as it is.
 
 *File > Close* (Ctrl+W) closes a design or What-if topology and returns to
 the launcher; *File > Exit* (Ctrl+Q) quits FYSA.
 
 To try it without your own board, click **Try an example board…** on the
-launcher's Board card (or *File > Open Example*): it opens
-[`ExampleDesigns/Sandbox`](ExampleDesigns/Sandbox) or its KiCad twin. The
-**Help** tab (`F1`) has every shortcut and what each tab does.
+launcher's Board card (or *File > Open Example*). The
+[demo board](ExampleDesigns/Demo_Board) comes set up: press **Run** and every
+results tab has something to show. The others are smaller boards that FYSA is
+tested on. The **Help** tab (`F1`) has every shortcut and what each tab does.
 
 ## Documentation
 
@@ -315,7 +345,21 @@ the file. No KiCad installation is needed - FYSA reads the S-expression files
 itself. See [`ExampleDesigns/KiCad_Sandbox/`](ExampleDesigns/KiCad_Sandbox)
 for a minimal example.
 
+## Allegro boards
+
+FYSA opens a Cadence Allegro `.brd` (16.0 to 17.5) with no Allegro install,
+through [allegro-brd-decoder](https://github.com/anarthrous-eda/allegro-brd-decoder).
+The board's layer thicknesses and materials are not read yet: it opens with a
+default stackup (1 oz copper, 1.6 mm), so type the real one on the *Stackup*
+tab before you trust an impedance; the Checklist keeps the item open until you
+do. There is no schematic. Newer (18.0+) and older (pre-16.0) files are refused
+by name. Not affiliated with or endorsed by Cadence. Allegro is a trademark of
+Cadence Design Systems.
+
 ## Running from source
+
+On Windows, double-click `FYSA-Sandbox.cmd` to open this copy of FYSA with the
+Sandbox board, once `uv sync` has run.
 
 FYSA uses [uv](https://docs.astral.sh/uv/) for dependency and Python-version
 management. Install uv once (Windows):
@@ -353,7 +397,7 @@ Day-to-day commands:
 
 ```sh
 uv run python FYSA.py gui path\to\YourBoard.PrjPcb   # run the app
-uv run pytest                                        # test suite
+uv run pytest -n 4 --dist loadfile                   # test suite
 uv run ruff check .                                  # lint
 uv run ty check                                      # type check
 ```
@@ -397,7 +441,8 @@ python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels
 `--json`: the whole result as one JSON document on standard output, with the
 settings and assumptions it rests on (progress goes to standard error). With
 `--fail-exit` they exit with status 1 when something fails or is flagged, as
-`report --fail-exit` does:
+`report --fail-exit` does. `report --json` without an output file prints the
+report's numbers and writes no report:
 
 ```sh
 python FYSA.py gaps    YourBoard.PrjPcb --for channels --fail-exit   # is the setup complete?
@@ -409,11 +454,19 @@ python FYSA.py channel YourBoard.PrjPcb --json --fail-exit > channels.json
 `.PcbDoc` is accepted in place of the `.PrjPcb` when you don't have the
 project; use the `.PrjPcb` whenever you have it.
 
+A design or its `.fysa` that names a file on another computer is refused,
+because Windows would sign in to that computer with your account. Add
+`--allow-share //server/share` when you know the server.
+
 ## Project file and cache
 
 Everything you set up - tags, rules, settings, models, stackup overrides,
 class targets and profiles, dismissed checklist items, scenarios - is saved on every change in a small `<design>.fysa` JSON file
-beside the design. It never modifies the Altium or KiCad files.
+beside the design. It never modifies the design's own files.
+
+*File > Save Project As…* writes the setup to a `.fysa` of your choosing and
+goes on working in it; *Save a Copy…* writes one and stays where you are.
+Open a `.fysa` like a design: the design it names opens with that setup.
 
 FYSA was called TYSA before. A `<design>.tysa` from then is still opened
 when there is no `<design>.fysa` (the next save writes the `.fysa`), and

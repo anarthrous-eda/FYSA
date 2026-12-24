@@ -100,6 +100,10 @@ class WhatIfEntry:
     changes: str
     summary: str
     rows: list[tuple[str, str, float, float, float, float]]   # net, layer, w, base, z, d%
+    #: The other analyses it compared: what and its unit, then name, base,
+    #: scenario and change as text.
+    metrics: list[tuple[str, str, list[tuple[str, str, str, str]]]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
 
 @dataclass

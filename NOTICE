@@ -15,6 +15,8 @@ the GNU Affero General Public License v3.0 or later. Each copied file names its
 FYPA source in its header:
 
   fysa/importers/altium/extract.py     <- fypa/altium/extract.py
+  fysa/importers/altium/_region_holes.py <- fypa/altium/_region_holes.py
+  fysa/importers/altium/_schematic_worker.py <- fypa/altium/_schematic_worker.py
   fysa/importers/kicad/__init__.py     <- fypa/kicad/__init__.py
   fysa/importers/kicad/extract.py      <- fypa/kicad/extract.py
   fysa/importers/kicad/schematic_nets.py <- fypa/kicad/schematic_nets.py
@@ -27,6 +29,11 @@ FYPA source in its header:
   fysa/importers/kicad/variants.py     <- fypa/kicad/variants.py
   fysa/geometry/altium_geometry.py     <- fypa/altium_geometry.py
   fysa/geometry/_clipper_fuse.py       <- fypa/_clipper_fuse.py
+  fysa/geometry/_pour_repair.py        <- fypa/_pour_repair.py
+  fysa/geometry/deep_stack.py          <- pdnsolver/deep_stack.py
+  fysa/limits.py                       <- fypa/limits.py (part)
+  fysa/safe_paths.py                   <- fypa/safe_paths.py
+  fysa/atomic_write.py                 <- fypa/atomic_write.py
   fysa/viewer/fypa_copies/theme.py     <- fypa/viewer/theme.py
   fysa/viewer/fypa_copies/numeric.py   <- fypa/viewer/numeric.py
   fysa/viewer/fypa_copies/table_filter.py <- fypa/viewer/table_filter.py
@@ -37,11 +44,65 @@ FYPA source in its header:
   fysa/viewer/fypa_copies/spacemouse_nav.py <- fypa/spacemouse_nav.py
   fysa/viewer/fypa_copies/navlib_camera.py  <- fypa/navlib_camera.py
   fysa/viewer/fypa_copies/tab_strip.py <- fypa/viewer/tab_strip.py
+  fysa/viewer/fypa_copies/chevrons.py  <- fypa/viewer/chevrons.py (part, at commit 3f5fcfc)
+  fysa/viewer/backdrop.py              <- fypa/viewer/backdrop.py (part, at commit 3f5fcfc)
+  fysa/viewer/canvas_controls.py       <- fypa/viewer/canvas.py (adapted, at commit 3f5fcfc)
+  fysa/viewer/board_key.py             <- fypa/gl_mesh_viewer.py (legend chip, adapted, at commit 3f5fcfc)
+  fysa/viewer/lit_surface.py           <- fypa/viewer/lit_surface.py (adapted, at commit 3f5fcfc)
+  fysa/viewer/realistic.py             <- fypa/viewer/realistic.py (at commit 3f5fcfc)
+  fysa/viewer/board_scene.py           <- fypa/viewer/board_scene.py (rewritten, at commit 3f5fcfc)
+  fysa/viewer/step_model.py            <- fypa/viewer/step_model.py (at commit 3f5fcfc)
+  fysa/viewer/component_models.py      <- fypa/viewer/component_models.py (at commit 3f5fcfc)
+  fysa/viewer/models_panel.py          <- fypa/viewer/models_panel.py (at commit 3f5fcfc)
+  fysa/viewer/fypa_copies/toast.py     <- fypa/viewer/toast.py
+  fysa/viewer/plain_text.py            <- fypa/viewer/plain_text.py
+  fysa/viewer/viewer_icons.py          <- fypa/viewer/viewer_icons.py (part, at commit 3f5fcfc)
+  fysa/viewer/whatif_tab.py            <- fypa/viewer/scenarios_tab.py (layout, at commit 3f5fcfc)
+  fysa/viewer/sections.py              <- fypa/viewer/sections.py (rewritten, at commit 3f5fcfc)
+  fysa/spreadsheet.py                  <- fypa/spreadsheet.py
+  fysa/app_dirs.py                     <- fypa/app_dirs.py
+  fysa/surface_format.py               <- fypa/surface_format.py
+  fysa/updates.py                      <- fypa/updates.py
+  fysa/update_guard.py                 <- fypa/update_guard.py
+  fysa/viewer/update_ui.py             <- fypa/viewer/update_ui.py (adapted)
+  packaging/release_version.py         <- packaging/release_version.py
+  .github/workflows/                   <- .github/workflows/ (adapted)
+  fysa/startup.py                      <- fypa/startup.py
+  fysa/splash.py                       <- fypa/splash.py
+  fysa/examples.py                     <- fypa/examples.py (working_copy)
+  FYSA-Sandbox.cmd                     <- FYPA-Sandbox.cmd
+  assets/logo/copperhead_gem.svg, copperhead_wordmark.svg (unchanged)
   fysa/viewer/recent_panel.py          <- fypa/viewer/recent_panel.py (adapted)
   fysa/viewer/assets.py (Win32 icon functions) <- fypa/viewer/assets.py (part)
   fysa/report/html.py (stylesheet)     <- fypa/report/html.py (_CSS)
   fysa/log_buffer.py                   <- fypa/log_buffer.py (at commit e37b443)
   fysa/viewer/messages_tab.py          <- fypa/viewer/tabs/messages.py (adapted, at commit e37b443)
+
+Several of these reached FYSA by way of FYTA, the FEM Ψ-parameter Thermal
+Analyser (https://github.com/anarthrous-eda/FYTA), at commit b2ab0a4: FYTA's
+copies hold FYPA's later work and FYTA's own corrections. FYTA is Copyright
+(C) 2026 CuTree Designs and is licensed under the GNU Affero General Public
+License v3.0 or later. Each such file names both in its header. These files are
+FYTA's own:
+
+  fysa/importers/allegro/              <- fyta/importers/allegro/
+  packaging/ci_passed.py               <- packaging/ci_passed.py (its rule is FYPA's)
+  fysa/viewer/about.py                 <- fyta/viewer/about.py
+  fysa/viewer/colour_schemes.py        <- fyta/viewer/colour_schemes.py
+  fysa/viewer/example_open.py          <- fyta/viewer/example_open.py
+  fysa/viewer/input_limits.py          <- fyta/viewer/input_limits.py (part)
+  fysa/viewer/live_theme.py            <- fyta/viewer/live_theme.py
+  fysa/viewer/offscreen_gl.py          <- fyta/viewer/offscreen_gl.py
+  fysa/viewer/orbit_camera.py          <- fyta/viewer/fypa_copies/gl_mesh_viewer.py (3D camera, rewritten)
+  fysa/viewer/run_button.py            <- fyta/viewer/run_button.py (the button)
+  fysa/viewer/scale_bar.py             <- fyta/viewer/scale_bar.py
+  fysa/viewer/realistic_features.py    <- fyta/viewer/features.py (part)
+  fysa/viewer/text_geometry.py         <- fyta/viewer/text_geometry.py
+  tests/data/step/                     <- tests/data/step/ (part)
+  fysa/viewer/sort_item.py             <- fyta/viewer/sort_item.py
+  fysa/viewer/title_bar.py             <- fyta/viewer/title_bar.py, by way of FYPA's copy
+  fysa/viewer/view_cube.py             <- fyta/viewer/view_cube.py (board turn from FYPA)
+  fysa/viewer/wheel_guard.py           <- fyta/viewer/wheel_guard.py
 
 The report package (fysa/report/), the What-If model (fysa/whatif.py), the
 launcher, the SpaceMouse adapter, and the Physical layers / Board Features
@@ -85,6 +146,68 @@ altium_monkey - Altium PCB project parser
 * Upstream: https://github.com/wavenumber-eng/altium_monkey
 * License:  GNU Affero General Public License v3.0
 * Used by:  fysa/importers/altium/extract.py (PyPI dependency, unmodified)
+
+--------------------------------------------------------------------------------
+allegro-brd-decoder - Cadence Allegro .brd reader
+--------------------------------------------------------------------------------
+* Upstream: https://github.com/anarthrous-eda/allegro-brd-decoder
+* License:  GNU General Public License v3.0 or later; Copyright (C) 2026
+            CuTree Designs. It follows the format as KiCad's Allegro importer
+            reads it (pcbnew/pcb_io/allegro, Copyright Quilter and Copyright
+            The KiCad Developers, GPL-3.0-or-later) and carries the same
+            licence. Combined with FYSA under section 13 of the GPL and AGPL.
+* Used by:  fysa/importers/allegro/ (git dependency pinned to a tag, unmodified)
+* Not affiliated with or endorsed by Cadence. Allegro is a trademark of
+  Cadence Design Systems.
+
+--------------------------------------------------------------------------------
+cascadio - STEP to mesh conversion
+--------------------------------------------------------------------------------
+* Upstream: https://github.com/trimesh/cascadio
+* License:  MIT, Copyright (c) 2024 Michael Dawson-Haggerty
+* Used by:  fysa/viewer/step_model.py (PyPI dependency, unmodified)
+
+--------------------------------------------------------------------------------
+Open CASCADE Technology (OCCT)
+--------------------------------------------------------------------------------
+* Upstream: https://dev.opencascade.org (https://github.com/Open-Cascade-SAS/OCCT)
+* License:  GNU Lesser General Public License v2.1 with the Open CASCADE
+            Exception
+* Used by:  cascadio, which bundles OCCT's libraries as separate DLLs (kept
+            as separate, replaceable files in a FYSA build). cascadio's wheel
+            also bundles Microsoft's C++ runtime (msvcp140), under the Visual
+            C++ Redistributable terms.
+
+--------------------------------------------------------------------------------
+VisualGerber - the realistic board's look
+--------------------------------------------------------------------------------
+* Upstream: https://github.com/WeSpeakEnglish/VisualGerber
+* License:  MIT, Copyright (c) 2026 Aleksei Tertychnyi
+* Used as:  fysa/viewer/realistic.py follows its Realistic style: the solder
+            mask, finish and silkscreen colour choices and the order a
+            board's layers are laid down in. No code is copied.
+
+    MIT License
+
+    Copyright (c) 2026 Aleksei Tertychnyi
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
 
 ================================================================================
 License compatibility

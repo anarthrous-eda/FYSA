@@ -27,7 +27,8 @@ from fysa.coupling import ScanSettings
 from fysa.scan import Phase1Result, run_phase1
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
-from fysa.viewer.kpi import KpiStrip
+from fysa.viewer.kpi import KpiStrip, bad_tone, good_tone
+from fysa.viewer.plain_text import plain
 
 log = logging.getLogger(__name__)
 
@@ -164,6 +165,10 @@ class CouplingTab(QWidget):
         self.status.setText("Not run yet.")
         self.kpi.clear()
 
+    def set_stale(self, stale: bool) -> None:
+        """Grey the verdicts: they are from before a setup change."""
+        self.kpi.set_dimmed(stale)
+
     def limit_pct(self) -> float:
         """The crosstalk estimate above which a pair is a warning (the
         report's limit)."""
@@ -190,6 +195,10 @@ class CouplingTab(QWidget):
         except ValueError:
             self.rise.setText(f"{s.rise_time_ns:g}")
         return s
+
+    @property
+    def busy(self) -> bool:
+        return self._thread is not None
 
     def run(self) -> None:
         w = self.main
@@ -222,10 +231,10 @@ class CouplingTab(QWidget):
         return self._thread is None
 
     def _on_progress(self, msg: str) -> None:
-        self.status.setText(msg)
+        self.status.setText(plain(msg))
 
     def _on_failed(self, msg: str) -> None:
-        self.status.setText(f"Scan failed: {msg}")
+        self.status.setText(plain(f"Scan failed: {msg}"))
 
     def _on_finished(self) -> None:
         if self._thread is not None:
@@ -240,10 +249,10 @@ class CouplingTab(QWidget):
         sc = res.coupling
         names = {c.layer_id: c.name for c in self.main.board.stackup.copper}
         self.status.setText(
-            f"{len(sc.pairs)} coupled pairs: {len(sc.aggressors)} aggressors ({sc.aggressors_from}) "
+            plain(f"{len(sc.pairs)} coupled pairs: {len(sc.aggressors)} aggressors ({sc.aggressors_from}) "
             f"against {len(sc.victims)} victims ({sc.victims_from}), rise time "
             f"{sc.settings.rise_time_ns:g} ns. {len(res.returns)} return-path issues on "
-            f"{len(res.checked)} signals.")
+            f"{len(res.checked)} signals."))
         t = self.pairs
         t.setSortingEnabled(False)
         self.issues.setSortingEnabled(False)
@@ -291,11 +300,12 @@ class CouplingTab(QWidget):
         worst = max((100 * p.score for p in sc.pairs), default=0.0)
         self.kpi.set_tiles([
             (str(len(sc.pairs)), "coupled pairs", ""),
-            (str(len(sc.pairs) - over), f"at or under {lim:g} %", "pass"),
-            (str(over), f"over {lim:g} % crosstalk", "warn" if over else "pass"),
+            (str(len(sc.pairs) - over), f"at or under {lim:g} %",
+             good_tone(len(sc.pairs) - over)),
+            (str(over), f"over {lim:g} % crosstalk", bad_tone(over, len(sc.pairs))),
             (f"{worst:.1f} %", "worst pair (upper bound)", "warn" if over else ""),
             (str(len(res.returns)), f"return-path issues on {len(res.checked)} signals",
-             "warn" if res.returns else "pass")])
+             bad_tone(len(res.returns), len(res.checked)))])
         self.computed.emit()
         self._apply_filters()
 

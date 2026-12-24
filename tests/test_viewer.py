@@ -90,7 +90,7 @@ def qapp(tmp_path_factory):
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from fysa.viewer.canvas import install_default_surface_format
+    from fysa.surface_format import install_default_surface_format
     # Keep the tests' preferences (recent designs, theme) out of the user's
     # real settings.
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
@@ -367,6 +367,81 @@ def test_whatif_tab(window, tmp_path):
     assert row.new_width_mm == 0.8
     assert row.z0 < row.base_z0         # thinner prepreg wins over the narrower trace
     assert tab.table.rowCount() == len(res.rows)
+    assert tab.status_of(s) == "Solved" and tab.overview.rowCount() == 2
+
+
+def _stack_item(table, name, col):
+    return table.item(next(r for r in range(table.rowCount())
+                           if table.item(r, 0).text() == name), col)
+
+
+def test_scenario_results_follow_the_base_design(window, monkeypatch):
+    from fysa.viewer import board_colours as bc
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    tab = window.whatif_tab
+    s = tab.new_scenario("Narrow")
+    tab.add_width_change("Top Layer", 1.0, 0.8)
+    tab.run()
+    assert tab.wait(300)
+    old = tab.results[s.id]
+    tab.board_btn.click()                                  # Show on Board
+    assert window.colour_mode() == bc.MODE_SCENARIO
+    groups, _legend, title = window._result_colours()
+    assert title == "Narrow: impedance change"
+    assert any("P1V_TRACE" in nets for nets, _c in groups)
+
+    # A stackup edit: the old numbers are marked, and kept out of a report.
+    window._apply_stackup({"Dielectric 2": {"thickness_mm": 0.05}})
+    QApplication.processEvents()
+    assert tab.status_of(s) == "Out of date"
+    assert tab.overview.item(1, 6).text() == "Out of date"
+    assert s.id not in tab.current_results()
+    assert "out of date" in window._result_colours()[2]
+    tab.run()
+    assert tab.wait(300)
+    assert tab.results[s.id].rows[0].base_z0 != old.rows[0].base_z0
+    assert s.id in tab.current_results()
+
+    # Its stackup becomes the design's own; its widths can't.
+    said = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *a: said.append(a[2]))
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *a: QMessageBox.StandardButton.Yes)
+    tab.base_btn.click()
+    assert "trace widths" in said[0]
+    tab.undo_change(tab._changes[0])
+    assert s.is_empty and tab.status_of(s) == "Not run"
+    _stack_item(tab.stack, "Dielectric 2", 3).setText("3")
+    QApplication.processEvents()
+    tab.base_btn.click()
+    QApplication.processEvents()
+    assert window.project.stackup_overrides == {"Dielectric 2": {"thickness_mm": 0.05, "dk": 3.0}}
+    ply = next(p for p in window.board.stackup.plies if p.name == "Dielectric 2")
+    assert ply.dk == 3.0
+
+    tab.delete_btn.click()
+    assert tab.scenarios == [] and tab.current() is None
+
+
+def test_a_scenario_can_be_stopped(window):
+    tab = window.whatif_tab
+    s = tab.new_scenario("Slow")
+    tab.analysis_boxes["noise"].click()
+    assert window.project.viewer_settings["scenario_analyses"] == ["noise"]
+    tab.run()
+    assert not tab.stop_btn.isHidden()
+    tab.stop_btn.click()
+    assert tab.wait(120)
+    assert s.id not in tab.results and tab.status_of(s) == "Not run"
+    assert not tab.run_btn.isHidden() and tab.run_btn.isEnabled()
+
+
+def test_a_report_does_not_reuse_results_from_before_a_change(window):
+    window.coupling_tab.run()
+    assert window.coupling_tab.wait(300)
+    assert window.current_result(window.coupling_tab) is not None
+    window._apply_stackup({"Dielectric 2": {"dk": 3.0}})
+    assert window.current_result(window.coupling_tab) is None
 
 
 def test_report_from_window(window, tmp_path):
@@ -713,3 +788,56 @@ def test_import_settings_preview_and_live_apply(window, tmp_path):
     finally:
         prefs.save_tag_colour(TAG_AGGRESSOR, before[0])
         w.apply_saved_prefs()
+
+
+def test_board_turns_over_and_the_outer_layer_follows(window):
+    from PySide6.QtCore import Qt
+    c, order = window.canvas, window.canvas.layer_order
+    bottom, top = order[0], order[-1]
+    cube = window.view_cube
+    assert not cube.isVisibleTo(c) and cube.flip.isVisibleTo(c)
+    assert window.layers_panel.active == top
+    window.turn_act.trigger()
+    assert c.from_bottom and cube.flip.isChecked()
+    assert c.active_layer == window.layers_panel.active == bottom
+    assert window._pick_layers()[0] == bottom
+    # In 3D the view cube shows, and its house goes back above the board.
+    window.view3d_act.setChecked(True)
+    assert cube.isVisibleTo(c) and c.from_bottom
+    cube.activate("home")
+    c.stop_animation()
+    c.set_view_angles(0.0, 89.0, animate=False)
+    assert not cube.flip.isChecked() and c.active_layer == top
+    # An inner layer stays selected.
+    window.layers_panel.set_active(order[1])
+    window._on_active_layer(order[1])
+    cube.flip.click()
+    assert c.from_bottom and c.active_layer == order[1]
+    assert cube.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+
+def test_scale_bar_setting_is_kept(window):
+    from fysa.viewer import prefs
+    assert window.canvas.scale_bar_layout() is not None
+    window.scale_bar_act.setChecked(False)
+    assert window.canvas.scale_bar_layout() is None
+    assert prefs.load_show_scale_bar() is False
+    prefs.save_show_scale_bar(True)
+    window.apply_saved_prefs()
+    assert window.canvas.show_scale_bar
+
+
+def test_messages_stack_above_the_view_cube(window):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtTest import QTest
+    window.tabs.setCurrentWidget(window.board_page)
+    window.view3d_act.setChecked(True)
+    window.statusBar().showMessage("Saved", 5000)
+    QTest.qWait(20)
+    card = window._toast_bar._status
+    cube = window.view_cube
+    assert card.isVisible() and cube.isVisible()
+    top = cube.mapTo(window, QPoint(0, 0)).y()
+    assert card.y() + card.height() <= top
+    window.view3d_act.setChecked(False)
+    assert card.y() + card.height() > top

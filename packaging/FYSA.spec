@@ -14,7 +14,11 @@
 import glob
 import os
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import (
+    collect_delvewheel_libs_directory,
+    collect_submodules,
+    copy_metadata,
+)
 
 _REPO_ROOT = os.path.abspath(os.path.join(SPECPATH, os.pardir))
 
@@ -23,11 +27,16 @@ _REPO_ROOT = os.path.abspath(os.path.join(SPECPATH, os.pardir))
 # Static analysis misses these, so pull the whole package in explicitly.
 _altium_monkey_submodules = collect_submodules('altium_monkey')
 
-# The window icon and the launcher's logo - named file by file, so working
+# Its dist-info, so Help > About and the extract cache's key can read the
+# release FYSA was built with (importlib.metadata) without importing it.
+_altium_monkey_metadata = copy_metadata('altium-monkey')
+
+# The window icon, the launcher's logo and the splash panel's - named file by file, so working
 # folders under assets/logo (drafts, references) never ship.
 _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
     (p, os.path.join('assets', 'logo'))
-    for p in glob.glob(os.path.join(_REPO_ROOT, 'assets', 'logo', 'fysa_*'))
+    for p in (glob.glob(os.path.join(_REPO_ROOT, 'assets', 'logo', 'fysa_*'))
+              + glob.glob(os.path.join(_REPO_ROOT, 'assets', 'logo', 'copperhead_*.svg')))
 ] + [
     # The launcher's mode cards (marks and hero images).
     (p, os.path.join('assets', 'modes'))
@@ -44,14 +53,26 @@ _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
 ] + [
     (p, os.path.join('ExampleDesigns', 'KiCad_Sandbox'))
     for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'KiCad_Sandbox', '*.kicad_*'))
+] + [
+    (p, os.path.join('ExampleDesigns', 'Demo_Board'))
+    for ext in ('kicad_pcb', 'kicad_pro', 'example.fysa')
+    for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Demo_Board', '*.' + ext))
+] + [
+    (p, os.path.join('ExampleDesigns', 'Demo_Board', '3dmodels'))
+    for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Demo_Board', '3dmodels',
+                                    '*.step'))
 ]
+
+# cascadio ships the Open CASCADE DLLs in a sibling directory.
+_step_data, _step_bins = collect_delvewheel_libs_directory("cascadio")
 
 a = Analysis(
     [os.path.join(_REPO_ROOT, 'FYSA.py')],
     pathex=[_REPO_ROOT],
-    binaries=[],
-    datas=_assets,
+    binaries=_step_bins,
+    datas=_assets + _altium_monkey_metadata + _step_data + copy_metadata('cascadio'),
     hiddenimports=[
+        'cascadio', 'cascadio._core',
         # PyOpenGL resolves its platform backend and array handlers at runtime
         # via string-based imports - static analysis cannot see them.
         'OpenGL.platform.win32',
@@ -59,7 +80,6 @@ a = Analysis(
         'OpenGL.arrays.ctypespointers',
         # The board canvas (fysa/viewer/canvas.py).
         'PySide6.QtOpenGL',
-        'PySide6.QtOpenGLWidgets',
         # The launcher's mode-card artwork (QSvgRenderer, imported lazily).
         'PySide6.QtSvg',
         # scipy uses lazy sub-module loading; hooks sometimes miss these
@@ -82,6 +102,10 @@ a = Analysis(
         'fysa.importers.kicad.extract',
         'fysa.importers.kicad.sexpr',
         'fysa.importers.design_source',
+        # The Allegro .brd decoder, imported lazily by fysa/importers/allegro.
+        *collect_submodules('allegro_brd'),
+        # Installer and updater, imported inside functions in fysa/updates.py.
+        'velopack', 'velopack.velopack',
     ] + _altium_monkey_submodules,
     hookspath=[],
     hooksconfig={},
@@ -99,7 +123,7 @@ a = Analysis(
         'vtkmodules',
         'casadi',
         # ---- unused PySide6 modules: ~18 MB ----
-        # FYSA uses QtCore / QtGui / QtWidgets / QtOpenGL / QtOpenGLWidgets.
+        # FYSA uses QtCore / QtGui / QtWidgets / QtOpenGL / QtSvg.
         'PySide6.QtQml',
         'PySide6.QtQmlModels',
         'PySide6.QtQmlWorkerScript',

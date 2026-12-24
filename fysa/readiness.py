@@ -90,6 +90,18 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
     st = board.stackup
 
     # --- stackup -------------------------------------------------------------------
+    from fysa.importers.altium.extract import STACK_PLY_COPPER
+    from fysa.importers.design_source import ALLEGRO
+    typed = {name for name, o in board.stackup_overrides.items() if "thickness_mm" in o}
+    default_h = [p.name for p in st.plies if p.kind != STACK_PLY_COPPER and p.name not in typed]
+    if board.kind == ALLEGRO and default_h:
+        gaps.append(Gap(
+            "stackup-thickness", HIGH, "Layer thicknesses not read from the Allegro board",
+            "FYSA does not read an Allegro file's stackup, so these layers have a default "
+            "thickness (a 1.6 mm board, evenly divided, with 1 oz copper). Impedance and "
+            "coupling depend directly on the height over the reference plane.",
+            ANALYSES, TAB_STACKUP, "Type each layer's thickness from the fabricator's "
+            "stackup.", _few(default_h)))
     assumed = [p.name for p in st.plies if p.dk_assumed]
     if assumed:
         gaps.append(Gap(
@@ -100,7 +112,6 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
             "a laminate at 3.8 reads 8 % higher than the default says.",
             ANALYSES, TAB_STACKUP, "Type each layer's Dk from the laminate's datasheet or the "
             "fabricator's stackup.", _few(assumed)))
-    from fysa.importers.altium.extract import STACK_PLY_COPPER
     no_df = [p.name for p in st.plies if p.kind != STACK_PLY_COPPER and p.df is None]
     if no_df:
         gaps.append(Gap(

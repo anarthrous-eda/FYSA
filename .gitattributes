@@ -1,0 +1,2 @@
+# Windows reads a .cmd file with LF line ends wrongly when it has labels.
+*.cmd text eol=crlf

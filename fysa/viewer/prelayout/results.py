@@ -15,7 +15,6 @@ Problems, run notes and errors are on the window's Messages tab.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt, Signal
@@ -38,8 +37,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fysa.atomic_write import write_text
 from fysa.prelayout.run import RunResult
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.plain_text import plain
 from fysa.viewer.plot_data import Trace, quantity
 from fysa.viewer.plotting import PlotCanvas
 
@@ -141,7 +142,7 @@ class ResultsPanel(QWidget):
         self.wave_plot.clear(message)
         self.eye_plot.clear(message)
         self.table.setRowCount(0)
-        self.summary.setText(message)
+        self.summary.setText(plain(message))
 
     def set_result(self, res: RunResult, thresholds: dict[str, tuple[float, float, bool]],
                    default_probes: list[str]) -> None:
@@ -308,8 +309,8 @@ class ResultsPanel(QWidget):
         t.blockSignals(False)
         n_fail = sum(1 for r in rows if r.get("Result") in ("FAIL", "error"))
         n_pass = sum(1 for r in rows if r.get("Result") == "pass")
-        self.summary.setText(f"{len(res.cases)} run(s), {res.engine}, {res.elapsed_s:.2f} s - "
-                             f"{n_pass} pass, {n_fail} fail")
+        self.summary.setText(plain(f"{len(res.cases)} run(s), {res.engine}, {res.elapsed_s:.2f} s - "
+                             f"{n_pass} pass, {n_fail} fail"))
 
     def _on_table_pick(self) -> None:
         rows = self.table.selectionModel().selectedRows()
@@ -335,4 +336,4 @@ class ResultsPanel(QWidget):
         path, _ = QFileDialog.getSaveFileName(self, "Export results", f"{self.result.name}.csv",
                                               "CSV (*.csv)")
         if path:
-            Path(path).write_text(self.result.to_csv(), encoding="utf-8")
+            write_text(path, self.result.to_csv())

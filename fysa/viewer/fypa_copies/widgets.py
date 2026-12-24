@@ -1,5 +1,9 @@
+# Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/viewer/fypa_copies/widgets.py at commit b2ab0a4,
+# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
 # Copied from FYPA (github.com/anarthrous-eda/FYPA) fypa/viewer/widgets.py at commit a2c931c.
-# Changes are limited to import paths. AGPL-3.0-or-later; see NOTICE.
+# FYSA keys icon caches by theme and colour scheme. AGPL-3.0-or-later; see NOTICE.
+# Text goes to Qt through plain(), as on FYPA's fix/security-audit branch (from
+# commit a0b699c).
 """Small reusable widgets: sidebar toggle buttons, icon pixmaps, tooltips."""
 from __future__ import annotations
 
@@ -15,7 +19,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fysa.viewer.fypa_copies.theme import _T, current_theme, current_theme_mode
+from fysa.viewer.fypa_copies.theme import _T, current_theme, current_palette_key
+from fysa.viewer.live_theme import themed_style
+from fysa.viewer.plain_text import plain
 
 
 # Hover-probe throttle. Mouse-move callbacks fire up to ~125 Hz on a
@@ -118,7 +124,7 @@ def _make_eye_pixmap(open_: bool, *, partial: bool = False, size: int = 16) -> Q
 
 
 def _eye_pixmap(open_: bool, size: int = 16, *, partial: bool = False) -> QPixmap:
-    key = (current_theme_mode(), open_, partial, size)
+    key = (current_palette_key(), open_, partial, size)
     cached = _EYE_PIXMAP_CACHE.get(key)
     if cached is None:
         cached = _make_eye_pixmap(open_, partial=partial, size=size)
@@ -182,7 +188,7 @@ def _make_focus_pixmap(on: bool, *, size: int = 16) -> QPixmap:
 
 
 def _focus_pixmap(on: bool, size: int = 16) -> QPixmap:
-    key = (current_theme_mode(), on, size)
+    key = (current_palette_key(), on, size)
     cached = _FOCUS_PIXMAP_CACHE.get(key)
     if cached is None:
         cached = _make_focus_pixmap(on, size=size)
@@ -353,12 +359,12 @@ class EyeButton(QToolButton):
     def setToolTip(self, tip: str) -> None:
         if not self._setting_own_tip:
             self._custom_tip = True
-        super().setToolTip(tip)
+        super().setToolTip(plain(tip))
 
     def _set_own_tooltip(self, tip: str) -> None:
         self._setting_own_tip = True
         try:
-            self.setToolTip(tip)
+            self.setToolTip(plain(tip))
         finally:
             self._setting_own_tip = False
 
@@ -459,7 +465,7 @@ def _make_fill_pixmap(solid: bool, *, size: int = 16) -> QPixmap:
 
 
 def _fill_pixmap(solid: bool, size: int = 16) -> QPixmap:
-    key = (current_theme_mode(), solid, size)
+    key = (current_palette_key(), solid, size)
     cached = _FILL_PIXMAP_CACHE.get(key)
     if cached is None:
         cached = _make_fill_pixmap(solid, size=size)
@@ -567,7 +573,7 @@ def _make_outline_pixmap(on: bool, *, size: int = 16) -> QPixmap:
 
 
 def _outline_pixmap(on: bool, size: int = 16) -> QPixmap:
-    key = (current_theme_mode(), on, size)
+    key = (current_palette_key(), on, size)
     cached = _OUTLINE_PIXMAP_CACHE.get(key)
     if cached is None:
         cached = _make_outline_pixmap(on, size=size)
@@ -680,7 +686,7 @@ def _make_split_pixmap(split: bool, *, size: int = 16) -> QPixmap:
 
 
 def _split_pixmap(split: bool, size: int = 16) -> QPixmap:
-    key = (current_theme_mode(), split, size)
+    key = (current_palette_key(), split, size)
     cached = _SPLIT_PIXMAP_CACHE.get(key)
     if cached is None:
         cached = _make_split_pixmap(split, size=size)
@@ -808,7 +814,7 @@ def _make_transparency_pixmap(step: int, *, size: int = 16) -> QPixmap:
 
 
 def _transparency_pixmap(step: int, size: int = 16) -> QPixmap:
-    key = (current_theme_mode(), int(step), size)
+    key = (current_palette_key(), int(step), size)
     cached = _TRANSPARENCY_PIXMAP_CACHE.get(key)
     if cached is None:
         cached = _make_transparency_pixmap(step, size=size)
@@ -885,10 +891,10 @@ class TransparencyButton(QToolButton):
         # the half.
         pct_text = (f"{pct:.1f}".rstrip("0").rstrip(".")) + "%"
         self.setToolTip(
-            f"Transparency: {pct_text}\n"
+            plain(f"Transparency: {pct_text}\n"
             "Click: +25 %    Shift+Click / Right-Click: -25 %    (wrap)\n"
             "Alt+Click: +12.5 %    Alt+Shift+Click / Alt+Right-Click: "
-            "-12.5 %    (stop at 0 % / 100 %)"
+            "-12.5 %    (stop at 0 % / 100 %)")
         )
 
     def mousePressEvent(self, event) -> None:
@@ -1219,9 +1225,8 @@ class _ClickAbsorbingPanel(QWidget):
             self._grip_zone = QWidget(self)
             self._grip_zone.setCursor(Qt.SizeHorCursor)
             self._grip_line = QFrame(self)
-            self._grip_line.setStyleSheet(
-                f"background-color: {_T()['border']};"
-            )
+            themed_style(self._grip_line,       # FYSA: follows a theme switch
+                         lambda t: f"background-color: {t['border']};")
             self._grip_line.setAttribute(Qt.WA_TransparentForMouseEvents, True)
 
     def _in_grip(self, x: float) -> bool:
@@ -1278,7 +1283,8 @@ def _esc(s) -> str:
             .replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
-            .replace('"', "&quot;"))
+            .replace('"', "&quot;")
+            .replace("'", "&#x27;"))
 
 
 
@@ -1320,9 +1326,6 @@ class HelpBadge(QWidget):
         d = int(self._DIAM) + 2
         self.setFixedSize(d, d)
         self.setCursor(Qt.WhatsThisCursor)
-        t = _T()
-        self._col = QColor(t["fg_dim"])
-        self._col_hover = QColor(t["fg"])
         # Same look as the app's QToolTip style (theme.py).
         # Parented to the badge (still its own top-level window thanks to
         # Qt.ToolTip) so the two are deleted together.
@@ -1331,6 +1334,14 @@ class HelpBadge(QWidget):
         self._popup.setAttribute(Qt.WA_TransparentForMouseEvents)
         self._popup.setWordWrap(True)
         self._popup.setMaximumWidth(560)
+        self.apply_theme()
+
+    def apply_theme(self) -> None:
+        """FYSA: the ring and the popup in the theme's colours (also after a
+        theme switch)."""
+        t = _T()
+        self._col = QColor(t["fg_dim"])
+        self._col_hover = QColor(t["fg"])
         self._popup.setStyleSheet(
             f"QLabel {{ background-color: {t['bg']}; color: {t['fg']};"
             f"          border: 1px solid {t['border']}; padding: 3px 6px; }}"

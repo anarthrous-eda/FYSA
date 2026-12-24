@@ -2,7 +2,7 @@
 another computer or another user.
 
 Only the settings worth sharing are written, from the list below
-(:data:`SETTINGS`): theme, the aggressor / victim colours, table export, and
+(:data:`SETTINGS`): theme, colour scheme, the aggressor / victim colours, table export, and
 how What-if's Live engine re-runs. Recent designs, recent IBIS files and
 other personal state stay out. Each setting has a stable name in the file
 (``colours.aggressor``), not the name it is stored under, so the store can
@@ -30,8 +30,10 @@ from pathlib import Path
 from typing import Any
 
 from fysa import __version__
+from fysa.atomic_write import write_text
 from fysa.viewer import prefs
 from fysa.viewer.prelayout import settings_tab as whatif_prefs
+from fysa.viewer.realistic import FINISHES, MASK_COLOURS, SILK_COLOURS
 
 FORMAT = "fysa-settings"
 VERSION = 1
@@ -106,32 +108,45 @@ class Setting:
         return f"{self.group}.{self.name}"
 
 
-def _read_theme() -> str:
-    # Through prefs' store (the default format), not the theme module's
-    # QSettings(org, app), which is always the registry: so a test's INI
-    # store holds it. The app's default format is the registry anyway.
-    try:
-        mode = prefs._settings().value(prefs._THEME_QS_KEY, "dark")
-    except Exception:  # noqa: BLE001 - a preference is never worth a crash
-        return "dark"
-    return mode if mode in ("dark", "light") else "dark"
-
-
-def _write_theme(mode: str) -> None:
-    prefs._save(prefs._THEME_QS_KEY, mode)
-
-
 def _colour_setting(tag: str, label: str) -> Setting:
     return Setting("colours", tag, f"Colours: {label}",
                    lambda: prefs.load_tag_colour(tag).lower(),
                    lambda v: prefs.save_tag_colour(tag, v), _colour)
 
 
+def _view_setting(name: str, label: str, default: bool = False) -> Setting:
+    return Setting("view", name, f"View: {label}",
+                   lambda: prefs.view_option(name, default),
+                   lambda v: prefs.save_view_option(name, v), _bool, _on_off)
+
+
+def _look_setting(name: str, label: str, choices: list[tuple[str, str, str]]) -> Setting:
+    """One of the realistic board's materials."""
+    names = {key: text for key, text, _colour in choices}
+    return Setting("view", name, f"View: {label}",
+                   lambda: prefs.view_choice(name) or choices[0][0],
+                   lambda v: prefs.save_view_choice(name, v), _choice(*names), names.__getitem__)
+
+
 SETTINGS: tuple[Setting, ...] = (
-    Setting("appearance", "theme", "Theme", _read_theme, _write_theme,
-            _choice("dark", "light"), lambda v: v.capitalize()),
+    Setting("appearance", "theme", "Theme", prefs.load_theme_mode, prefs.save_theme_mode,
+            _choice(*prefs.THEME_MODES), str.capitalize),
+    Setting("appearance", "colour_scheme", "Colour scheme",
+            prefs.load_colour_scheme, prefs.save_colour_scheme,
+            _choice(*prefs.COLOUR_SCHEMES), str.capitalize),
     _colour_setting("aggressor", "aggressor"),
     _colour_setting("victim", "victim"),
+    Setting("view", "show_scale_bar", "View: scale bar",
+            prefs.load_show_scale_bar, prefs.save_show_scale_bar, _bool, _on_off),
+    _view_setting("board_origin", "board origin"),
+    _view_setting("captions", "toolbar captions"),
+    _view_setting("ortho", "orthographic 3D"),
+    _view_setting("realistic", "realistic board"),
+    _view_setting("bodies", "part bodies in 3D", True),
+    _view_setting("model_colours", "3D models in their own colours", True),
+    *(_look_setting(*args) for args in (("mask", "solder mask", MASK_COLOURS),
+                                        ("finish", "copper finish", FINISHES),
+                                        ("silk", "silkscreen", SILK_COLOURS))),
     Setting("table_export", "plain_numbers", "Table export: plain numbers",
             prefs.load_table_export_plain_numbers, prefs.save_table_export_plain_numbers,
             _bool, _on_off),
@@ -167,7 +182,7 @@ def export_settings(path: str | Path) -> Path:
     doc = {"format": FORMAT, "version": VERSION, "app": f"FYSA {__version__}",
            "exported": datetime.now().isoformat(timespec="seconds"),
            "settings": current_settings()}
-    p.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_text(p, json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
     return p
 
 

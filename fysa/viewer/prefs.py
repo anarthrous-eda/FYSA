@@ -14,10 +14,15 @@ _THEME_QS_APP = "FYSA"
 #: The application name before the rename to FYSA (the tool was TYSA).
 _LEGACY_QS_APP = "TYSA"
 _THEME_QS_KEY = "ui/theme"
+_COLOUR_SCHEME_QS_KEY = "ui/colour_scheme"
+THEME_MODES = ("dark", "light")
+COLOUR_SCHEMES = ("original", "blue")
 
 _TABLE_EXPORT_PLAIN_QS_KEY = "ui/table_export_plain_numbers"
 _TABLE_EXPORT_EXCEL_QS_KEY = "ui/table_export_excel_text"
+_SHOW_SCALE_BAR_QS_KEY = "ui/show_scale_bar"
 _RECENT_QS_KEY = "files/recent_designs"
+_ALLOWED_SHARES_QS_KEY = "files/allowed_shares"
 RECENT_MAX = 10
 
 log = logging.getLogger(__name__)
@@ -71,6 +76,46 @@ def _save(key: str, value) -> None:
         _settings().setValue(key, value)
     except Exception as e:  # noqa: BLE001
         log.debug("Could not persist preference %s (%s); ignoring.", key, e)
+
+
+def _load_choice(key: str, choices: tuple[str, ...]) -> str:
+    try:
+        value = _settings().value(key, choices[0])
+        if value in choices:
+            return value
+    except Exception as e:  # noqa: BLE001
+        log.debug("Could not read preference %s (%s), using default.", key, e)
+    return choices[0]
+
+
+def load_theme_mode() -> str:
+    return _load_choice(_THEME_QS_KEY, THEME_MODES)
+
+
+def save_theme_mode(mode: str) -> None:
+    _save(_THEME_QS_KEY, mode)
+
+
+def load_colour_scheme() -> str:
+    return _load_choice(_COLOUR_SCHEME_QS_KEY, COLOUR_SCHEMES)
+
+
+def save_colour_scheme(scheme: str) -> None:
+    _save(_COLOUR_SCHEME_QS_KEY, scheme)
+
+
+def load_allowed_shares() -> list[str]:
+    """The servers' shares the user let designs name files on."""
+    try:
+        got = _settings().value(_ALLOWED_SHARES_QS_KEY, "")
+        return [s for s in str(got or "").split("\n") if s]
+    except Exception as e:  # noqa: BLE001 - asked again
+        log.debug("Could not read the allowed shares (%s).", e)
+        return []
+
+
+def save_allowed_share(share: str) -> None:
+    _save(_ALLOWED_SHARES_QS_KEY, "\n".join(sorted({*load_allowed_shares(), share})))
 
 
 _FIND_ZOOM_QS_KEY = "ui/find_zoom_to"
@@ -250,3 +295,94 @@ def load_tag_colour(tag: str) -> str:
 
 def save_tag_colour(tag: str, colour: str) -> None:
     _save(_COLOUR_QS_KEYS[tag], colour)
+
+
+def load_section_folded(key: str) -> bool:
+    """Whether the Board sidebar's section *key* is folded away. Default: open."""
+    return _load_bool(f"ui/section_folded_{key}", False)
+
+
+def save_section_folded(key: str, folded: bool) -> None:
+    _save(f"ui/section_folded_{key}", bool(folded))
+
+
+def view_option(name: str, default: bool = False) -> bool:
+    """A remembered on / off choice of the board view: ``ortho``, ``captions``."""
+    return _load_bool("viewer/" + name, default)
+
+
+def save_view_option(name: str, on: bool) -> None:
+    _save("viewer/" + name, bool(on))
+
+
+def view_choice(name: str) -> str:
+    """A remembered choice of the board view, "" for none: ``mask``."""
+    return str(_settings().value("viewer/" + name, "") or "")
+
+
+def save_view_choice(name: str, value: str) -> None:
+    _save("viewer/" + name, value)
+
+
+def load_show_scale_bar() -> bool:
+    """Whether the 2D board view shows its scale bar. Default: yes."""
+    return _load_bool(_SHOW_SCALE_BAR_QS_KEY, True)
+
+
+def save_show_scale_bar(enabled: bool) -> None:
+    _save(_SHOW_SCALE_BAR_QS_KEY, bool(enabled))
+
+
+# --- updates ---------------------------------------------------------------------
+#
+# Updates of an installed Windows copy (fysa.updates). They belong to this
+# computer's copy, so Export Settings leaves them out.
+
+_UPDATE_CHANNEL_QS_KEY = "updates/channel"
+_UPDATE_AUTO_CHECK_QS_KEY = "updates/check_automatically"
+_UPDATE_LAST_CHECK_QS_KEY = "updates/last_check"
+_UPDATE_SKIPPED_QS_KEY = "updates/skipped_version"
+
+
+def load_update_channel() -> str:
+    """The update channel's key; Stable unless another valid one was saved."""
+    from fysa.updates import CHANNELS
+    return _load_choice(_UPDATE_CHANNEL_QS_KEY, tuple(CHANNELS))
+
+
+def save_update_channel(key: str) -> None:
+    _save(_UPDATE_CHANNEL_QS_KEY, key)
+
+
+def load_update_auto_check() -> bool:
+    """Whether an installed FYSA looks for updates by itself. Default: yes."""
+    return _load_bool(_UPDATE_AUTO_CHECK_QS_KEY, True)
+
+
+def save_update_auto_check(enabled: bool) -> None:
+    _save(_UPDATE_AUTO_CHECK_QS_KEY, bool(enabled))
+
+
+def load_update_last_check() -> float:
+    """When FYSA last looked by itself (seconds since 1970); 0 for never."""
+    try:
+        return float(str(_settings().value(_UPDATE_LAST_CHECK_QS_KEY, 0)))
+    except Exception as e:  # noqa: BLE001 - a bad setting must not stop the app
+        log.debug("Could not read the last update check (%s); taken as never.", e)
+        return 0.0
+
+
+def save_update_last_check(when: float) -> None:
+    _save(_UPDATE_LAST_CHECK_QS_KEY, float(when))
+
+
+def load_skipped_update() -> str:
+    try:
+        return str(_settings().value(_UPDATE_SKIPPED_QS_KEY, "") or "")
+    except Exception as e:  # noqa: BLE001
+        log.debug("Could not read the skipped update (%s); none skipped.", e)
+        return ""
+
+
+def save_skipped_update(version: str) -> None:
+    _save(_UPDATE_SKIPPED_QS_KEY, version)

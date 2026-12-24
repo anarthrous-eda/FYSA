@@ -114,3 +114,31 @@ def test_extract_cache_round_trip(tmp_path):
     assert again.stack_plies == first.stack_plies
     assert [c.designator for c in again.sch_components] == \
         [c.designator for c in first.sch_components]
+
+
+def test_no_dielectric_below_the_bottom_copper(sandbox):
+    """The bottom solder mask is not a gap to another conductor."""
+    rows = {r.layer_id: r for r in sandbox.extract.stackup}
+    assert rows[32].dielectric_thickness_mm == 0.0 and rows[32].dielectric_dk is None
+    assert rows[1].dielectric_thickness_mm > 0.0
+
+
+@pytest.mark.parametrize("text", ["5 furlongs", "3 lamps"])
+def test_an_unknown_unit_is_refused(text):
+    from fysa.units import parse_si_value
+    with pytest.raises(ValueError):
+        parse_si_value(text)
+
+
+def test_a_component_comment_stands_for_a_missing_parameter(sandbox):
+    from dataclasses import replace
+
+    from fysa.board import Board
+    x = sandbox.extract
+    des = x.pcb_components[0].designator
+    text = next(t for t in x.texts if t.is_designator)
+    bare = replace(x, sch_components=(), texts=(replace(
+        text, text="4k7", is_designator=False, is_comment=True, component_index=0),),
+        pcb_components=(replace(x.pcb_components[0], parameters={}), *x.pcb_components[1:]))
+    board = Board(path=sandbox.path, kind="altium", extract=bare)
+    assert board.component(des).value_text == "4k7"

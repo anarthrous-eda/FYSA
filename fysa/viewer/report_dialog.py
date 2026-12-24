@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.report import ReportSettings, build_report, write_report
+from fysa.viewer.plain_text import plain
 
 log = logging.getLogger(__name__)
 
@@ -134,7 +135,7 @@ class _Receiver(QObject):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(written[0])))
 
     def failed(self, msg: str) -> None:
-        QMessageBox.warning(self.window, "Generate Report", msg)
+        QMessageBox.warning(self.window, "Generate Report", plain(msg))
 
 
 def generate_report(window, path: str | None = None, settings: ReportSettings | None = None,
@@ -161,15 +162,15 @@ def generate_report(window, path: str | None = None, settings: ReportSettings | 
     # Reuse what the tabs have already computed (impedances, What-Ifs, the
     # coupling scan); the report computes whatever is missing.
     sims: dict = {}
-    if settings.include_noise and window.noise_tab.result is not None:
-        _p1, sims["noise"], sims["supply"] = window.noise_tab.result
-    if settings.include_si and window.si_tab.result is not None:
-        sims["si"] = window.si_tab.result
-    if settings.include_channels and window.channel_tab.result is not None:
-        sims["channels"] = window.channel_tab.result
+    if settings.include_noise and (noise := window.current_result(window.noise_tab)):
+        _p1, sims["noise"], sims["supply"] = noise
+    if settings.include_si and (si := window.current_result(window.si_tab)):
+        sims["si"] = si
+    if settings.include_channels and (channels := window.current_result(window.channel_tab)):
+        sims["channels"] = channels
     worker = _Worker(window.board, window.project, settings, rows,
-                     dict(window.whatif_tab.results), Path(path),
-                     window.coupling_tab.result, sims)
+                     window.whatif_tab.current_results(), Path(path),
+                     window.current_result(window.coupling_tab), sims)
     worker.moveToThread(thread)
     thread.started.connect(worker.run)
     receiver = _Receiver(window, open_after)

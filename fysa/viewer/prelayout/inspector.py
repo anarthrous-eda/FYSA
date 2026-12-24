@@ -12,6 +12,7 @@ them through its undo stack and refreshes this form.
 """
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -41,6 +42,8 @@ from fysa.prelayout.topology import (
     param_specs,
 )
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.live_theme import themed_style
+from fysa.viewer.plain_text import plain
 
 _FILE_FILTERS = {
     "ibis_file": "IBIS models (*.ibs *.IBS);;All files (*)",
@@ -82,13 +85,13 @@ class Inspector(QWidget):
     # --- building -----------------------------------------------------------------
 
     def _empty(self, text: str = "") -> None:
-        w = QLabel(text or "Select a block to see its parameters.\n\n"
+        w = QLabel(plain(text or "Select a block to see its parameters.\n\n"
                    "Drag blocks from the palette, or right-click the schematic. "
-                   "Wire pins by dragging from one pin to another.")
+                   "Wire pins by dragging from one pin to another."))
         w.setWordWrap(True)
         w.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         w.setContentsMargins(10, 10, 10, 10)
-        w.setStyleSheet(f"color: {_T()['fg_dim']};")
+        themed_style(w, lambda t: f"color: {t['fg_dim']};")
         self._scroll.setWidget(w)
         self._edits = {}
 
@@ -104,7 +107,7 @@ class Inspector(QWidget):
         form = QFormLayout(host)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-        title = QLabel(f"<b>{BLOCK_LABELS.get(b.type, b.type)}</b>")
+        title = QLabel(f"<b>{html.escape(BLOCK_LABELS.get(b.type, b.type))}</b>")
         form.addRow(title)
         name = QLineEdit(b.id)
         name.setToolTip("The block's name (letters, digits and _)")
@@ -125,9 +128,9 @@ class Inspector(QWidget):
             btn.clicked.connect(lambda _c=False, bid=b.id: self.choose_ibis.emit(bid))
             form.addRow("", btn)
         if summary:
-            info = QLabel(summary)
+            info = QLabel(plain(summary))
             info.setWordWrap(True)
-            info.setStyleSheet(f"color: {_T()['fg_dim']};")
+            themed_style(info, lambda t: f"color: {t['fg_dim']};")
             form.addRow(info)
         self._scroll.setWidget(host)
 
@@ -137,7 +140,7 @@ class Inspector(QWidget):
         if p.kind == "bool":
             w = QCheckBox()
             w.setChecked(bool(value))
-            w.setToolTip(tip)
+            w.setToolTip(plain(tip))
             w.toggled.connect(lambda on, bid=b.id, key=p.key: self.param_changed.emit(bid, key, on))
             self._edits[p.key] = w
             return w
@@ -145,7 +148,7 @@ class Inspector(QWidget):
             w = QComboBox()
             w.addItems(list(p.choices))
             w.setCurrentText(str(value))
-            w.setToolTip(tip)
+            w.setToolTip(plain(tip))
             w.currentTextChanged.connect(
                 lambda txt, bid=b.id, key=p.key: self.param_changed.emit(bid, key, txt))
             self._edits[p.key] = w
@@ -155,8 +158,8 @@ class Inspector(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(4)
         e = QLineEdit(_fmt(value))
-        e.setToolTip(tip + ("\n\nA unit may be typed: 2.5 in, 1.2 ns, 100 nF"
-                            if p.kind in ("float", "int") else ""))
+        e.setToolTip(plain(tip + ("\n\nA unit may be typed: 2.5 in, 1.2 ns, 100 nF"
+                            if p.kind in ("float", "int") else "")))
         if p.kind == "text" and p.key == "ibis_model":
             e.setReadOnly(True)
             e.setPlaceholderText("(Choose IBIS Model…)")
@@ -192,7 +195,7 @@ class Inspector(QWidget):
             value = coerce(p, text)
         except ValueError as e:
             edit.setStyleSheet(f"QLineEdit {{ border: 1px solid {_T()['err']}; }}")
-            edit.setToolTip(str(e))
+            edit.setToolTip(plain(str(e)))
             return
         edit.setStyleSheet("")
         if value != self.topo.block(block_id).p(p.key):

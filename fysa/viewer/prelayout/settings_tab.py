@@ -1,6 +1,6 @@
 """The What-if window's Settings tab: only what What-if mode uses.
 
-* **Appearance** - the theme (shared with board mode).
+* **Appearance** - the theme and colour scheme (shared with board mode).
 * **Simulation** and **Stimulus** - kept in the ``.whatif`` file, changed
   through the window's undo stack: engine, IBIS corner, the most runs a
   sweep may make, the time step (samples on the fastest edge, samples per
@@ -32,7 +32,9 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.prelayout.topology import CORNER_LABELS, ENGINE_LABELS, Topology
-from fysa.viewer.fypa_copies.theme import _T, current_theme_mode
+from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.live_theme import add_theme_controls, sync_theme_controls, themed_style
+from fysa.viewer.plain_text import plain
 
 _LIVE_KEY = "prelayout/live_autorun"
 _DELAY_KEY = "prelayout/live_delay_ms"
@@ -59,11 +61,9 @@ def _save(key: str, value) -> None:
 
 class WhatIfSettingsTab(QWidget):
     """See the module docstring. ``settings_changed(settings, stimulus)``
-    carries topology settings for the window to commit; ``theme_changed``
-    the theme chosen."""
+    carries topology settings for the window to commit;"""
 
     settings_changed = Signal(dict, dict)
-    theme_changed = Signal(str)
     editing_changed = Signal()
 
     def __init__(self, parent=None) -> None:
@@ -79,23 +79,17 @@ class WhatIfSettingsTab(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(scroll)
-        t = _T()
 
         def note(text: str) -> QLabel:
-            lab = QLabel(text)
+            lab = QLabel(plain(text))
             lab.setWordWrap(True)
-            lab.setStyleSheet(f"color: {t['fg_dim']};")
+            themed_style(lab, lambda t: f"color: {t['fg_dim']};")
             return lab
 
         # Appearance.
         g = QGroupBox("Appearance")
         f = QFormLayout(g)
-        self.theme = QComboBox()
-        self.theme.addItems(["Dark", "Light"])
-        self.theme.setCurrentIndex(0 if current_theme_mode() == "dark" else 1)
-        self.theme.currentIndexChanged.connect(
-            lambda i: self.theme_changed.emit("dark" if i == 0 else "light"))
-        f.addRow("Theme", self.theme)
+        self.theme, self.scheme = add_theme_controls(f)
         outer.addWidget(g)
 
         # Simulation (the file's).
@@ -182,8 +176,8 @@ class WhatIfSettingsTab(QWidget):
         # IBIS models (this computer's).
         g = QGroupBox("IBIS models - this computer")
         v = QVBoxLayout(g)
-        from fysa.board import CACHE_ROOT
-        self.cache_dir = CACHE_ROOT / "ibis"
+        from fysa.board import writable_cache_root
+        self.cache_dir = writable_cache_root() / "ibis"
         v.addWidget(note(f"Large IBIS files are indexed once; the indexes are kept in "
                          f"{self.cache_dir}"))
         row = QHBoxLayout()
@@ -240,6 +234,9 @@ class WhatIfSettingsTab(QWidget):
         self.clock.setEnabled(k == "clock")
         self.pattern.setEnabled(k == "pattern")
         self.window_ns.setEnabled(k == "step")
+
+    def apply_theme(self) -> None:
+        sync_theme_controls(self.theme, self.scheme)
 
     def values(self) -> tuple[dict, dict] | None:
         """``(settings, stimulus)`` as shown, or None (and a red outline)

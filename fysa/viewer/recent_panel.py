@@ -41,6 +41,9 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.importers.design_source import is_board_only_path, kind_of_path
+from fysa.project_file import is_setup_file
+from fysa.viewer.live_theme import themed_style
+from fysa.viewer.plain_text import plain
 from fysa.viewer.prefs import (
     add_recent_projects_listener,
     clear_recent_projects,
@@ -63,7 +66,9 @@ from fysa.viewer.fypa_copies.widgets import SidebarToggleButton
 _KIND_CHIPS: dict[str, tuple[str, str]] = {
     "altium":   ("Altium",   "#f6c1b8"),
     "kicad":    ("KiCad",    "#bcd8f0"),
+    "allegro":  ("Allegro",  "#cfe6e2"),     # a Cadence Allegro board (.brd)
     "board":    ("Board",    "#f6e2a6"),     # an Altium .PcbDoc without its project
+    "setup":    ("Project",  "#d6e9d0"),     # a design's .fysa saved anywhere
     "whatif":   ("What-if",  "#c9e8c3"),     # a pre-layout topology (.whatif)
 }
 _CHIP_FG = "#2a2a2a"
@@ -82,6 +87,8 @@ def _chip_kind(entry: dict) -> str:
         return "whatif"
     if is_board_only_path(path):
         return "board"
+    if path and is_setup_file(path):
+        return "setup"
     return kind_of_path(path)
 
 
@@ -134,17 +141,17 @@ class RecentPanel(QWidget):
     """
 
     def __init__(self, window, parent=None, *, always_expanded: bool = False,
-                 on_open=None) -> None:
+                 on_open=None, opener=None) -> None:
         """*always_expanded* (the File > Open Recent pop-up): no collapse
         strip or handle, the list fills its parent, and the launcher's
         remembered open / closed state is left alone. *on_open* is called
-        just before an entry is opened (the pop-up closes itself there)."""
+        just before an entry is opened (the pop-up closes itself there).
+        *opener* is called in place of *window*'s ``open_design``."""
         super().__init__(parent)
-        self._window = window
+        self._open_design = opener or window.open_design
         self._entries: list[dict] = []
         self._always_expanded = bool(always_expanded)
         self._on_open = on_open
-        t = _T()
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -158,18 +165,18 @@ class RecentPanel(QWidget):
         self._body.setObjectName("recentPanelBody")
         self._body.setFixedWidth(_EXPANDED_WIDTH)
         # No right border: the collapse handle beside it draws the edge.
-        self._body.setStyleSheet(
-            f"#recentPanelBody {{ background-color:{t['bg_alt']}; }}"
-        )
+        # The pop-up's list has the window's own colour.
+        ground = "bg" if self._always_expanded else "bg_alt"
+        themed_style(self._body,
+                     lambda t: f"#recentPanelBody {{ background-color:{t[ground]}; }}")
         body = QVBoxLayout(self._body)
         body.setContentsMargins(8, 8, 8, 8)
         body.setSpacing(6)
 
         header = QHBoxLayout()
         title = QLabel("Recent")
-        title.setStyleSheet(
-            f"color:{t['fg_strong']}; font-weight:600; background:transparent;"
-        )
+        themed_style(title, lambda t: (
+            f"color:{t['fg_strong']}; font-weight:600; background:transparent;"))
         header.addWidget(title)
         header.addStretch(1)
         body.addLayout(header)
@@ -207,9 +214,8 @@ class RecentPanel(QWidget):
         )
         self._empty.setWordWrap(True)
         self._empty.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        self._empty.setStyleSheet(
-            f"color:{t['fg_dim']}; font-style:italic; background:transparent;"
-        )
+        themed_style(self._empty, lambda t: (
+            f"color:{t['fg_dim']}; font-style:italic; background:transparent;"))
         body.addWidget(self._empty, 1)
 
         footer = QHBoxLayout()
@@ -248,8 +254,6 @@ class RecentPanel(QWidget):
             self._handle.hide()
             self._body.setMinimumWidth(_MIN_WIDTH)
             self._body.setMaximumWidth(16777215)
-            self._body.setStyleSheet(
-                f"#recentPanelBody {{ background-color:{t['bg']}; }}")
         else:
             self._apply_expanded(load_recent_panel_expanded())
 
@@ -280,6 +284,10 @@ class RecentPanel(QWidget):
     def entries(self) -> list[dict]:
         return list(self._entries)
 
+    def apply_theme(self) -> None:
+        """The rows again: their chips and icons use the theme's colours."""
+        self.refresh()
+
     def refresh(self) -> None:
         t = _T()
         self._entries = load_recent_projects()
@@ -296,7 +304,7 @@ class RecentPanel(QWidget):
             chip_text, chip_bg = _KIND_CHIPS.get(chip_kind,
                                                  (chip_kind or "?", "#dddddd"))
 
-            chip = QLabel(chip_text)
+            chip = QLabel(plain(chip_text))
             chip.setAlignment(Qt.AlignCenter)
             chip.setStyleSheet(
                 f"background-color:{chip_bg}; color:{_CHIP_FG};"
@@ -322,7 +330,7 @@ class RecentPanel(QWidget):
                 item.setFont(f)
                 item.setForeground(QColor(t["fg_dim"]))
                 tip += "\n\nNot found - opening it removes it from the list."
-            item.setToolTip(tip)
+            item.setToolTip(plain(tip))
             table.setItem(row, _COL_NAME, item)
 
             table.setCellWidget(row, _COL_LOAD, self._icon_button(
@@ -341,7 +349,7 @@ class RecentPanel(QWidget):
         btn.setIcon(icon)
         btn.setIconSize(QSize(16, 16))
         btn.setAutoRaise(True)
-        btn.setToolTip(tip)
+        btn.setToolTip(plain(tip))
         btn.setCursor(Qt.PointingHandCursor)
         btn.clicked.connect(lambda _c=False, r=row, cl=clean: self._open_row(r, clean=cl))
         holder = QWidget()
@@ -360,8 +368,8 @@ class RecentPanel(QWidget):
         path = Path(entry["path"])
         if not path.exists():
             QMessageBox.warning(self, "Open Recent",
-                                f"{path}\n\nis no longer there; it has been removed "
-                                "from the list.")
+                                plain(f"{path}\n\nis no longer there; it has been removed "
+                                "from the list."))
             remove_recent_project_entry(entry)
             return
         if self._on_open is not None:
@@ -369,7 +377,7 @@ class RecentPanel(QWidget):
         # Defer one tick: the open rewrites the recent list, and the refresh
         # that follows rebuilds the row widgets - including the button whose
         # click we are still inside.
-        QTimer.singleShot(0, lambda: self._window.open_design(path, clean=clean))
+        QTimer.singleShot(0, lambda: self._open_design(path, clean=clean))
 
     def _selected_rows(self) -> list[int]:
         return sorted({i.row() for i in self._table.selectionModel().selectedRows()})
@@ -415,14 +423,14 @@ class RecentPanel(QWidget):
 class RecentDialog(QDialog):
     """File > Open Recent… in the main window: the launcher's Recent list
     in a pop-up. Opening an entry closes the pop-up first, then loads it
-    into *window* the same way the launcher's panel does."""
+    into *window* the same way the launcher's panel does, or with *opener*."""
 
-    def __init__(self, window) -> None:
+    def __init__(self, window, opener=None) -> None:
         super().__init__(window)
         self.setWindowTitle("Open Recent")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.panel = RecentPanel(window, self, always_expanded=True,
-                                 on_open=self.accept)
+                                 on_open=self.accept, opener=opener)
         layout.addWidget(self.panel)
         self.resize(560, 480)

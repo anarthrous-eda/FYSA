@@ -47,6 +47,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from fysa.atomic_write import write_text
+from fysa.safe_paths import refuse_other_share
+
 FORMAT = "fysa-whatif"
 VERSION = 1
 EXTENSION = ".whatif"
@@ -392,7 +395,10 @@ def _parse_with_unit(p: Param, text: str) -> float:
     if si is None:
         # A unit we don't know with a prefix we do: "1.2ns" -> strip the base unit.
         stripped = re.sub(r"(s|Hz|F|H|V|ohm|Ω)$", "", unit)
-        si = parse_si_value(f"{m.group(1)}{stripped}") if stripped != unit else None
+        try:
+            si = parse_si_value(f"{m.group(1)}{stripped}") if stripped != unit else None
+        except ValueError:
+            si = None
     if si is None:
         raise ValueError(f"{p.label}: unknown unit {unit!r}")
     return si / p.scale
@@ -793,6 +799,10 @@ class Topology:
         except json.JSONDecodeError as e:
             raise ValueError(f"{p.name} is not valid JSON: {e}") from None
         topo = cls.from_dict(data, p.resolve())
+        for b in topo.blocks:
+            for k, v in b.params.items():
+                if v and spec(b.type, k).kind == "file":
+                    refuse_other_share(str(v), p)
         if any(b.pos is None for b in topo.blocks):
             auto_layout(topo, only_missing=True)
         return topo
@@ -803,9 +813,7 @@ class Topology:
             raise ValueError("no file to save to")
         p = p.resolve()
         text = self.to_json(relative_to=p.parent)
-        tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(text + "\n", encoding="utf-8")
-        tmp.replace(p)
+        write_text(p, text + "\n")
         # File params now resolve against the new folder: store them as written.
         self.path = p
         for b in self.blocks:

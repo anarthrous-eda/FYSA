@@ -8,15 +8,19 @@ from functools import partial
 import numpy as np
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
 from matplotlib.figure import Figure
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QHBoxLayout, QMenu, QMessageBox, QScrollArea,
     QSizePolicy, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
+from fysa.atomic_write import replacing
 from fysa.plot_style import DARK, LIGHT, draw_eye, style_axes
+from fysa.spreadsheet import excel_text
+from fysa.viewer import prefs
 from fysa.viewer.fypa_copies.theme import _T, current_theme_mode
+from fysa.viewer.plain_text import plain
 from fysa.viewer.plot_controls import (
     CursorButton, ElidedLabel, GraphCanvas, Inspector, RouteStrip, swatch, tool_icon,
 )
@@ -74,6 +78,18 @@ class PlotCanvas(QWidget):
     def series(self) -> list:
         return self.grids or self.visible
 
+    def apply_theme(self) -> None:
+        """Refresh the workbench in place when FYSA changes brightness or colour scheme."""
+        previous = self._mode
+        self._mode = current_theme_mode()
+        self._style()
+        if self._mode != previous:
+            if self.traces:
+                self._lines(keep=True)
+            else:
+                self._restyle()
+                self._read()
+
     def axes(self, i: int = 0):
         return self._axes[i]
 
@@ -101,7 +117,7 @@ class PlotCanvas(QWidget):
                                 ("plus", "Zoom in at cursor", partial(self._zoom, 0.5)),
                                 ("fit", "Fit graph", self.nav.home)):
             action = self.tools.addAction("")
-            action.setToolTip(tip)
+            action.setToolTip(plain(tip))
             action.triggered.connect(slot)
             self._icons.append((icon, action))
         self.panel = QToolButton()
@@ -121,8 +137,11 @@ class PlotCanvas(QWidget):
         menu.addSeparator()
         for action in self.nav.actions():
             if action.text() == "Save":
-                menu.addAction(action.icon(), "Save graph…", self._save)
+                menu.addAction("Save graph…", self._save)
             else:
+                # Matplotlib's built-in icons are tinted only at construction.
+                # Keep its navigation actions and history across live theme changes.
+                action.setIconVisibleInMenu(False)
                 menu.addAction(action)
         self.more.setMenu(menu)
         self.more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -217,18 +236,6 @@ class PlotCanvas(QWidget):
         self.split.setIcon(tool_icon("split", p.label))
         self.panel.setIcon(tool_icon("panel", p.label))
         self.panel.setIconSize(QSize(16, 16))
-
-    def changeEvent(self, event) -> None:  # noqa: N802
-        super().changeEvent(event)
-        if (event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange)
-                and hasattr(self, "_mode") and self._mode != current_theme_mode()):
-            self._mode = current_theme_mode()
-            self._style()
-            if self._axes:
-                if self.traces:
-                    self._lines(keep=True)
-                else:
-                    self._restyle()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -515,7 +522,7 @@ class PlotCanvas(QWidget):
             label = tr.name if len(tr.name) <= 30 else tr.name[:14] + "…" + tr.name[-12:]
             colour = self.colours.grid if i in self.hidden else self._colour(tr)
             a = self.key.addAction(swatch(colour, tr.style), label.replace("&", "&&"))
-            a.setToolTip(f"Show or hide {tr.name}")
+            a.setToolTip(plain(f"Show or hide {tr.name}"))
             a.setCheckable(True)
             a.setChecked(i not in self.hidden)
             if i in self.hidden:
@@ -853,7 +860,7 @@ class PlotCanvas(QWidget):
             hint = f"Move {'AB'[i]}. Right-click for a trace's maximum or minimum."
             if i in self._jumps:
                 hint = self._jump_reading(i)[0] + "\n" + hint
-            button.setToolTip(hint)
+            button.setToolTip(plain(hint))
         p = self.colours
         values = []
         if self.compact:
@@ -1008,24 +1015,27 @@ class PlotCanvas(QWidget):
                                                      "CSV (*.csv)")
         if path:
             try:
-                with open(path, "w", encoding="utf-8-sig", newline="") as stream:
+                with replacing(path, "w", encoding="utf-8-sig", newline="") as stream:
                     self.write_csv(stream)
             except OSError as exc:
-                QMessageBox.warning(self, "Export graph data", str(exc))
+                QMessageBox.warning(self, "Export graph data", plain(exc))
 
     def write_csv(self, stream) -> None:
         """Use the original coordinates even when visible traces have different grids."""
         out = csv.writer(stream)
+        label = excel_text if prefs.load_table_export_excel_text() else str
         x = f"{self._x_label} ({self._xunit})"
         y = f"{self._y_label} ({self._unit})"
         if self.grids:
             gx, gy = self.grids[0].x, self.grids[0].y
-            out.writerow([x, y, *(f"{g.name} ({g.unit})" if g.unit else g.name for g in self.grids)])
+            headings = [f"{g.name} ({g.unit})" if g.unit else g.name for g in self.grids]
+            out.writerow([label(x), label(y), *map(label, headings)])
             for j, yj in enumerate(gy):
                 for i, xi in enumerate(gx):
                     out.writerow([xi, yj, *(g.values[j, i] for g in self.grids)])
         else:
-            out.writerow(["Trace", x, "End " + x, y])
+            out.writerow(["Trace", label(x), label("End " + x), label(y)])
             for tr in self.visible:
+                name = label(tr.name)
                 for i, xi in enumerate(tr.x):
-                    out.writerow([tr.name, xi, tr.ends[i] if tr.ends is not None else "", tr.y[i]])
+                    out.writerow([name, xi, tr.ends[i] if tr.ends is not None else "", tr.y[i]])
