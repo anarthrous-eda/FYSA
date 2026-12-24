@@ -152,6 +152,7 @@ def plot_result(res, path: Path) -> None:
     import matplotlib
     matplotlib.use("Agg")
     from matplotlib.figure import Figure
+    from fysa.plot_style import print_style
     fig = Figure(figsize=(9, 5), layout="constrained")
     ax = fig.add_subplot(1, 1, 1)
     for cr in res.cases:
@@ -166,10 +167,8 @@ def plot_result(res, path: Path) -> None:
     ax.set_xlabel("Time (ns)")
     ax.set_ylabel("V")
     ax.set_title(res.name)
-    ax.grid(True, alpha=0.4)
-    if ax.get_legend_handles_labels()[0]:
-        ax.legend(fontsize=7)
-    fig.savefig(path, dpi=130)
+    print_style(ax)
+    fig.savefig(path, dpi=130, bbox_inches="tight")
 
 
 def _schematic_png(topo: Topology, summaries: dict[str, str]) -> bytes | None:

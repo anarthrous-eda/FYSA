@@ -181,6 +181,13 @@ def test_eye_and_waveform_views(win):
     assert "RX.in" in checked and "TX.out" in checked
     r.draw_eye()
     assert r.eye_plot.axes().get_title().startswith("RX.in")
+    assert r.eye_plot.grids[0].name == "Bin count"
+    assert len(r.wave_plot.traces) >= 2
+    r.wave_plot.split.trigger()
+    r.wave_plot.jump(0, 0, True)
+    assert r.wave_plot.current.y == max(r.wave_plot.traces[0].y)
+    r.pair_mode.setCurrentIndex(1)
+    assert any(tr.name.endswith(" Vcm") for tr in r.wave_plot.traces)
     r.table.selectRow(0)
     assert r.highlight == 0
 

@@ -40,7 +40,8 @@ from PySide6.QtWidgets import (
 
 from fysa.prelayout.run import RunResult
 from fysa.viewer.fypa_copies.theme import _T
-from fysa.viewer.plotting import SERIES, PlotCanvas, style_axes
+from fysa.viewer.plot_data import Trace, quantity
+from fysa.viewer.plotting import PlotCanvas
 
 _STYLES = ("-", "--", ":", "-.")
 
@@ -206,52 +207,38 @@ class ResultsPanel(QWidget):
         if res is None:
             return
         probes = self._checked()
-        self.wave_plot.clear()
-        ax = self.wave_plot.axes()
         legs = self.pair_mode.currentIndex() == 1
-        drew = False
-        units_ns = True
+        traces = []
         for ci, cr in enumerate(res.cases):
             if cr.error:
                 continue
-            colour = SERIES[ci % len(SERIES)]
-            faded = self.highlight is not None and ci != self.highlight
-            alpha = 0.25 if faded else 1.0
-            lw = 0.8 if faded else (1.6 if self.highlight == ci else 1.1)
-            t = cr.t * (1e9 if units_ns else 1.0)
+            alpha = 0.25 if self.highlight is not None and ci != self.highlight else 1.0
+            t = cr.t * 1e9
             for pi, label in enumerate(probes):
                 pr = cr.probes.get(label)
                 if pr is None:
                     continue
-                style = _STYLES[pi % len(_STYLES)]
-                tag = f"{label} - {cr.case.label}" if len(res.cases) > 1 else label
+                tag = f"{label} · {cr.case.label}" if len(res.cases) > 1 else label
+                values = [(tag + (" (Vdiff)" if pr.diff else ""), pr.v)]
                 if pr.diff and legs and pr.vp is not None and pr.vn is not None:
-                    ax.plot(t, pr.vp, style, color=colour, lw=lw, alpha=alpha, label=f"{tag} P")
-                    ax.plot(t, pr.vn, style, color=colour, lw=lw * 0.8, alpha=alpha * 0.8,
-                            label=f"{tag} N")
-                    ax.plot(t, pr.vcm, ":", color=colour, lw=lw, alpha=alpha, label=f"{tag} Vcm")
-                else:
-                    ax.plot(t, pr.v, style, color=colour, lw=lw, alpha=alpha,
-                            label=tag + (" (Vdiff)" if pr.diff else ""))
-                drew = True
-        if self.thr_box.isChecked():
-            t_ = _T()
-            for label in probes:
-                thr = self.thresholds.get(label)
-                if thr is None or (thr[2] and legs):
-                    continue
-                for y in thr[:2]:
-                    ax.axhline(y, color=t_["warn"], lw=0.8, ls="--", alpha=0.8)
-        if not drew:
+                    values = [(tag + " P", pr.vp), (tag + " N", pr.vn), (tag + " Vcm", pr.vcm)]
+                for leg, (name, wave) in enumerate(values):
+                    if wave is None:
+                        continue
+                    style = _STYLES[(pi + leg) % len(_STYLES)]
+                    traces.append(Trace(name, t, wave, ci if len(res.cases) > 1 else pi,
+                                        style, alpha=alpha, emphasis=self.highlight == ci))
+        if not traces:
             self.wave_plot.clear("Tick probes on the left to plot them")
             return
-        ax.set_xlabel("Time (ns)")
-        ax.set_ylabel("V")
-        n_lines = len(ax.get_lines())
-        if n_lines <= 16:
-            ax.legend(fontsize=7, loc="best")
-        style_axes(ax, self.wave_plot.figure)
-        self.wave_plot.draw()
+        levels = set()
+        if self.thr_box.isChecked():
+            for label in probes:
+                thr = self.thresholds.get(label)
+                if thr is not None and not (thr[2] and legs):
+                    levels.update(y for y in thr[:2] if np.isfinite(y))
+        self.wave_plot.set_traces(f"{res.name} · {len(res.cases)} runs", traces,
+                                  y_label="Voltage", unit="V", levels=sorted(levels))
 
     def draw_eye(self) -> None:
         res = self.result
@@ -278,22 +265,16 @@ class ResultsPanel(QWidget):
         except ValueError as e:
             self.eye_plot.clear(str(e))
             return
-        ax = self.eye_plot.axes()
-        x0, x1, y0, y1 = ed.extent
-        counts = np.log1p(ed.counts.astype(float))
-        ax.imshow(counts, origin="lower", aspect="auto", extent=(x0, x1, y0, y1),
-                  cmap="inferno", interpolation="nearest")
-        thr = self.thresholds.get(rx)
-        if thr is not None:
-            for y in thr[:2]:
-                ax.axhline(y, color=_T()["warn"], lw=1.0, ls="--")
-        ax.set_xlabel("UI")
-        ax.set_ylabel("V" + (" (Vp - Vn)" if pr.diff else ""))
-        ax.set_title(f"{rx} - {cr.case.label}", fontsize=9)
-        style_axes(ax, self.eye_plot.figure)
-        self.eye_plot.draw()
+        thresholds = self.thresholds.get(rx)
+        m = next((m for m in cr.metrics if m.probe == rx), None)
+        metrics = []
+        if m is not None:
+            metrics = [f"Height {quantity(m.eye_height_v, 'V')}",
+                       f"Width {quantity(m.eye_width_ui, 'UI')}"]
+        self.eye_plot.set_eye(f"{rx} · {cr.case.label}", ed, differential=pr.diff,
+                               thresholds=thresholds[:2] if thresholds else (), metrics=metrics)
 
-    # --- table --------------------------------------------------------------------
+    # --- results table ---------------------------------------------------------
 
     def _fill_table(self) -> None:
         res = self.result

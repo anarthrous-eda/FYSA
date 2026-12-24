@@ -37,7 +37,8 @@ from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.kpi import KpiStrip, status_item
-from fysa.viewer.plotting import SERIES, PlotCanvas
+from fysa.viewer.plot_data import Trace
+from fysa.viewer.plotting import PlotCanvas
 from fysa.viewer.sim_worker import BackgroundRun
 
 log = logging.getLogger(__name__)
@@ -159,6 +160,8 @@ class _SimTab(QWidget):
         self.result = None
         self.status.setText("Not run yet.")
         self.kpi.clear()
+        for plot in self.findChildren(PlotCanvas):
+            plot.clear()
 
     def statuses(self) -> dict[str, str]:
         """Net -> PASS / WARN / FAIL from this tab's last run (for colouring
@@ -317,7 +320,12 @@ class NoiseTab(_SimTab):
                                 f"{eng(data.peak_victim_v, 'V')}.")
             return
         self.result = data
+        self.whatif_result = None
+        self.whatif_plot.clear("Run a what-if to compare receiver waveforms.")
         p1, noise, sup = data
+        if not noise.victims:
+            self.wave_plot.clear("No victims in this run.")
+            self.spec_plot.clear("No victims in this run.")
         # The noise run made a fresh Phase 1 scan: the Coupling tab shows it too.
         self.main.coupling_tab._on_done(p1)
         budgets = {b.victim: b for b in sup.budgets}
@@ -391,28 +399,20 @@ class NoiseTab(_SimTab):
             return
         if v.aggressors:
             self.pairPicked.emit(v.aggressors[0].aggressor, v.victim)
-        ax = self.wave_plot.axes()
-        self.wave_plot.clear()
-        ax = self.wave_plot.axes()
-        if v.t.size:
-            ax.plot(v.t * 1e9, v.v_victim * 1e3, color=SERIES[1], lw=1.0,
-                    label="worst pin on the victim")
-            ax.plot(v.t * 1e9, v.v_rx * 1e3, color=SERIES[0], lw=1.4,
-                    label=f"receiver {v.receiver_pin or ''}")
-            ax.set_xlabel("Time (ns), one clock period")
-            ax.set_ylabel("Crosstalk (mV)")
-            ax.set_title(f"{v.victim}: every aggressor's edges aligned")
-            ax.legend(loc="upper right", fontsize=8)
-        self.wave_plot.draw()
-        self.spec_plot.clear()
-        ax = self.spec_plot.axes()
-        if v.spec_f.size > 1:
-            ax.semilogy(v.spec_f[1:] / 1e6, np.maximum(2 * v.spec_v[1:], 1e-15) * 1e6,
-                        color=SERIES[0], marker=".", lw=0.8)
-            ax.set_xlabel("Frequency (MHz)")
-            ax.set_ylabel("Amplitude at the receiver (µV)")
-            ax.set_title("Crosstalk spectrum (clock harmonics)")
-        self.spec_plot.draw()
+        ns = v.t * 1e9
+        self.wave_plot.set_traces(
+            f"{v.victim} · Aligned edges", [
+                Trace("Worst victim pin", ns, v.v_victim * 1e3),
+                Trace(f"Receiver {v.receiver_pin or ''}", ns, v.v_rx * 1e3, 1)],
+            y_label="Crosstalk", unit="mV", split=True, separate_scales=True,
+            metrics=[f"Victim peak {eng(v.peak_victim_v, 'V')}",
+                     f"Receiver peak {eng(v.peak_rx_v, 'V')}"])
+        self.spec_plot.set_traces(
+            f"{v.victim} · Clock harmonics", [
+                Trace(f"Receiver {v.receiver_pin or ''}", v.spec_f[1:] / 1e6,
+                      2 * v.spec_v[1:] * 1e6, 1)],
+            x_label="Frequency", x_unit="MHz", y_label="Amplitude", unit="µV",
+            spectrum=True, metrics=["Log amplitude · DC excluded"])
         rows, keys = [], []
         if b is not None:
             for i, ln in enumerate(b.lines):
@@ -440,17 +440,13 @@ class NoiseTab(_SimTab):
         if r is None:
             return
         base, _b = self._find(r.victim)
-        self.whatif_plot.clear()
-        ax = self.whatif_plot.axes()
+        traces = []
         if base is not None and base.t.size:
-            ax.plot(base.t * 1e9, base.v_rx * 1e3, color=SERIES[1], lw=1.0, label="base")
+            traces.append(Trace("Base", base.t * 1e9, base.v_rx * 1e3, 1))
         if r.t.size:
-            ax.plot(r.t * 1e9, r.v_rx * 1e3, color=SERIES[2], lw=1.4, label=r.whatif)
-        ax.set_xlabel("Time (ns)")
-        ax.set_ylabel("Crosstalk at the receiver (mV)")
-        ax.set_title(r.victim)
-        ax.legend(loc="upper right", fontsize=8)
-        self.whatif_plot.draw()
+            traces.append(Trace(r.whatif or "What-if", r.t * 1e9, r.v_rx * 1e3, 0, "--"))
+        self.whatif_plot.set_traces(f"{r.victim} · Receiver {r.receiver_pin or ''}", traces,
+                                    y_label="Crosstalk", unit="mV")
 
 
 # --- SI (Phase 4) -------------------------------------------------------------------
@@ -520,6 +516,9 @@ class SITab(_SimTab):
     def _on_done(self, res) -> None:
         self.result = res
         rows, keys = [], []
+        if not res.nets:
+            self.wave_plot.clear("No nets in this run.")
+            self.eye_plot.clear("No nets in this run.")
         for r in res.nets:
             mono = all(q.monotonic for q in r.receivers)
             rows.append([
@@ -585,39 +584,42 @@ class SITab(_SimTab):
         if r is None:
             return
         self.netPicked.emit(r.nets[0])
-        self.wave_plot.clear()
-        ax = self.wave_plot.axes()
+        n = len(r.t) // 2
+        t = r.t[:n] * 1e9
+        waves = []
         for i, (pin, v) in enumerate(r.waves.items()):
-            n = len(r.t) // 2
-            ax.plot(r.t[:n] * 1e9, v[:n], color=SERIES[i % len(SERIES)], lw=1.2, label=pin)
+            waves.append(Trace(pin, t, v[:n], i))
             if pin in r.waves_terminated:
-                ax.plot(r.t[:n] * 1e9, r.waves_terminated[pin][:n],
-                        color=SERIES[i % len(SERIES)], lw=1.0, ls="--",
-                        label=f"{pin}, {r.suggested_r:g} Ω series")
-        ax.set_xlabel("Time (ns)")
-        ax.set_ylabel("Receiver (V)")
-        ax.set_title(f"{r.net}: rising edge from {r.driver}")
-        if r.waves:
-            ax.legend(fontsize=8)
-        self.wave_plot.draw()
-        self.eye_plot.clear("" if r.eye_wave.size else
-                            "Eyes are drawn for the 20 nets with the most overshoot.")
+                waves.append(Trace(f"{pin} · {r.suggested_r:g} Ω series", t,
+                                   r.waves_terminated[pin][:n], i, "--"))
+        metrics = [f"Overshoot {r.worst_overshoot * 100:.2f}%",
+                   f"Flight time {eng(r.delay_s, 's')}"]
+        if r.overshoot_terminated is not None:
+            metrics.append(f"Terminated {r.overshoot_terminated * 100:.3g}%")
+        if self.result.settings.rx_clamps:
+            metrics.append("Receiver clamp estimate enabled")
+        self.wave_plot.set_traces(f"{r.net} · Rising edge from {r.driver}", waves,
+                                  y_label="Receiver", unit="V", metrics=metrics)
         if r.eye_wave.size:
-            _draw_eye(self.eye_plot, r.eye_wave, r.eye_spu, f"{r.net} at the clock rate")
+            _draw_eye(self.eye_plot, r.eye_wave, r.eye_spu, f"{r.net} at the clock rate", r.eye)
+        else:
+            self.eye_plot.clear("Eyes are drawn for the 20 nets with the most overshoot.")
 
 
-def _draw_eye(plot: PlotCanvas, wave: np.ndarray, spu: int, title: str) -> None:
+def _draw_eye(plot: PlotCanvas, wave: np.ndarray, spu: int, title: str, measured,
+              differential: bool = False) -> None:
     from fysa.sim.eye import eye_diagram
-    ed = eye_diagram(wave, spu, max_traces=0)
-    ax = plot.axes()
-    # The density draws every trace as a line (fysa.sim.eye), so no trace
-    # overlay is needed to make fast edges read.
-    ax.imshow(np.log1p(ed.counts), origin="lower", aspect="auto", extent=ed.extent,
-              cmap="magma")
-    ax.set_xlabel("Time (UI)")
-    ax.set_ylabel("Voltage (V)")
-    ax.set_title(title)
-    plot.draw()
+    try:
+        ed = eye_diagram(wave, spu, max_traces=0)
+    except ValueError as exc:
+        plot.clear(str(exc))
+        return
+    metrics = []
+    if measured is not None:
+        metrics = [f"Height {eng(measured.height_v, 'V')}", f"Width {measured.width_ui:.3g} UI"]
+        if np.isfinite(measured.crossing_jitter_ui_pp):
+            metrics.append(f"Jitter p-p {measured.crossing_jitter_ui_pp:.3g} UI")
+    plot.set_eye(title, ed, differential=differential, metrics=metrics)
 
 
 # --- Channels (Phase 5) ---------------------------------------------------------------
@@ -692,6 +694,9 @@ class ChannelTab(_SimTab):
     def _on_done(self, res) -> None:
         self.result = res
         rows, keys = [], []
+        if not res.channels:
+            self.sp_plot.clear("No channels in this run.")
+            self.eye_plot.clear("No channels in this run.")
         for c in res.channels:
             zr = c.zdiff_range
             rows.append([
@@ -748,26 +753,30 @@ class ChannelTab(_SimTab):
             return
         self.netPicked.emit(c.nets[0])
         self._describe(c)
-        self.eye_plot.clear()
+        pair = c.kind == "pair"
         if c.eye_wave.size:
             _draw_eye(self.eye_plot, c.eye_wave, c.eye_spu,
-                      f"{c.name} at {eng(c.data_rate, 'b/s')}")
-        self.sp_plot.clear()
-        ax = self.sp_plot.axes()
+                      f"{c.name} at {eng(c.data_rate, 'b/s')}", c.eye, pair)
+        else:
+            self.eye_plot.clear("No eye waveform for this channel.")
+        traces = []
         if c.freqs.size:
-            ax.plot(c.freqs / 1e9, 20 * np.log10(np.maximum(np.abs(c.sdd21), 1e-12)),
-                    color=SERIES[0], label="insertion (Sdd21)" if c.kind == "pair" else "S21")
-            ax.plot(c.freqs / 1e9, 20 * np.log10(np.maximum(np.abs(c.sdd11), 1e-12)),
-                    color=SERIES[1], label="return (Sdd11)" if c.kind == "pair" else "S11")
-            if c.scd21.size:
-                ax.plot(c.freqs / 1e9, 20 * np.log10(np.maximum(np.abs(c.scd21), 1e-12)),
-                        color=SERIES[3], lw=1.0, ls="--", label="mode conversion (Scd21)")
-            ax.axvline(c.data_rate / 2e9, color=_T()["fg_dim"], ls=":", lw=1)
-            ax.set_xlabel("Frequency (GHz)")
-            ax.set_ylabel("dB")
-            ax.set_title(f"{c.name}: bare interconnect")
-            ax.legend(fontsize=8)
-        self.sp_plot.draw()
+            ghz = c.freqs / 1e9
+            for label, values, colour, style in [
+                ("Sdd21 · Insertion" if pair else "S21", c.sdd21, 0, "-"),
+                ("Sdd11 · Return" if pair else "S11", c.sdd11, 1, "-"),
+                ("Scd21 · Conversion", c.scd21, 2, "--"),
+            ]:
+                if values.size:
+                    db = 20 * np.log10(np.maximum(np.abs(values), 1e-12))
+                    traces.append(Trace(label, ghz, db, colour, style))
+        nyquist = c.data_rate / 2e9
+        ref = f"Nyquist {nyquist:g} GHz"
+        self.sp_plot.set_traces(
+            f"{c.name} · Bare interconnect", traces, x_label="Frequency", x_unit="GHz",
+            y_label="Magnitude", unit="dB", separate_scales=True,
+            landmarks=[(ref, nyquist)], vertical=[(nyquist, ref)],
+            metrics=[ref, f"Insertion loss {c.il_db_nyquist:.3g} dB at Nyquist"])
 
     def _describe(self, c) -> None:
         """What the channel was run with and each check behind its verdict."""

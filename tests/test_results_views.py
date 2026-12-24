@@ -175,6 +175,13 @@ def test_path_plot_and_cursor_mark_the_board(window, qapp):
     assert x0 <= px <= x1 and y0 <= py <= y1
     tab._on_plot_leave()
     assert window.canvas.probe_point is None
+    tab.path_plot.jump(0, 0, True)
+    point = p.point_at(tab.path_plot.current.x)
+    assert window.canvas.probe_point == pytest.approx(point[:2])
+    tab.path_plot._leave(None)
+    assert window.canvas.probe_point is not None
+    tab.path_plot.pin.click()
+    assert window.canvas.probe_point is None
 
 
 def test_board_colour_modes(window):

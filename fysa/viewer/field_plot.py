@@ -10,10 +10,14 @@ impedance was computed from, not a sketch of it.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 import numpy as np
 
+from fysa.plot_style import FIELD_MAP
 from fysa.solver2d.board_xsec import STRIPLINE, TraceSection
 from fysa.solver2d.fem import FieldSolution
+from fysa.viewer.plot_data import Grid
 
 COPPER = "#e8955a"
 COPPER_EDGE = "#3a1a08"
@@ -108,7 +112,15 @@ def field_line_seeds(ts: TraceSection, sol: FieldSolution, gx: np.ndarray, gy: n
     return np.concatenate(out) if out else np.empty((0, 2))
 
 
-def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = ""):
+@dataclass
+class FieldLayers:
+    grids: list[Grid] = field(default_factory=list)
+    contours: list = field(default_factory=list)
+    streamlines: list = field(default_factory=list)
+
+
+def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
+               *, layers: FieldLayers | None = None):
     """Draw *sol* on *ax*; returns the colour mappable (for a colour bar)."""
     import matplotlib.tri as mtri
     from matplotlib.colors import LogNorm
@@ -130,6 +142,10 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = ""):
     Ex = np.ma.filled(mtri.LinearTriInterpolator(tri, nex)(X, Y).astype(float), np.nan)
     Ey = np.ma.filled(mtri.LinearTriInterpolator(tri, ney)(X, Y).astype(float), np.nan)
     E = np.hypot(Ex, Ey)
+    if layers is not None:
+        # Probe the solution before applying the colour limits or filling masked copper.
+        phi = np.ma.filled(mtri.LinearTriInterpolator(tri, sol.phi)(X, Y), np.nan)
+        layers.grids.extend([Grid("|E|", gx, gy, E, "V/mm"), Grid("Potential", gx, gy, phi, "V")])
 
     finite = E[np.isfinite(E) & (E > 0)]
     vmax = float(np.percentile(finite, 99.7)) if finite.size else 1.0
@@ -139,22 +155,28 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = ""):
     # leave a dark fringe along the copper's faces.
     shade = np.clip(np.where(np.isfinite(E), E, vmax), vmax * 2e-3, None)
     img = ax.imshow(shade, origin="lower",
-                    extent=(x0, x1, y0, y1), cmap="plasma", norm=norm,
+                    extent=(x0, x1, y0, y1), cmap=FIELD_MAP, norm=norm,
                     interpolation="bilinear", aspect="equal", zorder=0)
 
     lo = min(0.0, *sol.volts)
     hi = max(0.0, *sol.volts)
     if hi > lo:
         levels = np.linspace(lo, hi, 15)[1:-1]
-        ax.tricontour(tri, sol.phi, levels=levels, colors="white", linewidths=0.6,
-                      alpha=0.3, zorder=2)
+        contours = ax.tricontour(tri, sol.phi, levels=levels, colors="white", linewidths=0.6,
+                                 alpha=0.32, zorder=2)
+        if layers is not None:
+            layers.contours.append(contours)
     ok = np.isfinite(Ex) & np.isfinite(Ey)
     seeds = field_line_seeds(ts, sol, gx, gy, Ex, Ey)
     if ok.any() and len(seeds):
+        before = set(ax.get_children())
         ax.streamplot(gx, gy, np.ma.masked_where(~ok, Ex), np.ma.masked_where(~ok, Ey),
                       start_points=seeds, integration_direction="forward",
                       broken_streamlines=False, color=(1, 1, 1, 0.5), linewidth=0.6,
                       arrowsize=0.5, zorder=3)
+        if layers is not None:
+            # Matplotlib attaches the arrow patches separately from the streamlines.
+            layers.streamlines.extend(a for a in ax.get_children() if a not in before)
 
     # Dielectric interfaces inside the window (not the planes themselves).
     edges = sorted({y for s in xs.slabs for y in (s.y0, s.y1)

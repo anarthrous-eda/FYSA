@@ -133,6 +133,7 @@ class _PathOwner(QObject):
 
     def _on_failed(self, msg: str) -> None:
         self.tab.profile = None
+        self.tab.path_plot.clear("No path results.")
         self.tab.path_note.setText(f"Path failed: {msg}")
 
     def _on_finished(self) -> None:
@@ -353,9 +354,8 @@ class ImpedanceTab(QWidget):
         pl.setContentsMargins(0, 0, 0, 0)
         self.path_plot = PlotCanvas()
         self.path_plot.clear("Pick a row to see its net's impedance along the path.")
-        self.path_plot.canvas.mpl_connect("motion_notify_event", self._on_plot_move)
-        self.path_plot.canvas.mpl_connect("axes_leave_event", self._on_plot_leave)
-        self.path_plot.canvas.mpl_connect("figure_leave_event", self._on_plot_leave)
+        self.path_plot.probe.connect(self.probe_at)
+        self.path_plot.probeLeft.connect(self._on_plot_leave)
         pl.addWidget(self.path_plot, 1)
         self.path_note = QLabel("")
         self.path_note.setWordWrap(True)
@@ -603,6 +603,8 @@ class ImpedanceTab(QWidget):
             t.pop("fallback_ohm", None)
         self.project.targets = t
         self._evaluate()
+        if self.profile is not None:
+            self._show_profile(self.profile)
         self.targetsChanged.emit()
 
     def edit_class_targets(self) -> None:
@@ -613,6 +615,8 @@ class ImpedanceTab(QWidget):
             return
         dlg.apply()
         self.targetsChanged.emit()
+        if self.profile is not None:
+            self._show_profile(self.profile)
         if self.rows:
             # A class that became differential needs its pair impedances.
             self.compute()
@@ -664,6 +668,8 @@ class ImpedanceTab(QWidget):
 
     def _start_path(self, nets: tuple[str, ...]) -> None:
         self._profile_for = nets
+        self.profile = None
+        self.path_plot.clear("Computing path…")
         self.path_note.setText(f"Working out the path of {' / '.join(nets)}…")
         self.path_runner.start(_path_job, board=self.board, project=self.project,
                                nets=list(nets))
@@ -674,10 +680,9 @@ class ImpedanceTab(QWidget):
     def _show_profile(self, p) -> None:
         import numpy as np
 
-        from fysa.viewer.fypa_copies.theme import _T
-        from fysa.viewer.plotting import SERIES
+        from fysa.viewer.plot_data import Trace
+
         self.profile = p
-        self.path_plot.clear()
         if p is None:
             self.path_plot.clear("This net has no active pin or connector to start from.")
             self.path_note.setText("")
@@ -686,31 +691,29 @@ class ImpedanceTab(QWidget):
             self.path_plot.clear("No routed path joins the net's two ends.")
             self.path_note.setText(" ".join(p.notes))
             return
-        ax = self.path_plot.axes()
-        what = "Zdiff" if p.is_pair else "Z0"
-        xs, zs = [], []
-        for s in p.sections:
-            if s.kind == "via":
-                ax.axvline(s.start_mm, color=_T()["fg_dim"], ls=":", lw=1)
-                continue
-            xs += [s.start_mm, s.end_mm, np.nan]
-            zs += [s.z, s.z, np.nan]
-        ax.plot(xs, zs, color=SERIES[0], lw=2.0, label=f"{what} of each section (field solver)")
+        what = "Zdiff" if p.is_pair else "Z₀"
+        sections = [s for s in p.sections if s.kind != "via"]
+        vias = [s for s in p.sections if s.kind == "via"]
+        markers = [((s.start_mm + s.end_mm) / 2, f"Via {i}") for i, s in enumerate(vias, 1)]
+        traces = []
+        if sections:
+            traces.append(Trace(f"Section {what}", np.array([s.start_mm for s in sections]),
+                                np.array([s.z for s in sections]),
+                                ends=np.array([s.end_mm for s in sections]), emphasis=True))
         if p.tdr_z.size:
-            sel = (p.tdr_d >= -0.5) & (p.tdr_d <= p.length_mm + 0.5)
-            ax.plot(p.tdr_d[sel], p.tdr_z[sel], color=SERIES[1], lw=1.2,
-                    label=f"TDR, {p.rise_s * 1e12:g} ps edge")
+            sel = (p.tdr_d >= 0) & (p.tdr_d <= p.length_mm)
+            traces.append(Trace(f"TDR · {p.rise_s * 1e12:g} ps", p.tdr_d[sel], p.tdr_z[sel], 1))
         target = self._target_of(p.nets[0])
+        band = None
         if target is not None and target.diff == p.is_pair:
-            lo, hi = target.window
-            ax.axhspan(lo, hi, color=SERIES[2], alpha=0.12,
-                       label=f"target {target.z_ohm:g} Ω ± {target.tol_pct:g} %")
-        ax.set_xlabel(f"Distance from {p.tx} (mm); dotted lines are vias")
-        ax.set_ylabel(f"{what} (Ω)")
-        ax.set_title(f"{p.name}: {p.tx} to {p.rx}")
-        ax.set_xlim(0.0, max(p.length_mm, 1e-3))
-        ax.legend(fontsize=8, loc="best")
-        self.path_plot.draw()
+            band = (*target.window, f"{target.z_ohm:g} Ω ± {target.tol_pct:g}%")
+        self.path_plot.set_traces(
+            f"{p.name}    {p.tx} → {p.rx}", traces, x_label=f"Distance from {p.tx}",
+            x_unit="mm", y_label=what, unit="Ω", route=p.sections, band=band, vertical=markers,
+            landmarks=[(f"{label} · {x:.3g} mm", x) for x, label in markers],
+            xlim=(0.0, max(p.length_mm, 1e-3)),
+            metrics=[f"{p.length_mm:.2f} mm  ·  {p.delay_s * 1e12:.0f} ps", f"{len(vias)} vias"])
+
         zr, tr = p.z_range, p.tdr_range
         parts = [f"{p.length_mm:.1f} mm, {p.delay_s * 1e12:.0f} ps, "
                  f"{sum(1 for s in p.sections if s.kind == 'via')} via(s)."]
@@ -728,12 +731,6 @@ class ImpedanceTab(QWidget):
             return net_targets(self.board, self.project).get(net)
         except Exception:  # noqa: BLE001
             return None
-
-    def _on_plot_move(self, ev) -> None:
-        p = self.profile
-        if p is None or ev.inaxes is None or ev.xdata is None or not p.sections:
-            return
-        self.probe_at(float(ev.xdata))
 
     def probe_at(self, d_mm: float) -> None:
         """Mark the position *d_mm* along the profiled path."""
@@ -805,9 +802,6 @@ class ImpedanceTab(QWidget):
             self.field_runner.start(_field_job, **args)
 
     def _show_field(self, ts, sol) -> None:
-        from fysa.viewer.field_plot import draw_field
-        from fysa.viewer.fypa_copies.theme import _T
-        from fysa.viewer.plotting import style_axes
         if self._field_pending is not None or self._field_args is None:
             return                      # a newer solve is queued, or a new board
         layer = self.board.stackup.layer(self._field_args["layer_id"]).name \
@@ -821,19 +815,9 @@ class ImpedanceTab(QWidget):
             what += f" pair, {gap:g} mm gap, {drive}"
         else:
             what += ", 1 V"
-        self.field_plot.clear()
-        fig = self.field_plot.figure
-        ax = self.field_plot.axes()
-        img = draw_field(ax, ts, sol, f"Field: {what}")
-        style_axes(ax, fig)
-        ax.grid(False)
-        cb = fig.colorbar(img, ax=ax, shrink=0.85, pad=0.01)
-        t = _T()
-        cb.set_label("|E| (V/mm)", color=t["fg"])
-        cb.ax.tick_params(colors=t["fg"], which="both")
-        for spine in cb.ax.spines.values():
-            spine.set_edgecolor(t["border"])
-        self.field_plot.canvas.draw_idle()
+        self.field_plot.set_field(f"Field · {what}", ts, sol,
+                                  metrics=[f"Width {w:g} mm", f"Reference {ts.refs[-1]}"])
+
 
 
 __all__ = ["ImpedanceTab", "ClassTargetsDialog", "COLUMNS", "NUMERIC", "PASS", "FAIL"]

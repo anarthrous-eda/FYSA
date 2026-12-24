@@ -1,71 +1,1031 @@
-"""Plots in the result tabs: matplotlib on Qt, themed like FYPA's.
-
-FYPA's impedance views (``fypa/viewer/tabs/impedance_views.py``) draw with
-``FigureCanvasQTAgg`` under a ``NavigationToolbar2QT`` and style each axes
-from the theme (background, spines, ticks, labels); :func:`style_axes`
-does the same here.
-"""
+"""FYSA graph workbench shared by the board and pre-layout editors."""
 from __future__ import annotations
 
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
+import csv
+import math
+from functools import partial
+
+import numpy as np
+from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
 from matplotlib.figure import Figure
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QPen
+from PySide6.QtWidgets import (
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QMenu, QMessageBox, QScrollArea,
+    QSizePolicy, QToolBar, QToolButton, QVBoxLayout, QWidget,
+)
 
-from fysa.viewer.fypa_copies.theme import _T
-
-#: Line colours that read on both themes (the tag colours stay for tags).
-SERIES = ("#4da6ff", "#ff8c1a", "#5ec27a", "#c77dff", "#ffd23f", "#ff5c8a", "#2ec4b6")
-
-
-def style_axes(ax, fig) -> None:
-    t = _T()
-    fig.set_facecolor(t["bg"])
-    ax.set_facecolor(t["bg"])
-    for spine in ax.spines.values():
-        spine.set_color(t["border"])
-    ax.tick_params(colors=t["fg"], which="both")
-    ax.xaxis.label.set_color(t["fg"])
-    ax.yaxis.label.set_color(t["fg"])
-    ax.title.set_color(t.get("fg_strong", t["fg"]))
-    ax.grid(True, color=t["border"], linewidth=0.5, alpha=0.6)
-    leg = ax.get_legend()
-    if leg is not None:
-        leg.get_frame().set_facecolor(t["bg"])
-        leg.get_frame().set_edgecolor(t["border"])
-        for txt in leg.get_texts():
-            txt.set_color(t["fg"])
+from fysa.plot_style import DARK, LIGHT, draw_eye, style_axes
+from fysa.viewer.fypa_copies.theme import _T, current_theme_mode
+from fysa.viewer.plot_controls import (
+    CursorButton, ElidedLabel, GraphCanvas, Inspector, RouteStrip, swatch, tool_icon,
+)
+from fysa.viewer.plot_data import Grid, Point, Trace, number, quantity
 
 
 class PlotCanvas(QWidget):
-    """A figure with FYPA's toolbar; :meth:`axes` gives fresh, styled axes."""
+    """The same navigation, measurements and trace selection on every plot."""
 
-    def __init__(self, parent=None, rows: int = 1, cols: int = 1) -> None:
+    probe = Signal(float)
+    probeLeft = Signal()
+    PAGE = 4
+
+    def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self.setObjectName("workbench")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setMinimumSize(255, 175)
         self.figure = Figure(figsize=(6, 4), layout="constrained")
-        self.canvas = FigureCanvasQTAgg(self.figure)
-        self.rows, self.cols = rows, cols
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(NavigationToolbar2QT(self.canvas, self))
-        lay.addWidget(self.canvas, 1)
+        self.canvas = GraphCanvas(self.figure, self._paint)
+        self.nav = NavigationToolbar2QT(self.canvas, self, coordinates=False)
+        self.nav.hide()
+        self._mode = current_theme_mode()
+        self._split_choice: bool | None = None
+        self._field_limits = None
+        self._options: dict[str, bool] = {}
+        self._axes: list = []
+        self._setup()
+        self._style()
         self.clear()
+        for event, slot in (("motion_notify_event", self._move), ("button_press_event", self._press),
+                            ("button_release_event", self._release), ("axes_leave_event", self._leave),
+                            ("figure_leave_event", self._leave), ("key_press_event", self._key)):
+            self.canvas.mpl_connect(event, slot)
+        self.canvas.mpl_connect("draw_event", lambda _event: self.strip.update())
 
-    def clear(self, message: str = "") -> None:
-        self.figure.clear()
-        self._axes = [self.figure.add_subplot(self.rows, self.cols, i + 1)
-                      for i in range(self.rows * self.cols)]
-        for ax in self._axes:
-            style_axes(ax, self.figure)
-        if message:
-            ax = self._axes[0]
-            ax.text(0.5, 0.5, message, ha="center", va="center", transform=ax.transAxes,
-                    color=_T()["fg_dim"])
-        self.canvas.draw_idle()
+    @property
+    def colours(self):
+        return DARK if self._mode == "dark" else LIGHT
+
+    @property
+    def cursors(self) -> list[Point]:
+        return self._points if self.dual.isChecked() else self._points[:1]
+
+    @property
+    def current(self) -> Point:
+        return self._points[self.active]
+
+    @property
+    def visible(self) -> list[Trace]:
+        return [s for i, s in enumerate(self.traces) if i not in self.hidden]
+
+    @property
+    def series(self) -> list:
+        return self.grids or self.visible
 
     def axes(self, i: int = 0):
         return self._axes[i]
 
-    def draw(self) -> None:
+    def _setup(self) -> None:
+        self.title = ElidedLabel()
+        self.title.setObjectName("chartTitle")
+        self.tools = QToolBar()
+        self.key = QToolBar()
+        self.key.setObjectName("traceKey")
+        for bar in (self.tools, self.key):
+            bar.setIconSize(QSize(17, 17))
+            bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            bar.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            bar.setFixedHeight(28)
+        self.split = self.tools.addAction("Split traces")
+        self.split.setCheckable(True)
+        self.split.setToolTip("Give visible traces separate axes with a shared cursor")
+        self.split.triggered.connect(self._split)
+        self.dual = self.tools.addAction("A/B")
+        self.dual.setCheckable(True)
+        self.dual.setToolTip("Measure the difference between two cursors")
+        self.dual.triggered.connect(self._dual)
+        self._icons = []
+        for icon, tip, slot in (("minus", "Zoom out", partial(self._zoom, 2.0)),
+                                ("plus", "Zoom in at cursor", partial(self._zoom, 0.5)),
+                                ("fit", "Fit graph", self.nav.home)):
+            action = self.tools.addAction("")
+            action.setToolTip(tip)
+            action.triggered.connect(slot)
+            self._icons.append((icon, action))
+        self.panel = QToolButton()
+        self.panel.setText("Inspector")
+        self.panel.setAccessibleName("Inspector")
+        self.panel.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.panel.setToolTip("Cursor measurements, peaks, feature jumps and trace selection")
+        self.panel.setCheckable(True)
+        self.panel.clicked.connect(self._inspect)
+        self.more = QToolButton()
+        self.more.setText("•••")
+        self.more.setAccessibleName("Graph actions")
+        self.more.setToolTip("Pan, zoom, navigation history and export")
+        menu = QMenu(self.more)
+        menu.addAction("Copy graph with cursors", self._copy)
+        self.csv_action = menu.addAction("Export data as CSV…", self._export)
+        menu.addSeparator()
+        for action in self.nav.actions():
+            if action.text() == "Save":
+                menu.addAction(action.icon(), "Save graph…", self._save)
+            else:
+                menu.addAction(action)
+        self.more.setMenu(menu)
+        self.more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.nav.actionTriggered.connect(self._nav_mode)
+        header = QHBoxLayout()
+        header.setContentsMargins(8, 0, 4, 0)
+        header.setSpacing(3)
+        header.addWidget(self.title, 1)
+        header.addWidget(self.tools)
+        header.addWidget(self.panel)
+        header.addWidget(self.more)
+
+        self.strip = RouteStrip(self)
+        self.strip.picked.connect(self._landmark)
+        self.area = QScrollArea()
+        self.area.setFrameShape(QFrame.Shape.NoFrame)
+        self.area.setWidgetResizable(True)
+        self.area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.area.setWidget(self.canvas)
+        self.inspector = Inspector()
+        self.inspector.extrema.connect(self.jump)
+        self.inspector.toggled.connect(self._toggle)
+        self.inspector.landmark.connect(self._landmark)
+        self.inspector.signal_box.activated.connect(self._signal_picked)
+        graphs = QVBoxLayout()
+        graphs.setSpacing(0)
+        graphs.addWidget(self.area, 1)
+        graphs.addWidget(self.strip)
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        body.addLayout(graphs, 1)
+        body.addWidget(self.inspector)
+        self.footer = QWidget()
+        self.footer.setObjectName("readout")
+        row = QHBoxLayout(self.footer)
+        row.setContentsMargins(4, 2, 5, 2)
+        row.setSpacing(4)
+        self.buttons = []
+        for k, letter in enumerate("AB"):
+            b = CursorButton(letter, partial(self._select, k), partial(self._menu, k))
+            self.buttons.append(b)
+            row.addWidget(b)
+        self.readout = ElidedLabel()
+        row.addWidget(self.readout, 1)
+        self.pin = QToolButton()
+        self.pin.setText("Pin")
+        self.pin.setToolTip("Freeze the active cursor. Click on the plot to reposition it.")
+        self.pin.setCheckable(True)
+        self.pin.clicked.connect(self._pin)
+        row.addWidget(self.pin)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 2, 0, 0)
+        box.setSpacing(0)
+        box.addLayout(header)
+        box.addWidget(self.key)
+        box.addLayout(body, 1)
+        box.addWidget(self.footer)
+        self.compact = False
+
+    def _style(self) -> None:
+        p, t = self.colours, _T()
+        self.setStyleSheet(f"""
+        QWidget#workbench, QToolBar {{ color:{p.text}; background:{p.paper}; border:0; }}
+        QWidget#measurements, QWidget#readout {{ background:{t['bg']}; border:0; }}
+        QWidget#readout {{ border-top:1px solid {t['border']}; }}
+        QWidget#measurements {{ border-left:1px solid {t['border']}; }}
+        QToolBar {{ spacing:2px; padding:0 3px; }}
+        QLabel {{ background:transparent; color:{p.label}; }}
+        QLabel#heading, QLabel#chartTitle {{ color:{p.text}; font-weight:600; }}
+        QToolButton {{ background:transparent; color:{p.text}; border:1px solid transparent;
+                       border-radius:4px; padding:3px 5px; }}
+        QToolButton:checked {{ background:{t['bg_selection']}; color:{t['fg_strong']}; }}
+        QToolButton:hover {{ background:{t['bg_hover_strong']}; }}
+        QToolButton:focus {{ border-color:{p.colours[0]}; }}
+        QToolButton:disabled {{ color:{t['fg_dim']}; }}
+        QToolBar#traceKey QToolButton:checked {{ background:transparent; color:{p.text}; }}
+        QToolBar#traceKey QToolButton:!checked {{ color:{p.label}; }}
+        QToolBar#traceKey QToolButton:hover {{ background:{t['bg_hover_strong']}; }}
+        QToolBar#traceKey QToolButton:disabled {{ color:{p.label}; }}
+        QToolBar#traceKey QToolButton#option:checked {{ background:{t['bg_selection']};
+                                                      color:{t['fg_strong']}; }}
+        QToolBar#traceKey QToolButton#issue {{ color:{p.colours[1]}; border-color:{p.grid}; }}
+        QWidget#measurements QToolButton {{ border-color:{p.grid}; padding:3px; }}
+        QWidget#measurements QLabel#heading {{ color:{p.text}; margin-top:3px; }}
+        QToolButton::menu-button {{ width:14px; border:none; }}
+        """)
+        self.more.setStyleSheet("QToolButton::menu-indicator {image:none; width:0;}")
+        for button in self.buttons:
+            button.setStyleSheet("QToolButton { padding-right: 17px; }")
+        for name, action in self._icons:
+            action.setIcon(tool_icon(name, p.label))
+        self.split.setIcon(tool_icon("split", p.label))
+        self.panel.setIcon(tool_icon("panel", p.label))
+        self.panel.setIconSize(QSize(16, 16))
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if (event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange)
+                and hasattr(self, "_mode") and self._mode != current_theme_mode()):
+            self._mode = current_theme_mode()
+            self._style()
+            if self._axes:
+                if self.traces:
+                    self._lines(keep=True)
+                else:
+                    self._restyle()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._width()
+
+    def _width(self) -> None:
+        self.compact = self.width() < 565
+        self.panel.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly if self.compact
+                                      else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.split.setText("" if self.compact else "Split traces")
+        self.split.setToolTip("Split traces into synchronised plots")
+        self.inspector.setFixedWidth(max(190, min(self.width() // 3, 236)))
+        self.tools.setMaximumWidth(max(78, self.width() - (115 if self.compact else 235)))
+        if self._axes:
+            self._read()
+
+    def _inspect(self, opened: bool) -> None:
+        self.inspector.setVisible(opened)
+        self._width()
+        self._read()
+
+    def _nav_mode(self) -> None:
+        self.more.setText("Pan" if self.nav.mode.name == "PAN" else
+                          "Zoom" if self.nav.mode.name == "ZOOM" else "•••")
+
+    def _stop_nav(self) -> None:
+        if self.nav.mode.name == "PAN":
+            self.nav.pan()
+        elif self.nav.mode.name == "ZOOM":
+            self.nav.zoom()
+        self._nav_mode()
+
+    def _new_axes(self, n: int = 1) -> None:
+        self._stop_nav()
+        self.figure.clear()
+        self.nav.update()
+        axes = self.figure.subplots(n, 1, sharex=True, squeeze=False)
+        self._axes = list(axes[:, 0])
+        self.canvas.setMinimumHeight(n * 110 + 30 if n > 1 else 124)
+        self.area.verticalScrollBar().setValue(0)
+
+    def _reset(self) -> None:
+        for button in self.buttons:
+            button.menu().close()
+        if getattr(self, "route", None):
+            self.probeLeft.emit()
+        self._points = [Point(0, 0), Point(0, 0)]
+        self._jumps: dict[int, tuple[Trace | Grid, bool]] = {}
+        self.active = 0
+        self._dragging = False
+        self._present = False
+        self.traces: list[Trace] = []
+        self.hidden: set[int] = set()
+        self.grids: list[Grid] = []
+        self.landmarks: list[tuple[str, float]] = []
+        self.metrics: list[str] = []
+        self.route: list = []
+        self.first_layer = ""
+        self.band = None
+        self.levels: list = []
+        self.vertical: list = []
+        self.layers: dict[str, list] = {}
+        self._groups: list[list[Trace]] = []
+        self._page = 0
+        self._colourbar = None
+        self._field_image = None
+        self._image_key = ""
+        self._custom_xlim = None
+        self._axes_title = ""
+        self._message = ""
+        self._unit = self._xunit = ""
+        self.pin.setChecked(False)
+        self.strip.hide()
+
+    def _clear_key(self) -> None:
+        for action in self.key.actions():
+            action.deleteLater()
+        self.key.clear()
+
+    def clear(self, message: str = "") -> None:
+        self._reset()
+        self._new_axes()
+        self._message = message
+        self._clear_key()
+        self.title.display("")
+        self.readout.display("")
+        self.footer.hide()
+        self.key.hide()
+        self.tools.hide()
+        self.more.hide()
+        self.panel.hide()
+        self.inspector.hide()
+        self._restyle()
+
+    def _begin(self, title, x_label, x_unit, y_label, unit, metrics, landmarks) -> None:
+        self._reset()
+        self.title.display(title)
+        self._axes_title = title
+        self._x_label, self._xunit = x_label, x_unit
+        self._y_label, self._unit = y_label, unit
+        self.metrics = list(metrics)
+        self.landmarks = list(landmarks)
+        self.footer.show()
+        self.key.show()
+        self.tools.show()
+        self.more.show()
+        self.panel.show()
+        self.inspector.setVisible(self.panel.isChecked())
+        self.split.setVisible(False)
+        self._present = True
+
+    def set_traces(self, title, traces, *, y_label, unit, x_label="Time", x_unit="ns",
+                   metrics=(), landmarks=(), route=(), band=None, levels=(), vertical=(),
+                   xlim=None, split=False, separate_scales=False, spectrum=False) -> None:
+        traces = [t for t in traces if len(t.x)]
+        if not traces:
+            self.clear("No samples for this selection.")
+            return
+        self._begin(title, x_label, x_unit, y_label, unit, metrics, landmarks)
+        self.traces = traces
+        self.route = list(route)
+        self.first_layer = next((s.layer for s in self.route if s.kind != "via"), "")
+        self.strip.setVisible(bool(self.route))
+        self.band = band
+        self.levels = list(levels)
+        self.vertical = list(vertical)
+        self._custom_xlim = xlim
+        self._independent = separate_scales
+        self._spectrum = spectrum
+        self.split.setVisible(len(traces) > 1)
+        self.split.setChecked(split if self._split_choice is None else self._split_choice)
+        self._lines()
+
+    def _lines(self, keep: bool = False) -> None:
+        xlim = self.axes().get_xlim() if keep else None
+        shown = self.visible
+        split = self.split.isChecked() and len(shown) > 1
+        self._page = min(self._page, (len(shown) - 1) // self.PAGE)
+        start = self._page * self.PAGE
+        groups = [[s] for s in shown[start:start + self.PAGE]] if split else [shown]
+        self._groups = groups
+        self._new_axes(len(groups))
+        palette = self.colours
+        for ax, traces in zip(self._axes, groups, strict=True):
+            if self.band and self._options.get("target", True):
+                lo, hi, _label = self.band
+                ax.axhspan(lo, hi, facecolor=palette.colours[3], alpha=0.10)
+                for y in lo, hi:
+                    ax.axhline(y, lw=0.85, color=palette.colours[3], alpha=0.72, ls="--")
+            for y in self.levels:
+                ax.axhline(y, color=palette.colours[1], lw=0.9, ls="--")
+            if self._options.get("references", True):
+                for x, _name in self.vertical:
+                    ax.axvline(x, color=palette.colours[2], lw=1, ls=":")
+            for tr in traces:
+                colour = self._colour(tr)
+                if self._spectrum:
+                    self._harmonics(ax, tr, colour)
+                else:
+                    x, y = tr.coordinates()
+                    ax.plot(x, y, tr.style, color=colour, label=tr.name,
+                            alpha=tr.alpha, lw=2.0 if tr.emphasis else 1.45,
+                            zorder=4 if tr.emphasis else 3)
+            if split:
+                tr = traces[0]
+                name = tr.name if len(tr.name) <= 40 else tr.name[:18] + "…" + tr.name[-20:]
+                ax.set_title(name, loc="left", color=self._colour(tr), fontsize=8.5, pad=3)
+            ax.set_ylabel(self._unit if split else f"{self._y_label} ({self._unit})")
+            ax.margins(x=0.013, y=0.10)
+        if split and not self._independent:
+            limits = [a.get_ylim() for a in self._axes]
+            for ax in self._axes:
+                ax.set_ylim(min(v[0] for v in limits), max(v[1] for v in limits))
+        if self._custom_xlim is not None:
+            self.axes().set_xlim(*self._custom_xlim)
+        self._axes[-1].set_xlabel(f"{self._x_label} ({self._xunit})")
+        if xlim is not None and not np.allclose(xlim, self.axes().get_xlim()):
+            self.nav.push_current()
+            self.axes().set_xlim(*xlim)
+            self.nav.push_current()
+        self._ready(initial=not keep)
+
+    def _harmonics(self, ax, tr, colour) -> None:
+        # A zero bin needs a display floor on a logarithmic axis. Never
+        # substitute the display value in the readout, searches or CSV.
+        positive = tr.y[np.isfinite(tr.y) & (tr.y > 0)]
+        top = float(positive.max()) if positive.size else 1.0
+        floor = float(positive.min()) if positive.size else 1e-9
+        if len(positive) != len(tr.y):
+            floor = min(floor, 1e-9)
+        self._floor = min(floor, top / 10)
+        if not self._options.get("full", False):
+            self._floor = max(self._floor, top * 1e-4)
+        ax.set_yscale("log")
+        mask = tr.y >= self._floor
+        ax.vlines(tr.x[mask], self._floor, tr.y[mask], colors=colour, linewidths=1)
+        ax.plot(tr.x, np.where(mask, tr.y, np.nan), ".", color=colour, ms=5, label=tr.name)
+        ax.set_xlim(tr.x[0] * 0.75, tr.x[-1] + 0.25 * tr.x[0])
+        ax.set_ylim(self._floor * 0.9, top * 2)
+
+    def _colour(self, tr: Trace) -> str:
+        return self.colours.colours[tr.colour % len(self.colours.colours)]
+
+    def set_field(self, title, section, solution, metrics=()) -> None:
+        from fysa.viewer.field_plot import FieldLayers, draw_field
+        self._begin(title, "x", "mm", "Height", "mm", metrics, ())
+        layers = FieldLayers()
+        self._new_axes()
+        ax = self.axes()
+        img = draw_field(ax, section, solution, title, layers=layers)
+        self._field_image = img
+        self._auto_limits = img.get_clim()
+        if self._field_limits is not None:
+            img.set_clim(*self._field_limits)
+        self.grids = layers.grids
+        self.layers = {"Field lines": layers.streamlines, "Equipotentials": layers.contours}
+        self._colourbar = self.figure.colorbar(img, ax=ax, shrink=0.89, pad=0.02)
+        self._colourbar.set_label("|E| (V/mm)")
+        lo, hi = img.get_clim()
+        self._image_key = f"|E| · log · {lo:.3g} – {hi:.3g} V/mm"
+        self._ready()
+
+    def _lock_scale(self, lock: bool) -> None:
+        if self._field_image is None:
+            return
+        self._field_limits = self._field_image.get_clim() if lock else None
+        if not lock:
+            lo, hi = self._auto_limits
+            self._field_image.set_clim(lo, hi)
+            self._image_key = f"|E| · log · {lo:.3g} – {hi:.3g} V/mm"
+            self._build_key()
+            self.canvas.draw_idle()
+
+    def set_eye(self, title, eye, *, differential=False, thresholds=(), metrics=()) -> None:
+        self._begin(title, "Time", "UI", "Voltage", "V", metrics, ())
+        self._new_axes()
+        ax = self.axes()
+        _, levels = draw_eye(ax, eye, thresholds)
+        ax.set_xlabel("Time (UI)")
+        ax.set_ylabel("Vp − Vn (V)" if differential else "Voltage (V)")
+        centre = ax.axvline(1.0, color="#ffcb70", lw=0.9, ls="--", alpha=0.86)
+        self.layers = {"Centre": [centre], "VIL / VIH": levels}
+        self.grids = [Grid("Bin count", (eye.t_edges[1:] + eye.t_edges[:-1]) / 2,
+                           (eye.v_edges[1:] + eye.v_edges[:-1]) / 2, eye.counts, "")]
+        self._image_key = f"Density · log · {eye.n_traces_total} folds"
+        self._ready()
+
+    def _ready(self, initial=True) -> None:
+        ax = self.axes()
+        # A hidden centre title interferes with Matplotlib's positioning
+        # of the left-aligned lane labels. Keep it only on image axes.
+        if self.grids:
+            ax.set_title(self._axes_title)
+            ax.title.set_visible(False)
+        if initial:
+            self._points = [Point(float(x), float(np.mean(ax.get_ylim())))
+                            for x in np.quantile(ax.get_xlim(), [0.5, 0.75])]
+            self.active = int(self.dual.isChecked())
+            self.inspector.search.clear()
+        self._build_key()
+        self._restyle()
+        self._read()
+
+    def _restyle(self) -> None:
+        p = self.colours
         for ax in self._axes:
-            style_axes(ax, self.figure)
+            style_axes(ax, p, image=bool(self.grids), field=self._colourbar is not None)
+        if not self._present:
+            self.axes().clear()
+            self.axes().set_axis_off()
+            self.axes().text(0.5, 0.5, self._message, ha="center", va="center", wrap=True,
+                             transform=self.axes().transAxes, color=p.label)
+        if self._colourbar is not None:
+            cb = self._colourbar
+            cb.ax.yaxis.label.set_color(p.label)
+            cb.ax.tick_params(colors=p.label, labelsize=8, which="both")
+            for spine in cb.ax.spines.values():
+                spine.set_edgecolor(p.grid)
         self.canvas.draw_idle()
+
+    def _build_key(self) -> None:
+        self._clear_key()
+        for i, tr in enumerate(self.traces[:5]):
+            label = tr.name if len(tr.name) <= 30 else tr.name[:14] + "…" + tr.name[-12:]
+            colour = self.colours.grid if i in self.hidden else self._colour(tr)
+            a = self.key.addAction(swatch(colour, tr.style), label.replace("&", "&&"))
+            a.setToolTip(f"Show or hide {tr.name}")
+            a.setCheckable(True)
+            a.setChecked(i not in self.hidden)
+            if i in self.hidden:
+                font = a.font()
+                font.setStrikeOut(True)
+                a.setFont(font)
+            a.toggled.connect(partial(self._toggle, i))
+        if len(self.traces) > 5:
+            self.key.addAction(f"All {len(self.traces)} traces…", self._list)
+        if self.split.isChecked() and len(self.visible) > self.PAGE:
+            pages = math.ceil(len(self.visible) / self.PAGE)
+            self.key.addAction(f"Next group ({self._page + 1}/{pages})", self._next_page)
+        for name, artists in self.layers.items():
+            if artists:
+                act = self.key.addAction(name)
+                self.key.widgetForAction(act).setObjectName("option")
+                act.setCheckable(True)
+                act.setChecked(self._options.get(name, True))
+                self._layer(name, act.isChecked())
+                act.toggled.connect(partial(self._layer, name))
+        if self._image_key:
+            if self._colourbar is not None:
+                lock = self.key.addAction("Lock scale")
+                self.key.widgetForAction(lock).setObjectName("option")
+                lock.setCheckable(True)
+                lock.setChecked(self._field_limits is not None)
+                lock.setToolTip("Keep these field colour limits for subsequent calculations")
+                lock.triggered.connect(self._lock_scale)
+            self.key.addAction(self._image_key).setEnabled(False)
+            if self.metrics:
+                self.key.addAction("  ·  ".join(self.metrics)).setEnabled(False)
+        if self.band:
+            self._key_option("target", self.band[2], 3)
+            issues = self._outside()
+            if issues and 0 not in self.hidden and self._options.get("target", True):
+                txt = "section" if len(issues) == 1 else "sections"
+                a = self.key.addAction(f"{len(issues)} {txt} outside target →", self._next_issue)
+                self.key.widgetForAction(a).setObjectName("issue")
+                a.setToolTip("Jump to the next trace section outside its impedance window")
+        if self.traces and self._spectrum:
+            a = self.key.addAction("Full range")
+            self.key.widgetForAction(a).setObjectName("option")
+            a.setCheckable(True)
+            a.setChecked(self._options.get("full", False))
+            a.toggled.connect(partial(self._option, "full"))
+            self.key.addAction(f"DC excluded · floor {quantity(self._floor, self._unit)}").setEnabled(False)
+        if self.vertical:
+            self._key_option("references", "Vias" if self.route else self.vertical[0][1], 2)
+        self.inspector.configure(self.traces, self.hidden, self.grids, self.landmarks,
+                                 self.metrics, self.colours)
+        box = self.inspector.signal_box
+        if len(self._groups) > 1 and box.currentIndex() // self.PAGE != self._page:
+            box.setCurrentIndex(self._page * self.PAGE)
+
+    def _key_option(self, key, name, colour) -> None:
+        a = self.key.addAction(swatch(self.colours.colours[colour], "--"), name)
+        a.setCheckable(True)
+        a.setChecked(self._options.get(key, True))
+        a.toggled.connect(partial(self._option, key))
+
+    def _option(self, key, enabled) -> None:
+        self._options[key] = enabled
+        self._lines(keep=True)
+
+    def _layer(self, name, shown) -> None:
+        self._options[name] = shown
+        for artist in self.layers[name]:
+            artist.set_visible(shown)
+        self.canvas.draw_idle()
+
+    def _outside(self) -> list:
+        if not self.band:
+            return []
+        lo, hi, _label = self.band
+        return [s for s in self.route if s.kind != "via" and np.isfinite(s.z)
+                and not lo <= s.z <= hi]
+
+    def _next_issue(self) -> None:
+        issues = self._outside()
+        s = next((s for s in issues if s.start_mm > self.current.x), issues[0])
+        self._landmark((s.start_mm + s.end_mm) / 2)
+
+    def _list(self) -> None:
+        self.panel.setChecked(True)
+        self._inspect(True)
+        self.inspector.search.setFocus()
+
+    def _toggle(self, i: int, show: bool) -> None:
+        if show:
+            self.hidden.discard(i)
+        elif len(self.visible) > 1:
+            self.hidden.add(i)
+            self._jumps = {k: hit for k, hit in self._jumps.items() if hit[0] is not self.traces[i]}
+        else:
+            self._build_key()
+            return
+        self._lines(keep=True)
+
+    def _split(self, checked: bool) -> None:
+        self._split_choice = checked
+        self._page = 0
+        self._lines(keep=True)
+
+    def _next_page(self) -> None:
+        self._page = (self._page + 1) % math.ceil(len(self.visible) / self.PAGE)
+        self._lines(keep=True)
+
+    def _signal_picked(self, index: int) -> None:
+        if self.traces and self.split.isChecked() and self._page != index // self.PAGE:
+            self._page = index // self.PAGE
+            self._lines(keep=True)
+        lane = self._lane(index)
+        self.area.ensureVisible(0, int((lane + 0.5) * self.canvas.height() / len(self._axes)))
+        self._read()
+        self.canvas.update()
+
+    def _dual(self, enabled: bool) -> None:
+        self._select(1 if enabled else 0)
+
+    def _select(self, i: int) -> None:
+        self._stop_nav()
+        self.active = i
+        self.pin.setChecked(False)
+        self._read()
+        self._notify()
+
+    def _pin(self, pinned: bool) -> None:
+        self._read()
+        if pinned:
+            self._notify()
+        else:
+            self.probeLeft.emit()
+
+    def _landmark(self, x: float) -> None:
+        if not min(self.axes().get_xlim()) <= x <= max(self.axes().get_xlim()):
+            self.nav.home()
+        self._place(self.active, Point(x, self.current.y))
+
+    def _place(self, cursor: int, pt: Point, jump: tuple[Trace | Grid, bool] | None = None) -> None:
+        self._stop_nav()
+        if jump is None:
+            self._jumps.pop(cursor, None)
+        else:
+            self._jumps[cursor] = jump
+        if cursor == 1:
+            self.dual.setChecked(True)
+        self.active = cursor
+        self._points[cursor] = pt
+        self.pin.setChecked(True)
+        self._read()
+        self._notify()
+
+    def _find(self, index, maximum, whole):
+        tr = self.series[index]
+        ax = self.axes()
+        bounds = None if whole else ax.get_xlim()
+        if isinstance(tr, Grid):
+            return tr.extreme(maximum, bounds, None if whole else ax.get_ylim())
+        return tr.extreme(maximum, bounds)
+
+    def jump(self, cursor: int, index: int, maximum: bool, whole: bool = False) -> None:
+        """Pin just the requested cursor at the selected trace's extremum."""
+        if not 0 <= index < len(self.series):
+            return
+        pt = self._find(index, maximum, whole)
+        if pt is None:
+            self.readout.display("No finite samples in range. Try Entire plot.")
+            return
+        if self.traces and self._spectrum and pt.y < self._floor and not self._options.get("full"):
+            self._option("full", True)
+        self.inspector.signal_box.setCurrentIndex(index)
+        self._signal_picked(index)
+        lane = self._lane(index)
+        ax = self._axes[lane]
+        if (not min(ax.get_xlim()) <= pt.x <= max(ax.get_xlim())
+                or not min(ax.get_ylim()) <= pt.y <= max(ax.get_ylim())):
+            self.nav.home()
+        self._place(cursor, pt, (self.series[index], maximum))
+
+    def _lane(self, index):
+        return index % self.PAGE if self.traces and len(self._groups) > 1 else 0
+
+    def _menu(self, cursor: int, menu: QMenu) -> None:
+        for child in menu.findChildren(QMenu, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            child.deleteLater()
+        menu.clear()
+        menu.addAction(f"Cursor {'AB'[cursor]} · Visible range").setEnabled(False)
+        self._targets(menu, cursor, False)
+        menu.addSeparator()
+        entire = QMenu("Entire plot", menu)
+        menu.addMenu(entire)
+        entire.aboutToShow.connect(partial(self._targets, entire, cursor, True))
+
+    def _targets(self, menu: QMenu, cursor: int, whole: bool) -> None:
+        if whole and not menu.isEmpty():
+            return
+        series = self.series
+        for i, tr in enumerate(series):
+            if len(series) == 1:
+                self._extrema_actions(menu, cursor, i, whole)
+            else:
+                sub = QMenu(tr.name.replace("&", "&&"), menu)
+                menu.addMenu(sub)
+                if isinstance(tr, Trace):
+                    sub.setIcon(swatch(self._colour(tr), tr.style))
+                sub.aboutToShow.connect(partial(self._extrema_actions, sub, cursor, i, whole))
+
+    def _extrema_actions(self, menu, cursor, i, whole) -> None:
+        if i >= len(self.series):
+            return
+        if len(self.series) > 1:
+            menu.clear()
+        tr = self.series[i]
+        unit = tr.unit if isinstance(tr, Grid) else self._unit
+        for maximum, name in ((True, "Maximum"), (False, "Minimum")):
+            hit = self._find(i, maximum, whole)
+            if hit is not None:
+                y = tr.sample(hit) if isinstance(tr, Grid) else hit.y
+                name += f"   {quantity(y, unit)}"
+            a = menu.addAction(name)
+            a.setEnabled(hit is not None)
+            a.triggered.connect(lambda _checked=False, high=maximum:
+                                self.jump(cursor, i, high, whole))
+
+    def _notify(self) -> None:
+        if self.route:
+            self.probe.emit(self.current.x)
+        self.strip.update()
+        self.canvas.update()
+
+    def _press(self, ev) -> None:
+        if (not self._present or ev.inaxes not in self._axes or self.nav.mode
+                or ev.xdata is None):
+            return
+        if ev.button == 3:
+            self.buttons[self.active].menu().popup(self.canvas.cursor().pos())
+            return
+        if ev.button != 1:
+            return
+        self._dragging = True
+        if self.dual.isChecked():
+            distances = [abs(ev.inaxes.transData.transform((pt.x, pt.y))[0] - ev.x)
+                         for pt in self.cursors]
+            if min(distances) <= 8 * self.canvas.device_pixel_ratio:
+                self.active = int(np.argmin(distances))
+        self._move(ev)
+        self.pin.setChecked(True)
+        self._read()
+
+    def _release(self, _ev) -> None:
+        self._dragging = False
+
+    def _move(self, ev) -> None:
+        if (not self._present or self.nav.mode or ev.inaxes not in self._axes
+                or ev.xdata is None or ev.ydata is None
+                or (self.pin.isChecked() and not self._dragging)):
+            return
+        x = float(ev.xdata)
+        if self.traces and not self.route:
+            group = self._groups[self._axes.index(ev.inaxes)]
+            selected = self.inspector.signal_box.currentIndex()
+            tr = group[selected] if 0 <= selected < len(group) else group[0]
+            if len(tr.x) and tr.x[0] <= x <= tr.x[-1]:
+                i = int(np.searchsorted(tr.x, x))
+                if i > 0 and x - tr.x[i - 1] <= tr.x[i] - x:
+                    i -= 1
+                x = float(tr.x[i])
+        self._jumps.pop(self.active, None)
+        self._points[self.active] = Point(x, float(ev.ydata))
+        self._read()
+        self._notify()
+
+    def _leave(self, _ev) -> None:
+        if not self.pin.isChecked() and self.route:
+            self.probeLeft.emit()
+
+    def _key(self, ev) -> None:
+        if not self._present:
+            return
+        if ev.key == "escape":
+            self._stop_nav()
+            self.pin.setChecked(False)
+            self._pin(False)
+        if ev.key in ("a", "b") and self.dual.isChecked():
+            self._select(int(ev.key == "b"))
+        if ev.key not in ("left", "right", "up", "down"):
+            return
+        tr = self.series[max(0, self.inspector.signal_box.currentIndex())]
+        vertical = bool(self.grids) and ev.key in ("up", "down")
+        coords = tr.y if vertical else tr.x
+        v = self.current.y if vertical else self.current.x
+        i = (np.searchsorted(coords, v, side="right") if ev.key in ("up", "right")
+             else np.searchsorted(coords, v) - 1)
+        v = float(coords[max(0, min(i, len(coords) - 1))])
+        self._place(self.active, Point(self.current.x, v) if vertical else Point(v, self.current.y))
+
+    def _zoom(self, scale: float) -> None:
+        self._stop_nav()
+        if not self.nav._nav_stack():
+            self.nav.push_current()
+        ax = self.axes()
+        x = self.current.x
+        ax.set_xlim(*(x + (v - x) * scale for v in ax.get_xlim()))
+        if self.grids:
+            y = self.current.y
+            ax.set_ylim(*(y + (v - y) * scale for v in ax.get_ylim()))
+        self.nav.push_current()
+        self.canvas.draw_idle()
+
+    def cursor_colour(self, i: int) -> str:
+        return self.colours.colours[2] if i == 0 and self.dual.isChecked() else self.colours.text
+
+    def _jump_reading(self, i: int) -> tuple[str, str]:
+        tr, maximum = self._jumps[i]
+        point = self._points[i]
+        if isinstance(tr, Grid):
+            val, colour = quantity(tr.sample(point), tr.unit), self.colours.text
+        else:
+            val, colour = quantity(point.y, self._unit), self._colour(tr)
+        return f"{'AB'[i]} {'max' if maximum else 'min'}  {tr.name}  {val}", colour
+
+    def _read(self) -> None:
+        if not self._present:
+            return
+        pts = self.cursors
+        self.buttons[1].setVisible(len(pts) == 2)
+        self.pin.setText("Pinned" if self.pin.isChecked() else "Pin")
+        for i, pt in enumerate(pts):
+            button = self.buttons[i]
+            button.setChecked(i == self.active)
+            text = "AB"[i]
+            if not self.compact:
+                text += "   " + quantity(pt.x, self._xunit)
+            button.setText(text)
+            hint = f"Move {'AB'[i]}. Right-click for a trace's maximum or minimum."
+            if i in self._jumps:
+                hint = self._jump_reading(i)[0] + "\n" + hint
+            button.setToolTip(hint)
+        p = self.colours
+        values = []
+        if self.compact:
+            values.append((quantity(self.current.x, self._xunit), p.text))
+        if len(pts) == 2:
+            values.append(("Δ " + quantity(pts[1].x - pts[0].x, self._xunit), p.text))
+        if self.grids:
+            values.append(("y " + quantity(self.current.y, self._unit), p.label))
+        series = self.series
+        idx = self.inspector.signal_box.currentIndex()
+        if len(pts) == 2 and len(self._jumps) == 2 and self._jumps[0][0] is not self._jumps[1][0]:
+            # A cross-trace comparison should not make A look like a
+            # measurement of the trace that B just selected, or vice versa.
+            values.extend(self._jump_reading(i) for i in range(2))
+            series = []
+        elif len(series) > 4 and 0 <= idx < len(series):
+            series = [series[idx]]
+        elif idx > 0 and (self.compact or self.pin.isChecked()):
+            series = [series[idx], *series[:idx], *series[idx + 1:]]
+        for s in series:
+            if isinstance(s, Grid):
+                readings = [s.sample(pt) for pt in pts]
+                unit = s.unit
+            else:
+                readings = [s.sample(pt.x) for pt in pts]
+                unit = self._unit
+            part = f"{s.name}  {quantity(readings[self.active], unit)}"
+            if len(pts) == 2:
+                part += "  Δ " + quantity(readings[1] - readings[0], unit)
+            values.append((part, p.text if isinstance(s, Grid) else self._colour(s)))
+        if self.route:
+            section = next((s for s in self.route if s.start_mm <= self.current.x < s.end_mm), None)
+            if section is not None:
+                if section.kind == "via":
+                    values.append(("Via", p.label))
+                else:
+                    values.append((f"{section.layer} · {section.width_mm:g} mm", p.label))
+                    if self.band and self._options.get("target", True) and 0 not in self.hidden:
+                        lo, hi, _ = self.band
+                        if section.z > hi:
+                            values.append((f"{section.z - hi:.2f} Ω above limit", p.colours[1]))
+                        elif section.z < lo:
+                            values.append((f"{lo - section.z:.2f} Ω below limit", p.colours[1]))
+                        elif np.isfinite(section.z):
+                            values.append(("Within target", p.colours[3]))
+        self.readout.measurements(values)
+        if self.panel.isChecked():
+            self.inspector.update_values(pts, self.series, self._xunit, self._unit, p)
+
+    def _paint(self, painter) -> None:
+        if not self._present:
+            return
+        dpr = self.canvas.device_pixel_ratio
+        height = self.canvas.height()
+
+        def screen(ax, x, y):
+            u, v = ax.transData.transform((x, y))
+            return QPointF(u / dpr, height - v / dpr)
+
+        for j, ax in enumerate(self._axes):
+            box = ax.bbox
+            rect = QRectF(box.x0 / dpr, height - box.y1 / dpr, box.width / dpr, box.height / dpr)
+            painter.save()
+            painter.setClipRect(rect.adjusted(-1, -1, 1, 1))
+            if j == 0 and self.route and self._options.get("references", True):
+                marker_x = [screen(ax, pt.x, 1).x() for pt in self.cursors]
+                last = rect.left() - 44
+                for x, label in self.vertical:
+                    vx = screen(ax, x, 1).x()
+                    if (rect.left() <= vx <= rect.right() - 44 and rect.width() > 420
+                            and vx - last >= 44 and all(abs(vx - m) > 46 for m in marker_x)):
+                        painter.setPen(QColor(self.colours.label))
+                        painter.drawText(QPointF(vx + 4, rect.top() + 14), label)
+                        last = vx
+            for i, pt in enumerate(self.cursors):
+                xy = screen(ax, pt.x, pt.y)
+                x = xy.x()
+                if not rect.left() <= x <= rect.right():
+                    continue
+                ink = QColor("#ecf5ff" if self.grids else self.cursor_colour(i))
+                if i == 0 and self.dual.isChecked():
+                    ink = QColor(self.colours.colours[2])
+                pen = QPen(ink, 1.15)
+                if self.active != i:
+                    pen.setStyle(Qt.PenStyle.DashLine)
+                painter.setPen(pen)
+                painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
+                low = False
+                if self.grids:
+                    low = xy.y() < rect.top() + 23
+                    painter.drawLine(QPointF(rect.left(), xy.y()), QPointF(rect.right(), xy.y()))
+                    painter.setBrush(QColor("#15273b"))
+                    painter.drawEllipse(xy, 4.0, 4.0)
+                elif j < len(self._groups):
+                    painter.setBrush(QColor(self.colours.paper))
+                    group = self._groups[j]
+                    if len(group) > 8:
+                        selected = self.inspector.signal_box.currentIndex()
+                        hit = self._jumps.get(i)
+                        if hit and isinstance(hit[0], Trace):
+                            group = [hit[0]]
+                        else:
+                            group = [group[max(0, selected)]]
+                    for tr in group:
+                        y = tr.sample(pt.x)
+                        if not np.isfinite(y):
+                            continue
+                        spot = screen(ax, pt.x, max(self._floor, y) if self._spectrum else y)
+                        low |= spot.y() < rect.top() + 23
+                        painter.setPen(QPen(QColor(self._colour(tr)), 2.0))
+                        if tr.ends is None:
+                            painter.drawEllipse(spot, 3.7, 3.7)
+                        else:
+                            painter.drawRect(QRectF(x - 3.5, spot.y() - 3.5, 7, 7))
+                if j == 0:
+                    tag = "AB"[i]
+                    if rect.width() > 345 and not self.dual.isChecked():
+                        tag += " " + number(pt.x)
+                    w = painter.fontMetrics().horizontalAdvance(tag) + 11
+                    left = min(max(x - w / 2, rect.left()), rect.right() - w)
+                    # Keep a peak directly under the cursor unobscured.
+                    badge = QRectF(left, rect.bottom() - 17 if low else rect.top(), w, 17)
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(ink)
+                    painter.drawRoundedRect(badge, 2, 2)
+                    painter.setPen(QColor("#15273b" if self.grids else self.colours.paper))
+                    painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, tag)
+            painter.restore()
+
+    def _copy(self) -> None:
+        QApplication.clipboard().setPixmap(self.grab())
+
+    def _save(self) -> None:
+        """Add the header and trace key outside the data for clean vector/raster output."""
+        from matplotlib import rc_context
+        labels = [self.figure.text(0.5, 1.02, self._axes_title, color=self.colours.text,
+                                   ha="center", va="bottom", fontsize=10)]
+        if self.traces and len(self._axes) == 1:
+            labels.append(self.figure.legend(loc="upper center", bbox_to_anchor=(0.5, 0.0),
+                                             frameon=False, ncols=min(len(self.visible), 3),
+                                             labelcolor=self.colours.text, fontsize=8))
+        try:
+            with rc_context({"savefig.bbox": "tight"}):
+                self.nav.save_figure()
+        finally:
+            for artist in labels:
+                artist.remove()
+            self.canvas.draw_idle()
+
+    def _export(self) -> None:
+        path, _filter = QFileDialog.getSaveFileName(self, "Export graph data", "graph.csv",
+                                                     "CSV (*.csv)")
+        if path:
+            try:
+                with open(path, "w", encoding="utf-8-sig", newline="") as stream:
+                    self.write_csv(stream)
+            except OSError as exc:
+                QMessageBox.warning(self, "Export graph data", str(exc))
+
+    def write_csv(self, stream) -> None:
+        """Use the original coordinates even when visible traces have different grids."""
+        out = csv.writer(stream)
+        x = f"{self._x_label} ({self._xunit})"
+        y = f"{self._y_label} ({self._unit})"
+        if self.grids:
+            gx, gy = self.grids[0].x, self.grids[0].y
+            out.writerow([x, y, *(f"{g.name} ({g.unit})" if g.unit else g.name for g in self.grids)])
+            for j, yj in enumerate(gy):
+                for i, xi in enumerate(gx):
+                    out.writerow([xi, yj, *(g.values[j, i] for g in self.grids)])
+        else:
+            out.writerow(["Trace", x, "End " + x, y])
+            for tr in self.visible:
+                for i, xi in enumerate(tr.x):
+                    out.writerow([tr.name, xi, tr.ends[i] if tr.ends is not None else "", tr.y[i]])

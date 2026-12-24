@@ -216,6 +216,33 @@ lines, from + to &minus;; dashed lines are dielectric interfaces. <i>Pair drive<
 a pair driven in odd mode (+1 V / &minus;1 V) or even mode (+1 V / +1 V). The plot's
 toolbar saves it as an image.</p>
 """),
+    ("Graph workbench", """
+<p>Move over a graph to inspect it. Click to pin the reading or drag a cursor to
+reposition it. <b>Pin</b> releases a pinned reading. With the plot focused, use
+the arrow keys to step through samples and <kbd>Esc</kbd> to unpin.</p>
+<p>Turn on <b>A/B</b> for a second cursor. Choose <b>A</b> or <b>B</b> at the lower
+left to move that cursor and leave the other in place. Differences are B &minus; A.</p>
+<h3>Find a maximum or minimum</h3>
+<p>Right-click <b>A</b> or <b>B</b>, or use its dropdown arrow. Choose the trace
+and then <b>Maximum</b> or <b>Minimum</b>. A single trace shows the two values
+directly. The search uses the displayed horizontal range. Choose <b>Entire plot</b>
+to include samples outside the zoom. The jump pins only the chosen cursor.</p>
+<p>For repeated measurements, open <b>Inspector</b>, choose a trace and range,
+then use the buttons beside A or B. On the impedance path, a jump to a section
+marks its midpoint in the chosen range and highlights that position on the board.
+On field and eye plots, the search uses both axes and finds a field value,
+potential or bin count. Gaps and invalid samples are skipped.</p>
+<h3>Compare and export</h3>
+<p>Click trace names to hide or restore them. <b>Split traces</b> gives each trace
+a labelled lane with a shared horizontal axis. Toggle again to overlay them.
+Double-click a visible trace in the Inspector list to measure it. Noise starts split
+to make smaller receiver signals visible.</p>
+<p>The graph menu (<b>•••</b>) includes pan, rectangle zoom, view history and
+export. Save a clean graph, copy the view with cursors, or export the original
+samples of the visible traces as CSV. The spectrum excludes DC and <b>Full
+range</b> reveals low harmonics. <b>Lock scale</b> keeps the same field colour
+limits across calculator solves.</p>
+"""),
     ("Coupling", """
 <p>The geometric scan: a ranked table of aggressor &rarr; victim pairs (coupled length,
 spacing, coupling coefficients) and the return-path issues: a trace over a void in its

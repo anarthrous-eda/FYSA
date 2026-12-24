@@ -106,15 +106,16 @@ def _params_text(b: Block) -> str:
 
 def _figure_png(fig) -> bytes:
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=130)
+    fig.savefig(buf, format="png", dpi=130, bbox_inches="tight")
     return buf.getvalue()
 
 
 def waveform_figures(res: RunResult) -> list[tuple[str, bytes]]:
-    """One overlay figure per receiver probe (all runs)."""
+    """Group large sweeps so each receiver and its full key fit on a report page."""
     import matplotlib
     matplotlib.use("Agg", force=False)
     from matplotlib.figure import Figure
+    from fysa.plot_style import print_style
     probes: list[tuple[str, str, float, float]] = []
     for cr in res.cases:
         for m in cr.metrics:
@@ -122,25 +123,25 @@ def waveform_figures(res: RunResult) -> list[tuple[str, bytes]]:
                 probes.append((m.probe, m.block, m.vinh, m.vinl))
     out = []
     for label, block, vinh, vinl in probes:
-        fig = Figure(figsize=(9, 3.2), layout="constrained")
-        ax = fig.add_subplot(1, 1, 1)
-        for i, cr in enumerate(res.cases):
-            pr = cr.probes.get(label)
-            if pr is None or cr.error:
-                continue
-            ax.plot(cr.t * 1e9, pr.v, lw=0.8, label=cr.case.label, color=f"C{i % 10}")
-        for y in {vinh, vinl}:
-            if np.isfinite(y):
-                ax.axhline(y, color="#c77700", lw=0.8, ls="--")
-        ax.set_xlabel("Time (ns)")
-        ax.set_ylabel("V (Vp - Vn)" if any(cr.probes.get(label) is not None
-                                            and cr.probes[label].diff for cr in res.cases)
-                      else "V")
-        ax.set_title(f"{block} ({label})", fontsize=9)
-        ax.grid(True, alpha=0.4)
-        if len(res.cases) <= 12:
-            ax.legend(fontsize=6, loc="best")
-        out.append((label, _figure_png(fig)))
+        runs = [cr for cr in res.cases if not cr.error and label in cr.probes]
+        page_size = 16
+        for start in range(0, len(runs), page_size):
+            group = runs[start:start + page_size]
+            fig = Figure(figsize=(9, 3.2), layout="constrained")
+            ax = fig.add_subplot(1, 1, 1)
+            for cr in group:
+                ax.plot(cr.t * 1e9, cr.probes[label].v, label=cr.case.label)
+            for y in {vinh, vinl}:
+                if np.isfinite(y):
+                    ax.axhline(y, color="#c77700", lw=0.8, ls="--")
+            ax.set_xlabel("Time (ns)")
+            ax.set_ylabel("V (Vp - Vn)" if any(cr.probes[label].diff for cr in group) else "V")
+            title = f"{block} ({label})"
+            if len(runs) > page_size:
+                title += f" · Runs {start + 1}–{start + len(group)} of {len(runs)}"
+            ax.set_title(title)
+            print_style(ax)
+            out.append((label, _figure_png(fig)))
     return out
 
 
@@ -149,6 +150,7 @@ def eye_figures(res: RunResult) -> list[tuple[str, bytes]]:
     if res.kind == "step":
         return []
     from matplotlib.figure import Figure
+    from fysa.plot_style import draw_eye, print_style
 
     from fysa.sim.eye import eye_diagram
     worst: dict[str, tuple[float, int, ReceiverMetrics]] = {}
@@ -172,15 +174,11 @@ def eye_figures(res: RunResult) -> list[tuple[str, bytes]]:
             continue
         fig = Figure(figsize=(4.6, 3.2), layout="constrained")
         ax = fig.add_subplot(1, 1, 1)
-        x0, x1, y0, y1 = ed.extent
-        ax.imshow(np.log1p(ed.counts.astype(float)), origin="lower", aspect="auto",
-                  extent=(x0, x1, y0, y1), cmap="inferno", interpolation="nearest")
-        for y in {m.vinh, m.vinl}:
-            if np.isfinite(y):
-                ax.axhline(y, color="#ffb84d", lw=0.8, ls="--")
+        draw_eye(ax, ed, (m.vinh, m.vinl))
         ax.set_xlabel("UI")
         ax.set_ylabel("V")
         ax.set_title(f"{m.block} - {cr.case.label}", fontsize=8)
+        print_style(ax, eye=True)
         out.append((label, _figure_png(fig)))
     return out
 

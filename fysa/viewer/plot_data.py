@@ -1,0 +1,123 @@
+"""Sample coordinates used for drawing, cursor measurements and data export."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+
+@dataclass(frozen=True)
+class Point:
+    x: float
+    y: float
+
+
+@dataclass(eq=False)
+class Trace:
+    """Ascending x, with optional section ends. Gaps must survive picking."""
+    name: str
+    x: np.ndarray
+    y: np.ndarray
+    colour: int = 0
+    style: str = "-"
+    ends: np.ndarray | None = None
+    alpha: float = 1.0
+    emphasis: bool = False
+
+    def sample(self, x: float) -> float:
+        if not len(self.x) or x < self.x[0]:
+            return np.nan
+        if self.ends is not None:
+            i = np.searchsorted(self.x, x, side="right") - 1
+            if x < self.ends[i] or x == self.ends[-1]:
+                return float(self.y[i])
+            return np.nan
+        if x > self.x[-1]:
+            return np.nan
+        i = np.searchsorted(self.x, x)
+        if i and x - self.x[i - 1] <= self.x[i] - x:
+            i -= 1
+        return float(self.y[i])
+
+    def extreme(self, maximum: bool, bounds: tuple[float, float] | None = None) -> Point | None:
+        """Search the samples, including partially visible constant sections."""
+        if not self.x.size:
+            return None
+        first, last = 0, len(self.x)
+        if bounds is not None:
+            lo, hi = sorted(bounds)
+            first = np.searchsorted(self.ends if self.ends is not None else self.x, lo,
+                                    side="right" if self.ends is not None else "left")
+            last = np.searchsorted(self.x, hi, side="right")
+        ys = self.y[first:last]
+        valid = np.isfinite(ys)
+        if not valid.any():
+            return None
+        k = (np.argmax(np.where(valid, ys, -np.inf)) if maximum
+             else np.argmin(np.where(valid, ys, np.inf)))
+        i = first + k
+        x = self.x[i]
+        if self.ends is not None:
+            end = self.ends[i]
+            if bounds is not None:
+                x, end = max(x, min(bounds)), min(end, max(bounds))
+            x = (x + end) / 2
+        return Point(float(x), float(self.y[i]))
+
+    def coordinates(self):
+        if self.ends is None:
+            return self.x, self.y
+        gaps = np.full_like(self.x, np.nan, dtype=float)
+        return (np.column_stack((self.x, self.ends, gaps)).ravel(),
+                np.column_stack((self.y, self.y, gaps)).ravel())
+
+
+@dataclass(eq=False)
+class Grid:
+    """A measured quantity on a rectilinear grid, in physical units."""
+    name: str
+    x: np.ndarray
+    y: np.ndarray
+    values: np.ndarray
+    unit: str
+
+    def sample(self, point: Point) -> float:
+        # Beyond the outermost bin, panning exposes empty space, not a
+        # continuation of the nearest measured field or density.
+        for axis, pos in ((self.x, point.x), (self.y, point.y)):
+            if not axis.size or (axis.size > 1 and (
+                    pos < axis[0] - (axis[1] - axis[0]) / 2 or
+                    pos > axis[-1] + (axis[-1] - axis[-2]) / 2)):
+                return np.nan
+        i = np.abs(self.x - point.x).argmin()
+        j = np.abs(self.y - point.y).argmin()
+        return float(self.values[j, i])
+
+    def extreme(self, maximum: bool, bounds=None, vertical=None) -> Point | None:
+        def span(a, limits):
+            if limits is None:
+                return slice(None)
+            return slice(int(np.searchsorted(a, min(limits))),
+                         int(np.searchsorted(a, max(limits), side="right")))
+
+        xs, ys = span(self.x, bounds), span(self.y, vertical)
+        v = self.values[ys, xs]
+        valid = np.isfinite(v)
+        if not valid.any():
+            return None
+        k = (np.argmax(np.where(valid, v, -np.inf)) if maximum
+             else np.argmin(np.where(valid, v, np.inf)))
+        j, i = np.unravel_index(k, v.shape)
+        return Point(float(self.x[xs][i]), float(self.y[ys][j]))
+
+
+def number(value: float) -> str:
+    if not np.isfinite(value):
+        return "—"
+    if value == 0:
+        return "0"
+    return f"{value:.5g}".replace("-", "−")
+
+
+def quantity(value: float, unit: str) -> str:
+    return f"{number(value)} {unit}".strip() if np.isfinite(value) else "—"

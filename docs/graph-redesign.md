@@ -1,9 +1,43 @@
 # FYSA graph redesign
 
-**Recommendation.** Use Workbench for everyday inspection. Add a collapsible
-Inspector for measurements and offer Split traces when one signal hides
-another. Start with Along the path and Noise. Both can use the same Qt
-controls and the existing Matplotlib renderer.
+## Using the workbench
+
+All eleven FYSA graphs share the same controls. The Inspector starts closed.
+Noise starts with separate lanes for the victim and receiver. Other line
+graphs start overlaid. **Split traces** switches between the two views.
+The horizontal axis, zoom and cursors are shared across lanes. Large sweeps
+show four lanes at a time. Choose a trace in the Inspector to bring it into view.
+
+Move to inspect, click to pin, or drag either cursor. **A/B** enables a
+second cursor. The Inspector shows both readings and signed B − A differences
+for the selected trace. The lower-left **A** and **B** controls each have a
+dropdown and a right-click menu.
+
+1. Right-click **A**, choose a trace and select **Maximum**.
+2. Right-click **B**, choose the same or a different trace and select **Minimum**.
+3. Open **Inspector** to compare values or repeat the search with its buttons.
+
+![FYSA Along the path with cursor A on maximum section impedance and cursor B on minimum TDR](graph-redesign/cursor-jumps.png)
+
+Here the bottom bar identifies both jumps. A found **63.359 Ω** on the
+section trace at 21.5 mm. B found **35.642 Ω** on the TDR trace at 59.418 mm.
+The Inspector has TDR selected, so it compares **TDR at both positions**.
+Switch its trace selector to compare the two section impedances instead.
+
+A jump pins the chosen cursor without moving the other. The default range
+is the current horizontal view, or both axes for a grid. **Entire plot**
+includes samples outside the zoom. Extrema are signed sample values. Ties
+use the first finite sample in data order. A constant impedance section
+uses the centre of the portion within range. Via gaps and masked cells are
+excluded. The board probe follows the active path cursor. On an eye the
+quantity is bin count. The calculator offers field magnitude or potential.
+Spectrum values and CSV use the original data before the log display floor.
+
+The graph menu offers a clean image, a clipboard copy of the current view
+with cursors, and CSV of the visible traces at their original sample positions.
+The [Help tab](../fysa/viewer/help_tab.py) describes these controls in FYSA.
+
+## Original design study
 
 This is a design proposal against FYSA `10c74ca`. The images use FYSA
 simulations of synthetic boards and a pre-layout test circuit. They show the
@@ -56,7 +90,7 @@ and after termination, unless the user explicitly changes it.
 ## What changes in each view
 
 All eleven interactive plots use [PlotCanvas](../fysa/viewer/plotting.py).
-Today each gets a full Matplotlib toolbar and each tab builds its own axes,
+At the time of the study each got a full Matplotlib toolbar and built its own axes,
 labels and legends. The legend sits on the data. In pre-layout it disappears
 above 16 lines, including threshold lines. The report has a different cutoff.
 
@@ -155,7 +189,7 @@ setting a performance target.
 | [Keysight VNA markers](https://helpfiles.keysight.com/csg/pxivna/S4_Collect/Markers.htm) | Use discrete sample markers, reference differences and jumps to features. |
 | [KiCad simulator results](https://docs.kicad.org/9.0/en/eeschema/eeschema.html#_viewing_simulation_results) | Keep selected signals and cursor coordinates beside the plot when a user needs detail. |
 
-## Delivery sequence
+## Original delivery sequence
 
 1. **Along the path and Noise waveform.** Build a shared Qt header,
    trace controls, A/B cursors and readout. Prove path-to-board highlighting,
@@ -190,7 +224,5 @@ at 5 Gb/s with a 42 ps edge. The pre-layout examples use
 [the test link](../tests/test_prelayout.py) with a 110 mm, 50 Ω line, a 3 pF
 load, a 900 Mb/s pattern and a driver sweep from 15 to 55 Ω.
 
-The interactive concepts use precomputed samples. They show a subset of
-the sweep and a quantised field grid. Canvas controls operate locally.
-Changing the actual board, running a fresh solve, report generation and
-the live board cursor are implementation work.
+The original interactive concepts used precomputed samples, a subset of
+the sweep and a quantised field grid. The application uses live solver results.

@@ -253,9 +253,19 @@ def test_impedance_tab(window):
     ax = tab.field_plot.axes()
     assert "odd mode" in ax.get_title() and ax.images
     assert len(tab.field_plot.figure.axes) == 2            # the plot and its colour bar
+    field = tab.field_plot
+    assert [grid.name for grid in field.grids] == ["|E|", "Potential"]
+    field.jump(0, 0, True)
+    assert field.grids[0].sample(field.current) == np.nanmax(field.grids[0].values)
+    lock = next(a for a in field.key.actions() if a.text() == "Lock scale")
+    lock.trigger()
+    limits = ax.images[0].get_clim()
     tab.calc_mode.setCurrentIndex(1)
     assert tab.wait_field()
     assert "even mode" in tab.field_plot.axes().get_title()
+    assert tab.field_plot.axes().images[0].get_clim() == limits
+    assert not field.pin.isChecked()
+    next(a for a in field.key.actions() if a.text() == "Lock scale").trigger()
     tab.calc_gap.setText("")
     tab.calculate()
     assert not tab.calc_mode.isEnabled()
@@ -563,22 +573,36 @@ def test_simulation_tabs(qapp, tmp_path):
     t = w.noise_tab.victims.table
     assert t.rowCount() == 1 and t.item(0, 0).text() == "AIN"
     assert w.noise_tab.budget.table.rowCount() >= 2      # crosstalk and supply
+    assert w.noise_tab.wave_plot.split.isChecked()
+    assert len(w.noise_tab.wave_plot.figure.axes) == 2
+    spectrum = w.noise_tab.spec_plot
+    spectrum.jump(0, 0, True)
+    victim = w.noise_tab.result[1].victims[0]
+    assert spectrum.current.y == pytest.approx(2e6 * max(victim.spec_v[1:]))
+    assert spectrum.current.x > 0
     assert w.coupling_pair is not None
     assert w._results_state.get(w._tab_noise) == ""
     w.noise_tab.w_spacing.setText("3")
     w.noise_tab.run_whatif()
     assert w.noise_tab.wait(600)
     assert w.noise_tab.whatif_result is not None
+    assert len(w.noise_tab.whatif_plot.traces) == 2
     assert w.noise_tab.whatif_result.peak_rx_v < w.noise_tab.result[1].victims[0].peak_rx_v
     # SI on the aggressor.
     w.si_tab.run()
     assert w.si_tab.wait(600), w.si_tab.status.text()
     assert w.si_tab.nets.table.rowCount() == 1
+    assert w.si_tab.wave_plot.traces and w.si_tab.eye_plot.grids
     # Channels: no pairs, one single-ended net.
     w.channel_tab.singles.setText("SCLK")
     w.channel_tab.run()
     assert w.channel_tab.wait(600), w.channel_tab.status.text()
     assert w.channel_tab.chans.table.rowCount() == 1
+    assert w.channel_tab.eye_plot.grids
+    sp = w.channel_tab.sp_plot
+    assert [tr.name for tr in sp.traces] == ["S21", "S11"]
+    sp.jump(0, 1, False)
+    assert sp.current.y == min(sp.traces[1].y)
     # A setup change marks the results out of date.
     w.sim_setup._reset_settings()
     assert w._results_state.get(w._tab_noise) == "stale"

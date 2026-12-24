@@ -135,6 +135,7 @@ launcher's Board card (or *File > Open Example*): it opens
 |---|---|
 | [Validation](docs/validation.md) | Every solver against exact results and published formulas; what each model leaves out |
 | Help tab (`F1`) | Shortcuts, mouse controls and every tab, in the app |
+| [Graph workbench](docs/graph-redesign.md#using-the-workbench) | Split traces, compare A/B cursors and jump to a trace's maximum or minimum |
 | [Developer guide](docs/developer-guide.md) | Building the executable, releases |
 
 ## What-if mode
