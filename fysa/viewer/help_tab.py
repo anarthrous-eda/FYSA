@@ -124,6 +124,11 @@ and <b>?</b> for any one, and then the whole designator or part number has to ma
 (<i>U1*</i>); commas separate several (<i>R1, R5, C3</i>). <i>Zoom to</i> also frames the
 part; it is remembered, and greyed in 3D. <kbd>Esc</kbd> closes the bar and leaves the
 selection; a click on the board takes the ring away.</p>
+<h3>Key</h3>
+<p>The key at the top right of the board names the markers and tag colours on it: the
+drivers (purple triangles), the receivers (yellow triangles), aggressors, victims, coupled
+stretches and return path issues. Click a row to hide what it names, and again to show
+it.</p>
 <h3>Side panel</h3>
 <ul>
 <li><b>Physical layers</b>: show, colour, fade or outline each copper layer; Shift+click
@@ -136,7 +141,7 @@ default. <i>Impedance deviation</i> colours every net by how far it is from its 
 first. <i>Crosstalk</i> colours each victim by its worst coupled pair against the
 report's limit; run Coupling first. <i>Verdict</i> colours each net by the worst status
 any analysis gave it. <i>Scenario change</i> colours each net by how far the scenario
-selected on the Scenarios tab moves its impedance. A legend on the board names every colour, and the selection stays
+selected on the Scenarios tab moves its impedance. A legend at the bottom left of the board names every colour, and the selection stays
 highlighted on top.</li>
 <li><b>Selection</b>: what is selected, the tag buttons, and driver / receiver for a
 pin.</li>

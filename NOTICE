@@ -47,6 +47,7 @@ FYPA source in its header:
   fysa/viewer/fypa_copies/chevrons.py  <- fypa/viewer/chevrons.py (part, at commit 3f5fcfc)
   fysa/viewer/backdrop.py              <- fypa/viewer/backdrop.py (part, at commit 3f5fcfc)
   fysa/viewer/canvas_controls.py       <- fypa/viewer/canvas.py (adapted, at commit 3f5fcfc)
+  fysa/viewer/board_key.py             <- fypa/gl_mesh_viewer.py (legend chip, adapted, at commit 3f5fcfc)
   fysa/viewer/lit_surface.py           <- fypa/viewer/lit_surface.py (adapted, at commit 3f5fcfc)
   fysa/viewer/realistic.py             <- fypa/viewer/realistic.py (at commit 3f5fcfc)
   fysa/viewer/board_scene.py           <- fypa/viewer/board_scene.py (rewritten, at commit 3f5fcfc)

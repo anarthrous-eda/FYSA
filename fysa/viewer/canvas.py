@@ -22,8 +22,9 @@ far side first with the active layer last, then the highlighted nets on top.
 In 3D each layer is drawn back to front with its own highlights, and the
 board features on the far side go before the layers, so transparency reads
 correctly from either side. Driver / receiver markers are
-right-pointing triangles of a fixed size on screen: purple filled for a
-driver, yellow hollow for a receiver, so the two differ by more than colour.
+right-pointing solid triangles of a fixed size on screen: purple for a
+driver, yellow for a receiver, named in the key at the top right
+(:mod:`fysa.viewer.board_key`).
 """
 from __future__ import annotations
 
@@ -37,6 +38,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPolygonF
 
 from fysa.viewer.backdrop import Backdrop, link_program
+from fysa.viewer import board_key as bk
 from fysa.viewer.copper import BoardCopper
 from fysa.viewer.fypa_copies.theme import current_theme
 from fysa.viewer.lit_surface import LitSurfacePass, SurfaceDraw
@@ -54,6 +56,7 @@ log = logging.getLogger(__name__)
 
 DRIVER_COLOUR = "#8f0da4"     # FYSA purple: transmitter / driver
 RECEIVER_COLOUR = "#f0f921"   # FYSA yellow: receiver
+VIOLATION_RGBA = (0.95, 0.12, 0.12, 1.0)
 MARKER_PX = 18.0
 _CLICK_SLOP_PX = 4.0
 _MIDDLE_ZOOM_PIXELS_PER_DOUBLING = 150.0   # as FYPA
@@ -159,6 +162,8 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
 
     #: World position of a left click (not a drag).
     clicked = Signal(float, float)
+    #: A row of the key was clicked, so what it names was hidden or shown.
+    keyClicked = Signal(str)
     #: True while :attr:`clicked` is emitted for a Ctrl+click.
     click_ctrl = False
     #: World position under the cursor.
@@ -224,6 +229,13 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         #: a red layer would read as a failure.
         self.base_colour: str | None = None
         self.markers: list[Marker] = []
+        #: The tags' rows in the key, set by the window, which draws them.
+        self.tag_rows: list[bk.KeyRow] = []
+        #: Keys of what the user hid by clicking its row in the key.
+        self.hidden_keys: set[str] = set()
+        #: Top of the key, px: lower when the buttons need the full width.
+        self.key_top = 8.0
+        self._key_press = False
         self._backdrop = Backdrop()
         #: The realistic board and the parts' bodies (fysa.viewer.board_scene).
         #: With ``surface_draws`` the board is drawn realistic, not in layers.
@@ -517,6 +529,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             self._paint_board_origin()
             self._paint_scale_bar()
             self._paint_legend()
+            self._paint_key()
             self._paint_message()
         except Exception as e:  # noqa: BLE001 - a draw error must not kill the app
             self.gl_error = f"Drawing failed ({e})"
@@ -758,11 +771,11 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         world-space triangles sized in screen pixels."""
         k = self._mm_per_px()
         bands: list[list[float]] = []
-        pts = self.overlay_lines
+        pts = self.overlay_lines if bk.COUPLED not in self.hidden_keys else ()
         for i in range(0, len(pts) - 1, 2):
             bands += _outline_tris([tuple(pts[i]), tuple(pts[i + 1])], 4.0 * k)[:6]
         rings: list[list[float]] = []
-        for x, y in self.violations:
+        for x, y in self.violations if bk.RETURN_PATH not in self.hidden_keys else ():
             r = (14.0 if (x, y) == self.focus_violation else 9.0) * k
             circle = [(x + r * math.cos(t), y + r * math.sin(t))
                       for t in np.linspace(0, 2 * math.pi, 20, endpoint=False)]
@@ -797,7 +810,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         GL.glUniform1f(self._uni["z"], self.near_z() + lift if self.mode == "3d" else 0.0)
         GL.glBindVertexArray(self._dyn.vao)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._dyn.vbo)
-        for v, rgba in ((bands, self.overlay_rgba), (rings, (0.95, 0.12, 0.12, 1.0)),
+        for v, rgba in ((bands, self.overlay_rgba), (rings, VIOLATION_RGBA),
                         (probe, (1.0, 0.92, 0.2, 1.0))):
             if not len(v):
                 continue
@@ -811,16 +824,14 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         s = MARKER_PX * self._mm_per_px()
         out: dict[str, list[list[float]]] = {"driver": [], "receiver": [], "edge": []}
         for m in self.markers:
+            if m.role in self.hidden_keys:
+                continue
             # Tip on the pin, body to the left: the signal leaves to the right.
             back = s * (self._x_direction if self.mode == "2d" else 1)
             a = (m.x - back, m.y + s * 0.5)
             b = (m.x - back, m.y - s * 0.5)
             c = (m.x, m.y)
-            if m.role == "driver":
-                out["driver"] += [list(a), list(b), list(c)]
-            else:
-                # Hollow: a thick outline.
-                out["receiver"] += _outline_tris([a, b, c], s * 0.18)
+            out[m.role] += [list(a), list(b), list(c)]
             out["edge"] += _outline_tris([a, b, c], s * 0.07)
         return {k: np.asarray(v, np.float32).reshape(-1, 2) for k, v in out.items()}
 
@@ -973,6 +984,41 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             y += row_h
         p.end()
 
+    def key_rows(self) -> list[bk.KeyRow]:
+        """The key's rows: only what is on the board now."""
+        if self.message:
+            return []
+        roles = {m.role for m in self.markers}
+        rows = [bk.KeyRow(key, label, "triangle", colour)
+                for key, label, colour in ((bk.DRIVER, "Driver", DRIVER_COLOUR),
+                                           (bk.RECEIVER, "Receiver", RECEIVER_COLOUR))
+                if key in roles]
+        rows += self.tag_rows
+        if len(self.overlay_lines):
+            rows.append(bk.KeyRow(bk.COUPLED, "Coupled stretch", "line",
+                                  QColor.fromRgbF(*self.overlay_rgba[:3]).name()))
+        if self.violations:
+            rows.append(bk.KeyRow(bk.RETURN_PATH, "Return path issue", "ring",
+                                  QColor.fromRgbF(*VIOLATION_RGBA[:3]).name()))
+        return rows
+
+    def key_width(self) -> float:
+        """Room the key takes at the right of the view, px."""
+        w, _h = bk.key_size(self.key_rows())
+        return w + 8.0 if w else 0.0
+
+    def _key_row_at(self, pos: QPointF) -> str | None:
+        return next((r.key for box, r in bk.key_rects(self.key_rows(), self.width(), self.key_top)
+                     if box.contains(pos)), None)
+
+    def _paint_key(self) -> None:
+        rows = self.key_rows()
+        if not rows:
+            return
+        p = QPainter(self.paint_device())
+        bk.paint_key(p, rows, self.hidden_keys, self.width(), self.key_top)
+        p.end()
+
     def _paint_message(self) -> None:
         if not self.message:
             return
@@ -1021,6 +1067,15 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
 
     def mousePressEvent(self, ev) -> None:
         self.stop_animation()
+        row = self._key_row_at(ev.position()) if ev.button() == Qt.MouseButton.LeftButton else None
+        if row is not None:
+            # Its release is not a click on the board under the key.
+            self._key_press = True
+            self.hidden_keys ^= {row}
+            self.keyClicked.emit(row)
+            self.update()
+            ev.accept()
+            return
         if ev.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             self._press = QPointF(ev.position())
             self._press_button = ev.button()
@@ -1080,6 +1135,10 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             self.view_changed()
 
     def mouseReleaseEvent(self, ev) -> None:
+        if self._key_press and ev.button() == Qt.MouseButton.LeftButton:
+            self._key_press = False
+            ev.accept()
+            return
         if (self._press is not None and not self._dragging
                 and ev.button() == Qt.MouseButton.LeftButton):
             pos = ev.position()

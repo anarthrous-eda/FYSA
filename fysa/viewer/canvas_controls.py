@@ -163,7 +163,17 @@ class CanvasControls(QFrame):
         """Centre the row, dropping names, then the row itself for the More
         button, as the view narrows."""
         width = self.canvas.width()
-        room = width - 2 * _LEFT
+        # Beside the key at the top right; too narrow for both, above it.
+        for button in self.buttons.values():
+            button.setToolButtonStyle(_ICON)
+        self.mode.setToolButtonStyle(_TEXT)
+        self._row.invalidate()
+        needed = self.sizeHint().width() + self.mode.sizeHint().width() + _GAP
+        key = self.canvas.key_width()
+        beside = width - 2 * _LEFT - key >= needed
+        self.canvas.key_top = 8.0 if beside else _TOP + self.mode.height() + 8.0
+        right = width - (key if beside else 0)
+        room = right - 2 * _LEFT
         captions = view_option("captions") and width > _CAPTIONS_FROM_PX
 
         def fits() -> bool:
@@ -187,7 +197,8 @@ class CanvasControls(QFrame):
         row = self.more if overflow else self
         row.adjustSize()
         start = _LEFT + self.mode.width() + _GAP
-        row.move(max(start, (width - row.width()) // 2), _TOP)
+        centred = min((width - row.width()) // 2, int(right) - _LEFT - row.width())
+        row.move(max(start, centred), _TOP)
         for widget in (self.mode, row):
             widget.raise_()
         self.win.find_bar.position()

@@ -125,6 +125,55 @@ def test_run_gives_every_tab_results(demo):
     assert [s.name for s in asked[1]] == ["SI"]
 
 
+def test_key_names_what_is_on_the_board_and_hides_it(demo):
+    from fysa.viewer import board_key as bk
+    w = demo
+    c = w.canvas
+
+    def labels():
+        return [r.label for r in c.key_rows()]
+
+    def click(label):
+        box = next(b for b, r in bk.key_rects(c.key_rows(), c.width(), c.key_top)
+                   if r.label == label)
+        QTest.mouseClick(c, Qt.MouseButton.LeftButton, pos=box.center().toPoint())
+
+    assert labels() == ["Driver", "Receiver", "Aggressor", "Victim"]
+    w.show_violations([(140.0, -127.0)])
+    assert labels()[-1] == "Return path issue"
+
+    # Receivers are solid, as drivers are: one triangle each.
+    tris = c._marker_triangles()
+    assert len(tris["receiver"]) == 3 * sum(m.role == "receiver" for m in c.markers) > 0
+
+    clicked, picked = [], w.selected
+    c.clicked.connect(lambda *a: clicked.append(a))
+    click("Receiver")
+    assert not len(c._marker_triangles()["receiver"]) and len(c._marker_triangles()["driver"])
+    assert "Receiver" in labels(), "a hidden row stays, to be shown again"
+    click("Return path issue")
+    assert not len(c._overlay_tris()[1])
+    before = len(c.highlights)
+    click("Victim")
+    assert len(c.highlights) == before - 1
+    for label in ("Victim", "Return path issue", "Receiver"):
+        click(label)
+    assert not c.hidden_keys and len(c.highlights) == before
+    assert clicked == [] and w.selected == picked, "a click on the key is not one on the board"
+
+    # The buttons keep clear of the key; too narrow for both, it goes below them.
+    size = c.size()
+    for width in (1100, 420):
+        c.resize(width, 500)
+        w.canvas_controls.place()
+        row = w.canvas_controls if not w.canvas_controls.isHidden() else w.canvas_controls.more
+        key = bk.key_rects(c.key_rows(), c.width(), c.key_top)[0][0]
+        assert row.geometry().right() < key.left() or row.geometry().bottom() < key.top()
+    c.resize(size)
+    w.set_colour_mode("verdict")
+    assert "Aggressor" not in labels(), "the tags are not drawn over a result"
+
+
 def test_run_needs_a_board(qapp):  # noqa: F811
     from fysa.viewer.window import FysaWindow
     w = FysaWindow()

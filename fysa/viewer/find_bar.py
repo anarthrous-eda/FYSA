@@ -208,8 +208,10 @@ class FindBar(_ClickAbsorbingPanel):
         if v is None or not self.isVisible():
             return
         self.adjustSize()
-        width = v.width() - int(getattr(v, "_legend_right_inset", 0))
-        self.move(max(_clear_of_left_buttons(self, _TOP), (width - self.width()) // 2), _TOP)
+        # Centred, or further left when the key at the top right is in the way.
+        key = int(getattr(v, "key_width", lambda: 0)())
+        x = min((v.width() - self.width()) // 2, v.width() - key - 8 - self.width())
+        self.move(max(_clear_of_left_buttons(self, _TOP), x), _TOP)
         self.raise_()
 
     def apply_theme(self) -> None:

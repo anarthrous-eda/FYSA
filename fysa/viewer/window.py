@@ -84,6 +84,7 @@ from fysa.project_file import (
 from fysa.tags import ResolvedTags, Suggestion, resolve_tags, suggest_aggressors, tag_xnet
 from fysa.units import parse_si_value
 from fysa.viewer import board_colours as bc
+from fysa.viewer import board_key as bk
 from fysa.viewer import model
 from fysa.viewer.board_scene import BoardScene, saved_look
 from fysa.viewer.canvas import BoardCanvas, Marker
@@ -136,6 +137,9 @@ from fysa.xnets import (
 )
 
 log = logging.getLogger(__name__)
+
+#: Each tag's row in the board's key, in the key's order.
+_TAG_KEYS = {TAG_AGGRESSOR: (bk.AGGRESSOR, "Aggressor"), TAG_VICTIM: (bk.VICTIM, "Victim")}
 
 DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.fysa);;"
                  "Altium project or board (*.PrjPcb *.PcbDoc);;"
@@ -503,6 +507,7 @@ class FysaWindow(TitledWindow):
         self.canvas.set_projection("orthographic" if self.ortho_act.isChecked()
                                    else "perspective")
         self.canvas.clicked.connect(self._on_canvas_click)
+        self.canvas.keyClicked.connect(self._refresh_canvas)
         self.canvas.hovered.connect(self._on_canvas_hover)
         # 3Dconnexion SpaceMouse (FYPA's controller): active while this window
         # is; logs once and does nothing without 3DxWare / spacenavd.
@@ -771,11 +776,11 @@ class FysaWindow(TitledWindow):
         row = QHBoxLayout()
         self.btn_drv = QPushButton("Driver")
         self.btn_drv.setToolTip("Mark the selected pin as driving the signal "
-                                "(purple filled triangle)")
+                                "(purple triangle)")
         self.btn_drv.clicked.connect(lambda: self.set_selected_pin_role(PIN_DRIVER))
         self.btn_rcv = QPushButton("Receiver")
         self.btn_rcv.setToolTip("Mark the selected pin as receiving the signal "
-                                "(yellow hollow triangle)")
+                                "(yellow triangle)")
         self.btn_rcv.clicked.connect(lambda: self.set_selected_pin_role(PIN_RECEIVER))
         self.btn_pin_clear = QPushButton("Clear")
         self.btn_pin_clear.clicked.connect(lambda: self.set_selected_pin_role(None))
@@ -1841,6 +1846,13 @@ class FysaWindow(TitledWindow):
         if self.board is None or self.project is None:
             return
         hl: list[tuple[frozenset[str], str]] = []
+        tagged: set[str] = set()
+
+        def add_tag(nets: frozenset[str], tag: str) -> None:
+            tagged.add(tag)
+            if _TAG_KEYS[tag][0] not in self.canvas.hidden_keys:
+                hl.append((nets, self._tag_colour(tag)))
+
         result = self._result_colours()
         self.canvas.legend_title, self.canvas.legend = ("", []) if result is None else (
             result[2], result[1])
@@ -1856,13 +1868,13 @@ class FysaWindow(TitledWindow):
                 nets = frozenset(n for xn, t in self.tags.by_xnet.items() if t == tag
                                  for n in members.get(xn, ()))
                 if nets:
-                    hl.append((nets, self._tag_colour(tag)))
+                    add_tag(nets, tag)
         pair = self.coupling_pair if result is None else None
         if pair is not None:
             for name, tag in ((pair[1], TAG_VICTIM), (pair[0], TAG_AGGRESSOR)):
                 x = self._xnet(name)
                 if x is not None:
-                    hl.append((frozenset(x.nets), self._tag_colour(tag)))
+                    add_tag(frozenset(x.nets), tag)
         sel = self._xnet(self.selected)
         if self.selected_many:
             nets = frozenset(n for name in self.selected_many
@@ -1877,6 +1889,9 @@ class FysaWindow(TitledWindow):
         self.canvas.base_colour = bc.NO_RESULT[0] if result is not None and result[0] else None
         self.canvas.markers = [Marker(x, y, r) for x, y, r in
                                model.pin_markers(self.board, self.project)]
+        self.canvas.tag_rows = [bk.KeyRow(key, label, "line", self._tag_colour(tag))
+                                for tag, (key, label) in _TAG_KEYS.items() if tag in tagged]
+        self.canvas_controls.place()        # beside the key, whose width this can change
         self._apply_features(hl)
         self.scene.update()
         self.canvas.update()
@@ -2154,6 +2169,7 @@ class FysaWindow(TitledWindow):
     def show_violations(self, points: list[tuple[float, float]]) -> None:
         self.canvas.violations = list(points)
         self.canvas.focus_violation = None
+        self.canvas_controls.place()
         self.canvas.update()
 
     def _on_coupling_pair(self, aggressor: str, victim: str) -> None:
