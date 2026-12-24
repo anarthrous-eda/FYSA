@@ -43,7 +43,7 @@ SECTIONS: tuple[tuple[str, str], ...] = (
 <ol>
 <li><b>File &gt; Open Design</b> (<kbd>Ctrl</kbd>+<kbd>O</kbd>): an Altium <i>.PrjPcb</i>
 or <i>.PcbDoc</i>, a KiCad <i>.kicad_pcb</i> or an Allegro <i>.brd</i>. No board to hand? <b>File &gt; Open
-Example</b> opens one that ships with FYSA: the demo board is set up and ready to run.</li>
+Example</b> opens one that ships with FYSA: the demo board gives every results tab something to show.</li>
 <li>Read the <b>Checklist</b> tab: what the design does not say and FYSA has filled
 with a default, most important first, each with a button to the tab that sets it.</li>
 <li>Pick the <b>aggressors</b> (fast switching signals) and <b>victims</b> (sensitive

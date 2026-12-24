@@ -27,7 +27,7 @@ from fysa.app_dirs import user_data_dir
 
 #: ``(label, path under ExampleDesigns, what it is)``
 _EXAMPLES = (
-    ("Demo board, ready to run", "Demo_Board/Demo_Board.kicad_pcb",
+    ("Demo board", "Demo_Board/Demo_Board.kicad_pcb",
      "A small KiCad board set up so that every analysis has a result: press Run"),
     ("Sandbox (Altium)", "Sandbox/Sandbox.PrjPcb",
      "A four-layer Altium board of test traces, pours and vias"),
