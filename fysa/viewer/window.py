@@ -30,8 +30,6 @@ from PySide6.QtCore import QItemSelectionModel, QObject, Qt, QThread, QTimer, Si
 from PySide6.QtGui import (
     QAction,
     QColor,
-    QFont,
-    QFontMetrics,
     QIcon,
     QKeySequence,
     QPixmap,
@@ -93,7 +91,7 @@ from fysa.viewer.coupling_tab import CouplingTab
 from fysa.viewer.sim_setup_tab import SimSetupTab
 from fysa.viewer.sim_tabs import ChannelTab, NoiseTab, SITab
 from fysa.viewer.fypa_copies.tab_strip import GroupedTabWidget, TabGroup, TabStrip
-from fysa.viewer.fypa_copies.widgets import HelpBadge, SidebarToggleButton
+from fysa.viewer.fypa_copies.widgets import SidebarToggleButton
 from fysa.viewer.recent_panel import RecentDialog
 from fysa.viewer.impedance_tab import ImpedanceTab
 from fysa.viewer.report_dialog import generate_report
@@ -112,6 +110,7 @@ from fysa.viewer.prefs import (
     load_tag_colour,
     save_tag_colour,
 )
+from fysa.viewer.sections import add_section
 from fysa.viewer.update_ui import add_update_controls, update_session
 from fysa.xnets import (
     DEFAULT_MAX_SERIES_OHM,
@@ -579,23 +578,6 @@ class FysaWindow(TitledWindow):
         self._hover_timer.setInterval(250)
         self._hover_timer.timeout.connect(self._show_hover_tip)
 
-    @staticmethod
-    def _section_header(title: str, help_text: str) -> QHBoxLayout:
-        """Bold sidebar section title with an "ⓘ" help badge at the right
-        edge (FYPA's ``_section_header``)."""
-        head = QHBoxLayout()
-        head.setContentsMargins(0, 0, 6, 0)
-        head.setSpacing(3)
-        label = QLabel(f"<b>{title}</b>")
-        head.addWidget(label, 0, Qt.AlignmentFlag.AlignBottom)
-        head.addStretch(1)
-        badge = HelpBadge(help_text)
-        bold = QFont(label.font())
-        bold.setBold(True)
-        badge.set_baseline_lift(QFontMetrics(bold).descent() + 1)
-        head.addWidget(badge, 0, Qt.AlignmentFlag.AlignBottom)
-        return head
-
     def _build_sidebar(self) -> QWidget:
         """The Board tab's side panel, laid out and styled as FYPA's: bold
         section titles, bordered lists with alternating rows."""
@@ -604,54 +586,55 @@ class FysaWindow(TitledWindow):
         side.setContentsMargins(0, 0, 0, 0)
         side.setSpacing(6)
 
-        side.addLayout(self._section_header(
-            "Physical layers",
+        self.layers_panel = LayersPanel()
+        self.layers_panel.changed.connect(self._on_layers_changed)
+        self.layers_panel.activeChanged.connect(self._on_active_layer)
+
+        self.layers_section = add_section(
+            side, "layers", "Physical layers", "stack",
             "Copper per layer. The eye shows or hides the layer's copper "
             "(Shift+click: only this layer; again: the rest). Click a row to make "
             "that layer the active one - drawn on top and picked first. The "
             "transparency and wire-mesh / solid buttons style the layer; the All "
-            "layers row sets every layer at once."))
-        self.layers_panel = LayersPanel()
-        self.layers_panel.changed.connect(self._on_layers_changed)
-        self.layers_panel.activeChanged.connect(self._on_active_layer)
-        side.addWidget(self.layers_panel)
+            "layers row sets every layer at once.",
+            self.layers_panel)
 
         side.addSpacing(8)
-        side.addLayout(self._section_header(
-            "Board Features",
+        self.features_panel = FeaturesPanel()
+        self.features_panel.changed.connect(self._on_features_changed)
+
+        self.features_section = add_section(
+            side, "features", "Board Features", "pins",
             "Non-copper overlays. Each row has two eyes - show on the selected and "
             "tagged signals only (left) or show everywhere (right) - a colour swatch "
             "that opens a picker, transparency, and a wire-mesh / solid fill toggle "
             "on the right. Overlay, pads, components and designators can be split "
-            "into separate Top / Bottom rows with the split button."))
-        self.features_panel = FeaturesPanel()
-        self.features_panel.changed.connect(self._on_features_changed)
-        side.addWidget(self.features_panel)
+            "into separate Top / Bottom rows with the split button.",
+            self.features_panel)
 
         side.addSpacing(8)
-        side.addLayout(self._section_header(
-            "Colour by",
-            "What the copper's colours mean. Tags and selection: aggressors, victims and "
-            "what you picked. Impedance deviation: every net against its target (run "
-            "Impedance first). Crosstalk: each victim's worst coupled pair (run Coupling "
-            "first). Verdict: the worst status any analysis gave each net. The legend on "
-            "the board names every colour; the selection stays highlighted on top."))
         self.colour_combo = QComboBox()
         for key, label in bc.MODES:
             self.colour_combo.addItem(label, key)
         self.colour_combo.currentIndexChanged.connect(self._refresh_canvas)
-        side.addWidget(self.colour_combo)
+
+        self.colour_by_section = add_section(
+            side, "colour_by", "Colour by", "colours",
+            "What the copper's colours mean. Tags and selection: aggressors, victims and "
+            "what you picked. Impedance deviation: every net against its target (run "
+            "Impedance first). Crosstalk: each victim's worst coupled pair (run Coupling "
+            "first). Verdict: the worst status any analysis gave each net. The legend on "
+            "the board names every colour; the selection stays highlighted on top.",
+            self.colour_combo)
 
         side.addSpacing(8)
-        side.addLayout(self._section_header(
-            "Selection",
-            "Click copper on the board, or a signal in the list below. Tag the "
-            "signal as an aggressor (A) or a victim (V). Click a pad to mark its "
-            "pin as the signal's driver or receiver."))
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 0, 0)
         self.sel_label = QLabel("Click copper on the board, or a signal in the list.")
         self.sel_label.setWordWrap(True)
         self.sel_label.setTextFormat(Qt.TextFormat.RichText)
-        side.addWidget(self.sel_label)
+        lay.addWidget(self.sel_label)
         row = QHBoxLayout()
         self.btn_aggr = QPushButton("Aggressor")
         self.btn_aggr.setToolTip("Tag the selected signal as an aggressor (A)")
@@ -664,10 +647,10 @@ class FysaWindow(TitledWindow):
         self.btn_untag.clicked.connect(lambda: self.tag_selected(None))
         for b in (self.btn_aggr, self.btn_vict, self.btn_untag):
             row.addWidget(b)
-        side.addLayout(row)
+        lay.addLayout(row)
         self.pin_label = QLabel("")
         self.pin_label.setWordWrap(True)
-        side.addWidget(self.pin_label)
+        lay.addWidget(self.pin_label)
         row = QHBoxLayout()
         self.btn_drv = QPushButton("Driver")
         self.btn_drv.setToolTip("Mark the selected pin as driving the signal "
@@ -681,32 +664,46 @@ class FysaWindow(TitledWindow):
         self.btn_pin_clear.clicked.connect(lambda: self.set_selected_pin_role(None))
         for b in (self.btn_drv, self.btn_rcv, self.btn_pin_clear):
             row.addWidget(b)
-        side.addLayout(row)
+        lay.addLayout(row)
+
+        self.selection_section = add_section(
+            side, "selection", "Selection", "pointer",
+            "Click copper on the board, or a signal in the list below. Tag the "
+            "signal as an aggressor (A) or a victim (V). Click a pad to mark its "
+            "pin as the signal's driver or receiver.",
+            body)
 
         side.addSpacing(8)
-        side.addLayout(self._section_header(
-            "Signals",
-            "Every signal, as extended nets (nets joined through series parts). "
-            "▲ marks an aggressor, ◆ a victim; (+n) the extra nets a signal spans."))
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 0, 0)
         self.net_filter = QLineEdit()
         self.net_filter.setPlaceholderText("Filter by net name…")
         self.net_filter.setClearButtonEnabled(True)
         self.net_filter.textChanged.connect(self._fill_signal_list)
-        side.addWidget(self.net_filter)
+        lay.addWidget(self.net_filter)
         self.only_tagged = QCheckBox("Tagged only")
         self.only_tagged.toggled.connect(self._fill_signal_list)
-        side.addWidget(self.only_tagged)
+        lay.addWidget(self.only_tagged)
         self.signal_list = QListWidget()
         style_list(self.signal_list)
         self.signal_list.setMinimumHeight(220)
         self.signal_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.signal_list.currentItemChanged.connect(self._on_signal_list_pick)
         self.signal_list.itemSelectionChanged.connect(self._on_signal_list_multi)
-        side.addWidget(self.signal_list, 1)
+        lay.addWidget(self.signal_list, 1)
         self.show_tags_box = QCheckBox("Show tags on board")
         self.show_tags_box.setChecked(True)
         self.show_tags_box.toggled.connect(self._refresh_canvas)
-        side.addWidget(self.show_tags_box)
+        lay.addWidget(self.show_tags_box)
+        self.signals_section = add_section(
+            side, "signals", "Signals", "rails",
+            "Every signal, as extended nets (nets joined through series parts). "
+            "▲ marks an aggressor, ◆ a victim; (+n) the extra nets a signal spans.",
+            body, 1)
+
+        # Holds the sections at the top once Signals is folded.
+        side.addStretch()
         self._set_selection_enabled(False)
         return w
 
@@ -1522,6 +1519,7 @@ class FysaWindow(TitledWindow):
     def _on_layers_changed(self) -> None:
         p = self.layers_panel
         self.canvas.visible_layers = p.visible()
+        self.canvas.layer_colours = dict(p.colours)
         self.canvas.layer_opacity = p.opacity()
         self.canvas.layer_solid = p.solid()
         self.canvas.update()
@@ -1622,6 +1620,7 @@ class FysaWindow(TitledWindow):
         self.canvas.active_layer = self.layers_panel.active
         p = self.layers_panel
         self.canvas.visible_layers = p.visible()
+        self.canvas.layer_colours = dict(p.colours)
         self.canvas.layer_opacity = p.opacity()
         self.canvas.layer_solid = p.solid()
 

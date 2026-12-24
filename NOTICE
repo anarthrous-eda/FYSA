@@ -46,6 +46,8 @@ FYPA source in its header:
   fysa/viewer/fypa_copies/tab_strip.py <- fypa/viewer/tab_strip.py
   fysa/viewer/fypa_copies/toast.py     <- fypa/viewer/toast.py
   fysa/viewer/plain_text.py            <- fypa/viewer/plain_text.py
+  fysa/viewer/viewer_icons.py          <- fypa/viewer/viewer_icons.py (part, at commit 3f5fcfc)
+  fysa/viewer/sections.py              <- fypa/viewer/sections.py (rewritten, at commit 3f5fcfc)
   fysa/spreadsheet.py                  <- fypa/spreadsheet.py
   fysa/app_dirs.py                     <- fypa/app_dirs.py
   fysa/surface_format.py               <- fypa/surface_format.py

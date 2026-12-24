@@ -297,6 +297,15 @@ def save_tag_colour(tag: str, colour: str) -> None:
     _save(_COLOUR_QS_KEYS[tag], colour)
 
 
+def load_section_folded(key: str) -> bool:
+    """Whether the Board sidebar's section *key* is folded away. Default: open."""
+    return _load_bool(f"ui/section_folded_{key}", False)
+
+
+def save_section_folded(key: str, folded: bool) -> None:
+    _save(f"ui/section_folded_{key}", bool(folded))
+
+
 def load_show_scale_bar() -> bool:
     """Whether the 2D board view shows its scale bar. Default: yes."""
     return _load_bool(_SHOW_SCALE_BAR_QS_KEY, True)

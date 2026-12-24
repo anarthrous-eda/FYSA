@@ -6,7 +6,8 @@ colour; :mod:`fysa.viewer.fypa_copies.widgets`):
 
 * **Physical layers** - an "All layers" row whose controls apply to every
   layer, then one row per copper layer: eye (show / hide the layer's
-  copper), swatch, name, transparency, wire / solid. Shift+click an eye to
+  copper), swatch (click it to change the layer's colour), name,
+  transparency, wire / solid. Shift+click an eye to
   show only that layer; Shift+click it again to invert. Click a row to make
   that layer the active one (drawn on top, picked first); click it again to
   clear. FYPA's per-layer rail eye has no meaning in FYSA and is left out.
@@ -25,9 +26,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
+    QApplication,
+    QColorDialog,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -64,6 +67,7 @@ from fysa.viewer.fypa_copies.widgets import (
 )
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
+from fysa.viewer.viewer_icons import swatch
 
 SIGNALS = "signals"
 ALL = "all"
@@ -117,6 +121,8 @@ class LayersPanel(QWidget):
         self.list.itemClicked.connect(self._on_item_clicked)
         lay.addWidget(self.list)
         self.layers: list[tuple[int, str, str]] = []
+        self.colours: dict[int, str] = {}
+        self.swatches: dict[int, QToolButton] = {}
         self.eyes: dict[int, EyeButton] = {}
         self.transp: dict[int, TransparencyButton] = {}
         self.fills: dict[int, FillToggleButton] = {}
@@ -130,6 +136,8 @@ class LayersPanel(QWidget):
     def set_layers(self, layers: list[tuple[int, str, str]], active: int | None) -> None:
         """``layers`` = (layer id, name, swatch colour), top to bottom."""
         self.layers = list(layers)
+        self.colours = {lid: colour for lid, _name, colour in layers}
+        self.swatches.clear()
         self.list.clear()
         self.eyes.clear()
         self.transp.clear()
@@ -146,7 +154,7 @@ class LayersPanel(QWidget):
         self._all_fill.toggled_fill.connect(self._on_all_fill)
         _row_item(self.list, self._row(self._all_eye, None, "All layers", True,
                                        self._all_transp, self._all_fill))
-        for lid, name, colour in layers:
+        for lid, name, _colour in layers:
             eye = EyeButton(visible=True, tip_show="Show this layer's copper",
                             tip_hide="Hide this layer's copper", shift_isolatable=True)
             eye.toggled_visible.connect(self._on_eye)
@@ -155,15 +163,14 @@ class LayersPanel(QWidget):
             tr.toggled_transparency.connect(lambda _s: self.changed.emit())
             fill = FillToggleButton(solid=True)
             fill.toggled_fill.connect(lambda _s: self._sync_all())
-            row = self._row(eye, colour, name, False, tr, fill)
+            row = self._row(eye, lid, name, False, tr, fill)
             self.items[lid] = _row_item(self.list, row)
             self.eyes[lid], self.transp[lid], self.fills[lid] = eye, tr, fill
         rows = len(layers) + 1
         self.list.setFixedHeight(min(rows, 18) * (self.list.sizeHintForRow(0) or 24) + 6)
         self._highlight()
 
-    @staticmethod
-    def _row(eye: EyeButton, colour: str | None, text: str, bold: bool,
+    def _row(self, eye: EyeButton, lid: int | None, text: str, bold: bool,
              transp: TransparencyButton, fill: FillToggleButton) -> QWidget:
         w = QWidget()
         w.setObjectName("layerRow")
@@ -172,13 +179,21 @@ class LayersPanel(QWidget):
         h.setContentsMargins(2, 1, 6, 1)
         h.setSpacing(6)
         h.addWidget(eye)
-        sw = QLabel()
-        sw.setFixedSize(14, 14)
-        if colour is not None:
-            pix = QPixmap(14, 14)
-            pix.fill(QColor(colour))
-            sw.setPixmap(pix)
-        h.addWidget(sw)
+        if lid is None:
+            blank = QWidget()
+            blank.setFixedSize(14, 14)
+            h.addWidget(blank)
+        else:
+            sw = QToolButton()
+            sw.setFixedSize(14, 14)
+            sw.setIconSize(QSize(14, 14))
+            sw.setCursor(Qt.CursorShape.PointingHandCursor)
+            sw.setStyleSheet("QToolButton { border: none; padding: 0; background: transparent; }")
+            sw.setAccessibleName(plain(f"{text} layer colour"))
+            sw.clicked.connect(lambda: self._pick_colour(lid))
+            self.swatches[lid] = sw
+            self._set_colour(lid, self.colours[lid])
+            h.addWidget(sw)
         name = QLabel(plain(text))
         weight = " font-weight: bold;" if bold else ""
         themed_style(name, lambda t: f"QLabel {{ color: {t['fg']};{weight} }}")
@@ -187,6 +202,28 @@ class LayersPanel(QWidget):
         h.addWidget(transp)
         h.addWidget(fill)
         return w
+
+    def _default_colour(self, lid: int) -> str:
+        return next(colour for k, _name, colour in self.layers if k == lid)
+
+    def _set_colour(self, lid: int, colour: str) -> None:
+        self.colours[lid] = colour
+        button = self.swatches[lid]
+        button.setIcon(QIcon(swatch(colour)))
+        button.setToolTip(plain(
+            f"Change this layer's colour ({colour}). Shift+click to reset it."))
+
+    def _pick_colour(self, lid: int) -> None:
+        if QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier:
+            colour = self._default_colour(lid)
+        else:
+            chosen = QColorDialog.getColor(QColor(self.colours[lid]), self, "Layer Colour")
+            if not chosen.isValid():
+                return
+            colour = chosen.name()
+        if colour != self.colours[lid]:
+            self._set_colour(lid, colour)
+            self.changed.emit()
 
     # --- state -------------------------------------------------------------------
 
@@ -203,6 +240,8 @@ class LayersPanel(QWidget):
         return {"visible": sorted(self.visible()),
                 "steps": {str(k): t.step() for k, t in self.transp.items()},
                 "solid": {str(k): f.isSolid() for k, f in self.fills.items()},
+                "colours": {str(k): c for k, c in self.colours.items()
+                            if c != self._default_colour(k)},
                 "active": self.active}
 
     def set_state(self, st: dict) -> None:
@@ -219,6 +258,9 @@ class LayersPanel(QWidget):
             f = self.fills.get(int(k))
             if f is not None:
                 f.setSolid(bool(v), emit=False)
+        for k, v in (st.get("colours") or {}).items():
+            if int(k) in self.swatches and QColor(str(v)).isValid():
+                self._set_colour(int(k), QColor(str(v)).name())
         act = st.get("active")
         if act in self.eyes:
             self.active = act

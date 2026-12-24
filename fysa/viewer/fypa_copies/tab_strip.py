@@ -1,5 +1,6 @@
 # Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/viewer/fypa_copies/tab_strip.py at commit b2ab0a4,
-# with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
+# with names changed for FYSA, and the look and tab icons of FYPA's strip at commit 3f5fcfc.
+# AGPL-3.0-or-later; see NOTICE.
 # Copied from FYPA (github.com/anarthrous-eda/FYPA) fypa/viewer/tab_strip.py at commit a2c931c.
 # Changes are limited to import paths. AGPL-3.0-or-later; see NOTICE.
 # Text goes to Qt through plain(), as on FYPA's fix/security-audit branch (from
@@ -57,6 +58,7 @@ from PySide6.QtWidgets import (
 
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.plain_text import plain
+from fysa.viewer.viewer_icons import tab_icon
 
 
 @dataclass
@@ -249,7 +251,7 @@ class TabStrip(QWidget):
         self._bar_gradients: dict[int, list[str]] = {}
 
         outer = QHBoxLayout(self)
-        outer.setContentsMargins(0, 2, 0, 0)
+        outer.setContentsMargins(6, 4, 3, 5)
         outer.setSpacing(0)
         self._left = self._make_arrow("‹", -1)
         self._right = self._make_arrow("›", +1)
@@ -353,7 +355,7 @@ class TabStrip(QWidget):
         if old is not None:
             old.deleteLater()
         self._scroll.setWidget(inner)
-        self._scroll.setFixedHeight(inner.sizeHint().height())
+        self._scroll.setFixedHeight(inner.sizeHint().height() + 2)
         for index in list(self._bar_gradients):
             self._apply_bar_gradient(index)
         self._on_current_changed(self._tabs.currentIndex())
@@ -382,8 +384,7 @@ class TabStrip(QWidget):
             btn.setProperty("lastInGroup", n == len(indices) - 1)
             btn.setProperty("tabState", "")
             btn.setProperty("pending", False)
-            # Icon (the pending mark) after the label, not before it.
-            btn.setLayoutDirection(Qt.RightToLeft)
+            btn.setLayoutDirection(Qt.LeftToRight)
             btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
             btn.setIconSize(QSize(_PENDING_ICON_PX, _PENDING_ICON_PX))
             btn.setProperty("barTone", group.tone)
@@ -392,6 +393,7 @@ class TabStrip(QWidget):
             btn.setCheckable(True)
             btn.setFocusPolicy(Qt.NoFocus)
             btn.setText(self._tabs.tabText(index))
+            btn.setIcon(tab_icon(btn.text()))
             btn.clicked.connect(
                 lambda _checked=False, i=index: self._tabs.setCurrentIndex(i))
             self._button_group.addButton(btn)
@@ -406,6 +408,8 @@ class TabStrip(QWidget):
         btn = self._buttons.get(index)
         if btn is not None:
             btn.setText(self._tabs.tabText(index))
+            if not btn.property("pending"):
+                btn.setIcon(tab_icon(btn.text()))
 
     def tab_button(self, index: int) -> QToolButton | None:
         return self._buttons.get(index)
@@ -416,29 +420,14 @@ class TabStrip(QWidget):
         t = _T()
         qss = (
             "QWidget#fypaTabStrip {{ background-color: {bg}; }}"
-            "QToolButton[stripTab=\"true\"] {{"
-            "  background-color: {bg_alt}; color: {fg}; padding: 6px 12px;"
-            "  border: 1px solid {border}; border-bottom: none;"
-            "  border-right: none; }}"
-            "QToolButton[stripTab=\"true\"][lastInGroup=\"true\"] {{"
-            "  border-right: 1px solid {border}; }}"
-            "QToolButton[stripTab=\"true\"]:hover {{"
-            "  background-color: {bg_hover}; }}"
-            "QToolButton[stripTab=\"true\"][tabState=\"empty\"] {{"
-            "  color: {fg_dim}; }}"
-            "QToolButton[stripTab=\"true\"][tabState=\"stale\"] {{"
-            "  font-style: italic; }}"
-            # After the state rules, so the open tab stays readable whatever
-            # its state (a stale one keeps its italics).
+            "QToolButton[stripTab=\"true\"] {{ background: transparent; color: {fg};"
+            "  font-weight: 500; padding: 6px; border: 0; border-radius: 5px; }}"
+            "QToolButton[stripTab=\"true\"]:hover {{ background: {bg_hover}; }}"
+            "QToolButton[tabState=\"stale\"] {{ color: {warn}; font-style: italic; }}"
+            "QToolButton[tabState=\"empty\"] {{ color: {fg_dim}; }}"
             "QToolButton[stripTab=\"true\"]:checked {{"
-            "  background-color: {bg}; color: {fg_strong};"
-            "  border-top: 2px solid {tab_bar_setup}; padding-top: 5px; }}"
+            "  background: {bg_selection}; color: {fg_strong}; }}"
         )
-        # The open tab's bar takes its group caption's colour.
-        for tone, token in _TONES.items():
-            qss += (
-                "QToolButton[stripTab=\"true\"][barTone=\"" + tone + "\"]"
-                ":checked {{ border-top-color: {" + token + "}; }}")
         inner.setStyleSheet(qss.format(**t))
         arrow_qss = (
             f"QToolButton {{ background-color: {t['bg_alt']};"
@@ -466,8 +455,8 @@ class TabStrip(QWidget):
             return
         self._apply_styles(inner)
         for btn in self._buttons.values():
-            if btn.property("pending"):
-                btn.setIcon(_pending_icon(_T()["fg_muted"]))
+            btn.setIcon(_pending_icon(_T()["fg_muted"]) if btn.property("pending")
+                        else tab_icon(btn.text()))
 
     def tab_order(self) -> list[int]:
         """Tab indices in display order, left to right."""
@@ -518,12 +507,12 @@ class TabStrip(QWidget):
 
     def set_tab_pending(self, index: int, pending: bool) -> None:
         """Mark a tab whose analysis hasn't run yet for the loaded design
-        with the pending icon (a ring with three dots) after its label."""
+        with the pending icon (a ring with three dots) in place of its own."""
         btn = self._buttons.get(index)
         if btn is None or bool(btn.property("pending")) == pending:
             return
         btn.setProperty("pending", pending)
-        btn.setIcon(_pending_icon(_T()["fg_muted"]) if pending else QIcon())
+        btn.setIcon(_pending_icon(_T()["fg_muted"]) if pending else tab_icon(btn.text()))
 
     def tab_pending(self, index: int) -> bool:
         btn = self._buttons.get(index)
