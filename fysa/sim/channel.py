@@ -98,6 +98,7 @@ class ChannelResult:
     verdict: str = "PASS"
     checks: list = field(default_factory=list)
     verdict_notes: list[str] = field(default_factory=list)
+    #: The transmitter swing it was run with. A pair's Vp - Vn is +/- this.
     swing_v: float = 0.0
 
     @property
@@ -224,7 +225,9 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
         nc.circuit.add_r(rx_nodes[0], GROUND, s.tx_r_ohm)
     ui = 1.0 / s.data_rate_bps
     rise = s.tx_rise_s
-    spu = int(min(max(16, math.ceil(ui / (rise / 4))), 256))
+    # Sixteen samples an edge: with four, the drawn edge is up to 3 % of the
+    # swing out on its corners, and the solve takes about as long.
+    spu = int(min(max(16, math.ceil(ui / (rise / 16))), 256))
     n_ui = 256
     period = ui * n_ui
     stim = wf.pulse(max(ui - rise / 0.8, rise), rise / 0.8, period, v_high=1.0)
@@ -237,10 +240,15 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
             return sol.transfer(rx_nodes[0], src) - sol.transfer(rx_nodes[1], src)
         return sol.transfer(rx_nodes[0], src)
     h = vd("tx0") - (vd("tx1") if is_pair else 0.0)
-    # Swing: each leg toggles +/- swing/2 about its mid level; differential
-    # amplitude = swing per leg (a pair), or the swing (single).
+    # Swing. A pair's is what each leg moves by into its load, the |VOD| a
+    # datasheet gives, so Vp - Vn runs from -swing to +swing: twice the swing
+    # peak to peak. The sources behind it sit in series with a load of their
+    # own size, which halves them, so they step by twice the swing (as the
+    # pre-layout driver made from this pair does). A single-ended swing is the
+    # source's own, before its load.
     amp = s.tx_swing_v
-    c = stim.harmonics(n) * h * amp
+    swing_pp = 2.0 * amp if is_pair else amp
+    c = stim.harmonics(n) * h * swing_pp
     if s.ctle_db > 0:
         fn = s.data_rate_bps / 2
         c = c * eyemod.ctle_response(f, -s.ctle_db, fn / 10 ** (s.ctle_db / 20), fn, 2 * fn)
@@ -307,7 +315,7 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
                    skew_s=skew, max_skew_s=s.max_skew_s,
                    eye_height_v=met.height_v if met is not None else None,
                    eye_width_ui=met.width_ui if met is not None else None,
-                   swing_v=amp, is_pair=is_pair)
+                   swing_v=swing_pp, is_pair=is_pair)
     res.verdict, res.checks, res.verdict_notes = v.status, v.checks, v.notes
     if profile is not None:
         res.profile, res.profile_label = profile.id, profile.label

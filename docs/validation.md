@@ -188,7 +188,11 @@ The other modules are checked the same way:
   20-80 % ramp of 0.6 ns gives a 0.8 ns 10-90 % edge.
 - **Eyes** (`tests/test_eye.py`): an ideal channel's eye is the full swing
   and 1 UI wide; peak-distortion analysis bounds a simulated PRBS eye from
-  below; FFE de-emphasis opens an eye closed by a long RC tail.
+  below; FFE de-emphasis opens an eye closed by a long RC tail. A pair's
+  eye runs to plus and minus the swing of a leg, the |VOD| of a datasheet
+  (TI's SN65LVDS31 data sheet, 10.2.1.2.3: 340 mV is 680 mV peak to peak),
+  and agrees within 5 % with the same pair sent to the pre-layout editor
+  (`tests/test_sim_channel.py`).
 - **Coupled bundles** (`tests/test_bundles.py`): two identical aggressors
   either side of a victim each add 211 mV and together give 1.99× one alone
   (they are 0.45 mm apart, so their own coupling is weak); with bundles off

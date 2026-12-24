@@ -150,7 +150,8 @@ class SimSettings:
     prbs_order: int = _f(7, "PRBS order", "", CHAN, "", 1.0, 7,
                          choices=("7", "9", "11", "15"))
     tx_swing_v: float = _f(0.8, "Transmitter swing", "V", CHAN,
-                           "Single-ended swing (each leg of a pair).", 1.0, 0.0)
+                           "A pair: each leg's swing into its load, so Vp - Vn is "
+                           "+/- this (a datasheet's VOD). Single-ended: before the load.", 1.0, 0.0)
     tx_r_ohm: float = _f(50.0, "Transmitter impedance", "Ω", CHAN,
                          "Per leg; a pair's receiver is 2× this differential.", 1.0, 1.0)
     tx_rise_s: float = _f(50e-12, "Transmitter edge (10-90 %)", "ps", CHAN, "", 1e-12, 1e-13)
