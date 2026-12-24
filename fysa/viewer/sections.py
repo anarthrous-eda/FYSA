@@ -18,6 +18,7 @@ class SectionTitle(QWidget):
     """Click it, or press Space or Enter on it, to fold or open the section."""
 
     toggled = Signal(bool)          # True: open
+    badge: QWidget | None = None    # the section's help
 
     def __init__(self, title: str, glyph: str, expanded: bool = True) -> None:
         super().__init__()
@@ -89,6 +90,7 @@ def add_section(side: QVBoxLayout, key: str, title: str, glyph: str, help_text: 
     badge = HelpBadge(help_text)
     badge.set_baseline_lift(0)
     row.addWidget(badge, 0, Qt.AlignmentFlag.AlignVCenter)
+    heading.badge = badge
     side.addLayout(row)
     side.addWidget(body, stretch)
     body.setVisible(heading.is_expanded())
@@ -99,3 +101,11 @@ def add_section(side: QVBoxLayout, key: str, title: str, glyph: str, help_text: 
 
     heading.toggled.connect(fold)
     return heading
+
+
+def show_section(heading: SectionTitle, body: QWidget, on: bool) -> None:
+    """Show or take away a whole section, whether it is folded or not."""
+    heading.setVisible(on)
+    if heading.badge is not None:
+        heading.badge.setVisible(on)
+    body.setVisible(on and heading.is_expanded())

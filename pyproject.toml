@@ -33,6 +33,8 @@ dependencies = [
     # In-process Clipper2 union, the fast path of the copper fuse; shapely
     # is the fallback.
     "pyclipr==0.1.8",
+    # --- STEP models of the parts, for 3D (fysa/viewer/step_model.py), FYPA's pin ---
+    "cascadio==0.1.1",
     # --- 2D field solver (fysa/solver2d): mesher and sparse solve, FYPA's pins ---
     "triangle==20250106",
     "scipy==1.17.1",

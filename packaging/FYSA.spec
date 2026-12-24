@@ -14,7 +14,11 @@
 import glob
 import os
 
-from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import (
+    collect_delvewheel_libs_directory,
+    collect_submodules,
+    copy_metadata,
+)
 
 _REPO_ROOT = os.path.abspath(os.path.join(SPECPATH, os.pardir))
 
@@ -51,12 +55,16 @@ _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
     for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'KiCad_Sandbox', '*.kicad_*'))
 ]
 
+# cascadio ships the Open CASCADE DLLs in a sibling directory.
+_step_data, _step_bins = collect_delvewheel_libs_directory("cascadio")
+
 a = Analysis(
     [os.path.join(_REPO_ROOT, 'FYSA.py')],
     pathex=[_REPO_ROOT],
-    binaries=[],
-    datas=_assets + _altium_monkey_metadata,
+    binaries=_step_bins,
+    datas=_assets + _altium_monkey_metadata + _step_data + copy_metadata('cascadio'),
     hiddenimports=[
+        'cascadio', 'cascadio._core',
         # PyOpenGL resolves its platform backend and array handlers at runtime
         # via string-based imports - static analysis cannot see them.
         'OpenGL.platform.win32',

@@ -79,11 +79,14 @@ from fysa.tags import ResolvedTags, Suggestion, resolve_tags, suggest_aggressors
 from fysa.units import parse_si_value
 from fysa.viewer import board_colours as bc
 from fysa.viewer import model
+from fysa.viewer.board_scene import BoardScene, saved_look
 from fysa.viewer.canvas import BoardCanvas, Marker
 from fysa.viewer.checklist_tab import ChecklistTab
 from fysa.viewer.copper import BoardCopper, load_or_build_copper
 from fysa.viewer.features import BoardFeatures, load_or_build_features
-from fysa.viewer.panels import FeaturesPanel, LayersPanel, style_list
+from fysa.viewer.panels import FeaturesPanel, LayersPanel, RealisticFeaturesPanel, style_list
+from fysa.viewer.models_panel import ModelsPanel
+from fysa.viewer.viewer_icons import swatch
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.about import add_website_actions
 from fysa.viewer.assets import apply_window_icon
@@ -109,10 +112,12 @@ from fysa.viewer.prefs import (
     add_recent_design,
     load_tag_colour,
     save_tag_colour,
+    save_view_choice,
     save_view_option,
     view_option,
 )
-from fysa.viewer.sections import add_section
+from fysa.viewer.realistic import FINISHES, MASK_COLOURS, SILK_COLOURS
+from fysa.viewer.sections import add_section, show_section
 from fysa.viewer.update_ui import add_update_controls, update_session
 from fysa.xnets import (
     DEFAULT_MAX_SERIES_OHM,
@@ -247,6 +252,7 @@ class FysaWindow(TitledWindow):
         from fysa.viewer.view_cube import ViewCube
         self.view_cube = ViewCube(self)
         self.loaded.connect(self.view_cube.sync)
+        self.view3d_act.toggled.connect(lambda _on: self.scene.update())
         from fysa.viewer.canvas_controls import CanvasControls
         self.canvas_controls = CanvasControls(self)
         self.loaded.connect(self.canvas_controls.sync)
@@ -344,6 +350,23 @@ class FysaWindow(TitledWindow):
                                   "distance, and side views are true elevations")
         self.ortho_act.toggled.connect(self._on_ortho)
         v.addAction(self.ortho_act)
+        self.realistic_act = QAction("&Realistic Board", self)
+        self.realistic_act.setCheckable(True)
+        self.realistic_act.setChecked(view_option("realistic"))
+        self.realistic_act.setShortcut("R")
+        self.realistic_act.setToolTip("Draw the board as it is made: solder mask, bare copper in "
+                                      "its finish, silkscreen and holes. Results are drawn on "
+                                      "the layers")
+        self.realistic_act.toggled.connect(self._on_realistic)
+        v.addAction(self.realistic_act)
+        self.bodies_act = QAction("&Part Bodies in 3D", self)
+        self.bodies_act.setCheckable(True)
+        self.bodies_act.setChecked(view_option("bodies", True))
+        self.bodies_act.setShortcut("Shift+Z")
+        self.bodies_act.setToolTip("Stand the parts on the board in 3D: their 3D models where "
+                                   "the design has them, their outlines where it does not")
+        self.bodies_act.toggled.connect(self._on_bodies)
+        v.addAction(self.bodies_act)
         act = QAction("&Reset 3D View", self)
         act.setShortcut("0")
         act.triggered.connect(lambda: self.canvas.reset_3d_view()
@@ -456,6 +479,7 @@ class FysaWindow(TitledWindow):
             log.info("SpaceMouse: not started (%s)", e)
             self.spacemouse = None
 
+        self.scene = BoardScene(self)
         self.board_page = QWidget()
         outer = QHBoxLayout(self.board_page)
         outer.setContentsMargins(8, 8, 8, 8)
@@ -623,6 +647,14 @@ class FysaWindow(TitledWindow):
         side.addSpacing(8)
         self.features_panel = FeaturesPanel()
         self.features_panel.changed.connect(self._on_features_changed)
+        self.realistic_panel = RealisticFeaturesPanel()
+        self.realistic_panel.changed.connect(self._on_features_changed)
+        self.realistic_panel.hide()
+        features = QWidget()
+        lay = QVBoxLayout(features)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.features_panel)
+        lay.addWidget(self.realistic_panel)
 
         self.features_section = add_section(
             side, "features", "Board Features", "pins",
@@ -630,8 +662,28 @@ class FysaWindow(TitledWindow):
             "tagged signals only (left) or show everywhere (right) - a colour swatch "
             "that opens a picker, transparency, and a wire-mesh / solid fill toggle "
             "on the right. Overlay, pads, components and designators can be split "
-            "into separate Top / Bottom rows with the split button.",
-            self.features_panel)
+            "into separate Top / Bottom rows with the split button. The realistic board "
+            "has rows of its own.",
+            features)
+        side.addSpacing(8)
+        self.models_panel = ModelsPanel()
+        self.models_panel.itemChanged.connect(lambda *_: self.scene.update())
+        self.model_colours_box = QCheckBox("Model colours")
+        self.model_colours_box.setChecked(view_option("model_colours", True))
+        self.model_colours_box.setToolTip("Draw the parts' 3D models in the colours their files "
+                                          "give them; off, in plain grey")
+        self.model_colours_box.toggled.connect(self._on_model_colours)
+        self.models_body = QWidget()
+        lay = QVBoxLayout(self.models_body)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.model_colours_box)
+        lay.addWidget(self.models_panel)
+        self.models_section = add_section(
+            side, "models", "3D models", "cube",
+            "The parts standing on the board in 3D. Untick a part, or a side, to hide it. A "
+            "part whose 3D model was not found is drawn as its outline and marked so.",
+            self.models_body)
+        show_section(self.models_section, self.models_body, False)
 
         side.addSpacing(8)
         self.colour_combo = QComboBox()
@@ -905,6 +957,19 @@ class FysaWindow(TitledWindow):
         g = QGroupBox("Appearance")
         f = QFormLayout(g)
         self.theme_combo, self.scheme_combo = add_theme_controls(f)
+        self.look_combos: dict[str, QComboBox] = {}
+        look = saved_look()
+        for key, label, choices in (("mask", "Solder mask", MASK_COLOURS),
+                                    ("finish", "Copper finish", FINISHES),
+                                    ("silk", "Silkscreen", SILK_COLOURS)):
+            combo = self.look_combos[key] = QComboBox()
+            for value, name, colour in choices:
+                combo.addItem(QIcon(swatch(colour)), name, value)
+            combo.setCurrentIndex(combo.findData(getattr(look, key)))
+            combo.setToolTip("Used by the realistic board (View > Realistic Board)")
+            combo.currentIndexChanged.connect(
+                lambda _i, k=key, c=combo: self._on_look(k, c))
+            f.addRow(label, combo)
         self.captions_box = QCheckBox("Show toolbar captions")
         self.captions_box.setChecked(view_option("captions"))
         self.captions_box.setToolTip("Show names beside the board view's icons when there is "
@@ -1005,7 +1070,12 @@ class FysaWindow(TitledWindow):
         self.scale_bar_act.setChecked(load_show_scale_bar())
         self.board_origin_act.setChecked(view_option("board_origin"))
         self.ortho_act.setChecked(view_option("ortho"))
+        self.realistic_act.setChecked(view_option("realistic"))
+        self.bodies_act.setChecked(view_option("bodies", True))
         self.captions_box.setChecked(view_option("captions"))
+        look = saved_look()
+        for key, combo in self.look_combos.items():
+            combo.setCurrentIndex(combo.findData(getattr(look, key)))
         self._update_colour_buttons()
         if self.project is not None:
             self._refresh_all()              # the tag colours on the board and in the lists
@@ -1220,6 +1290,9 @@ class FysaWindow(TitledWindow):
         self.features_panel.reset_state()
         self.features_panel.set_features(features)
         self.features_panel.set_state(project.viewer_settings.get("board_features") or {})
+        self.realistic_panel.reset_state()
+        self.scene.reset()
+        self.realistic_panel.set_state(project.viewer_settings.get("realistic_features") or {})
         QTimer.singleShot(0, self, lambda: self.canvas.fit())
         self._refresh_all()
         n_x = sum(1 for x in self.xnets.xnets if x.is_extended) if self.xnets else 0
@@ -1531,6 +1604,7 @@ class FysaWindow(TitledWindow):
         self.canvas.markers = [Marker(x, y, r) for x, y, r in
                                model.pin_markers(self.board, self.project)]
         self._apply_features(hl)
+        self.scene.update()
         self.canvas.update()
 
     def _signal_nets(self, hl: list[tuple[frozenset[str], str]] | None = None) -> frozenset[str]:
@@ -1549,7 +1623,7 @@ class FysaWindow(TitledWindow):
 
     def _on_features_changed(self) -> None:
         self._apply_features()
-        self.canvas.update()
+        self.scene.update()
         self._remember_view_settings()
 
     def _on_layers_changed(self) -> None:
@@ -1573,6 +1647,7 @@ class FysaWindow(TitledWindow):
             return
         self.project.viewer_settings["physical_layers"] = self.layers_panel.state()
         self.project.viewer_settings["board_features"] = self.features_panel.state()
+        self.project.viewer_settings["realistic_features"] = self.realistic_panel.state()
         self._view_save_timer.start()
 
     def _set_selection_enabled(self, on: bool) -> None:
@@ -1642,14 +1717,7 @@ class FysaWindow(TitledWindow):
         # Plane layers, and signal layers that are mostly pour (a GND or PWR
         # layer), are drawn faint: a full sheet would hide everything below.
         fill = self.copper.fill if self.copper is not None else {}
-        # 3D heights: the stackup depths, exaggerated so the board's thickness
-        # shows as about 12 % of its size (real boards are far thinner).
-        b = self.copper.bounds if self.copper is not None else (0.0, 0.0, 1.0, 1.0)
-        extent = max(b[2] - b[0], b[3] - b[1], 1.0)
-        total = max(self.board.stackup.total_thickness_mm, 1e-3)
-        zscale = max(1.0, 0.12 * extent / total)
-        self.canvas.layer_z = {c.layer_id: -(c.z_top_mm + c.thickness_mm / 2) * zscale
-                               for c in cu}
+        self.set_layer_heights(self.scene.realistic_shown())
         self.canvas.faint_layers = {c.layer_id for c in cu
                                     if c.is_plane or fill.get(c.layer_id, 0.0) > POUR_FILL}
         self.layers_panel.set_state(self.project.viewer_settings.get("physical_layers") or {})
@@ -1659,6 +1727,31 @@ class FysaWindow(TitledWindow):
         self.canvas.layer_colours = dict(p.colours)
         self.canvas.layer_opacity = p.opacity()
         self.canvas.layer_solid = p.solid()
+
+    def board_depth_mm(self) -> float:
+        assert self.board is not None
+        return max(self.board.stackup.total_thickness_mm, 0.1)
+
+    def set_layer_heights(self, true_scale: bool) -> None:
+        """Where each layer sits in 3D: at its true depth on the realistic
+        board; pulled apart in the layer views, so the board's thickness shows
+        as about 12 % of its size (real boards are far thinner)."""
+        if self.board is None:
+            return
+        cu = self.board.stackup.copper
+        depth = self.board_depth_mm()
+        if true_scale:
+            heights = {c.layer_id: -min(c.z_top_mm + c.thickness_mm / 2, depth) for c in cu}
+            # The outer layers on the board's faces.
+            if cu:
+                heights[cu[-1].layer_id] = -depth
+                heights[cu[0].layer_id] = 0.0
+        else:
+            b = self.copper.bounds if self.copper is not None else (0.0, 0.0, 1.0, 1.0)
+            extent = max(b[2] - b[0], b[3] - b[1], 1.0)
+            zscale = max(1.0, 0.12 * extent / depth)
+            heights = {c.layer_id: -(c.z_top_mm + c.thickness_mm / 2) * zscale for c in cu}
+        self.canvas.set_layer_heights(heights)
 
     def _signal_label(self, name: str) -> str:
         tag = self.tags.of(name) if self.tags else None
@@ -1879,6 +1972,30 @@ class FysaWindow(TitledWindow):
         self.canvas.show_scale_bar = on
         self.canvas.update()
 
+    def _on_realistic(self, on: bool) -> None:
+        save_view_option("realistic", on)
+        self.scene.update()
+
+    def _on_bodies(self, on: bool) -> None:
+        save_view_option("bodies", on)
+        self.scene.update()
+
+    def _on_model_colours(self, on: bool) -> None:
+        save_view_option("model_colours", on)
+        self.scene.update()
+
+    def _on_look(self, key: str, combo: QComboBox) -> None:
+        save_view_choice(key, combo.currentData())
+        self.scene.update()
+
+    def sync_scene_panels(self, realistic: bool) -> None:
+        """Board Features lists the rows of the board as it is drawn, and the
+        3D models section shows with the bodies."""
+        self.features_panel.setVisible(not realistic)
+        self.realistic_panel.setVisible(realistic)
+        show_section(self.models_section, self.models_body,
+                     self.scene.bodies_wanted() and bool(self.scene.bodies()))
+
     def flip_board(self) -> None:
         """Turn the board over; the framing and the layers shown stay."""
         self.canvas.flip_board()
@@ -1900,6 +2017,9 @@ class FysaWindow(TitledWindow):
             self._on_active_layer(near)
 
     def _pick_layers(self) -> list[int]:
+        if self.scene.realistic_shown():
+            near = self.canvas.near_layer()      # all there is to see
+            return [near] if near is not None else []
         vis = self.canvas.near_first_layers()
         act = self.canvas.active_layer
         if act in vis:

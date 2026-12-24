@@ -58,6 +58,43 @@ for mode in ("2d", "3d"):
 c.set_view_mode("2d")
 c.active_layer = 2
 assert at(15) == "b"
+
+# The lit pass: a green board in place of the layers, a white part on top of
+# it that hides from below, and the selected net over the board.
+from fysa.viewer.lit_surface import SurfaceDraw, flat_vertices
+c.active_layer = 1
+c.lit.set_geometry("board", flat_vertices(WIDE))
+part = flat_vertices(HALF)
+part[:, 2] = 1.0
+c.lit.set_geometry("part", part)
+
+def rgb(x):
+    img = c.grabFramebuffer()
+    px, py = c.world_to_screen(x, 0.0)
+    q = img.pixelColor(int(px * img.devicePixelRatio()), int(py * img.devicePixelRatio()))
+    return q.red(), q.green(), q.blue()
+
+green, white = (0.0, 0.5, 0.0, 1.0), (0.9, 0.9, 0.9, 1.0)
+for projection in ("perspective", "orthographic"):
+    c.set_projection(projection)
+    c.surface_draws = [SurfaceDraw("board", green, spec=0.0)]
+    c.set_view_mode("2d")
+    r, g, b = rgb(-15)
+    assert g > 60 > max(r, b), (r, g, b)
+    c.set_view_mode("3d")
+    c.surface_draws = [SurfaceDraw("board", green, spec=0.0, base=True)]
+    c.body_draws = {"top": [SurfaceDraw("part", white, spec=0.0, base=True)], "bottom": []}
+    r, g, b = rgb(-15)
+    assert g > 60 > max(r, b), (r, g, b)
+    assert min(rgb(15)) > 120, rgb(15)
+    c.flip_board()
+    r, g, b = rgb(15)
+    assert g > 60 > max(r, b), ("below", r, g, b)
+    c.flip_board()
+    # Over the layers the part still covers what is under it.
+    c.surface_draws = []
+    assert min(rgb(15)) > 120 and rgb(-15)[0] > 200, (rgb(15), rgb(-15))
+assert c.gl_error is None, c.gl_error
 print("ok")
 '''
 

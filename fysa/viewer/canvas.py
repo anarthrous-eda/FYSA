@@ -39,6 +39,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPolygon
 from fysa.viewer.backdrop import Backdrop, link_program
 from fysa.viewer.copper import BoardCopper
 from fysa.viewer.fypa_copies.theme import current_theme
+from fysa.viewer.lit_surface import LitSurfacePass, SurfaceDraw
 from fysa.viewer.navlib_adapter import NavlibMixin
 from fysa.viewer.offscreen_gl import OffscreenGLWidget
 from fysa.viewer.orbit_camera import (
@@ -220,6 +221,11 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         self.dim_others = False
         self.markers: list[Marker] = []
         self._backdrop = Backdrop()
+        #: The realistic board and the parts' bodies (fysa.viewer.board_scene).
+        #: With ``surface_draws`` the board is drawn realistic, not in layers.
+        self.lit = LitSurfacePass()
+        self.surface_draws: list[SurfaceDraw] = []
+        self.body_draws: dict[str, list[SurfaceDraw]] = {"top": [], "bottom": []}
         self.message = ""
         self.show_scale_bar = True
         self.show_board_origin = False
@@ -312,6 +318,19 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             self._frame_3d_from_2d()
         self.view_changed()
 
+    def set_layer_heights(self, heights: dict[int, float]) -> None:
+        """Move the layers in 3D, the camera's target keeping its place in the
+        stack."""
+        if heights == self.layer_z:
+            return
+        z0, z1 = self._stack_z()
+        part = (float(self.cam_target[2]) - z0) / (z1 - z0) if z1 > z0 else 0.5
+        self.layer_z = heights
+        z0, z1 = self._stack_z()
+        self.cam_target = np.array([self.cam_target[0], self.cam_target[1],
+                                    z0 + min(max(part, 0.0), 1.0) * (z1 - z0)])
+        self.update()
+
     # --- modes ---------------------------------------------------------------------
 
     def _z_mid(self) -> float:
@@ -378,6 +397,13 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
 
     # --- coordinates -------------------------------------------------------------
 
+    def _pick_z(self) -> float:
+        """The height a 3D view's clicks land on: the active layer's, or the
+        realistic board's face."""
+        if self.surface_draws:
+            return self.near_z()
+        return self.layer_z.get(self.active_layer, 0.0) if self.active_layer is not None else 0.0
+
     def screen_to_world(self, px: float, py: float) -> tuple[float, float]:
         """World (x, y) under a screen point: on the board plane in 2D, on
         the active layer's plane in 3D."""
@@ -390,7 +416,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         a = inv @ np.array([nx, ny, -1.0, 1.0])
         b = inv @ np.array([nx, ny, 1.0, 1.0])
         a, b = a[:3] / a[3], b[:3] / b[3]
-        zp = self.layer_z.get(self.active_layer, 0.0) if self.active_layer is not None else 0.0
+        zp = self._pick_z()
         dz = b[2] - a[2]
         t = (zp - a[2]) / dz if abs(dz) > 1e-12 else 0.0
         hit = a + t * (b - a)
@@ -400,7 +426,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         if self.mode == "2d":
             return (self.width() * 0.5 + (x - self.cx) / self.mpp * self._x_direction,
                     self.height() * 0.5 - (y - self.cy) / self.mpp)
-        z = self.layer_z.get(self.active_layer, 0.0) if self.active_layer is not None else 0.0
+        z = self._pick_z()
         c = self.mvp() @ np.array([x, y, z, 1.0])
         c = c[:3] / c[3]
         return ((c[0] + 1) / 2 * self.width(), (1 - c[1]) / 2 * self.height())
@@ -412,6 +438,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             from OpenGL import GL
             self._prog = link_program(GL, _VERT, _FRAG)
             self._backdrop.init_gl(GL)
+            self.lit.init_gl()
             for u in ("mvp", "z", "color"):
                 self._uni[u] = GL.glGetUniformLocation(self._prog, u)
             self._dyn = self._make_buffer(GL, np.zeros((0, 2), np.float32), dynamic=True)
@@ -556,6 +583,26 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
         GL.glDisable(GL.GL_DEPTH_TEST)
         self._backdrop.draw(GL, self.width(), self.height())
+        self.lit.flush()
+        near, far = ("bottom", "top") if self.from_bottom else ("top", "bottom")
+        if self.surface_draws:
+            self.lit.draw(self, self.mvp(), [*self.surface_draws, *self.body_draws[far],
+                                             *self.body_draws[near]])
+            self._begin_flat(GL)
+            self._draw_realistic_highlights(GL)
+        else:
+            self.lit.draw(self, self.mvp(), self.body_draws[far])
+            self._begin_flat(GL)
+            self._paint_layers(GL)
+            self.lit.draw(self, self.mvp(), self.body_draws[near])
+            self._begin_flat(GL)
+        self._draw_overlay(GL)
+        self._draw_markers(GL)
+        GL.glBindVertexArray(0)
+
+    def _begin_flat(self, GL) -> None:
+        """Back to flat colour, drawn in order, after the lit pass."""
+        GL.glDisable(GL.GL_DEPTH_TEST)
         GL.glEnable(GL.GL_BLEND)
         # Blend colour as usual but keep the framebuffer opaque.
         GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA,
@@ -563,6 +610,32 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         GL.glUseProgram(self._prog)
         GL.glUniformMatrix4fv(self._uni["mvp"], 1, GL.GL_TRUE,
                               np.ascontiguousarray(self.mvp(), dtype=np.float32))
+
+    def near_layer(self) -> int | None:
+        """The outer layer facing the view."""
+        if not self.layer_order:
+            return None
+        return self.layer_order[0 if self.from_bottom else -1]
+
+    def _draw_realistic_highlights(self, GL) -> None:
+        """The selected and tagged copper of the face looked at, over the
+        realistic board but behind the parts standing on it."""
+        lid = self.near_layer()
+        if lid is None:
+            return
+        if self.mode == "3d":
+            GL.glEnable(GL.GL_DEPTH_TEST)
+            GL.glDepthFunc(GL.GL_LEQUAL)
+            GL.glDepthMask(GL.GL_FALSE)
+            GL.glEnable(GL.GL_POLYGON_OFFSET_FILL)
+            GL.glPolygonOffset(-1.0, -4.0)
+        self._draw_layer(GL, lid, base=False, highlights=True)
+        GL.glDisable(GL.GL_POLYGON_OFFSET_FILL)
+        GL.glDepthMask(GL.GL_TRUE)
+        GL.glDepthFunc(GL.GL_LESS)
+        GL.glDisable(GL.GL_DEPTH_TEST)
+
+    def _paint_layers(self, GL) -> None:
         order = self._draw_order()
         if self.mode == "2d":
             for lid in order:
@@ -583,9 +656,6 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             for z in {min(zs, default=0.0), max(zs, default=0.0)}:
                 GL.glUniform1f(self._uni["z"], z)
                 GL.glDrawArrays(GL.GL_LINE_LOOP, 0, self._outline_gpu.n)
-        self._draw_overlay(GL)
-        self._draw_markers(GL)
-        GL.glBindVertexArray(0)
 
     def _draw_edge_on_layers(self, GL, order: list[int]) -> None:
         """Seen from the side a layer has no thickness to draw: show each as
@@ -653,7 +723,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
 
     def _paint_texts(self) -> None:
         """Designators and silkscreen strings, drawn as text (2D only)."""
-        if self.mode != "2d" or not self.text_draws or self.message:
+        if self.mode != "2d" or not self.text_draws or self.message or self.surface_draws:
             return
         p = QPainter(self.paint_device())
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)

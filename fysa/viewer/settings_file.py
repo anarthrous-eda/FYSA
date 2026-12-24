@@ -33,6 +33,7 @@ from fysa import __version__
 from fysa.atomic_write import write_text
 from fysa.viewer import prefs
 from fysa.viewer.prelayout import settings_tab as whatif_prefs
+from fysa.viewer.realistic import FINISHES, MASK_COLOURS, SILK_COLOURS
 
 FORMAT = "fysa-settings"
 VERSION = 1
@@ -119,6 +120,14 @@ def _view_setting(name: str, label: str, default: bool = False) -> Setting:
                    lambda v: prefs.save_view_option(name, v), _bool, _on_off)
 
 
+def _look_setting(name: str, label: str, choices: list[tuple[str, str, str]]) -> Setting:
+    """One of the realistic board's materials."""
+    names = {key: text for key, text, _colour in choices}
+    return Setting("view", name, f"View: {label}",
+                   lambda: prefs.view_choice(name) or choices[0][0],
+                   lambda v: prefs.save_view_choice(name, v), _choice(*names), names.__getitem__)
+
+
 SETTINGS: tuple[Setting, ...] = (
     Setting("appearance", "theme", "Theme", prefs.load_theme_mode, prefs.save_theme_mode,
             _choice(*prefs.THEME_MODES), str.capitalize),
@@ -132,6 +141,12 @@ SETTINGS: tuple[Setting, ...] = (
     _view_setting("board_origin", "board origin"),
     _view_setting("captions", "toolbar captions"),
     _view_setting("ortho", "orthographic 3D"),
+    _view_setting("realistic", "realistic board"),
+    _view_setting("bodies", "part bodies in 3D", True),
+    _view_setting("model_colours", "3D models in their own colours", True),
+    *(_look_setting(*args) for args in (("mask", "solder mask", MASK_COLOURS),
+                                        ("finish", "copper finish", FINISHES),
+                                        ("silk", "silkscreen", SILK_COLOURS))),
     Setting("table_export", "plain_numbers", "Table export: plain numbers",
             prefs.load_table_export_plain_numbers, prefs.save_table_export_plain_numbers,
             _bool, _on_off),

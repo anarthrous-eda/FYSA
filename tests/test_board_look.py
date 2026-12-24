@@ -108,7 +108,7 @@ def test_canvas_controls_fold_into_more_when_narrow(window):
         assert controls.isHidden() and not controls.more.isHidden()
         controls._fill_more_menu()
         assert [a.text() for a in controls.more.menu().actions()] == [
-            "3D", "Perspective", "Fit"]
+            "3D", "Layers", "Bodies", "Perspective", "Fit"]
     finally:
         window.view3d_act.setChecked(False)
         canvas.resize(size)

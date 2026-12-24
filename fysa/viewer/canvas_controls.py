@@ -58,12 +58,14 @@ class CanvasControls(QFrame):
             button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.buttons: dict[str, QToolButton] = {}
         for key, action in (("dimension", win.view3d_act.toggle),
+                            ("style", win.realistic_act.toggle),
+                            ("bodies", win.bodies_act.toggle),
                             ("projection", win.ortho_act.toggle),
                             ("fit", win.canvas.fit)):
             button = self.buttons[key] = self._button(QToolButton(self))
             button.clicked.connect(lambda _on=False, run=action: run())
             row.addWidget(button)
-        for act in (win.view3d_act, win.ortho_act):
+        for act in (win.view3d_act, win.ortho_act, win.realistic_act, win.bodies_act):
             act.toggled.connect(self.sync)
         win.colour_combo.currentIndexChanged.connect(self.sync)
         self._timer = QTimer(self)
@@ -143,6 +145,13 @@ class CanvasControls(QFrame):
         self.more.setIcon(icon("more", current_theme()["fg_muted"]))
         self._show("dimension", "cube" if in_3d else "square", "3D" if in_3d else "2D",
                    "Switch to 2D (2)" if in_3d else "Switch to 3D (3)")
+        real = w.realistic_act.isChecked()
+        self._show("style", "real" if real else "layers", "Realistic" if real else "Layers",
+                   f"Switch to {'the layers' if real else 'the realistic board'} (R)",
+                   w.scene.realistic_available())
+        bodies = w.bodies_act.isChecked()
+        self._show("bodies", "chip" if bodies else "chip_hidden", "Bodies",
+                   f"{'Hide' if bodies else 'Show'} the parts' bodies (Shift+Z)", in_3d)
         self._show("projection", "focus_parallel" if ortho else "focus_fan",
                    "Orthographic" if ortho else "Perspective",
                    f"Switch to {'perspective' if ortho else 'orthographic'}", in_3d)

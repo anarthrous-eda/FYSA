@@ -19,6 +19,9 @@ PATHS = {
     "board": "M3 4h18v16H3z M7 8h5v5H7z M16 8h1m-1 4h1M7 16h10",
     "check": "M4 5h16v16H4z M8 3h8v4H8z M8 13l3 3 5-6",
     "chip": "M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3",
+    "chip_hidden": (
+        "M2 2l20 20M10 5h9v9M5 5v14h14M9 2v1m6-1v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-1 6h1"
+    ),
     "stack": "m2 8 10-5 10 5-10 5z M2 12l10 5 10-5 M2 16l10 5 10-5",
     "cube": "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5M12 12v10",
     "more": "M5 12h.1M12 12h.1M19 12h.1",

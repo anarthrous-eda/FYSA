@@ -315,6 +315,15 @@ def save_view_option(name: str, on: bool) -> None:
     _save("viewer/" + name, bool(on))
 
 
+def view_choice(name: str) -> str:
+    """A remembered choice of the board view, "" for none: ``mask``."""
+    return str(_settings().value("viewer/" + name, "") or "")
+
+
+def save_view_choice(name: str, value: str) -> None:
+    _save("viewer/" + name, value)
+
+
 def load_show_scale_bar() -> bool:
     """Whether the 2D board view shows its scale bar. Default: yes."""
     return _load_bool(_SHOW_SCALE_BAR_QS_KEY, True)

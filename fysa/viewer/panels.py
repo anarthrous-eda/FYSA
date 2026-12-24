@@ -67,6 +67,10 @@ from fysa.viewer.fypa_copies.widgets import (
 )
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
+from fysa.viewer.realistic import RealisticLook
+from fysa.viewer.realistic_features import DEFAULT_COLOURS as REALISTIC_COLOURS
+from fysa.viewer.realistic_features import ROWS as REALISTIC_ROWS
+from fysa.viewer.realistic_features import Artwork, FeatureStyle
 from fysa.viewer.viewer_icons import swatch
 
 SIGNALS = "signals"
@@ -336,15 +340,13 @@ class LayersPanel(QWidget):
 # Board Features
 # =====================================================================
 
-def _default_row(key: str) -> dict:
-    return {"vis": DEFAULT_VISIBLE.get(key), "solid": key not in WIRE_BY_DEFAULT,
-            "alpha_step": 0}
-
-
 class FeaturesPanel(QWidget):
     """Pads, components, silkscreen, designators, vias, holes, outline."""
 
     changed = Signal()
+    ROWS = FEATURE_ROWS
+    NO_NET = NO_NET_ROWS
+    NO_FILL = NO_FILL_ROWS
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -354,26 +356,31 @@ class FeaturesPanel(QWidget):
         self.list.setSelectionMode(QListWidget.SelectionMode.NoSelection)
         style_list(self.list)
         lay.addWidget(self.list)
-        self.features: BoardFeatures | None = None
+        self.features: BoardFeatures | Artwork | None = None
         self.st: dict[str, dict] = {}
         self.colours: dict[str, tuple[float, float, float]] = dict(DEFAULT_COLOURS)
         self.bottom_colours: dict[str, tuple[float, float, float]] = dict(DEFAULT_BOTTOM_COLOURS)
         self.kind_colours: dict[str, tuple[float, float, float]] = {}
         self.reset_state()
 
+    @staticmethod
+    def _default_row(key: str) -> dict:
+        return {"vis": DEFAULT_VISIBLE.get(key), "solid": key not in WIRE_BY_DEFAULT,
+                "alpha_step": 0}
+
     def reset_state(self) -> None:
         self.st = {}
-        for key, _label, sides in FEATURE_ROWS:
-            entry: dict = {"split": False, BOTH: _default_row(key)}
+        for key, _label, sides in self.ROWS:
+            entry: dict = {"split": False, BOTH: self._default_row(key)}
             if sides:
-                entry[TOP] = _default_row(key)
-                entry[BOTTOM] = _default_row(key)
+                entry[TOP] = self._default_row(key)
+                entry[BOTTOM] = self._default_row(key)
             if key == "vias":
                 entry["kinds"] = {}
                 entry["kinds_open"] = False
             self.st[key] = entry
 
-    def set_features(self, features: BoardFeatures | None) -> None:
+    def set_features(self, features: BoardFeatures | Artwork | None) -> None:
         self.features = features
         self.rebuild()
 
@@ -413,7 +420,7 @@ class FeaturesPanel(QWidget):
     def rebuild(self) -> None:
         self.list.clear()
         n = 0
-        for key, label, sides in FEATURE_ROWS:
+        for key, label, sides in self.ROWS:
             if sides and self.st[key]["split"]:
                 _row_item(self.list, self._row(key, TOP, f"Top {label}", splittable=True))
                 _row_item(self.list, self._row(key, BOTTOM, f"Bottom {label}",
@@ -472,7 +479,7 @@ class FeaturesPanel(QWidget):
                 self.st["vias"]["kinds"] = {}
             self.changed.emit()
 
-        sig_slot, all_eye = self._eye_pair(sub["vis"], key not in NO_NET_ROWS,
+        sig_slot, all_eye = self._eye_pair(sub["vis"], key not in self.NO_NET,
                                            text.lower(), set_vis)
         if mixed:
             kv = {self._kind_vis(k) for k in kinds}
@@ -506,7 +513,7 @@ class FeaturesPanel(QWidget):
         tr = TransparencyButton(step=int(sub.get("alpha_step", 0) or 0))
         tr.toggled_transparency.connect(lambda s: self._set(sub, "alpha_step", s))
         h.addWidget(tr)
-        if key in NO_FILL_ROWS:
+        if key in self.NO_FILL:
             h.addWidget(_spacer(all_eye))
         else:
             fill = FillToggleButton(solid=bool(sub.get("solid", True)))
@@ -538,7 +545,7 @@ class FeaturesPanel(QWidget):
                                            f"{label.lower()} vias", set_vis)
         h.addWidget(sig_slot)
         h.addWidget(all_eye)
-        colour = OverlayColorButton(rgb=self.kind_colours.get(kind, self.colours["vias"]))
+        colour = OverlayColorButton(rgb=self.kind_colours.get(kind, self._swatch("vias", BOTH)))
         colour.colorChanged.connect(lambda rgb: self._on_kind_colour(kind, rgb))
         h.addWidget(colour)
         name = QLabel(plain(f"{label} ({count})"))
@@ -600,7 +607,7 @@ class FeaturesPanel(QWidget):
         """The canvas draws for the current state; ``signal_nets`` are the
         nets of the selected and tagged signals (the signals eye)."""
         out: list[FeatureDraw] = []
-        if self.features is None:
+        if not isinstance(self.features, BoardFeatures):
             return out
         # Bottom side first so the top reads on top in 2D.
         order = {BOTTOM: 0, BOTH: 1, TOP: 2}
@@ -620,14 +627,14 @@ class FeaturesPanel(QWidget):
             rgb = (self.kind_colours.get(mesh.kind, self.colours["vias"]) if key == "vias"
                    else self._swatch(key, BOTTOM if side == BOTTOM else TOP))
             alpha = _transparency_alpha(int(sub.get("alpha_step", 0) or 0))
-            solid = True if key in NO_FILL_ROWS else bool(sub.get("solid", True))
+            solid = True if key in self.NO_FILL else bool(sub.get("solid", True))
             out.append(FeatureDraw(key=(key, side, kindkey), rgba=(*rgb, alpha),
                                    solid=solid, items=items))
         return out
 
     def text_draws(self, signal_nets: frozenset[str]) -> list[TextDraw]:
         out: list[TextDraw] = []
-        if self.features is None:
+        if not isinstance(self.features, BoardFeatures):
             return out
         for t in self.features.texts:
             sub = self._side_state(t.key, t.side)
@@ -640,4 +647,52 @@ class FeaturesPanel(QWidget):
             alpha = _transparency_alpha(int(sub.get("alpha_step", 0) or 0))
             out.append(TextDraw(t.text, t.x, t.y, t.height_mm, t.rotation_deg, t.mirrored,
                                 (*rgb, alpha)))
+        return out
+
+
+class RealisticFeaturesPanel(FeaturesPanel):
+    """The realistic board's rows, each on every net, in the board's own
+    materials until a colour is picked."""
+
+    ROWS = REALISTIC_ROWS
+    NO_NET = frozenset(key for key, _label, _sides in REALISTIC_ROWS)
+    NO_FILL = NO_NET
+
+    def __init__(self, parent=None) -> None:
+        self._look = RealisticLook()
+        super().__init__(parent)
+
+    @staticmethod
+    def _default_row(key: str) -> dict:
+        return {"vis": ALL, "solid": True, "alpha_step": 0}
+
+    def reset_state(self) -> None:
+        super().reset_state()
+        # Only the colours picked by hand: the rest follow the look.
+        self.colours, self.bottom_colours, self.kind_colours = {}, {}, {}
+
+    def set_look(self, look: RealisticLook) -> None:
+        self._look = look
+        self.rebuild()
+
+    def _swatch(self, key: str, variant: str) -> tuple[float, float, float]:
+        own = self.colours.get(key)
+        if variant == BOTTOM:
+            own = self.bottom_colours.get(key, own)
+        return own or self._look.feature_colour(key, REALISTIC_COLOURS[key])
+
+    def styles(self) -> dict[tuple[str, str], FeatureStyle]:
+        """How the realistic board draws each row: by (row, side), and by
+        (row, via type) for the vias."""
+        out: dict[tuple[str, str], FeatureStyle] = {}
+        for key, _label, sides in self.ROWS:
+            for side in (TOP, BOTTOM) if sides else ("",):
+                sub = self._side_state(key, side)
+                out[key, side] = FeatureStyle(
+                    sub["vis"], self._swatch(key, side),
+                    _transparency_alpha(int(sub.get("alpha_step", 0) or 0)))
+        vias = out.pop(("vias", ""))
+        for kind in BOARD_VIA_KINDS:
+            out["vias", kind] = FeatureStyle(self._kind_vis(kind),
+                                             self.kind_colours.get(kind, vias.rgb), vias.alpha)
         return out
