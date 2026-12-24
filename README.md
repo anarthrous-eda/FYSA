@@ -137,8 +137,9 @@ On Linux or macOS, or to work on the code, see
 3. **Say which signals matter.** Click a signal on the board and tag it
    **Aggressor** (`A`) or **Victim** (`V`); `Ctrl`+click to tag several at
    once. Or set rules by net class and name pattern on the *Simulation* tab.
-4. **Run the results tabs.** *Impedance* needs nothing set; *Coupling* is the
-   quick scan, then *Noise*, *SI* and *Channels*. Each starts with tiles that
+4. **Press Run**, at the right of the tabs. It runs *Impedance*, *Coupling*,
+   *Noise*, *SI* and *Channels* in turn, skipping any whose results are up to
+   date; each tab can also be run by itself. Each starts with tiles that
    count what passed and what was flagged, lists the worst first and says
    what it assumed.
 5. **Look at the board.** *Colour by* on the Board tab paints a result onto
@@ -153,9 +154,10 @@ On Linux or macOS, or to work on the code, see
 the launcher; *File > Exit* (Ctrl+Q) quits FYSA.
 
 To try it without your own board, click **Try an example board…** on the
-launcher's Board card (or *File > Open Example*): it opens
-[`ExampleDesigns/Sandbox`](ExampleDesigns/Sandbox) or its KiCad twin. The
-**Help** tab (`F1`) has every shortcut and what each tab does.
+launcher's Board card (or *File > Open Example*). The
+[demo board](ExampleDesigns/Demo_Board) comes set up: press **Run** and every
+results tab has something to show. The others are smaller boards that FYSA is
+tested on. The **Help** tab (`F1`) has every shortcut and what each tab does.
 
 ## Documentation
 

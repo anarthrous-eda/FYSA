@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "design_path": "FR4_Microstrip.kicad_pcb",
+  "source_kind": "kicad",
+  "targets": {
+    "fallback_ohm": 50.0
+  }
+}

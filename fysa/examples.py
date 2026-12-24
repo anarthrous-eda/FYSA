@@ -4,10 +4,11 @@
 """The example designs that ship with FYSA.
 
 ``ExampleDesigns/`` holds a small Altium board and its KiCad twin (FYPA's
-sandboxes), and a board with published measurements to validate against (its
-README has the measured values). They sit beside the ``fysa`` package: at the
+sandboxes), a board with published measurements to validate against (its README
+has the measured values), and a made-up demo board that comes with its setup
+(``tools/make_example_board.py`` writes it). They sit beside the ``fysa`` package: at the
 repository root in a working copy, and in the application folder of a packaged
-build (``packaging/FYSA.spec`` copies the sandboxes). The launcher's Board card
+build (``packaging/FYSA.spec`` copies the demo board and the sandboxes). The launcher's Board card
 and the board window's File menu open them, so FYSA can be tried without a
 design of one's own.
 
@@ -26,6 +27,8 @@ from fysa.app_dirs import user_data_dir
 
 #: ``(label, path under ExampleDesigns, what it is)``
 _EXAMPLES = (
+    ("Demo board, ready to run", "Demo_Board/Demo_Board.kicad_pcb",
+     "A small KiCad board set up so that every analysis has a result: press Run"),
     ("Sandbox (Altium)", "Sandbox/Sandbox.PrjPcb",
      "A four-layer Altium board of test traces, pours and vias"),
     ("Sandbox (KiCad)", "KiCad_Sandbox/KiCad_Sandbox.kicad_pcb",

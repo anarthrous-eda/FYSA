@@ -126,6 +126,11 @@ never overwritten once the user has changed it. A new release's version is
 part of each cache's fingerprint, so a cache from an older release is
 rebuilt rather than reused.
 
+An example can ship with a setup: `<design>.example.fysa` beside it, which is
+read when the design has no `.fysa` of its own and is never written to.
+`tools/make_example_board.py` writes the demo board, its setup and its part
+models; run it after changing it, and commit what it writes.
+
 ### Updates
 
 An installed copy updates itself through Velopack:

@@ -1,0 +1,76 @@
+{
+  "board": {
+    "design_settings": {
+      "defaults": {}
+    }
+  },
+  "meta": {
+    "filename": "Demo_Board.kicad_pro",
+    "version": 1
+  },
+  "net_settings": {
+    "classes": [
+      {
+        "name": "Default",
+        "clearance": 0.15,
+        "track_width": 0.2,
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
+        "diff_pair_width": 0.15,
+        "diff_pair_gap": 0.25
+      },
+      {
+        "name": "SPI_50Z",
+        "clearance": 0.15,
+        "track_width": 0.2,
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
+        "diff_pair_width": 0.15,
+        "diff_pair_gap": 0.25
+      },
+      {
+        "name": "LVDS_100Z_DIFF",
+        "clearance": 0.15,
+        "track_width": 0.15,
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
+        "diff_pair_width": 0.15,
+        "diff_pair_gap": 0.17
+      },
+      {
+        "name": "ANALOG",
+        "clearance": 0.15,
+        "track_width": 0.2,
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
+        "diff_pair_width": 0.15,
+        "diff_pair_gap": 0.25
+      }
+    ],
+    "meta": {
+      "version": 3
+    },
+    "netclass_patterns": [
+      {
+        "netclass": "SPI_50Z",
+        "pattern": "SPI_*"
+      },
+      {
+        "netclass": "LVDS_100Z_DIFF",
+        "pattern": "LINK_*"
+      },
+      {
+        "netclass": "ANALOG",
+        "pattern": "SENSE"
+      },
+      {
+        "netclass": "ANALOG",
+        "pattern": "AMP_OUT"
+      },
+      {
+        "netclass": "ANALOG",
+        "pattern": "AIN"
+      }
+    ]
+  }
+}

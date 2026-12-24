@@ -1,0 +1,184 @@
+"""The demo board, the setups examples ship with, and the Run button."""
+from __future__ import annotations
+
+import importlib.util
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QObject, Qt, QTimer  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from fysa.project_file import (  # noqa: E402
+    example_setup_for,
+    load_beside,
+    project_path_for,
+    save_beside,
+)
+from fysa.sim.si import run_si  # noqa: E402
+from fysa.viewer.kpi import bad_tone, good_tone  # noqa: E402
+from fysa.viewer.run_button import RunButton, RunQueue, Step  # noqa: E402
+from fysa.xnets import build_extended_nets  # noqa: E402
+
+from .design_builder import DesignBuilder  # noqa: E402
+from .test_coupling import four_layer_stackup  # noqa: E402
+from .test_results_views import qapp  # noqa: E402, F401
+
+ROOT = Path(__file__).resolve().parents[1]
+DEMO = ROOT / "ExampleDesigns" / "Demo_Board"
+FR4 = ROOT / "ExampleDesigns" / "Validation_FR4_Microstrip"
+
+
+def wait_until(done, seconds: float = 120.0) -> None:
+    end = time.monotonic() + seconds
+    while not done():
+        assert time.monotonic() < end, "timed out"
+        # Not QTest.qWait: it keeps the analysis thread from running.
+        QApplication.processEvents()
+        time.sleep(0.01)
+
+
+@pytest.fixture
+def demo(tmp_path, qapp):  # noqa: F811
+    from fysa.viewer.window import FysaWindow
+    folder = tmp_path / "Demo_Board"
+    shutil.copytree(DEMO, folder, ignore=shutil.ignore_patterns("Demo_Board.fysa"))
+    w = FysaWindow()
+    w.show()
+    w.open_design(folder / "Demo_Board.kicad_pcb")
+    assert w.wait_loaded(120000)
+    yield w
+    w.close()
+
+
+def test_generator_writes_the_committed_board(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "make_example_board", ROOT / "tools" / "make_example_board.py")
+    tool = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, tool)     # its dataclasses look there
+    spec.loader.exec_module(tool)
+    tool.OUT = tmp_path / "Demo_Board"
+    tool.main()
+    written = {p.relative_to(tool.OUT) for p in tool.OUT.rglob("*") if p.is_file()}
+    assert len(written) > 5
+    for rel in written:
+        assert (tool.OUT / rel).read_text(encoding="utf-8") == \
+            (DEMO / rel).read_text(encoding="utf-8"), rel
+
+
+def test_example_setup_is_read_and_never_written(tmp_path):
+    board = tmp_path / "FR4_Microstrip.kicad_pcb"
+    for name in (board.name, "FR4_Microstrip.example.fysa"):
+        shutil.copy(FR4 / name, tmp_path / name)
+    shipped = example_setup_for(board).read_bytes()
+    project = load_beside(board)
+    assert project.targets["fallback_ohm"] == 50.0
+    project.net_tags["L50_1"] = "aggressor"
+    save_beside(project, board)
+    assert example_setup_for(board).read_bytes() == shipped
+    assert project_path_for(board).is_file()
+    assert load_beside(board).net_tags == {"L50_1": "aggressor"}
+
+
+def test_run_gives_every_tab_results(demo):
+    from fysa.readiness import find_gaps
+    w = demo
+    assert not [g.title for g in find_gaps(w.board, w.project, w.xnets) if g.priority != "low"]
+    assert w.run_btn.isEnabled() and not w.run_btn.up_to_date
+    QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton)
+    assert not w.run_btn.isEnabled()
+    wait_until(lambda: not w._run_queue.running)
+
+    assert w._nothing_to_check() == []
+    assert w.run_btn.isEnabled() and w.run_btn.up_to_date
+    verdicts = w.net_verdicts()
+    assert verdicts["SPI_MOSI"] == "WARN" and verdicts["SPI_SCK"] == "PASS"
+    assert verdicts["AIN"] == "WARN" and verdicts["LINK_P"] == "PASS"
+
+    # Up to date: a click does nothing, a Ctrl+click runs them all again.
+    asked = []
+    w._run_queue.start = asked.append
+    QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton)
+    assert asked == []
+    QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier)
+    assert [s.name for s in asked[0]] == ["Impedance", "Coupling", "Noise", "SI", "Channels"]
+
+    # Only what is out of date is run by a plain click.
+    w._results_state[w._tab_si] = "stale"
+    w._refresh_tab_strip_state()
+    assert not w.run_btn.up_to_date
+    QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton)
+    assert [s.name for s in asked[1]] == ["SI"]
+
+
+def test_run_needs_a_board(qapp):  # noqa: F811
+    from fysa.viewer.window import FysaWindow
+    w = FysaWindow()
+    assert not w.run_btn.isEnabled()
+    w.run_analyses()
+    assert not w._run_queue.running
+    w.close()
+
+
+def test_queue_runs_in_turn_and_stops_when_cancelled(qapp):  # noqa: F811
+    parent, log, busy = QObject(), [], set()
+
+    def step(name):
+        def start():
+            assert not busy, "two at once"
+            busy.add(name)
+            log.append(name)
+            QTimer.singleShot(60, parent, lambda: busy.discard(name))
+        return Step(name, start, lambda: name in busy)
+
+    queue, ended = RunQueue(parent), []
+    queue.finished.connect(lambda: ended.append(True))
+    queue.start([step("a"), step("b"), Step("nothing to do", lambda: None, lambda: False)])
+    wait_until(lambda: ended, 10)
+    assert log == ["a", "b"] and not queue.running
+
+    queue.start([step("c"), step("d")])
+    queue.cancel()
+    QTest.qWait(200)
+    assert log[2:] == ["c"] and len(ended) == 1
+
+
+def test_grey_run_button_ignores_a_plain_click(qapp):  # noqa: F811
+    b, asked = RunButton(), []
+    b.setEnabled(True)
+    b.runRequested.connect(asked.append)
+    QTest.mouseClick(b, Qt.MouseButton.LeftButton)
+    b.set_up_to_date(True)
+    QTest.mouseClick(b, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(b, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier)
+    assert asked == [False, True]
+
+
+def test_tiles_have_no_tick_when_nothing_was_checked():
+    assert good_tone(0) == "" and good_tone(3) == "pass"
+    assert bad_tone(0, 0) == "" and bad_tone(0, 4) == "pass"
+    assert bad_tone(2, 4) == "warn" and bad_tone(2, 4, "fail") == "fail"
+
+
+def test_delay_passes_through_a_series_resistor():
+    from fysa.project_file import PinRole, ProjectFile
+    b = DesignBuilder(stackup=four_layer_stackup())
+    b.part("U1", "MCU", {"1": "A", "2": "B"}, at=(0, 0))
+    b.part("U2", "DEVICE", {"1": "A2", "2": "B"}, at=(60, 0))
+    b.part("R1", "33R", {"1": "A", "2": "A2"}, at=(10, 5))
+    b.track("A", (0, 0), (10, 5), width=0.15)
+    b.track("A2", (11, 5), (60, 0), width=0.15)
+    b.track("B", (1, 0), (61, 0), width=0.15)
+    board = b.board()
+    project = ProjectFile(net_tags={"A": "aggressor", "B": "aggressor"},
+                          pin_roles=[PinRole("U1", "1", "driver"), PinRole("U1", "2", "driver")])
+    result = run_si(board, project, build_extended_nets(board), ["A", "B"])
+    delays = {n.net: n.delay_s for n in result.nets}
+    assert delays["A"] == pytest.approx(delays["B"], rel=0.05)

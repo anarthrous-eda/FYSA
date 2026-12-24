@@ -45,6 +45,8 @@ PROJECT_FILE_SUFFIX = ".fysa"
 #: beside a design is still read when there is no ``.fysa``; the next save
 #: writes the ``.fysa``.
 LEGACY_PROJECT_FILE_SUFFIX = ".tysa"
+#: A shipped example's setup, beside its design.
+EXAMPLE_SETUP_SUFFIX = ".example.fysa"
 #: File name of the per-user copy inside the design's cache folder.
 FALLBACK_NAME = "project.fysa"
 
@@ -251,6 +253,13 @@ def legacy_project_path_for(design: str | Path) -> Path:
     return d.with_name(d.stem + LEGACY_PROJECT_FILE_SUFFIX)
 
 
+def example_setup_for(design: str | Path) -> Path:
+    """``<design stem>.example.fysa``: the setup a shipped example starts
+    with. Only read: the user's changes go to the design's own ``.fysa``."""
+    d = Path(design)
+    return d.with_name(d.stem + EXAMPLE_SETUP_SUFFIX)
+
+
 def fallback_path_for(design: str | Path) -> Path:
     """The per-user copy, in the design's cache folder."""
     from fysa.board import project_cache_dir
@@ -305,10 +314,10 @@ def _path_key(p: str | Path) -> str:
 
 
 def load_beside(design: str | Path) -> ProjectFile:
-    """The design's project file: beside it, else the per-user copy, else a
-    new empty one for this design."""
+    """The design's project file: beside it, else the per-user copy, else the
+    setup it ships with (an example), else a new empty one for this design."""
     for p in (project_path_for(design), legacy_project_path_for(design),
-              fallback_path_for(design)):
+              fallback_path_for(design), example_setup_for(design)):
         if p.is_file():
             try:
                 return ProjectFile.load(p)
