@@ -51,6 +51,19 @@ def status_item(status: str, text: str | None = None) -> QTableWidgetItem:
     return it
 
 
+def good_tone(count: int) -> str:
+    """The tone of a tile that counts what passed: none for a count of 0, so
+    that a run that found nothing to check does not look like a pass."""
+    return "pass" if count else ""
+
+
+def bad_tone(count: int, checked: int, tone: str = "warn") -> str:
+    """The tone of a tile that counts what is wrong among *checked*."""
+    if not checked:
+        return ""
+    return tone if count else "pass"
+
+
 class KpiStrip(QWidget):
     """A row of summary tiles. :meth:`set_tiles` takes ``(value, label,
     tone)`` with tone ``"pass"``, ``"warn"``, ``"fail"`` or ``""``."""

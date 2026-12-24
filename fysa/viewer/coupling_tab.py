@@ -27,7 +27,7 @@ from fysa.coupling import ScanSettings
 from fysa.scan import Phase1Result, run_phase1
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
-from fysa.viewer.kpi import KpiStrip
+from fysa.viewer.kpi import KpiStrip, bad_tone, good_tone
 from fysa.viewer.plain_text import plain
 
 log = logging.getLogger(__name__)
@@ -196,6 +196,10 @@ class CouplingTab(QWidget):
             self.rise.setText(f"{s.rise_time_ns:g}")
         return s
 
+    @property
+    def busy(self) -> bool:
+        return self._thread is not None
+
     def run(self) -> None:
         w = self.main
         if w.board is None or w.project is None or self._thread is not None:
@@ -296,11 +300,12 @@ class CouplingTab(QWidget):
         worst = max((100 * p.score for p in sc.pairs), default=0.0)
         self.kpi.set_tiles([
             (str(len(sc.pairs)), "coupled pairs", ""),
-            (str(len(sc.pairs) - over), f"at or under {lim:g} %", "pass"),
-            (str(over), f"over {lim:g} % crosstalk", "warn" if over else "pass"),
+            (str(len(sc.pairs) - over), f"at or under {lim:g} %",
+             good_tone(len(sc.pairs) - over)),
+            (str(over), f"over {lim:g} % crosstalk", bad_tone(over, len(sc.pairs))),
             (f"{worst:.1f} %", "worst pair (upper bound)", "warn" if over else ""),
             (str(len(res.returns)), f"return-path issues on {len(res.checked)} signals",
-             "warn" if res.returns else "pass")])
+             bad_tone(len(res.returns), len(res.checked)))])
         self.computed.emit()
         self._apply_filters()
 

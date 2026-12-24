@@ -60,7 +60,7 @@ from fysa.solver2d.board_xsec import pair_impedance, trace_impedance
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
 from fysa.viewer.item_colours import recolour, set_flagged, status_item
-from fysa.viewer.kpi import KpiStrip
+from fysa.viewer.kpi import KpiStrip, good_tone
 from fysa.viewer.plain_text import plain
 
 log = logging.getLogger(__name__)
@@ -441,6 +441,10 @@ class ImpedanceTab(QWidget):
         self.target_edit.setText("" if fb is None else f"{fb[0]:g}")
         self.target_edit.blockSignals(False)
 
+    @property
+    def busy(self) -> bool:
+        return self._thread is not None
+
     def compute(self) -> None:
         if self.board is None or self._thread is not None:
             return
@@ -576,7 +580,8 @@ class ImpedanceTab(QWidget):
             tiles.append((f"{within / total:.0%}" if total > 0 else "-",
                           "of their length in tolerance",
                           "pass" if not fails else "warn"))
-            tiles.append((str(len(judged) - len(fails)), "nets on target", "pass"))
+            on = len(judged) - len(fails)
+            tiles.append((str(on), "nets on target", good_tone(on)))
             tiles.append((str(len(fails)), "nets off target", "fail" if fails else "pass"))
         else:
             tiles.append(("0", "judged: no targets set", "warn"))

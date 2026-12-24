@@ -38,7 +38,7 @@ from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.item_colours import recolour, set_flagged, status_item
-from fysa.viewer.kpi import KpiStrip
+from fysa.viewer.kpi import KpiStrip, bad_tone, good_tone
 from fysa.viewer.plain_text import plain
 from fysa.viewer.plotting import SERIES, PlotCanvas
 from fysa.viewer.sim_worker import BackgroundRun
@@ -372,9 +372,10 @@ class NoiseTab(_SimTab):
                      for v in noise.victims), default=0.0)
         self.kpi.set_tiles([
             (str(len(noise.victims)), "victims simulated", ""),
-            (str(len(noise.victims) - len(over)), "within the noise limit", "pass"),
+            (str(len(noise.victims) - len(over)), "within the noise limit",
+             good_tone(len(noise.victims) - len(over))),
             (str(len(over)), f"over {eng(s.noise_limit_v, 'V')} peak",
-             "warn" if over else "pass"),
+             bad_tone(len(over), len(noise.victims))),
             (eng(worst, "V"), "worst total peak", "warn" if over else "")])
         self.computed.emit()
 
@@ -580,12 +581,12 @@ class SITab(_SimTab):
         stub_flag = sum(v.flagged for v in res.stubs)
         self.kpi.set_tiles([
             (str(len(res.nets)), "nets checked", ""),
-            (str(len(res.nets) - flagged), "clean edges", "pass"),
-            (str(flagged), "overshoot or non-monotonic", "warn" if flagged else "pass"),
+            (str(len(res.nets) - flagged), "clean edges", good_tone(len(res.nets) - flagged)),
+            (str(flagged), "overshoot or non-monotonic", bad_tone(flagged, len(res.nets))),
             (f"{bus_flag} / {len(res.buses)}", "buses over the skew or timing limit",
-             "warn" if bus_flag else "pass"),
+             bad_tone(bus_flag, len(res.buses))),
             (f"{stub_flag} / {len(res.stubs)}", "via stubs resonating in band",
-             "warn" if stub_flag else "pass")])
+             bad_tone(stub_flag, len(res.stubs)))])
         self.computed.emit()
 
     def statuses(self) -> dict[str, str]:
@@ -737,9 +738,9 @@ class ChannelTab(_SimTab):
         n_fail = sum(c.verdict == "FAIL" for c in res.channels)
         self.kpi.set_tiles([
             (str(len(res.channels)), "channels", ""),
-            (str(n_pass), "pass", "pass"),
-            (str(n_warn), "warning", "warn" if n_warn else "pass"),
-            (str(n_fail), "fail", "fail" if n_fail else "pass"),
+            (str(n_pass), "pass", good_tone(n_pass)),
+            (str(n_warn), "warning", bad_tone(n_warn, len(res.channels))),
+            (str(n_fail), "fail", bad_tone(n_fail, len(res.channels), "fail")),
             (str(sum(1 for c in res.channels if c.profile)), "judged against a profile", "")])
         self.status.setText(
             plain(f"{len(res.channels)} channels at {eng(s.data_rate_bps, 'b/s')} (a profile sets "
