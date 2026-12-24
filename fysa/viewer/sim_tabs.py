@@ -634,7 +634,9 @@ def _draw_eye(plot: PlotCanvas, wave: np.ndarray, spu: int, title: str, measured
     if measured is not None:
         metrics = [f"Height {eng(measured.height_v, 'V')}", f"Width {measured.width_ui:.3g} UI"]
         if np.isfinite(measured.crossing_jitter_ui_pp):
-            metrics.append(f"Jitter p-p {measured.crossing_jitter_ui_pp:.3g} UI")
+            j = measured.crossing_jitter_ui_pp
+            # Smaller than this is close to the simulation's own rounding.
+            metrics.append("Jitter p-p < 0.001 UI" if j < 1e-3 else f"Jitter p-p {j:.3g} UI")
     plot.set_eye(title, ed, differential=differential, metrics=metrics)
 
 
@@ -800,7 +802,8 @@ class ChannelTab(_SimTab):
         col = status_colour(c.verdict)
         head = (f"<b style='color:{col}'>{STATUS_GLYPH.get(c.verdict, '')} {c.verdict}</b> "
                 f"{html.escape(f'{c.name}: {c.tx} to {c.rx}')} at {eng(c.data_rate, 'b/s')}, "
-                f"{eng(c.swing_v, 'V')} swing"
+                + (f"±{eng(c.swing_v, 'V')} differential" if c.kind == "pair"
+                   else f"{eng(c.swing_v, 'V')} swing")
                 + (f", judged as {html.escape(c.profile_label)}" if c.profile_label
                    else ", no interface profile (simulation settings)") + ".")
         checks = " &nbsp;·&nbsp; ".join(
