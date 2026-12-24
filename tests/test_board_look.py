@@ -77,9 +77,13 @@ def test_the_side_panel_stays_together_as_the_window_grows(window):
         assert places() == before
         assert window.signal_list.height() > 600        # the open list takes the height
     finally:
-        window.hide()
+        # While still shown: a hidden window does not lay its canvas out again.
         window.signals_section.set_expanded(True)
         window.resize(size)
+        app.processEvents()
+        canvas_size = window.canvas.size()
+        window.hide()
+    assert canvas_size.height() < 1000
 
 
 def test_sections_fold_and_are_remembered(window):
