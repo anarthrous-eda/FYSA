@@ -55,7 +55,10 @@ name pattern on the <i>Simulation</i> tab.</li>
 <li><b>Reports &gt; Generate Report</b> writes HTML or PDF.</li>
 </ol>
 <p class='muted'>Everything you set is saved in a <i>.fysa</i> project file beside the
-design, on every change.</p>
+design, on every change. <i>File &gt; Save Project As&hellip;</i> writes the setup to a
+<i>.fysa</i> of your choosing and goes on in that one; <i>Save a Copy&hellip;</i> writes it
+and stays in the file you have open. Open a <i>.fysa</i> like a design: its design opens
+with that setup. If the design has moved, FYSA asks where it is.</p>
 """),
     ("Board", """
 <h3>Keyboard shortcuts</h3>
@@ -63,6 +66,9 @@ design, on every change.</p>
   <tr><th>Key</th><th>Action</th></tr>
   <tr><td><kbd>2</kbd> / <kbd>3</kbd></td><td>2D / 3D view</td></tr>
   <tr><td><kbd>0</kbd></td><td>Reset the 3D view</td></tr>
+  <tr><td><kbd>R</kbd></td><td>Layers / the realistic board</td></tr>
+  <tr><td><kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Show or hide the parts' bodies in 3D</td></tr>
+  <tr><td><kbd>M</kbd> / <kbd>Shift</kbd>+<kbd>M</kbd></td><td>Next / previous <i>Colour by</i></td></tr>
   <tr><td><kbd>Home</kbd></td><td>Fit the board</td></tr>
   <tr><td><kbd>F</kbd></td><td>Zoom to the selected signal</td></tr>
   <tr><td><kbd>T</kbd></td><td>Cursor tooltip on or off</td></tr>
@@ -90,7 +96,17 @@ shows it from the other side, in 2D and 3D; the button is highlighted while you 
 below. If an outer layer was selected, the outer layer now facing you is selected instead.
 The <b>view cube</b> beside it in 3D turns with the board: click a face for that side, an
 edge or a corner for a view from there, or the house for the default view.
-View &gt; Scale Bar shows or hides the scale at the bottom of the 2D view.</p>
+View &gt; Scale Bar shows or hides the scale at the bottom of the 2D view, and
+View &gt; Board Origin marks the point the coordinates are read from.</p>
+<p>The buttons over the board switch between <b>2D and 3D</b>, the <b>layers and the
+realistic board</b>, <b>perspective and orthographic</b>, show or hide the parts'
+<b>bodies</b> in 3D, and <b>fit</b> the board; the one at the top left is <i>Colour
+by</i>. When the view is too narrow they fold into a &#8943; menu.</p>
+<p>The <b>realistic board</b> draws the solder mask, the bare finish, the silkscreen and
+the holes. Its colours and finish are on the <i>Settings</i> tab. It is a picture: every
+analysis reads the copper, and none of it. A part's body is its STEP model when the design
+has one, else a plain block the size of its outline, whose height is a guess. The
+<i>3D models</i> section of the side panel lists which parts have a model.</p>
 <h3>Find a part</h3>
 <p><kbd>Ctrl</kbd>+<kbd>F</kbd> (or View &gt; Find Part&hellip;, on the Board tab) opens a
 bar above the board: type a designator or a part number and press <kbd>Enter</kbd>.
@@ -109,7 +125,7 @@ selection; a click on the board takes the ring away.</p>
 <h3>Side panel</h3>
 <ul>
 <li><b>Physical layers</b>: show, colour, fade or outline each copper layer; Shift+click
-an eye isolates that layer.</li>
+an eye isolates that layer. Click a layer's swatch to change its colour.</li>
 <li><b>Board features</b>: components, pads, overlay, designators, vias and holes,
 everywhere or on the selected and tagged signals only.</li>
 <li><b>Colour by</b>: what the copper's colours mean. <i>Tags and selection</i> is the
@@ -117,7 +133,8 @@ default. <i>Impedance deviation</i> colours every net by how far it is from its 
 (blue low, green on target, amber and red high, grey with no target); run Impedance
 first. <i>Crosstalk</i> colours each victim by its worst coupled pair against the
 report's limit; run Coupling first. <i>Verdict</i> colours each net by the worst status
-any analysis gave it. A legend on the board names every colour, and the selection stays
+any analysis gave it. <i>Scenario change</i> colours each net by how far the scenario
+selected on the Scenarios tab moves its impedance. A legend on the board names every colour, and the selection stays
 highlighted on top.</li>
 <li><b>Selection</b>: what is selected, the tag buttons, and driver / receiver for a
 pin.</li>
@@ -194,8 +211,28 @@ exported from FYPA, one per rail.</li>
 else its IBIS ramp, else the global edge rate.</p>
 """),
     ("Scenarios", """
-<p>Scenarios that change the stackup or trace widths, compared against the design's
-impedances. Scenarios are saved in the project.</p>
+<p>A scenario changes the stackup or trace widths and is compared against the design as
+it is. The first row of the table is the <b>base design</b>; each scenario below it shows
+its changes, the largest impedance change and whether its numbers are current. Scenarios
+are saved in the project.</p>
+<ul>
+<li><b>New scenario&hellip;</b>, then type a thickness, Dk or Df over the base design's
+value, or pick a layer and a trace width to redraw at another width.</li>
+<li><b>Changes from base</b> lists each change; &#8634; takes that one back.</li>
+<li><b>Run Scenario</b> solves it; <b>Stop</b> ends a run at its next step.</li>
+<li>Tick <b>Coupling</b>, <b>Noise</b> or <b>Signal integrity</b> to compare those too, with
+the tags, models and settings of their own tabs. Noise takes longest. The base design is run
+once and kept for the next scenario.</li>
+<li><b>Show on Board</b> colours each net by its impedance change.</li>
+<li><b>Make this the base&hellip;</b> copies the scenario's stackup to the Stackup tab. A
+scenario that changes trace widths can't become the base: change the widths in the layout.</li>
+</ul>
+<p>When the base design changes, results from before it read <b>Out of date</b> and stay out
+of reports. A report solves such a scenario's impedances again itself; run the scenario to
+bring its other comparisons back.</p>
+<p>A new width keeps the trace's centre-line, so the gap to its neighbours shrinks by half
+the change. Pairs that would touch are named, since their crosstalk can't be estimated. The
+supply and return-path parts of the noise use the copper as drawn.</p>
 """),
     ("Impedance", """
 <p>Every routed signal's impedance per layer and width (Z0, effective Dk, delay) from

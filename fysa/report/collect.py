@@ -26,7 +26,7 @@ from fysa.report.model import (
     WhatIfEntry,
 )
 from fysa.tags import resolve_tags
-from fysa.whatif import WhatIf, WhatIfResult, run_whatif
+from fysa.whatif import ANALYSIS_METRIC, WhatIf, WhatIfResult, run_whatif
 from fysa.xnets import XnetRules, build_extended_nets
 
 FYSA_VERSION = "0.0.0"
@@ -80,6 +80,10 @@ def _targets(board, project, s: ReportSettings, rows):
                 + f" (from: {', '.join(sources)}). A differential target compares Zdiff of "
                 "the coupled stretches.")
     return checks, note
+
+
+def _text(v: float | None) -> str:
+    return "—" if v is None else f"{v:.3g}" if abs(v) < 1000 else f"{v:,.0f}"
 
 
 def build_report(board: Board, project: ProjectFile, settings: ReportSettings | None = None,
@@ -189,7 +193,12 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
             whatifs.append(WhatIfEntry(
                 name=w.name, changes=w.describe(), summary=res.summary(),
                 rows=[(c.net, c.layer, c.new_width_mm, c.base_z0, c.z0, c.delta_pct)
-                      for c in top]))
+                      for c in top],
+                metrics=[(*ANALYSIS_METRIC[key],
+                          [(m.name, _text(m.base), m.note or _text(m.value),
+                            "" if m.change is None else f"{m.change:+.3g}") for m in ms[:15]])
+                         for key, ms in res.metrics.items() if ms],
+                notes=list(res.notes)))
 
     coupling: list[CouplingEntry] = []
     returns: list[ReturnEntry] = []

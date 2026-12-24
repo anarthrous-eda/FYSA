@@ -138,3 +138,18 @@ def test_open_recent_is_in_every_file_menu(tmp_path):
         texts = [a.text() for m in bar.findChildren(QMenu) for a in m.actions()]
         assert "Open &Recent…" in texts, cls
         w.close()
+
+
+def test_open_recent_from_a_whatif_opens_a_window(tmp_path, monkeypatch):
+    from fysa.viewer.prefs import add_recent_design
+    from fysa.viewer.prelayout.window import PrelayoutWindow
+    from fysa.viewer.recent_panel import RecentDialog
+    design = _design(tmp_path / "design")
+    add_recent_design(str(design))
+    opened = []
+    w = PrelayoutWindow()
+    dlg = RecentDialog(w, opener=lambda path, clean: opened.append((path, clean)))
+    dlg.panel._open_row(0, clean=False)
+    QApplication.processEvents()
+    assert opened == [(design, False)]
+    w.close()

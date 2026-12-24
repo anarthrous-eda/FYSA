@@ -357,6 +357,81 @@ def test_whatif_tab(window, tmp_path):
     assert row.new_width_mm == 0.8
     assert row.z0 < row.base_z0         # thinner prepreg wins over the narrower trace
     assert tab.table.rowCount() == len(res.rows)
+    assert tab.status_of(s) == "Solved" and tab.overview.rowCount() == 2
+
+
+def _stack_item(table, name, col):
+    return table.item(next(r for r in range(table.rowCount())
+                           if table.item(r, 0).text() == name), col)
+
+
+def test_scenario_results_follow_the_base_design(window, monkeypatch):
+    from fysa.viewer import board_colours as bc
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    tab = window.whatif_tab
+    s = tab.new_scenario("Narrow")
+    tab.add_width_change("Top Layer", 1.0, 0.8)
+    tab.run()
+    assert tab.wait(300)
+    old = tab.results[s.id]
+    tab.board_btn.click()                                  # Show on Board
+    assert window.colour_mode() == bc.MODE_SCENARIO
+    groups, _legend, title = window._result_colours()
+    assert title == "Narrow: impedance change"
+    assert any("P1V_TRACE" in nets for nets, _c in groups)
+
+    # A stackup edit: the old numbers are marked, and kept out of a report.
+    window._apply_stackup({"Dielectric 2": {"thickness_mm": 0.05}})
+    QApplication.processEvents()
+    assert tab.status_of(s) == "Out of date"
+    assert tab.overview.item(1, 6).text() == "Out of date"
+    assert s.id not in tab.current_results()
+    assert "out of date" in window._result_colours()[2]
+    tab.run()
+    assert tab.wait(300)
+    assert tab.results[s.id].rows[0].base_z0 != old.rows[0].base_z0
+    assert s.id in tab.current_results()
+
+    # Its stackup becomes the design's own; its widths can't.
+    said = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *a: said.append(a[2]))
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *a: QMessageBox.StandardButton.Yes)
+    tab.base_btn.click()
+    assert "trace widths" in said[0]
+    tab.undo_change(tab._changes[0])
+    assert s.is_empty and tab.status_of(s) == "Not run"
+    _stack_item(tab.stack, "Dielectric 2", 3).setText("3")
+    QApplication.processEvents()
+    tab.base_btn.click()
+    QApplication.processEvents()
+    assert window.project.stackup_overrides == {"Dielectric 2": {"thickness_mm": 0.05, "dk": 3.0}}
+    ply = next(p for p in window.board.stackup.plies if p.name == "Dielectric 2")
+    assert ply.dk == 3.0
+
+    tab.delete_btn.click()
+    assert tab.scenarios == [] and tab.current() is None
+
+
+def test_a_scenario_can_be_stopped(window):
+    tab = window.whatif_tab
+    s = tab.new_scenario("Slow")
+    tab.analysis_boxes["noise"].click()
+    assert window.project.viewer_settings["scenario_analyses"] == ["noise"]
+    tab.run()
+    assert not tab.stop_btn.isHidden()
+    tab.stop_btn.click()
+    assert tab.wait(120)
+    assert s.id not in tab.results and tab.status_of(s) == "Not run"
+    assert not tab.run_btn.isHidden() and tab.run_btn.isEnabled()
+
+
+def test_a_report_does_not_reuse_results_from_before_a_change(window):
+    window.coupling_tab.run()
+    assert window.coupling_tab.wait(300)
+    assert window.current_result(window.coupling_tab) is not None
+    window._apply_stackup({"Dielectric 2": {"dk": 3.0}})
+    assert window.current_result(window.coupling_tab) is None
 
 
 def test_report_from_window(window, tmp_path):

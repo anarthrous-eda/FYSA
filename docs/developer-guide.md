@@ -178,7 +178,7 @@ All PyInstaller settings live in **`packaging\FYSA.spec`**. Notable options:
 |---|---|---|
 | `console` | `False` | No terminal window. CLI subcommands still run, but their output is not shown when launched from Explorer. Set to `True` for a build whose console shows errors on a crash. |
 | `datas` | `assets/icon.ico`, `assets/logo/fysa_*` and `copperhead_*.svg` | Named file by file so working folders under `assets/logo` never ship. Add extra data files here if needed. |
-| `hiddenimports` | PyOpenGL, PySide6 GL, scipy, matplotlib, pyclipr, pynavlib, the KiCad and Allegro readers, velopack | Extend if the app crashes on launch with `ModuleNotFoundError` - add the missing module name here. |
-| `excludes` | `tkinter`, `cadquery`/`OCP`/`vtk`/`casadi`, unused PySide6 modules | Trims ~400 MB by dropping the `altium_monkey` STEP-bounds 3D stack (never used by FYSA) and QML/PDF Qt modules. |
+| `hiddenimports` | PyOpenGL, PySide6 GL, cascadio, scipy, matplotlib, pyclipr, pynavlib, the KiCad and Allegro readers, velopack | Extend if the app crashes on launch with `ModuleNotFoundError` - add the missing module name here. |
+| `excludes` | `tkinter`, `cadquery`/`OCP`/`vtk`/`casadi`, unused PySide6 modules | Trims ~400 MB by dropping the `altium_monkey` STEP-bounds 3D stack (never used by FYSA, which reads STEP models with the much smaller `cascadio`) and QML/PDF Qt modules. |
 
 After editing the spec, re-run `packaging\build_dist.bat` to rebuild.

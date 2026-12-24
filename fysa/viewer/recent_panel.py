@@ -141,13 +141,14 @@ class RecentPanel(QWidget):
     """
 
     def __init__(self, window, parent=None, *, always_expanded: bool = False,
-                 on_open=None) -> None:
+                 on_open=None, opener=None) -> None:
         """*always_expanded* (the File > Open Recent pop-up): no collapse
         strip or handle, the list fills its parent, and the launcher's
         remembered open / closed state is left alone. *on_open* is called
-        just before an entry is opened (the pop-up closes itself there)."""
+        just before an entry is opened (the pop-up closes itself there).
+        *opener* is called in place of *window*'s ``open_design``."""
         super().__init__(parent)
-        self._window = window
+        self._open_design = opener or window.open_design
         self._entries: list[dict] = []
         self._always_expanded = bool(always_expanded)
         self._on_open = on_open
@@ -376,7 +377,7 @@ class RecentPanel(QWidget):
         # Defer one tick: the open rewrites the recent list, and the refresh
         # that follows rebuilds the row widgets - including the button whose
         # click we are still inside.
-        QTimer.singleShot(0, lambda: self._window.open_design(path, clean=clean))
+        QTimer.singleShot(0, lambda: self._open_design(path, clean=clean))
 
     def _selected_rows(self) -> list[int]:
         return sorted({i.row() for i in self._table.selectionModel().selectedRows()})
@@ -422,14 +423,14 @@ class RecentPanel(QWidget):
 class RecentDialog(QDialog):
     """File > Open Recent… in the main window: the launcher's Recent list
     in a pop-up. Opening an entry closes the pop-up first, then loads it
-    into *window* the same way the launcher's panel does."""
+    into *window* the same way the launcher's panel does, or with *opener*."""
 
-    def __init__(self, window) -> None:
+    def __init__(self, window, opener=None) -> None:
         super().__init__(window)
         self.setWindowTitle("Open Recent")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.panel = RecentPanel(window, self, always_expanded=True,
-                                 on_open=self.accept)
+                                 on_open=self.accept, opener=opener)
         layout.addWidget(self.panel)
         self.resize(560, 480)

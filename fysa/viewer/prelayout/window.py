@@ -1248,13 +1248,13 @@ class PrelayoutWindow(TitledWindow):
         from fysa.viewer.launcher import DESIGN_FILTER
         path, _ = QFileDialog.getOpenFileName(self, "Open Design", "", DESIGN_FILTER)
         if path:
-            self.open_design(Path(path))
+            self._open_window(Path(path))
 
     def _open_recent(self) -> None:
         from fysa.viewer.recent_panel import RecentDialog
-        RecentDialog(self).exec()
+        RecentDialog(self, opener=self._open_window).exec()
 
-    def open_design(self, path: Path, clean: bool = False) -> None:
+    def _open_window(self, path: Path, clean: bool = False) -> None:
         """Open an entry of the Recent list: a What-if or a board, in a
         window of its own."""
         if path.suffix.lower() == ".whatif":

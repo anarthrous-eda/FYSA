@@ -568,10 +568,12 @@ class FysaWindow(TitledWindow):
         self.sim_setup = SimSetupTab(self)
         self._tab_simsetup = self.tabs.addTab(self.sim_setup, "Simulation")
         self.whatif_tab = WhatIfTab(
-            on_change=self._on_whatifs_changed,
+            self, on_change=self._on_whatifs_changed,
             notify=lambda m: self.statusBar().showMessage(m, 6000),
             file_stem=lambda: self.design.stem if self.design else "design",
             start_dir=lambda: str(self.design.parent) if self.design else "")
+        self.whatif_tab.showOnBoard.connect(self._show_scenario)
+        self.whatif_tab.makeBase.connect(self._apply_stackup)
         self._tab_whatif = self.tabs.addTab(self.whatif_tab, "Scenarios")
         self.imp_tab = ImpedanceTab(
             notify=lambda m: self.statusBar().showMessage(m, 6000),
@@ -639,6 +641,7 @@ class FysaWindow(TitledWindow):
         for tab in (self.imp_tab, self.coupling_tab, self.noise_tab, self.si_tab,
                     self.channel_tab):
             tab.computed.connect(self._refresh_canvas)
+        self.whatif_tab.resultsChanged.connect(self._on_scenario_shown)
         self._refresh_tab_strip_state()
         self._checklist_timer = QTimer(self)
         self._checklist_timer.setSingleShot(True)
@@ -841,6 +844,14 @@ class FysaWindow(TitledWindow):
             self._results_state[k] = "stale"
         self._refresh_tab_strip_state()
         self._queue_checklist()
+        # Once the change that called this is in the project.
+        QTimer.singleShot(0, self, self.whatif_tab.refresh)
+
+    def current_result(self, tab):
+        """An analysis tab's result, or None when it has none or the setup
+        has changed since: for a report, which runs what is missing."""
+        stale = self._results_state.get(self.tabs.indexOf(tab)) == "stale"
+        return None if stale else tab.result
 
     # --- checklist ------------------------------------------------------------------
 
@@ -1725,7 +1736,23 @@ class FysaWindow(TitledWindow):
                 return [], [(bc.GREY, "Run an analysis first (Impedance, Coupling, Noise, "
                                       "SI or Channels)")], "Worst verdict of the analyses run"
             return bc.verdict_groups(verdicts)
+        if mode == bc.MODE_SCENARIO:
+            shown = self.whatif_tab.shown_result()
+            if shown is None:
+                return [], [(bc.GREY, "Pick and run a scenario on the Scenarios tab first")], \
+                    "Impedance change"
+            res, stale = shown
+            s = self.whatif_tab.current()
+            return bc.scenario_groups(res.net_changes(), s.name if s else "Scenario", stale)
         return None
+
+    def _show_scenario(self) -> None:
+        self.set_colour_mode(bc.MODE_SCENARIO)
+        self.tabs.setCurrentWidget(self.board_page)
+
+    def _on_scenario_shown(self) -> None:
+        if self.colour_mode() == bc.MODE_SCENARIO:
+            self._refresh_canvas()
 
     def _tag_colour(self, tag: str) -> str:
         return load_tag_colour(tag)
@@ -2323,22 +2350,26 @@ class FysaWindow(TitledWindow):
             self.project.stackup_overrides[ply] = ov
         else:
             self.project.stackup_overrides.pop(ply, None)
-        self.board.set_stackup_overrides(self.project.stackup_overrides)
-        self._save_project()
-        self.imp_tab.set_board(self.board)       # impedances depend on the stackup
-        self._mark_results_stale()
-        QTimer.singleShot(0, self, self._fill_stackup)
+        self._apply_stackup(self.project.stackup_overrides)
         log.info("Stackup: %s %s set to %s", ply, key, text or "the design's value")
 
     def _on_stack_reset(self) -> None:
         if self.board is None or self.project is None or not self.project.stackup_overrides:
             return
-        self.project.stackup_overrides.clear()
-        self.board.set_stackup_overrides({})
-        self.imp_tab.set_board(self.board)
+        self._apply_stackup({})
+
+    def _apply_stackup(self, overrides: dict[str, dict[str, float]]) -> None:
+        """Make *overrides* the project's stackup changes. The impedances
+        rest on them, and every other result."""
+        if self.board is None or self.project is None:
+            return
+        self.project.stackup_overrides = {k: dict(v) for k, v in overrides.items()}
+        self.board.set_stackup_overrides(self.project.stackup_overrides)
         self._save_project()
-        self._fill_stackup()
+        self.imp_tab.set_board(self.board)
         self._mark_results_stale()
+        # Not now: the table may be in the middle of the edit that called this.
+        QTimer.singleShot(0, self, self._fill_stackup)
 
     # --- settings ---------------------------------------------------------------
 
@@ -2397,6 +2428,7 @@ class FysaWindow(TitledWindow):
     def apply_theme(self) -> None:
         """After a theme switch: what the theme's stylesheet does not reach."""
         sync_theme_controls(self.theme_combo, self.scheme_combo)
+        self.whatif_tab.refresh()
         if self.project is not None:
             self._refresh_all()
 
@@ -2483,6 +2515,7 @@ class FysaWindow(TitledWindow):
         if self._thread is not None:
             self._thread.quit()
             self._thread.wait(2000)
+        self.whatif_tab.shutdown()
         self._flush_view_save()
         super().closeEvent(ev)
 

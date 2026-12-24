@@ -142,7 +142,12 @@ On Linux or macOS, or to work on the code, see
    count what passed and what was flagged, lists the worst first and says
    what it assumed.
 5. **Look at the board.** *Colour by* on the Board tab paints a result onto
-   the copper, with a legend.
+   the copper, with a legend. The buttons over the board switch between 2D and
+   3D, and between the layers and a realistic picture of the finished board
+   with its parts' 3D bodies.
+6. **Try a change.** On the *Scenarios* tab, change the stackup or trace
+   widths and compare the impedances - and, if you tick them, the coupling,
+   noise and signal integrity - with the design as it is.
 
 *File > Close* (Ctrl+W) closes a design or What-if topology and returns to
 the launcher; *File > Exit* (Ctrl+Q) quits FYSA.
@@ -455,6 +460,10 @@ because Windows would sign in to that computer with your account. Add
 Everything you set up - tags, rules, settings, models, stackup overrides,
 class targets and profiles, dismissed checklist items, scenarios - is saved on every change in a small `<design>.fysa` JSON file
 beside the design. It never modifies the design's own files.
+
+*File > Save Project As…* writes the setup to a `.fysa` of your choosing and
+goes on working in it; *Save a Copy…* writes one and stays where you are.
+Open a `.fysa` like a design: the design it names opens with that setup.
 
 FYSA was called TYSA before. A `<design>.tysa` from then is still opened
 when there is no `<design>.fysa` (the next save writes the `.fysa`), and

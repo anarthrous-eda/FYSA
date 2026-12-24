@@ -32,6 +32,7 @@ MODE_ICONS = {
     bc.MODE_IMPEDANCE: "imp",
     bc.MODE_CROSSTALK: "coupling",
     bc.MODE_VERDICT: "check",
+    bc.MODE_SCENARIO: "compare",
 }
 
 

@@ -22,6 +22,27 @@ def test_report_checks(sandbox):
     assert all(c.status == UNCHECKED for c in none.impedance)
 
 
+def test_a_scenario_brings_its_other_analyses(tmp_path):
+    from fysa.project_file import TAG_AGGRESSOR, TAG_VICTIM
+    from fysa.whatif import WhatIf, WidthChange, compare_scenario
+    from tests.test_coupling import parallel_board
+    board = parallel_board(0.2).board()
+    project = ProjectFile(net_tags={"SCLK": TAG_AGGRESSOR, "AIN": TAG_VICTIM})
+    layer = board.stackup.copper[0].name
+    s = WhatIf("wide", width_changes=[WidthChange(layer, 0.2, 0.3)])
+    project.what_ifs = [s.to_dict()]
+    res, _ = compare_scenario(board, project, s, ["coupling"])
+    r = build_report(board, project, ReportSettings(include_coupling=False),
+                     whatif_results={s.id: res})
+    ((what, unit, ((name, _b, _v, change),)),) = r.whatifs[0].metrics
+    assert (what, unit, name) == ("Worst crosstalk estimate", "%", "SCLK → AIN")
+    assert change.startswith("+")
+    write_report(r, tmp_path / "r.html")
+    assert "Worst crosstalk estimate" in (tmp_path / "r.html").read_text(encoding="utf-8")
+    write_report(r, tmp_path / "r.pdf")
+    assert (tmp_path / "r.pdf").stat().st_size > 1000
+
+
 def test_report_scope_tags_and_whatifs(sandbox):
     proj = ProjectFile(net_tags={"P1V_ARC": TAG_AGGRESSOR},
                        what_ifs=[{"name": "thin", "stackup_overrides":

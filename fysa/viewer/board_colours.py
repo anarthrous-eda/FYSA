@@ -9,6 +9,8 @@ per bucket, and a legend on the canvas:
   target). Needs the Impedance tab computed.
 * **Crosstalk**: each victim by its worst pair's estimate from the coupling
   scan (green to red against the report's limit).
+* **Scenario change**: each net by how far the scenario selected on the
+  Scenarios tab moves its impedance from the base design's.
 * **Verdict**: each net by the worst status any analysis gave it: the
   impedance check, the noise limit, the SI flags and the channel verdicts.
 
@@ -27,8 +29,10 @@ MODE_TAGS = "tags"
 MODE_IMPEDANCE = "impedance"
 MODE_CROSSTALK = "crosstalk"
 MODE_VERDICT = "verdict"
+MODE_SCENARIO = "scenario"
 MODES = ((MODE_TAGS, "Tags and selection"), (MODE_IMPEDANCE, "Impedance deviation"),
-         (MODE_CROSSTALK, "Crosstalk"), (MODE_VERDICT, "Verdict"))
+         (MODE_CROSSTALK, "Crosstalk"), (MODE_VERDICT, "Verdict"),
+         (MODE_SCENARIO, "Scenario change"))
 
 GREY = "#7d7d7d"
 #: The verdict colours on the board, whose background no theme changes.
@@ -40,6 +44,14 @@ IMPEDANCE_BUCKETS = (
     (5.0, "#35b56a", "within ± 5 %"),
     (10.0, "#e8a524", "5 to 10 % high"),
     (float("inf"), "#d9443a", "more than 10 % high"),
+)
+#: Scenario buckets: (upper bound of the impedance change in %, colour, label).
+SCENARIO_BUCKETS = (
+    (-10.0, "#2c6fd6", "more than 10 % lower"),
+    (-2.0, "#63b3e8", "2 to 10 % lower"),
+    (2.0, "#8a8a8a", "within ± 2 %"),
+    (10.0, "#e8a524", "2 to 10 % higher"),
+    (float("inf"), "#d9443a", "more than 10 % higher"),
 )
 NO_TARGET = (GREY, "no target")
 
@@ -106,3 +118,18 @@ def verdict_groups(by_net: Mapping[str, str]) -> tuple[Groups, Legend, str]:
                       (STATUS_COLOUR[WARN], f"warning ({len(sets[WARN])})"),
                       (STATUS_COLOUR[FAIL], f"fail ({len(sets[FAIL])})")]
     return groups, legend, "Worst verdict of the analyses run"
+
+
+def scenario_groups(changes: Mapping[str, float], name: str, stale: bool = False
+                    ) -> tuple[Groups, Legend, str]:
+    """*changes*: net -> its impedance change in %
+    (:meth:`fysa.whatif.WhatIfResult.net_changes`)."""
+    buckets: list[set[str]] = [set() for _ in SCENARIO_BUCKETS]
+    for net, pct in changes.items():
+        buckets[next(i for i, (hi, _c, _l) in enumerate(SCENARIO_BUCKETS) if pct <= hi)].add(net)
+    # Unchanged first, the largest changes last so they draw on top.
+    groups: Groups = [(frozenset(buckets[i]), SCENARIO_BUCKETS[i][1]) for i in (2, 1, 3, 0, 4)
+                      if buckets[i]]
+    legend: Legend = [(c, f"{label} ({len(b)})")
+                      for (_hi, c, label), b in zip(SCENARIO_BUCKETS, buckets, strict=True)]
+    return groups, legend, f"{name}: impedance change" + (" (out of date)" if stale else "")
