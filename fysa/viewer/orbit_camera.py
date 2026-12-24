@@ -59,6 +59,8 @@ class OrbitCamera:
     cam_dist: float
     layer_z: dict[int, float]
     layer_order: list[int]
+    #: How 3D is drawn: see :meth:`set_projection`.
+    _projection = "perspective"
     _anim: dict | None = None
     _anim_timer = None
     _anim_clock = None
@@ -127,9 +129,13 @@ class OrbitCamera:
         w, h = max(self.width(), 1), max(self.height(), 1)
         tan = math.tan(math.radians(CAM_FOV_DEG) / 2)
         # Scaled so that eye + t * d is at depth t.
-        d = (-back + (2.0 * px / w - 1.0) * tan * w / h * right
-             + (1.0 - 2.0 * py / h) * tan * up)
-        eye = self.camera_position()
+        across = ((2.0 * px / w - 1.0) * tan * w / h * right
+                  + (1.0 - 2.0 * py / h) * tan * up)
+        d, eye = -back + across, self.camera_position()
+        ortho = self.is_orthographic
+        if ortho:
+            # Every ray runs along the view: the pixel moves where it starts.
+            d, eye = -back, eye + self.cam_dist * across
         b = self._bounds()
         if b is not None:
             z0, z1 = self._stack_z()
@@ -142,7 +148,8 @@ class OrbitCamera:
                     continue
                 t0, t1 = sorted(((lo[i] - eye[i]) / d[i], (hi[i] - eye[i]) / d[i]))
                 near, far = max(near, t0), min(far, t1)
-            if 0.0 < near <= far and math.isfinite(near):
+            # An orthographic view also shows what is behind its own position.
+            if (ortho or near > 0.0) and near <= far and math.isfinite(near):
                 return eye + near * d
         return eye + self.cam_dist * d
 
@@ -153,6 +160,10 @@ class OrbitCamera:
         not change the picture. Pan and zoom work at the target's depth, so
         each gesture starts by putting it at the point under the cursor."""
         back = self._cam_basis()[2]
+        if self.is_orthographic:
+            # The distance sets the scale here, so it stays.
+            self.cam_target = self.cam_target + float((point - self.cam_target) @ back) * back
+            return
         eye = self.camera_position()
         depth = float((eye - point) @ back)
         if depth <= 1e-6:
@@ -166,7 +177,7 @@ class OrbitCamera:
         keeping *pivot* where it is on screen. The target must already be at
         the pivot's depth."""
         new = dist * factor
-        if factor < 1.0:
+        if factor < 1.0 and not self.is_orthographic:
             # Stop short of the board, and never move back out while zooming in.
             new = max(new, min(dist, CAM_MIN_CLEARANCE_MM))
         new = max(min(new, 1e7), 1e-3)
@@ -181,6 +192,27 @@ class OrbitCamera:
         new = np.array(camera_basis(yaw, pitch))
         self.cam_target = pivot + (old @ (target - pivot)) @ new
         self.cam_yaw, self.cam_pitch = yaw, pitch
+
+    # --- projection --------------------------------------------------------------------
+
+    PROJECTIONS = ("perspective", "orthographic")
+
+    @property
+    def is_orthographic(self) -> bool:
+        return self._projection == "orthographic"
+
+    def projection(self) -> str:
+        return self._projection
+
+    def set_projection(self, projection: str) -> None:
+        """Draw 3D in perspective, or orthographic, where sizes do not shrink
+        with distance and a side view reads as a true elevation. The board
+        keeps its size at the camera's target. 2D does not change."""
+        if projection not in self.PROJECTIONS:
+            raise ValueError(f"unknown projection: {projection!r}")
+        if projection != self._projection:
+            self._projection = projection
+            self.view_changed()
 
     # --- standard views ---------------------------------------------------------------
 
@@ -200,8 +232,9 @@ class OrbitCamera:
         tan = math.tan(math.radians(CAM_FOV_DEG) / 2)
         aspect = max(self.width(), 1) / max(self.height(), 1)
         dist = max(right * _FIT_PADDING / (tan * aspect), up * _FIT_PADDING / tan, 1.0)
-        # The near face is closer than the target, so stand off by its depth.
-        return (lo + hi) / 2, dist + back
+        # In perspective the near face is closer than the target, so stand off
+        # by its depth.
+        return (lo + hi) / 2, dist if self.is_orthographic else dist + back
 
     def set_view_angles(self, yaw: float, pitch: float, *, animate: bool = True,
                         duration_ms: int = _TURN_MS) -> None:

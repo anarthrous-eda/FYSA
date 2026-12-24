@@ -36,7 +36,9 @@ import numpy as np
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPolygonF
 
+from fysa.viewer.backdrop import Backdrop, link_program
 from fysa.viewer.copper import BoardCopper
+from fysa.viewer.fypa_copies.theme import current_theme
 from fysa.viewer.navlib_adapter import NavlibMixin
 from fysa.viewer.offscreen_gl import OffscreenGLWidget
 from fysa.viewer.orbit_camera import (
@@ -58,6 +60,8 @@ _ROTATE_PIXELS_PER_DEG = 4.0
 #: The view cube's buttons in the bottom-right corner, which the scale bar
 #: keeps clear of, px.
 _CORNER_PX = 40.0
+#: Sine of the tilt below which 3D counts as seen from the side.
+_EDGE_ON = 0.02
 
 _VERT = """
 #version 330 core
@@ -89,6 +93,14 @@ def perspective(fov_deg: float, aspect: float, near: float, far: float) -> np.nd
     m[2, 2] = (far + near) / (near - far)
     m[2, 3] = 2 * far * near / (near - far)
     m[3, 2] = -1.0
+    return m
+
+
+def orthographic(half_w: float, half_h: float, near: float, far: float) -> np.ndarray:
+    m = np.eye(4)
+    m[0, 0], m[1, 1] = 1.0 / half_w, 1.0 / half_h
+    m[2, 2] = -2.0 / (far - near)
+    m[2, 3] = -(far + near) / (far - near)
     return m
 
 
@@ -205,7 +217,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         self.text_draws: list[TextDraw] = []
         self.dim_others = False
         self.markers: list[Marker] = []
-        self.background = "#101010"
+        self._backdrop = Backdrop()
         self.message = ""
         self.show_scale_bar = True
         # 2D view: centre (mm) and scale (mm per logical pixel).
@@ -341,9 +353,20 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         b = self._bounds()
         if b is not None:
             span = max(b[2] - b[0], b[3] - b[1], 1.0)
+        view = look_at(eye, self.cam_target, up)
+        if self.is_orthographic:
+            half_h = self.cam_dist * math.tan(math.radians(CAM_FOV_DEG) / 2)
+            # A slab about the target that holds the whole board, however
+            # close the camera is.
+            reach = 2 * span
+            if b is not None:
+                x, y, _z = self.cam_target
+                reach += math.hypot(x - (b[0] + b[2]) / 2, y - (b[1] + b[3]) / 2)
+            return orthographic(half_h * w / h, half_h, self.cam_dist - reach,
+                                self.cam_dist + reach) @ view
         near = max(self.cam_dist * 0.01, 1e-3)
         far = self.cam_dist * 4 + span * 4
-        return perspective(CAM_FOV_DEG, w / h, near, far) @ look_at(eye, self.cam_target, up)
+        return perspective(CAM_FOV_DEG, w / h, near, far) @ view
 
     def _mm_per_px(self) -> float:
         if self.mode == "2d":
@@ -384,7 +407,8 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
     def initializeGL(self) -> None:
         try:
             from OpenGL import GL
-            self._prog = self._link(GL)
+            self._prog = link_program(GL, _VERT, _FRAG)
+            self._backdrop.init_gl(GL)
             for u in ("mvp", "z", "color"):
                 self._uni[u] = GL.glGetUniformLocation(self._prog, u)
             self._dyn = self._make_buffer(GL, np.zeros((0, 2), np.float32), dynamic=True)
@@ -392,23 +416,6 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         except Exception as e:  # noqa: BLE001 - no GL: show a message, keep running
             self.gl_error = f"OpenGL 3.3 is not available ({e})"
             log.warning("Board canvas: %s", self.gl_error)
-
-    @staticmethod
-    def _link(GL) -> int:
-        def compile_(src: str, kind) -> int:
-            sh = GL.glCreateShader(kind)
-            GL.glShaderSource(sh, src)
-            GL.glCompileShader(sh)
-            if not GL.glGetShaderiv(sh, GL.GL_COMPILE_STATUS):
-                raise RuntimeError(GL.glGetShaderInfoLog(sh).decode(errors="replace"))
-            return sh
-        prog = GL.glCreateProgram()
-        GL.glAttachShader(prog, compile_(_VERT, GL.GL_VERTEX_SHADER))
-        GL.glAttachShader(prog, compile_(_FRAG, GL.GL_FRAGMENT_SHADER))
-        GL.glLinkProgram(prog)
-        if not GL.glGetProgramiv(prog, GL.GL_LINK_STATUS):
-            raise RuntimeError(GL.glGetProgramInfoLog(prog).decode(errors="replace"))
-        return prog
 
     @staticmethod
     def _make_buffer(GL, verts: np.ndarray, dynamic: bool = False) -> _GpuLayer:
@@ -541,10 +548,10 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
     def _paint(self, GL) -> None:
         if self._pending_upload:
             self._upload(GL)
-        r, g, b, _ = _rgba(self.background)
-        GL.glClearColor(r, g, b, 1.0)
+        GL.glClearColor(0.0, 0.0, 0.0, 1.0)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
         GL.glDisable(GL.GL_DEPTH_TEST)
+        self._backdrop.draw(GL, self.width(), self.height())
         GL.glEnable(GL.GL_BLEND)
         # Blend colour as usual but keep the framebuffer opaque.
         GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA,
@@ -562,6 +569,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             self._draw_features(GL, near=False)
             for lid in order:
                 self._draw_layer(GL, lid, base=True, highlights=True)
+            self._draw_edge_on_layers(GL, order)
         self._draw_features(GL, near=True)
         if self._outline_gpu is not None and self._features is None:
             GL.glBindVertexArray(self._outline_gpu.vao)
@@ -574,6 +582,17 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         self._draw_overlay(GL)
         self._draw_markers(GL)
         GL.glBindVertexArray(0)
+
+    def _draw_edge_on_layers(self, GL, order: list[int]) -> None:
+        """Seen from the side a layer has no thickness to draw: show each as
+        the board's outline in the layer's colour, so the stack can be read."""
+        if self._outline_gpu is None or abs(self._cam_basis()[2][2]) > _EDGE_ON:
+            return
+        GL.glBindVertexArray(self._outline_gpu.vao)
+        for lid in order:
+            GL.glUniform4f(self._uni["color"], *_rgba(self.layer_colours.get(lid, "#c0c0c0")))
+            GL.glUniform1f(self._uni["z"], self.layer_z.get(lid, 0.0))
+            GL.glDrawArrays(GL.GL_LINE_LOOP, 0, self._outline_gpu.n)
 
     def _feature_zs(self, key: tuple[str, str, str]) -> list[float]:
         """Heights a feature is drawn at in 3D (one per side it is on)."""
@@ -845,7 +864,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         if not self.message:
             return
         p = QPainter(self.paint_device())
-        p.setPen(QColor("#e6e6e6"))
+        p.setPen(QColor(current_theme()["fg"]))
         f = QFont()
         f.setPointSize(11)
         p.setFont(f)
@@ -859,11 +878,12 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         if self._drawable:
             return
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor(self.background))
+        t = current_theme()
+        p.fillRect(self.rect(), QColor(t["bg"]))
         text = (self.gl_error or self.message
                 or ("" if self._gl_ok else "OpenGL 3.3 is not available"))
         if text:
-            p.setPen(QColor("#e6e6e6"))
+            p.setPen(QColor(t["fg"]))
             f = QFont()
             f.setPointSize(11)
             p.setFont(f)

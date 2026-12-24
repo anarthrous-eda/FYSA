@@ -44,6 +44,9 @@ FYPA source in its header:
   fysa/viewer/fypa_copies/spacemouse_nav.py <- fypa/spacemouse_nav.py
   fysa/viewer/fypa_copies/navlib_camera.py  <- fypa/navlib_camera.py
   fysa/viewer/fypa_copies/tab_strip.py <- fypa/viewer/tab_strip.py
+  fysa/viewer/fypa_copies/chevrons.py  <- fypa/viewer/chevrons.py (part, at commit 3f5fcfc)
+  fysa/viewer/backdrop.py              <- fypa/viewer/backdrop.py (part, at commit 3f5fcfc)
+  fysa/viewer/canvas_controls.py       <- fypa/viewer/canvas.py (adapted, at commit 3f5fcfc)
   fysa/viewer/fypa_copies/toast.py     <- fypa/viewer/toast.py
   fysa/viewer/plain_text.py            <- fypa/viewer/plain_text.py
   fysa/viewer/viewer_icons.py          <- fypa/viewer/viewer_icons.py (part, at commit 3f5fcfc)

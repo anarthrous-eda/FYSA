@@ -26,8 +26,8 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-@pytest.fixture
-def canvas(qapp):
+@pytest.fixture(params=["perspective", "orthographic"])
+def canvas(qapp, request):
     from fysa.viewer.canvas import BoardCanvas
     c = BoardCanvas()
     c.resize(400, 300)
@@ -36,6 +36,7 @@ def canvas(qapp):
     c.layer_z = {1: -0.5, 2: -6.5}
     c.visible_layers = {1, 2}
     c.set_view_mode("3d")
+    c.set_projection(request.param)
     # A tilted view zoomed in on part of the board.
     c.cam_yaw, c.cam_pitch = 20.0, 50.0
     c.cam_target = np.array([40.0, 20.0, -0.5])
@@ -113,18 +114,24 @@ def test_orbit_stops_straight_above_the_board(canvas):
 @pytest.mark.parametrize("delta", [120, -120], ids=["in", "out"])
 def test_wheel_zooms_about_the_cursor(side, delta):
     pivot = side.pick_point_3d(230.0, 110.0)
-    d0 = np.linalg.norm(side.camera_position() - pivot)
+
+    def size():
+        # What sets the size on screen: the scale, or how far the eye is.
+        return (side.cam_dist if side.is_orthographic
+                else np.linalg.norm(side.camera_position() - pivot))
+    d0 = size()
     _wheel(side, (230.0, 110.0), delta)
     assert _screen_of(side, pivot) == pytest.approx((230.0, 110.0))
-    d1 = np.linalg.norm(side.camera_position() - pivot)
-    assert d1 / d0 == pytest.approx(1 / 1.2 if delta > 0 else 1.2)
+    assert size() / d0 == pytest.approx(1 / 1.2 if delta > 0 else 1.2)
 
 
 def test_zooming_in_stops_short_of_the_board(canvas):
     from fysa.viewer.orbit_camera import CAM_MIN_CLEARANCE_MM
     for _ in range(100):
         _wheel(canvas, (200.0, 150.0), 120)
-    assert canvas.cam_dist == pytest.approx(CAM_MIN_CLEARANCE_MM)
+    # Without perspective, zooming does not bring the camera any nearer.
+    least = 1e-3 if canvas.is_orthographic else CAM_MIN_CLEARANCE_MM
+    assert canvas.cam_dist == pytest.approx(least)
 
 
 def test_middle_drag_zooms_about_the_press_point(side):

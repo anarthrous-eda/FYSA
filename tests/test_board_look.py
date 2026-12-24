@@ -62,3 +62,54 @@ def test_layer_colour_is_drawn_and_saved(window, monkeypatch):
     assert panel.colours[lid] == "#123456"
     panel.set_state({"colours": {str(lid): panel._default_colour(lid)}})
     assert panel.state()["colours"] == {}
+
+
+def test_canvas_controls_follow_the_menus(window):
+    from fysa.viewer import prefs
+    controls = window.canvas_controls
+    button = controls.buttons
+    assert button["dimension"].text() == "2D" and button["projection"].isHidden()
+    button["dimension"].click()
+    assert window.canvas.mode == "3d" and button["dimension"].text() == "3D"
+    assert not button["projection"].isHidden()
+    button["projection"].click()
+    assert window.ortho_act.isChecked() and window.canvas.is_orthographic
+    assert button["projection"].text() == "Orthographic" and prefs.view_option("ortho")
+    window.ortho_act.setChecked(False)
+    assert button["projection"].text() == "Perspective"
+    window.view3d_act.setChecked(False)
+    assert button["projection"].isHidden()
+
+
+def test_colour_by_button_and_list_agree(window):
+    controls = window.canvas_controls
+    controls._fill_mode_menu()
+    actions = controls.mode.menu().actions()
+    assert [a.text() for a in actions] == [
+        window.colour_combo.itemText(i) for i in range(window.colour_combo.count())]
+    actions[1].trigger()
+    assert window.colour_combo.currentIndex() == 1
+    assert controls.mode.text() == window.colour_combo.itemText(1)
+    window.colour_combo.setCurrentIndex(0)
+    assert controls.mode.text() == window.colour_combo.itemText(0)
+
+
+def test_canvas_controls_fold_into_more_when_narrow(window):
+    controls, canvas = window.canvas_controls, window.canvas
+    size = canvas.size()
+    try:
+        canvas.resize(900, 500)
+        controls.place()
+        assert not controls.isHidden() and controls.more.isHidden()
+        assert controls.x() > controls.mode.geometry().right()
+        window.view3d_act.setChecked(True)
+        canvas.resize(200, 500)
+        controls.place()
+        assert controls.isHidden() and not controls.more.isHidden()
+        controls._fill_more_menu()
+        assert [a.text() for a in controls.more.menu().actions()] == [
+            "3D", "Perspective", "Fit"]
+    finally:
+        window.view3d_act.setChecked(False)
+        canvas.resize(size)
+        controls.place()

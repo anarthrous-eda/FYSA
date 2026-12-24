@@ -34,7 +34,7 @@ from fysa.viewer.fypa_copies.widgets import _ClickAbsorbingPanel
 from fysa.viewer.plain_text import plain
 
 #: The bar's distance from the board view's top edge.
-_TOP = 8
+_TOP = 54               # under the board view's floating controls
 
 
 def _natural(text: str) -> list:

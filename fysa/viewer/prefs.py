@@ -306,6 +306,15 @@ def save_section_folded(key: str, folded: bool) -> None:
     _save(f"ui/section_folded_{key}", bool(folded))
 
 
+def view_option(name: str, default: bool = False) -> bool:
+    """A remembered on / off choice of the board view: ``ortho``, ``captions``."""
+    return _load_bool("viewer/" + name, default)
+
+
+def save_view_option(name: str, on: bool) -> None:
+    _save("viewer/" + name, bool(on))
+
+
 def load_show_scale_bar() -> bool:
     """Whether the 2D board view shows its scale bar. Default: yes."""
     return _load_bool(_SHOW_SCALE_BAR_QS_KEY, True)

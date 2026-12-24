@@ -113,6 +113,12 @@ def _colour_setting(tag: str, label: str) -> Setting:
                    lambda v: prefs.save_tag_colour(tag, v), _colour)
 
 
+def _view_setting(name: str, label: str, default: bool = False) -> Setting:
+    return Setting("view", name, f"View: {label}",
+                   lambda: prefs.view_option(name, default),
+                   lambda v: prefs.save_view_option(name, v), _bool, _on_off)
+
+
 SETTINGS: tuple[Setting, ...] = (
     Setting("appearance", "theme", "Theme", prefs.load_theme_mode, prefs.save_theme_mode,
             _choice(*prefs.THEME_MODES), str.capitalize),
@@ -123,6 +129,8 @@ SETTINGS: tuple[Setting, ...] = (
     _colour_setting("victim", "victim"),
     Setting("view", "show_scale_bar", "View: scale bar",
             prefs.load_show_scale_bar, prefs.save_show_scale_bar, _bool, _on_off),
+    _view_setting("captions", "toolbar captions"),
+    _view_setting("ortho", "orthographic 3D"),
     Setting("table_export", "plain_numbers", "Table export: plain numbers",
             prefs.load_table_export_plain_numbers, prefs.save_table_export_plain_numbers,
             _bool, _on_off),

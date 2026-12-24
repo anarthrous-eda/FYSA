@@ -109,6 +109,8 @@ from fysa.viewer.prefs import (
     add_recent_design,
     load_tag_colour,
     save_tag_colour,
+    save_view_option,
+    view_option,
 )
 from fysa.viewer.sections import add_section
 from fysa.viewer.update_ui import add_update_controls, update_session
@@ -245,6 +247,9 @@ class FysaWindow(TitledWindow):
         from fysa.viewer.view_cube import ViewCube
         self.view_cube = ViewCube(self)
         self.loaded.connect(self.view_cube.sync)
+        from fysa.viewer.canvas_controls import CanvasControls
+        self.canvas_controls = CanvasControls(self)
+        self.loaded.connect(self.canvas_controls.sync)
         self.loaded.connect(lambda: self.turn_act.setEnabled(True))
         self._board_side = self.canvas.from_bottom
         self.canvas.viewChanged.connect(self._follow_board_side)
@@ -332,6 +337,13 @@ class FysaWindow(TitledWindow):
         self.view3d_act.toggled.connect(
             lambda on: self.canvas.set_view_mode("3d" if on else "2d"))
         v.addAction(self.view3d_act)
+        self.ortho_act = QAction("&Orthographic 3D", self)
+        self.ortho_act.setCheckable(True)
+        self.ortho_act.setChecked(view_option("ortho"))
+        self.ortho_act.setToolTip("Draw 3D without perspective: sizes don't shrink with "
+                                  "distance, and side views are true elevations")
+        self.ortho_act.toggled.connect(self._on_ortho)
+        v.addAction(self.ortho_act)
         act = QAction("&Reset 3D View", self)
         act.setShortcut("0")
         act.triggered.connect(lambda: self.canvas.reset_3d_view()
@@ -421,8 +433,9 @@ class FysaWindow(TitledWindow):
         # Toasts stack from the board view's corner (clear of the readout strip
         # under it) while it shows; FYPA's toast bar looks for this name.
         self._gl_viewer = self.canvas
-        self.canvas.background = "#101010"
         self.canvas.show_scale_bar = self.scale_bar_act.isChecked()
+        self.canvas.set_projection("orthographic" if self.ortho_act.isChecked()
+                                   else "perspective")
         self.canvas.clicked.connect(self._on_canvas_click)
         self.canvas.hovered.connect(self._on_canvas_hover)
         # 3Dconnexion SpaceMouse (FYPA's controller): active while this window
@@ -884,6 +897,12 @@ class FysaWindow(TitledWindow):
         g = QGroupBox("Appearance")
         f = QFormLayout(g)
         self.theme_combo, self.scheme_combo = add_theme_controls(f)
+        self.captions_box = QCheckBox("Show toolbar captions")
+        self.captions_box.setChecked(view_option("captions"))
+        self.captions_box.setToolTip("Show names beside the board view's icons when there is "
+                                     "enough room")
+        self.captions_box.toggled.connect(self._on_captions)
+        f.addRow("Canvas", self.captions_box)
         self.colour_btns: dict[str, QPushButton] = {}
         for tag in (TAG_AGGRESSOR, TAG_VICTIM):
             b = QPushButton()
@@ -976,6 +995,8 @@ class FysaWindow(TitledWindow):
         if (mode, scheme) != (current_theme_mode(), current_colour_scheme()):
             switch_theme(mode, scheme)
         self.scale_bar_act.setChecked(load_show_scale_bar())
+        self.ortho_act.setChecked(view_option("ortho"))
+        self.captions_box.setChecked(view_option("captions"))
         self._update_colour_buttons()
         if self.project is not None:
             self._refresh_all()              # the tag colours on the board and in the lists
@@ -984,6 +1005,8 @@ class FysaWindow(TitledWindow):
         self._shortcuts = []
         for key, slot in (("2", lambda: self.view3d_act.setChecked(False)),
                           ("3", lambda: self.view3d_act.setChecked(True)),
+                          ("M", lambda: self._step_colour_mode(+1)),
+                          ("Shift+M", lambda: self._step_colour_mode(-1)),
                           ("A", lambda: self.tag_selected(TAG_AGGRESSOR)),
                           ("V", lambda: self.tag_selected(TAG_VICTIM)),
                           ("F3", lambda: self._find_step(+1)),
@@ -1401,6 +1424,10 @@ class FysaWindow(TitledWindow):
     def colour_mode(self) -> str:
         combo = getattr(self, "colour_combo", None)
         return combo.currentData() if combo is not None else bc.MODE_TAGS
+
+    def _step_colour_mode(self, step: int) -> None:
+        combo = self.colour_combo
+        combo.setCurrentIndex((combo.currentIndex() + step) % combo.count())
 
     def set_colour_mode(self, mode: str) -> None:
         idx = self.colour_combo.findData(mode)
@@ -1823,6 +1850,14 @@ class FysaWindow(TitledWindow):
             self.canvas.fit(b)
 
     # --- canvas ----------------------------------------------------------------
+
+    def _on_ortho(self, on: bool) -> None:
+        save_view_option("ortho", on)
+        self.canvas.set_projection("orthographic" if on else "perspective")
+
+    def _on_captions(self, on: bool) -> None:
+        save_view_option("captions", on)
+        self.canvas_controls.place()
 
     def _on_scale_bar(self, on: bool) -> None:
         from fysa.viewer.prefs import save_show_scale_bar

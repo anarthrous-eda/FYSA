@@ -38,7 +38,6 @@ c.set_copper(SimpleNamespace(bounds=(-30.0, -20.0, 30.0, 20.0),
                              layers={1: mesh(WIDE), 2: mesh(HALF)}), [])
 c.layer_order, c.visible_layers, c.layer_z = [2, 1], {1, 2}, {1: 0.0, 2: -3.0}
 c.layer_colours = {1: "#ff0000", 2: "#0000ff"}
-c.background = "#000000"
 c.layer_alpha = lambda lid: 1.0
 c.fit()
 
