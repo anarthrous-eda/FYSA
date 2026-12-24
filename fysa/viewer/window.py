@@ -1767,6 +1767,8 @@ class FysaWindow(TitledWindow):
         if result is not None:
             # A result colours the board; tags are not drawn over it.
             hl += result[0]
+            if hl:
+                self.canvas.legend = [*result[1], bc.NO_RESULT]
         elif self.show_tags_box.isChecked() and self.tags is not None \
                 and self.xnets is not None:
             members = {x.name: x.nets for x in self.xnets.xnets}
@@ -1792,6 +1794,7 @@ class FysaWindow(TitledWindow):
             hl.append((frozenset({self.selected_net}), DEFAULT_SELECTION_COLOUR))
         self.canvas.highlights = hl
         self.canvas.dim_others = bool(hl)
+        self.canvas.base_colour = bc.NO_RESULT[0] if result is not None and result[0] else None
         self.canvas.markers = [Marker(x, y, r) for x, y, r in
                                model.pin_markers(self.board, self.project)]
         self._apply_features(hl)

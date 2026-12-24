@@ -54,6 +54,8 @@ SCENARIO_BUCKETS = (
     (float("inf"), "#d9443a", "more than 10 % higher"),
 )
 NO_TARGET = (GREY, "no target")
+#: The copper a result says nothing about, darker than any bucket's grey.
+NO_RESULT = ("#6c7076", "no result")
 
 Groups = list[tuple[frozenset[str], str]]
 Legend = list[tuple[str, str]]

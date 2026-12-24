@@ -190,6 +190,9 @@ def test_board_colour_modes(window):
     painted = {n for nets, c in window.canvas.highlights if c == low for n in nets}
     assert {"P1V_TRACE", "P1V_ARC"} <= painted           # all far below 50 ohm
     assert window.canvas.dim_others
+    # The rest is one grey: a red layer would read as a failure.
+    assert window.canvas.base_colour == bc.NO_RESULT[0]
+    assert window.canvas.legend[-1] == bc.NO_RESULT
     # The selection still shows on top of the result.
     window.select("P1V_TRACE")
     assert window.canvas.highlights[-1][0] == frozenset({"P1V_TRACE"})
@@ -201,6 +204,7 @@ def test_board_colour_modes(window):
     assert "Run coupling scan" in window.canvas.legend[0][1]
     window.set_colour_mode(bc.MODE_TAGS)
     assert window.canvas.legend == [] and window.canvas.legend_title == ""
+    assert window.canvas.base_colour is None
 
 
 def test_crosstalk_mode_and_coupling_tiles(window):
@@ -214,7 +218,7 @@ def test_crosstalk_mode_and_coupling_tiles(window):
     window.set_colour_mode(bc.MODE_CROSSTALK)
     assert window.canvas.legend_title.startswith("Worst crosstalk")
     if window.coupling_tab.victim_scores():
-        assert len(window.canvas.legend) == 4
+        assert len(window.canvas.legend) == 5
     else:                               # these two test traces do not run together
         assert window.canvas.legend == [(bc.GREY, "The scan found no coupled pairs")]
 

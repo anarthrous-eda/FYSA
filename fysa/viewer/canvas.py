@@ -219,6 +219,10 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         self.legend: list[tuple[str, str]] = []
         self.text_draws: list[TextDraw] = []
         self.dim_others = False
+        #: One colour for all the copper that is not highlighted, or ``None``
+        #: for the layers' own colours. Set while a result colours the board:
+        #: a red layer would read as a failure.
+        self.base_colour: str | None = None
         self.markers: list[Marker] = []
         self._backdrop = Backdrop()
         #: The realistic board and the parts' bodies (fysa.viewer.board_scene).
@@ -552,7 +556,8 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
                        else 0.0)
         GL.glBindVertexArray(gpu.vao)
         if base:
-            colour = _rgba(self.layer_colours.get(lid, "#c0c0c0"), self.layer_alpha(lid))
+            colour = _rgba(self.base_colour or self.layer_colours.get(lid, "#c0c0c0"),
+                           self.layer_alpha(lid))
             if self.layer_solid.get(lid, True):
                 GL.glUniform4f(self._uni["color"], *colour)
                 GL.glDrawArrays(GL.GL_TRIANGLES, 0, gpu.n)
