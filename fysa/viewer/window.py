@@ -123,6 +123,7 @@ from fysa.viewer.prefs import (
     view_option,
 )
 from fysa.viewer.realistic import FINISHES, MASK_COLOURS, SILK_COLOURS
+from fysa.viewer.run_button import RunButton, RunQueue, Step
 from fysa.viewer.sections import add_section, show_section
 from fysa.viewer.update_ui import add_update_controls, update_session
 from fysa.xnets import (
@@ -642,6 +643,12 @@ class FysaWindow(TitledWindow):
                     self.channel_tab):
             tab.computed.connect(self._refresh_canvas)
         self.whatif_tab.resultsChanged.connect(self._on_scenario_shown)
+        self.run_btn = RunButton()
+        self.run_btn.runRequested.connect(self.run_analyses)
+        self._tab_strip.set_corner_widget(self.run_btn)
+        self._run_queue = RunQueue(self)
+        self._run_queue.stepStarted.connect(self._on_run_step)
+        self._run_queue.finished.connect(self._on_run_finished)
         self._refresh_tab_strip_state()
         self._checklist_timer = QTimer(self)
         self._checklist_timer.setSingleShot(True)
@@ -856,6 +863,74 @@ class FysaWindow(TitledWindow):
         stale = self._results_state.get(self.tabs.indexOf(tab)) == "stale"
         return None if stale else tab.result
 
+    # --- the Run button --------------------------------------------------------------
+
+    def _run_steps(self) -> list[tuple[int, Step]]:
+        """Every analysis of the design as it is: (its tab, how to run it).
+        Scenarios are run from their own tab."""
+        imp, coup = self.imp_tab, self.coupling_tab
+        out = [(self._tab_impedance, Step("Impedance", imp.compute, lambda: imp.busy)),
+               (self._tab_coupling, Step("Coupling", coup.run, lambda: coup.busy))]
+        for index, name, tab in ((self._tab_noise, "Noise", self.noise_tab),
+                                 (self._tab_si, "SI", self.si_tab),
+                                 (self._tab_channels, "Channels", self.channel_tab)):
+            out.append((index, Step(name, tab.run, lambda t=tab: t.runner.busy)))
+        return out
+
+    def run_analyses(self, again: bool = False) -> None:
+        """Run the analyses whose results are missing or out of date (*again*:
+        all of them), one after another."""
+        if self.board is None or self._run_queue.running:
+            return
+        self._run_queue.start([step for index, step in self._run_steps()
+                               if again or self._results_state.get(index) != ""])
+        self._refresh_run_button()
+
+    def _on_run_step(self, name: str, number: int, total: int) -> None:
+        self.statusBar().showMessage(f"Running {name} ({number} of {total})…", 0)
+
+    def _on_run_finished(self) -> None:
+        self.statusBar().clearMessage()
+        missing = [step.name for index, step in self._run_steps()
+                   if self._results_state.get(index) != ""]
+        verdicts = list(self.net_verdicts().values())
+        fail, warn = verdicts.count("FAIL"), verdicts.count("WARN")
+        text = (f"Run finished. {len(verdicts)} nets judged: {fail} failed, {warn} with a "
+                "warning." if verdicts else "Run finished. No net could be judged.")
+        if missing:
+            text += f" No results from {', '.join(missing)}: see the tab for why."
+        idle = [n for n in self._nothing_to_check() if n not in missing]
+        if idle:
+            text += (f" Nothing to check for {', '.join(idle)}: the Checklist tab lists what the "
+                     "design still needs.")
+        self.notify(text)
+        self._refresh_run_button()
+
+    def _nothing_to_check(self) -> list[str]:
+        """The analyses that ran and found nothing in the design to work on."""
+        out = []
+        if self.coupling_tab.result is not None and not self.coupling_tab.result.coupling.pairs:
+            out.append("Coupling")
+        if self.noise_tab.result is not None and not self.noise_tab.result[1].victims:
+            out.append("Noise")
+        if self.si_tab.result is not None and not self.si_tab.result.nets:
+            out.append("SI")
+        if self.channel_tab.result is not None and not self.channel_tab.result.channels:
+            out.append("Channels")
+        return out
+
+    def _refresh_run_button(self) -> None:
+        running = self._run_queue.running
+        fresh = all(self._results_state.get(index) == "" for index, _step in self._run_steps())
+        self.run_btn.setEnabled(self.board is not None and not running)
+        self.run_btn.set_up_to_date(self.board is not None and not running and fresh)
+        self.run_btn.setToolTip(
+            "Open a design first." if self.board is None else
+            "Running…" if running else
+            "The results are up to date. Ctrl+click runs every analysis again." if fresh else
+            "Run Impedance, Coupling, Noise, SI and Channels, one after another. Results that "
+            "are up to date are kept. Scenarios are run from their own tab.")
+
     # --- checklist ------------------------------------------------------------------
 
     def _queue_checklist(self) -> None:
@@ -902,6 +977,7 @@ class FysaWindow(TitledWindow):
         strip = getattr(self, "_tab_strip", None)
         if strip is None:
             return
+        self._refresh_run_button()
         tabs = (self._tab_whatif, self._tab_impedance, self._tab_coupling, self._tab_noise,
                 self._tab_si, self._tab_channels)
         has = bool(self._results_state)
@@ -1378,6 +1454,7 @@ class FysaWindow(TitledWindow):
             tab.clear()
         self.sim_setup.set_board(board, project)
         self._results_state = {}
+        self._run_queue.cancel()
         self._refresh_tab_strip_state()
         self.coupling_pair = None
         self.canvas.violations = []
@@ -2521,6 +2598,7 @@ class FysaWindow(TitledWindow):
         if self._thread is not None:
             self._thread.quit()
             self._thread.wait(2000)
+        self._run_queue.cancel()
         self.whatif_tab.shutdown()
         self._flush_view_save()
         super().closeEvent(ev)

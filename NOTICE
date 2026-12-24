@@ -93,6 +93,7 @@ FYTA's own:
   fysa/viewer/live_theme.py            <- fyta/viewer/live_theme.py
   fysa/viewer/offscreen_gl.py          <- fyta/viewer/offscreen_gl.py
   fysa/viewer/orbit_camera.py          <- fyta/viewer/fypa_copies/gl_mesh_viewer.py (3D camera, rewritten)
+  fysa/viewer/run_button.py            <- fyta/viewer/run_button.py (the button)
   fysa/viewer/scale_bar.py             <- fyta/viewer/scale_bar.py
   fysa/viewer/realistic_features.py    <- fyta/viewer/features.py (part)
   fysa/viewer/text_geometry.py         <- fyta/viewer/text_geometry.py

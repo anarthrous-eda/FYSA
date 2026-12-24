@@ -43,14 +43,16 @@ SECTIONS: tuple[tuple[str, str], ...] = (
 <ol>
 <li><b>File &gt; Open Design</b> (<kbd>Ctrl</kbd>+<kbd>O</kbd>): an Altium <i>.PrjPcb</i>
 or <i>.PcbDoc</i>, a KiCad <i>.kicad_pcb</i> or an Allegro <i>.brd</i>. No board to hand? <b>File &gt; Open
-Example</b> opens a small one that ships with FYSA.</li>
+Example</b> opens one that ships with FYSA: the demo board is set up and ready to run.</li>
 <li>Read the <b>Checklist</b> tab: what the design does not say and FYSA has filled
 with a default, most important first, each with a button to the tab that sets it.</li>
 <li>Pick the <b>aggressors</b> (fast switching signals) and <b>victims</b> (sensitive
 signals): tag them on the board or in the Nets tab, or set rules by net class and
 name pattern on the <i>Simulation</i> tab.</li>
-<li>Run <b>Coupling</b> for a quick geometric scan, then <b>Noise</b>, <b>SI</b> and
-<b>Channels</b> for simulations. Each result tab says what it assumed.</li>
+<li>Press <b>Run</b>, at the right of the tabs: it runs <b>Impedance</b>, <b>Coupling</b>,
+<b>Noise</b>, <b>SI</b> and <b>Channels</b> in turn, skipping any that are up to date. It is
+grey when they all are; <kbd>Ctrl</kbd>+click then runs them again. Each tab also has a
+button to run it by itself, and says what it assumed.</li>
 <li>Set <b>Colour by</b> on the Board tab to paint a result onto the copper.</li>
 <li><b>Reports &gt; Generate Report</b> writes HTML or PDF.</li>
 </ol>
