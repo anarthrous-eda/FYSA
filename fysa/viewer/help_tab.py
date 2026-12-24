@@ -182,9 +182,30 @@ as an aggressor. Filter by name or tag, or with each column's filter; export to 
 double-click shows a signal on the board.</p>
 """),
     ("Stackup", """
-<p>The layers and dielectrics read from the design. Edit a thickness, Dk or Df to
-override it (saved in the project); &#9998; marks an override, * a Dk the design did
-not store.</p>
+<p>The layers and dielectrics read from the design, tinted by kind: copper, dielectric,
+soldermask. The cross-section beside the table draws them to scale (too-thin ones at a
+minimum height); click a ply there to select its row. The figures along the top are the
+whole board's.</p>
+<p><b>Changing a value.</b> Double-click a thickness, Dk or Df to type your own. A thickness
+can carry its unit (<kbd>4mil</kbd>, <kbd>35um</kbd>, <kbd>1oz</kbd>). A changed value is
+marked <i>edited</i>; its reset arrow, or clearing the cell, puts the design's back. Changes
+are saved in the project, and results from before one are marked out of date.</p>
+<p><b>Assumed values.</b> <i>assumed</i> marks a Dk the design did not store, where FYSA uses
+a default. Type the real one, or the same one again to confirm it. Where a ply
+has no Df (<i>not set</i>), losses use that of the plies beside the same copper, or 0.02
+(standard FR-4) when none has one.</p>
+<p><b>Delay</b> is for a wave wholly inside the ply's material. An outer trace is faster,
+because part of its field is in air: see the <i>Impedance</i> tab for each trace.
+<b>Notes</b> gives the dielectric between each copper layer and its neighbours.</p>
+<p><b>Symmetry</b> compares each ply with its mirror (the first with the last, and so on
+inwards). A different kind, or a thickness, Dk or Df more than 1 % apart, is shown in amber.
+An unbalanced stack can warp when it is soldered.</p>
+<p><b>Several plies at once.</b> Click an entry of the key below the table to select every
+ply of that kind, or those that differ from their mirror; <kbd>Ctrl</kbd>+click adds them or
+takes them out. <kbd>Ctrl</kbd>- and <kbd>Shift</kbd>+click in the table pick plies one by
+one. A value typed or reset on one of them is changed on all of them.</p>
+<p><b>Auto mirror</b> makes each change to the ply's mirror too, unless that ply is of
+another kind. It applies to the changes that follow, and is kept with the project.</p>
 """),
     ("Allegro boards", """
 <p><b>File &gt; Open Design…</b> also opens a Cadence Allegro board file (<i>.brd</i>,

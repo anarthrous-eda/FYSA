@@ -106,7 +106,7 @@ def test_window_opens_and_lists(window):
     assert len(window.layers_panel.eyes) == 4
     assert window.signal_list.count() == len(window.xnets.xnets)
     assert window.nets_table.rowCount() == len(window.xnets.xnets)
-    assert window.stack_table.rowCount() == len(window.board.stackup.plies)
+    assert window.stackup_tab.table.rowCount() == len(window.board.stackup.plies)
     # Plane layers, and the Bottom Layer (mostly pour on this board), are
     # drawn faint; the Top Layer is not.
     assert window.canvas.faint_layers == {39, 40, 32}
@@ -208,13 +208,13 @@ def test_find_part_selects_its_signals_and_rings_it(window, monkeypatch):
 
 
 def test_stackup_edit_saved(window, tmp_path):
-    t = window.stack_table
+    t = window.stackup_tab.table
     row = next(r for r in range(t.rowCount()) if t.item(r, 0).text() == "Dielectric 1")
-    t.item(row, 4).setText("4.25")
+    t.item(row, window.stackup_tab.C_DK).setText("4.25")
     assert window.board.stackup.copper[1].below.dk == pytest.approx(4.25)
     saved = ProjectFile.load(tmp_path / "Sandbox.fysa")
     assert saved.stackup_overrides == {"Dielectric 1": {"dk": 4.25}}
-    window._on_stack_reset()
+    window.stackup_tab.reset_all()
     assert window.board.stackup.copper[1].below.dk == pytest.approx(4.8)
 
 

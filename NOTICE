@@ -97,7 +97,10 @@ FYTA's own:
   fysa/viewer/run_button.py            <- fyta/viewer/run_button.py (the button)
   fysa/viewer/scale_bar.py             <- fyta/viewer/scale_bar.py
   fysa/viewer/realistic_features.py    <- fyta/viewer/features.py (part)
+  fysa/viewer/stackup_tab.py           <- fyta/viewer/setup_tabs.py (StackupTab, adapted, at commit 12d6dd6)
+  fysa/viewer/stackup_view.py          <- fyta/viewer/stackup_view.py (adapted, at commit 12d6dd6)
   fysa/viewer/text_geometry.py         <- fyta/viewer/text_geometry.py
+  fysa/viewer/toggle_switch.py         <- fyta/viewer/toggle_switch.py (at commit 12d6dd6)
   tests/data/step/                     <- tests/data/step/ (part)
   fysa/viewer/sort_item.py             <- fyta/viewer/sort_item.py
   fysa/viewer/title_bar.py             <- fyta/viewer/title_bar.py, by way of FYPA's copy

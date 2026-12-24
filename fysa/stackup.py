@@ -33,6 +33,8 @@ from fysa.importers.altium.extract import (
 DEFAULT_DIELECTRIC_DK = 4.5
 #: Dk used for a soldermask ply that stores none (typical LPI mask).
 DEFAULT_SOLDERMASK_DK = 3.5
+#: One ounce of copper per square foot, in mm.
+OZ_MM = 0.0348
 
 
 @dataclass(frozen=True, slots=True)

@@ -63,7 +63,6 @@ from PySide6.QtWidgets import (
 
 from fysa.viewer.title_bar import TitledWindow
 from fysa.board import NET_SIGNAL, Board, load_board
-from fysa.importers.altium.extract import STACK_PLY_COPPER
 from fysa.importers.design_source import ALTIUM, TOOL_NAMES, is_design_path
 from fysa.importers.altium.variants import read_variants
 from fysa.project_file import (
@@ -126,6 +125,7 @@ from fysa.viewer.prefs import (
 from fysa.viewer.realistic import FINISHES, MASK_COLOURS, SILK_COLOURS
 from fysa.viewer.run_button import RunButton, RunQueue, Step
 from fysa.viewer.sections import add_section, show_section
+from fysa.viewer.stackup_tab import StackupTab
 from fysa.viewer.update_ui import add_update_controls, update_session
 from fysa.xnets import (
     DEFAULT_MAX_SERIES_OHM,
@@ -570,7 +570,9 @@ class FysaWindow(TitledWindow):
         self.checklist.counted.connect(self._on_checklist_count)
         self._tab_checklist = self.tabs.addTab(self.checklist, "Checklist")
         self._tab_nets = self.tabs.addTab(self._build_nets_tab(), "Nets")
-        self._tab_stackup = self.tabs.addTab(self._build_stackup_tab(), "Stackup")
+        self.stackup_tab = StackupTab(self, lambda m: self.statusBar().showMessage(m, 6000))
+        self.stackup_tab.edited.connect(self._apply_stackup)
+        self._tab_stackup = self.tabs.addTab(self.stackup_tab, "Stackup")
         self.sim_setup = SimSetupTab(self)
         self._tab_simsetup = self.tabs.addTab(self.sim_setup, "Simulation")
         self.whatif_tab = WhatIfTab(
@@ -954,7 +956,7 @@ class FysaWindow(TitledWindow):
                 "until they are set." if n else "Every analysis has what it needs.")
 
     def _go_to_tab(self, name: str) -> None:
-        pages = {"Board": self.board_page, "Stackup": self.tabs.widget(self._tab_stackup),
+        pages = {"Board": self.board_page, "Stackup": self.stackup_tab,
                  "Simulation": self.sim_setup, "Impedance": self.imp_tab,
                  "Settings": self.tabs.widget(self._tab_settings),
                  "Channels": self.channel_tab, "Nets": self.tabs.widget(self._tab_nets)}
@@ -1047,35 +1049,6 @@ class FysaWindow(TitledWindow):
         bar.addWidget(self.nets_export.make_button())
         lay.addLayout(bar)
         lay.addWidget(self.nets_table)
-        return w
-
-    def _build_stackup_tab(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        info = QLabel("Edit a thickness, Dk or Df to override the design's value. "
-                      "Overrides are saved in the project file beside the design; "
-                      "✎ marks an overridden value, * a Dk the design did not store.")
-        info.setWordWrap(True)
-        lay.addWidget(info)
-        self.stack_table = QTableWidget(0, 7)
-        self.stack_table.setHorizontalHeaderLabels([
-            "Layer", "Kind", "Top z (mm)", "Thickness (mm)", "Dk", "Df", "Notes"])
-        self.stack_table.verticalHeader().setVisible(False)
-        self.stack_table.itemChanged.connect(self._on_stack_edit)
-        lay.addWidget(self.stack_table)
-        row = QHBoxLayout()
-        self.stack_summary = QLabel("")
-        row.addWidget(self.stack_summary, 1)
-        btn = QPushButton("Reset overrides")
-        btn.clicked.connect(self._on_stack_reset)
-        row.addWidget(btn)
-        self.stack_export = TableCsvExport(
-            self.stack_table, name="Stackup", numeric_cols=(2, 3, 4, 5),
-            file_stem=lambda: self.design.stem if self.design else "design",
-            start_dir=lambda: str(self.design.parent) if self.design else "",
-            notify=lambda m: self.statusBar().showMessage(m, 6000))
-        row.addWidget(self.stack_export.make_button())
-        lay.addLayout(row)
         return w
 
     def _build_settings_tab(self) -> QWidget:
@@ -1451,7 +1424,7 @@ class FysaWindow(TitledWindow):
         add_recent_design(str((project_path or path).resolve()))
         self._recompute_xnets()
         self._fill_layers()
-        self._fill_stackup()
+        self.stackup_tab.fill()
         self.imp_tab.set_board(board, project)
         self.whatif_tab.set_board(board, project.what_ifs)
         self.coupling_tab.clear()
@@ -2386,78 +2359,7 @@ class FysaWindow(TitledWindow):
                     break
         self.pos_label.setText(plain(text))
 
-    # --- stackup editor ---------------------------------------------------------
-
-    def _fill_stackup(self) -> None:
-        if self.board is None:
-            return
-        st = self.board.stackup
-        t = self.stack_table
-        t.blockSignals(True)
-        t.setRowCount(len(st.plies))
-        for i, p in enumerate(st.plies):
-            mark = (lambda key, p=p: " ✎" if key in p.overridden else "")
-            name = _item(p.name)
-            name.setData(Qt.ItemDataRole.UserRole, p.name)
-            t.setItem(i, 0, name)
-            t.setItem(i, 1, _item(p.kind))
-            t.setItem(i, 2, _item(f"{p.z_top_mm:.4f}", number=p.z_top_mm))
-            t.setItem(i, 3, _item(f"{p.thickness_mm:.4f}{mark('thickness_mm')}",
-                                  number=p.thickness_mm, editable=True))
-            copper = p.kind == STACK_PLY_COPPER
-            dk = "" if copper or p.dk is None else (
-                f"{p.dk:.2f}{'*' if p.dk_assumed else ''}{mark('dk')}")
-            df = "" if copper or p.df is None else f"{p.df:.4f}{mark('df')}"
-            t.setItem(i, 4, _item(dk, number=p.dk, editable=not copper))
-            t.setItem(i, 5, _item(df, number=p.df, editable=not copper))
-            notes = []
-            if copper:
-                c = next((c for c in st.copper if c.layer_id == p.layer_id), None)
-                if c is not None and c.is_plane:
-                    notes.append(f"plane {c.plane_net or ''}".strip())
-            t.setItem(i, 6, _item(", ".join(notes)))
-        t.blockSignals(False)
-        t.resizeColumnsToContents()
-        self.stack_summary.setText(
-            plain(f"Board thickness {st.total_thickness_mm:.3f} mm"
-            + ("" if not st.notes else "  -  " + " ".join(st.notes))))
-
-    def _on_stack_edit(self, item: QTableWidgetItem) -> None:
-        if self.board is None or self.project is None:
-            return
-        col = item.column()
-        key = {3: "thickness_mm", 4: "dk", 5: "df"}.get(col)
-        name_item = self.stack_table.item(item.row(), 0)
-        if key is None or name_item is None:
-            return
-        ply = name_item.data(Qt.ItemDataRole.UserRole)
-        text = item.text().replace("✎", "").replace("*", "").strip()
-        ov = dict(self.project.stackup_overrides.get(ply, {}))
-        if not text:
-            ov.pop(key, None)
-        else:
-            try:
-                value = float(text)
-            except ValueError:
-                QMessageBox.warning(self, "FYSA", plain(f"{text!r} is not a number."))
-                self._fill_stackup()
-                return
-            if value < 0:
-                QMessageBox.warning(self, "FYSA", "Values can't be negative.")
-                self._fill_stackup()
-                return
-            ov[key] = value
-        if ov:
-            self.project.stackup_overrides[ply] = ov
-        else:
-            self.project.stackup_overrides.pop(ply, None)
-        self._apply_stackup(self.project.stackup_overrides)
-        log.info("Stackup: %s %s set to %s", ply, key, text or "the design's value")
-
-    def _on_stack_reset(self) -> None:
-        if self.board is None or self.project is None or not self.project.stackup_overrides:
-            return
-        self._apply_stackup({})
+    # --- stackup ----------------------------------------------------------------
 
     def _apply_stackup(self, overrides: dict[str, dict[str, float]]) -> None:
         """Make *overrides* the project's stackup changes. The impedances
@@ -2470,7 +2372,7 @@ class FysaWindow(TitledWindow):
         self.imp_tab.set_board(self.board)
         self._mark_results_stale()
         # Not now: the table may be in the middle of the edit that called this.
-        QTimer.singleShot(0, self, self._fill_stackup)
+        QTimer.singleShot(0, self, self.stackup_tab.fill)
 
     # --- settings ---------------------------------------------------------------
 
