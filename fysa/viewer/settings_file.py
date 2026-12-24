@@ -129,6 +129,7 @@ SETTINGS: tuple[Setting, ...] = (
     _colour_setting("victim", "victim"),
     Setting("view", "show_scale_bar", "View: scale bar",
             prefs.load_show_scale_bar, prefs.save_show_scale_bar, _bool, _on_off),
+    _view_setting("board_origin", "board origin"),
     _view_setting("captions", "toolbar captions"),
     _view_setting("ortho", "orthographic 3D"),
     Setting("table_export", "plain_numbers", "Table export: plain numbers",

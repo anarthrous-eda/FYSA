@@ -361,6 +361,13 @@ class FysaWindow(TitledWindow):
         self.scale_bar_act.setToolTip("Show the scale at the bottom of the 2D board view")
         self.scale_bar_act.toggled.connect(self._on_scale_bar)
         v.addAction(self.scale_bar_act)
+        self.board_origin_act = QAction("Board Ori&gin (0, 0)", self)
+        self.board_origin_act.setCheckable(True)
+        self.board_origin_act.setChecked(view_option("board_origin"))
+        self.board_origin_act.setToolTip("Mark the board's origin (0 mm, 0 mm), which every "
+                                         "position is measured from")
+        self.board_origin_act.toggled.connect(self._on_board_origin)
+        v.addAction(self.board_origin_act)
         self.tooltip_act = QAction("Cursor &Tooltip", self)
         self.tooltip_act.setCheckable(True)
         self.tooltip_act.setChecked(True)
@@ -434,6 +441,7 @@ class FysaWindow(TitledWindow):
         # under it) while it shows; FYPA's toast bar looks for this name.
         self._gl_viewer = self.canvas
         self.canvas.show_scale_bar = self.scale_bar_act.isChecked()
+        self.canvas.show_board_origin = self.board_origin_act.isChecked()
         self.canvas.set_projection("orthographic" if self.ortho_act.isChecked()
                                    else "perspective")
         self.canvas.clicked.connect(self._on_canvas_click)
@@ -995,6 +1003,7 @@ class FysaWindow(TitledWindow):
         if (mode, scheme) != (current_theme_mode(), current_colour_scheme()):
             switch_theme(mode, scheme)
         self.scale_bar_act.setChecked(load_show_scale_bar())
+        self.board_origin_act.setChecked(view_option("board_origin"))
         self.ortho_act.setChecked(view_option("ortho"))
         self.captions_box.setChecked(view_option("captions"))
         self._update_colour_buttons()
@@ -1854,6 +1863,11 @@ class FysaWindow(TitledWindow):
     def _on_ortho(self, on: bool) -> None:
         save_view_option("ortho", on)
         self.canvas.set_projection("orthographic" if on else "perspective")
+
+    def _on_board_origin(self, on: bool) -> None:
+        save_view_option("board_origin", on)
+        self.canvas.show_board_origin = on
+        self.canvas.update()
 
     def _on_captions(self, on: bool) -> None:
         save_view_option("captions", on)

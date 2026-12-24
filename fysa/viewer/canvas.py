@@ -60,6 +60,8 @@ _ROTATE_PIXELS_PER_DEG = 4.0
 #: The view cube's buttons in the bottom-right corner, which the scale bar
 #: keeps clear of, px.
 _CORNER_PX = 40.0
+#: Half the width of the board origin's cross, px.
+_ORIGIN_ARM_PX = 12.0
 #: Sine of the tilt below which 3D counts as seen from the side.
 _EDGE_ON = 0.02
 
@@ -220,6 +222,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         self._backdrop = Backdrop()
         self.message = ""
         self.show_scale_bar = True
+        self.show_board_origin = False
         # 2D view: centre (mm) and scale (mm per logical pixel).
         self.cx = 0.0
         self.cy = 0.0
@@ -480,6 +483,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             # Text over the GL frame, painted into the same framebuffer (so a
             # grab of the canvas includes it).
             self._paint_texts()
+            self._paint_board_origin()
             self._paint_scale_bar()
             self._paint_legend()
             self._paint_message()
@@ -760,6 +764,40 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             GL.glBufferData(GL.GL_ARRAY_BUFFER, v.nbytes, v, GL.GL_DYNAMIC_DRAW)
             GL.glUniform4f(self._uni["color"], *_rgba(colour))
             GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(v))
+
+    def board_origin_px(self) -> tuple[float, float] | None:
+        """Where the board's origin (0 mm, 0 mm) is in the view, or None when
+        it is not drawn: hidden, off the view, or behind the 3D camera."""
+        if not self.show_board_origin or self.message or self._bounds() is None:
+            return None
+        if self.mode == "2d":
+            x, y = self.world_to_screen(0.0, 0.0)
+        else:
+            c = self.mvp() @ np.array([0.0, 0.0, self.near_z(), 1.0])
+            if c[3] <= 1e-9:
+                return None
+            x = (c[0] / c[3] + 1) / 2 * self.width()
+            y = (1 - c[1] / c[3]) / 2 * self.height()
+        if not (-_ORIGIN_ARM_PX <= x <= self.width() + _ORIGIN_ARM_PX
+                and -_ORIGIN_ARM_PX <= y <= self.height() + _ORIGIN_ARM_PX):
+            return None
+        return float(x), float(y)
+
+    def _paint_board_origin(self) -> None:
+        """A circle with a cross through it, white over a dark halo so it
+        reads on copper and background alike."""
+        at = self.board_origin_px()
+        if at is None:
+            return
+        x, y = at
+        p = QPainter(self.paint_device())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        for colour, width in (("#000000", 3.0), ("#ffffff", 1.2)):
+            p.setPen(QPen(QColor(colour), width))
+            p.drawEllipse(QPointF(x, y), 7.0, 7.0)
+            p.drawLine(QPointF(x - _ORIGIN_ARM_PX, y), QPointF(x + _ORIGIN_ARM_PX, y))
+            p.drawLine(QPointF(x, y - _ORIGIN_ARM_PX), QPointF(x, y + _ORIGIN_ARM_PX))
+        p.end()
 
     def scale_bar_layout(self) -> tuple[QRectF, float, str] | None:
         """``(box in widget px, bar length in px, label)`` of the scale bar,

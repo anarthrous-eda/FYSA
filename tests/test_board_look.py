@@ -113,3 +113,29 @@ def test_canvas_controls_fold_into_more_when_narrow(window):
         window.view3d_act.setChecked(False)
         canvas.resize(size)
         controls.place()
+
+
+def test_board_origin_is_marked_and_remembered(window):
+    from fysa.viewer import prefs
+    canvas = window.canvas
+    canvas.fit((-10.0, -10.0, 10.0, 10.0))
+    assert not window.board_origin_act.isChecked() and canvas.board_origin_px() is None
+    window.board_origin_act.setChecked(True)
+    assert canvas.board_origin_px() == pytest.approx((canvas.width() / 2, canvas.height() / 2))
+    canvas.fit((100.0, 100.0, 110.0, 110.0))
+    assert canvas.board_origin_px() is None                 # off the view
+    canvas.fit((-10.0, -10.0, 10.0, 10.0))
+    window.board_origin_act.setChecked(False)
+    assert canvas.board_origin_px() is None and not prefs.view_option("board_origin")
+    window.apply_saved_prefs()
+    assert not window.board_origin_act.isChecked()
+    window.board_origin_act.setChecked(True)
+    assert prefs.view_option("board_origin")
+    window.view3d_act.setChecked(True)
+    try:
+        assert canvas.board_origin_px() == pytest.approx(
+            (canvas.width() / 2, canvas.height() / 2), abs=20)
+    finally:
+        window.view3d_act.setChecked(False)
+        window.board_origin_act.setChecked(False)
+        canvas.fit()
