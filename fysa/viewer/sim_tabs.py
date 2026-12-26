@@ -612,7 +612,7 @@ class SITab(_SimTab):
         keys = self.nets.selected_keys()
         self._show_result()
         self.nets.select_keys(keys)
-        text = f"Accurate: {len(run.nets)} nets run."
+        text = f"Accurate: {len(run.nets)} net{'' if len(run.nets) == 1 else 's'} run."
         if run.skipped:
             text += f" {len(run.skipped)} not run: {'; '.join(run.skipped[:3])}" + (
                 f"; and {len(run.skipped) - 3} more" if len(run.skipped) > 3 else "") + "."

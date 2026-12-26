@@ -21,7 +21,8 @@ SETTINGS = SimSettings(clock_hz=50e6, v_io=1.8, losses=False)
 @pytest.fixture(scope="module")
 def routed(tmp_path_factory):
     """A 150 mm line from the synthetic IBIS driver to its receiver, one
-    with a 50 ohm pull-up to 1.8 V at the far end, and one with no models."""
+    with a 50 ohm pull-up to 1.8 V at the far end, one with no models, and a
+    thin (high impedance) one that rings into the receiver's clamps."""
     ibs = tmp_path_factory.mktemp("ibis") / "synth.ibs"
     prelayout_ibis.write(ibs)
     b = DesignBuilder(stackup=four_layer_stackup())
@@ -35,9 +36,12 @@ def routed(tmp_path_factory):
     b.part("U5", "TX", {"1": "PLAIN"}, at=(0, 40))
     b.part("U6", "RX", {"2": "PLAIN"}, at=(150, 40))
     b.track("PLAIN", (0, 40), (150, 40), width=0.15)
+    b.part("U7", "TX", {"1": "THIN"}, at=(0, 60))
+    b.part("U8", "RX", {"2": "THIN"}, at=(150, 60))
+    b.track("THIN", (0, 60), (150, 60), width=0.06)
     board = b.board()
     part = {"ibis": str(ibs), "component": "SYNTH"}
-    return board, build_extended_nets(board), {u: dict(part) for u in ("U1", "U2", "U3", "U4")}
+    return board, build_extended_nets(board), {u: dict(part) for u in ("U1", "U2", "U3", "U4", "U7", "U8")}
 
 
 def _both(routed, net, driver, *, parts=None, pins=None, corner="typ", settings=SETTINGS):
@@ -49,18 +53,21 @@ def _both(routed, net, driver, *, parts=None, pins=None, corner="typ", settings=
 
 
 def test_agrees_with_what_if(routed):
-    """The same net through Send to What-if and its Accurate engine."""
+    """The same net through Send to What-if and its Accurate engine, where
+    the clamps (from 2.1 V) hold the peak below the linear one."""
     from fysa.prelayout.from_board import topology_from_net
     from fysa.prelayout.run import simulate
     board, x, parts = routed
-    _lin, acc = _both(routed, "DATA", ("U1", "1"))
-    topo = topology_from_net(board, ProjectFile(), "DATA", settings=SETTINGS,
+    unclamped = SimSettings(clock_hz=50e6, v_io=1.8, losses=False, rx_clamps=False)
+    lin, acc = _both(routed, "THIN", ("U7", "1"), settings=unclamped)
+    topo = topology_from_net(board, ProjectFile(), "THIN", settings=SETTINGS,
                              models=ModelSet(parts=parts))
     topo.settings["stimulus"]["window_ns"] = 200.0
     (case,) = simulate(topo, engine="accurate", corner="typ").cases
     assert case.error is None, case.error
-    wave = next(p.v for k, p in case.probes.items() if k.startswith("U2") and k.endswith(".in"))
-    ours = acc.waves["U2.2"]
+    wave = next(p.v for k, p in case.probes.items() if k.startswith("U8") and k.endswith(".in"))
+    ours = acc.waves["U8.2"]
+    assert 2.1 < float(ours.max()) < float(lin.waves["U8.2"].max()) - 0.03
     assert float(ours.max()) == pytest.approx(float(wave.max()), abs=0.01)
     assert float(ours[-1]) == pytest.approx(1.8, abs=0.01)
     assert acc.worst_overshoot > 0.02
@@ -156,7 +163,7 @@ def test_the_si_tab_runs_it(routed, tmp_path):
     before = len(tab.wave_plot.traces)
     tab.run_accurate()
     assert tab.wait(120), tab.status.text()
-    assert "1 nets run" in tab.status.text() and "PLAIN" in tab.status.text()
+    assert "1 net run" in tab.status.text() and "PLAIN" in tab.status.text()
     assert sorted(tab.nets.selected_keys()) == ["DATA", "PLAIN"]
     net = next(r for r in tab.result.nets if r.net == "DATA")
     assert net.accurate is not None
