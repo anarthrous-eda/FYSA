@@ -2520,6 +2520,7 @@ class FysaWindow(TitledWindow):
             self._thread.wait(2000)
         self._run_queue.cancel()
         self.whatif_tab.shutdown()
+        self.stackup_tab.shutdown()
         self._flush_view_save()
         super().closeEvent(ev)
 

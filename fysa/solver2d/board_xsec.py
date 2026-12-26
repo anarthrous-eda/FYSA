@@ -21,6 +21,7 @@ Lengths in mm. Solves are cached per (stackup, layer, widths, gaps).
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -161,6 +162,65 @@ def trace_impedance(st: Stackup, layer_id: int, width_mm: float) -> TraceImpedan
                           l_nh_per_mm=float(p.L[0, 0]) * 1e9 / 1e3,
                           accuracy_pct=acc.pct, accuracy_level=acc.level,
                           height_mm=ts.height_mm, thickness_mm=ts.thickness_mm)
+
+
+#: The trace widths :func:`width_for_impedance` looks between (mm).
+WIDTH_RANGE_MM = (0.02, 10.0)
+_WIDTH_TOL_OHM = 0.05
+#: Widths found, by the section around the trace: an edit of one ply leaves
+#: the layers it is not next to as they were.
+_widths: dict[tuple, float | None] = {}
+
+
+def _section_key(ts: TraceSection) -> tuple:
+    """What sets a single trace's impedance besides its width. A stripline
+    and its mirror image share a key, so that the mirror layers of a
+    symmetric stack get the same width."""
+    s, top = ts.section.strips[0], ts.section.top
+
+    def key(flip: bool) -> tuple:
+        def span(y0: float, y1: float) -> tuple[float, float]:
+            a, b = (top - y1, top - y0) if flip else (y0, y1)
+            return round(a, 6), round(b, 6)
+        return (span(s.y0, s.y1),
+                tuple(sorted((*span(p.y0, p.y1), p.er) for p in ts.section.slabs)))
+
+    if ts.kind == STRIPLINE:
+        return ts.kind, round(top, 6), min(key(False), key(True))
+    return ts.kind, 0.0, key(False)
+
+
+def width_for_impedance(st: Stackup, layer_id: int, z_ohm: float) -> float | None:
+    """The width in mm of a single-ended trace of *z_ohm* on *layer_id*, or
+    None when no width in :data:`WIDTH_RANGE_MM` gives it."""
+    ts = build_trace_section(st, layer_id, (1.0,))
+    key = (z_ohm, _section_key(ts))
+    if key not in _widths:
+        if len(_widths) >= 1024:
+            _widths.clear()
+        _widths[key] = _find_width(st, layer_id, z_ohm, ts.height_mm)
+    return _widths[key]
+
+
+def _find_width(st: Stackup, layer_id: int, z_ohm: float, height_mm: float) -> float | None:
+    """Secant steps on the logarithm of the width, in which the impedance is
+    close to a straight line (it falls as the trace widens)."""
+    lo, hi = (math.log(w) for w in WIDTH_RANGE_MM)
+    x = min(max(math.log(max(1.5 * height_mm, 1e-6)), lo), hi)
+    slope = -24.0                       # ohm per e-fold of width, to start with
+    last: tuple[float, float] | None = None
+    for _ in range(12):
+        err = trace_impedance(st, layer_id, math.exp(x)).z0 - z_ohm
+        if abs(err) <= _WIDTH_TOL_OHM:
+            return math.exp(x)
+        if (x == lo and err < 0) or (x == hi and err > 0):
+            return None
+        if last is not None and abs(x - last[0]) > 1e-9:
+            got = (err - last[1]) / (x - last[0])
+            slope = got if got < -1.0 else slope
+        last = (x, err)
+        x = min(max(x - err / slope, lo), hi)
+    return math.exp(x) if abs(err) <= 0.01 * z_ohm else None
 
 
 #: Pair drives for :func:`trace_field`: opposite (odd) or equal (even).

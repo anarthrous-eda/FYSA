@@ -280,6 +280,29 @@ def test_csv_says_the_kind(tab):
     assert rows[0].endswith("(soldermask)") and rows[1].endswith("(copper)")
 
 
+def test_50_ohm_widths(tab, window):
+    """Filled in while the tab shows, for the layers that are not planes, and
+    worked out again after an edit."""
+    from fysa.solver2d.board_xsec import trace_impedance
+    window.tabs.setCurrentWidget(tab)
+    tab.fill()
+
+    def widths():
+        while tab._width_todo or tab.width_run.busy:
+            assert tab.width_run.wait(120)
+        return [tab.table.item(r, tab.C_WIDTH) for r in sorted(_rows(tab, "copper"))]
+    top, l2, l3, bottom = widths()
+    w = float(top.text())
+    assert l2.text() == l3.text() == "" and bottom.text() == top.text()
+    assert trace_impedance(window.board.stackup, 1, w).z0 == pytest.approx(50, abs=0.3)
+    assert "microstrip" in top.toolTip() and "L2" in top.toolTip()
+    assert not window.project.stackup_overrides              # filling is no edit
+    d = min(_rows(tab, "dielectric"))
+    _type(tab, d, tab.C_TH, "0.2")
+    top, _l2, _l3, bottom = widths()
+    assert float(top.text()) > 2 * w and float(bottom.text()) == pytest.approx(w, abs=0.001)
+
+
 def test_table_and_key_clicks(tab, window):
     """A plain click inside a selection of several keeps it, and one outside
     selects that row alone; each entry of the key is a button."""

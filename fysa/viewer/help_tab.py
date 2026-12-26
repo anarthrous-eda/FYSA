@@ -195,8 +195,13 @@ a default. Type the real one, or the same one again to confirm it. Where a ply
 has no Df (<i>not set</i>), losses use that of the plies beside the same copper, or 0.02
 (standard FR-4) when none has one.</p>
 <p><b>Delay</b> is for a wave wholly inside the ply's material. An outer trace is faster,
-because part of its field is in air: see the <i>Impedance</i> tab for each trace.
-<b>Notes</b> gives the dielectric between each copper layer and its neighbours.</p>
+because part of its field is in air: see the <i>Impedance</i> tab for each trace.</p>
+<p><b>50 Ω width</b> is the width a single-ended trace needs for 50 Ω on each copper layer,
+from the same field solver as the <i>Impedance</i> tab. It is worked out again when you
+change the stack; dots show while that runs. The copper layers next to the trace are taken
+as solid planes, so check that they are. It is blank on a layer the design marks as a
+plane.</p>
+<p><b>Notes</b> gives the dielectric between each copper layer and its neighbours.</p>
 <p><b>Symmetry</b> compares each ply with its mirror (the first with the last, and so on
 inwards). A different kind, or a thickness, Dk or Df more than 1 % apart, is shown in amber.
 An unbalanced stack can warp when it is soldered.</p>

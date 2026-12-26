@@ -224,3 +224,24 @@ def test_field_plot_draws(sandbox):
         assert img.get_array().count() > 0
         assert len(ax.collections) >= 2         # contours and field lines
         fig.canvas.draw()
+
+
+def test_width_for_impedance(sandbox):
+    from fysa.solver2d.board_xsec import trace_impedance, width_for_impedance
+    st = sandbox.stackup
+    for lid in (1, 39):                                 # microstrip, stripline
+        for z in (40.0, 60.0):
+            w = width_for_impedance(st, lid, z)
+            assert w is not None
+            assert trace_impedance(st, lid, w).z0 == pytest.approx(z, abs=0.1)
+    assert width_for_impedance(st, 1, 400.0) is None
+    assert width_for_impedance(st, 1, 0.5) is None
+
+
+def test_mirror_striplines_share_a_width(sandbox):
+    """Upside down the section is the same, but the solver's mesh is not quite."""
+    from fysa.solver2d.board_xsec import width_for_impedance
+    from fysa.stackup import build_stackup
+    one_dk = {p.name: {"dk": 4.2} for p in sandbox.stackup.plies if p.kind == "dielectric"}
+    st = build_stackup(sandbox.extract, one_dk)
+    assert width_for_impedance(st, 39, 50.0) == width_for_impedance(st, 40, 50.0)

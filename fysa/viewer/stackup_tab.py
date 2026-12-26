@@ -33,6 +33,11 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.importers.altium.extract import STACK_PLY_COPPER, STACK_PLY_DIELECTRIC
+from fysa.solver2d.board_xsec import (
+    WIDTH_RANGE_MM,
+    build_trace_section,
+    width_for_impedance,
+)
 from fysa.solver2d.lines import C_LIGHT
 from fysa.stackup import OZ_MM, CopperLayer, Ply, Stackup, build_stackup
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
@@ -40,6 +45,7 @@ from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.fypa_copies.widgets import HelpBadge
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
+from fysa.viewer.sim_worker import BackgroundRun
 from fysa.viewer.stackup_view import (
     ASYM_KEY,
     ASYM_ROLE,
@@ -65,6 +71,9 @@ SYMMETRY_ABS_MM = 0.0005
 
 #: In the project's viewer settings: True while Auto mirror is on.
 AUTO_MIRROR_KEY = "stackup_auto_mirror"
+
+#: The impedance the trace width column is for.
+WIDTH_OHM = 50.0
 
 _NAMES = {"thickness_mm": "Thickness", "dk": "Dk", "df": "Df"}
 _LENGTH = re.compile(r"([^a-zµμ\"]+)([a-zµμ\"]*)")
@@ -138,6 +147,11 @@ def _plies(n: int) -> str:
     return f"{n} {'ply' if n == 1 else 'plies'}"
 
 
+def _width_job(*, stack: Stackup, layer_id: int, progress
+               ) -> tuple[Stackup, int, float | None]:
+    return stack, layer_id, width_for_impedance(stack, layer_id, WIDTH_OHM)
+
+
 class _Tile(QFrame):
     """One figure of the summary strip."""
 
@@ -181,8 +195,9 @@ class StackupTab(QWidget):
 
     #: The project's new stackup overrides: ply name -> key -> value.
     edited = Signal(dict)
-    COLS = ["Ply", "Thickness (mm)", "Dk", "Df", "Delay (ps/mm)", "Depth (mm)", "Notes"]
-    C_PLY, C_TH, C_DK, C_DF, C_DELAY, C_DEPTH, C_NOTES = range(7)
+    COLS = ["Ply", "Thickness (mm)", "Dk", "Df", "Delay (ps/mm)", "Depth (mm)",
+            f"{WIDTH_OHM:g} Ω width (mm)", "Notes"]
+    C_PLY, C_TH, C_DK, C_DF, C_DELAY, C_DEPTH, C_WIDTH, C_NOTES = range(8)
     KEYS = {C_TH: "thickness_mm", C_DK: "dk", C_DF: "df"}
 
     def __init__(self, window, notify: Callable[[str], None], parent=None) -> None:
@@ -193,6 +208,13 @@ class StackupTab(QWidget):
         self._plies: list[Ply] = []
         #: Rows whose ply differs from its mirror.
         self._asym_rows: set[int] = set()
+        #: The stack the widths are for, those found so far (None: no width
+        #: gives the impedance) and the layers still to do.
+        self._width_stack: Stackup | None = None
+        self._widths: dict[int, float | None] = {}
+        self._width_todo: list[int] = []
+        self._width_now: int | None = None
+        self.width_run = BackgroundRun(self)
         lay = QVBoxLayout(self)
 
         strip = QHBoxLayout()
@@ -243,7 +265,8 @@ class StackupTab(QWidget):
         buttons.addWidget(self.reset_btn)
         self.export = TableCsvExport(
             self.table, name="Stackup",
-            numeric_cols=(self.C_TH, self.C_DK, self.C_DF, self.C_DELAY, self.C_DEPTH),
+            numeric_cols=(self.C_TH, self.C_DK, self.C_DF, self.C_DELAY, self.C_DEPTH,
+                          self.C_WIDTH),
             cell_text={self.C_PLY: lambda it: f"{it.text()} ({it.data(KIND_ROLE)})"},
             file_stem=lambda: window.design.stem if window.design else "design",
             start_dir=lambda: str(window.design.parent) if window.design else "",
@@ -291,6 +314,10 @@ class StackupTab(QWidget):
                               "speed of light. An outer trace is faster, because part of its "
                               "field is in air; the Impedance tab gives each trace's own delay",
                 self.C_DEPTH: "From the top face of the top copper down to the ply's top face",
+                self.C_WIDTH: f"The trace width that gives {WIDTH_OHM:g} Ω single-ended on each "
+                              "copper layer, from the field solver, worked out again when the "
+                              "stack changes. The copper layers next to it are taken as solid "
+                              "planes. Blank on a layer the design marks as a plane",
                 self.C_NOTES: "Copper: its plane net, and the dielectric to the copper layers "
                               "next to it"}
         for c, tip in tips.items():
@@ -365,6 +392,10 @@ class StackupTab(QWidget):
             mirror[i], mirror[j] = (plies[j], what), (plies[i], what)
         self._asym_rows = set(mirror)
         layers = {c.layer_id: c for c in stack.copper}
+        if stack != self._width_stack:
+            self._width_stack, self._widths = stack, {}
+            self._width_todo = [c.layer_id for c in stack.copper if not c.is_plane] \
+                if len(stack.copper) > 1 else []
 
         self._filling = True
         self.mirror_btn.setChecked(bool(w.project.viewer_settings.get(AUTO_MIRROR_KEY)))
@@ -383,6 +414,79 @@ class StackupTab(QWidget):
         self._fill_figures(stack, mismatches)
         self._filling = False
         self._on_selection()
+        self._next_width()
+
+    # --- the width column ---------------------------------------------------------
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        self._next_width()
+
+    def _next_width(self) -> None:
+        """Work out the next layer's width in the background, while the tab
+        is on screen."""
+        if self._width_todo and self.isVisible() and not self.width_run.busy:
+            self._width_now = self._width_todo.pop(0)
+            self.width_run.start(_width_job, stack=self._width_stack,
+                                 layer_id=self._width_now)
+
+    def _on_progress(self, _msg: str) -> None:
+        pass
+
+    def _on_done(self, result: tuple[Stackup, int, float | None]) -> None:
+        stack, lid, width = result
+        if stack is not self._width_stack:
+            return                      # the stack has changed since
+        self._widths[lid] = width
+        row = next(r for r, p in enumerate(self._plies)
+                   if p.kind == STACK_PLY_COPPER and p.layer_id == lid)
+        self._filling = True
+        self.table.setItem(row, self.C_WIDTH, self._width_item(self._plies[row]))
+        self._filling = False
+
+    def _on_failed(self, _msg: str) -> None:
+        """The worker has logged why."""
+        for r, p in enumerate(self._plies):
+            if p.kind == STACK_PLY_COPPER and p.layer_id == self._width_now \
+                    and p.layer_id not in self._widths and self._width_now not in self._width_todo:
+                self._filling = True
+                it = self._item("failed", p.kind)
+                it.setToolTip("The field solver gave no answer: see the Messages tab")
+                self.table.setItem(r, self.C_WIDTH, it)
+                self._filling = False
+
+    def _on_finished(self) -> None:
+        self._next_width()
+
+    def shutdown(self) -> None:
+        """Start no more widths and wait for the one under way."""
+        self._width_todo = []
+        self.width_run.wait(10)
+
+    def _width_item(self, p: Ply) -> QTableWidgetItem:
+        stack, lid = self._width_stack, p.layer_id
+        if stack is None or p.kind != STACK_PLY_COPPER or len(stack.copper) < 2 \
+                or stack.layer(lid).is_plane:
+            text, width, tip = "", None, ""
+        elif lid not in self._widths:
+            text, width, tip = "…", None, "Being worked out"
+        else:
+            width = self._widths[lid]
+            text = "none" if width is None else f"{width:.3f}"
+            if width is None:
+                tip = (f"No width from {WIDTH_RANGE_MM[0]:g} to {WIDTH_RANGE_MM[1]:g} mm gives "
+                       f"{WIDTH_OHM:g} Ω on this layer")
+            else:
+                ts = build_trace_section(stack, lid, (width,))
+                tip = (f"{WIDTH_OHM:g} Ω {ts.kind} on {p.name}, with {' and '.join(ts.refs)} "
+                       f"taken as solid plane{'s' if len(ts.refs) > 1 else ''}")
+        it = self._item(text, p.kind, width)
+        it.setData(Qt.ItemDataRole.TextAlignmentRole,
+                   int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
+        it.setToolTip(plain(tip))
+        return it
+
+    # --- its rows and figures -------------------------------------------------------
 
     @staticmethod
     def _note(p: Ply, layer: CopperLayer | None, stack: Stackup) -> str:
@@ -456,6 +560,7 @@ class StackupTab(QWidget):
             it = self._item(text, p.kind, number)
             it.setData(Qt.ItemDataRole.TextAlignmentRole, right)
             t.setItem(r, col, it)
+        t.setItem(r, self.C_WIDTH, self._width_item(p))
         notes = self._item(note, p.kind)
         notes.setToolTip(plain(note))
         t.setItem(r, self.C_NOTES, notes)
