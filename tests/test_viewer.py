@@ -619,6 +619,12 @@ def test_simulation_tabs(qapp, tmp_path):
     clock.setText("25")
     w.sim_setup._on_settings_changed()
     assert w.project.sim_settings == {"clock_hz": 25e6}
+    rough = w.sim_setup.setting_widgets["roughness_um"]
+    assert rough.text() == "1"
+    rough.setText("1.5")
+    w.sim_setup._on_settings_changed()
+    assert w.project.sim_settings == {"clock_hz": 25e6, "roughness_um": 1.5}
+    assert rough.text() == "1.5"
     w.sim_setup.pin_edit.setText("U4.1")
     w.sim_setup._add_pin()
     w.sim_setup.pins.item(0, 2).setText("10")

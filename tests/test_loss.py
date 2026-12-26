@@ -125,3 +125,43 @@ def test_rlgc_constant_df() -> None:
     np.testing.assert_allclose(cf, c)
     assert g[1] / g[0] == pytest.approx(2.0)
     assert np.all(r > 0)
+
+
+#: (width, thickness, height, second height or None) in mm.
+_LINES = [(0.127, 0.0356, 0.0688, None), (0.254, 0.0178, 0.127, None),
+          (0.127, 0.0178, 0.1514, 0.1514)]
+
+
+@pytest.mark.parametrize("w, t, h, h2", _LINES)
+def test_skin_resistance_matches_the_field_solver(w, t, h, h2) -> None:
+    """Wheeler's incremental inductance rule on FYSA's own field solver:
+    every copper surface recedes by *n* and the air line's inductance grows."""
+    from fysa.solver2d.fem import CrossSection, Slab, Strip
+    from fysa.solver2d.lines import solve_lines
+
+    def inductance(n: float) -> float:
+        wn, tn, hn = w - 2 * n, t - 2 * n, h + 2 * n
+        strip = (Strip("T", -wn / 2, wn / 2, hn, hn + tn),)
+        if h2 is None:
+            top = 60 * (hn + tn)
+            xs = CrossSection(strip, (Slab(0.0, hn, 1.0),), top, top + wn, False)
+        else:
+            top = hn + tn + h2 + 2 * n
+            xs = CrossSection(strip, (Slab(0.0, top, 1.0),), top, 8 * top + wn, True)
+        return float(solve_lines(xs).L[0, 0])
+    n = 0.05 * t
+    per_m = (inductance(n) - inductance(-n)) / (2 * n * 1e-3) / loss.MU0
+    want = per_m * float(loss.surface_resistance(1e9))
+    got = float(loss.ac_resistance(1e9, w * 1e-3, t * 1e-3, h_m=h * 1e-3,
+                                   h2_m=None if h2 is None else h2 * 1e-3))
+    assert got == pytest.approx(want, rel=0.05)
+
+
+def test_planes_and_edge_crowding_raise_the_resistance() -> None:
+    even = loss.ac_resistance(1e9, 0.127e-3, 18e-6)
+    micro = loss.ac_resistance(1e9, 0.127e-3, 18e-6, h_m=0.07e-3)
+    strip = loss.ac_resistance(1e9, 0.127e-3, 18e-6, h_m=0.15e-3, h2_m=0.15e-3)
+    assert micro > 1.3 * even and strip > 1.3 * even
+    # The two planes of a stripline are interchangeable.
+    assert loss.ac_resistance(1e9, 1e-4, 18e-6, h_m=1e-4, h2_m=3e-4) == pytest.approx(
+        float(loss.ac_resistance(1e9, 1e-4, 18e-6, h_m=3e-4, h2_m=1e-4)))

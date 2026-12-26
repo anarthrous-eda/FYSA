@@ -101,7 +101,7 @@ class SimSettings:
     losses: bool = _f(True, "Model losses", "", LOSS,
                       "Conductor (skin effect, roughness) and dielectric losses.")
     roughness_um: float = _f(1.0, "Copper roughness (rms)", "µm", LOSS,
-                             "Hammerstad roughness of the trace copper.", 1e-6, 0.0)
+                             "Hammerstad roughness of the trace copper.", 1.0, 0.0)
     # --- supply ------------------------------------------------------------------
     vrm_r_ohm: float = _f(2e-3, "Regulator output resistance", "mΩ", SUP,
                           "Estimated PDN: regulator output, where no Touchstone is "
@@ -192,6 +192,10 @@ class SimSettings:
                     kw[f.name] = int(v)
                 elif isinstance(default, float):
                     kw[f.name] = float(v)
+                    # Earlier versions stored a roughness typed in the
+                    # setup tab in metres (1.5 became 1.5e-6).
+                    if f.name == "roughness_um" and 0.0 < kw[f.name] < 1e-3:
+                        kw[f.name] = float(f"{kw[f.name] * 1e6:.12g}")
                 else:
                     kw[f.name] = str(v)
             except (TypeError, ValueError):

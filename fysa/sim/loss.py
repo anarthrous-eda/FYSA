@@ -8,19 +8,21 @@ Conductor loss
 * Skin depth ``delta = 1 / sqrt(pi f mu0 sigma)`` and surface resistance
   ``Rs = sqrt(pi f mu0 / sigma)`` of a good conductor (Ramo, Whinnery and
   Van Duzer 1994).
-* Trace: DC resistance ``Rdc = 1 / (sigma w t)``; skin-effect resistance
-  ``Rac = K Rs / (2 (w + t))``, the current spread evenly over the whole
-  perimeter (stripline-like). ``K`` is the roughness factor times an optional
-  current-crowding factor (> 1 for a microstrip, whose current gathers on the
-  face nearest the plane).
-* Return plane (optional, when the height ``h`` to the plane is given): a
-  filament at height ``h`` over a plane induces the surface current
-  ``K(x) = I h / (pi (h^2 + x^2))`` (image theory), whose loss is exactly
-  ``Rs / (2 pi h)``; a strip much wider than ``h`` returns its current under
-  its own width, ``Rs / w``. The plane term is ``Rs / (w + 2 pi h)``, an
-  interpolation between those two exact limits (the proximity-effect argument
-  of Johnson and Graham 2003, ch. 4). One plane only: for a stripline give
-  the nearer plane's height, which slightly overstates the plane loss.
+* Trace: DC resistance ``Rdc = 1 / (sigma w t)``.
+* Skin-effect resistance of trace and planes together, by Wheeler's
+  incremental inductance rule (H. A. Wheeler, "Formulas for the skin effect",
+  Proc. IRE, 1942): ``Rac = K Rs / mu0 * dL/dn``, with ``dL/dn`` the rate at
+  which the line's external inductance grows as every copper surface recedes
+  by ``n``, and ``K`` the roughness factor. That counts the current gathering
+  at the trace's edges and on the faces nearest the planes. The inductance is
+  that of the published thick-strip formulas in
+  :mod:`fysa.solver2d.closed_form` with air for the dielectric (Hammerstad and
+  Jensen for a microstrip; Wheeler 1978 for a stripline, the two sides of an
+  off-centre one taken as half of each centred line). Against the same rule
+  applied to FYSA's field solver it is within 3 % for microstrip and centred
+  stripline, and 7 % for a stripline five times nearer one plane.
+* With no plane given the current is spread evenly round the trace,
+  ``Rs / (2 (w + t))``: low, as neither crowding nor the planes are counted.
 * DC to AC transition: ``R = sqrt(Rdc^2 + Rac^2)``, with ``Rac`` the sum of
   trace and plane terms. This root-sum-square blend is the usual engineering
   fit (e.g. Bogatin 2018); it is exact in both limits and within about 30 %
@@ -69,8 +71,8 @@ Attenuation comes from the exact propagation constant ``gamma = sqrt((R +
 j omega L)(G + j omega C))``; ``alpha_dB = 20 log10(e) Re(gamma)``. Insertion
 loss assumes matched terminations (no mismatch ripple).
 
-What is left out: proximity effect between neighbouring traces, edge current
-crowding beyond the single factor, the frequency dependence of the external
+What is left out: proximity effect between neighbouring traces (a tightly
+coupled pair loses a little more), the frequency dependence of the external
 inductance, and anisotropic or inhomogeneous dielectrics (a microstrip's
 effective Dk is the caller's job through ``C``).
 """
@@ -78,10 +80,13 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Protocol
 
 import numpy as np
 from numpy.typing import ArrayLike
+
+from fysa.solver2d.closed_form import ETA0, microstrip_z0_thick, stripline_z0_thick
 
 MU0 = 4e-7 * math.pi * 1.00000000055
 #: Conductivity of annealed copper (S/m).
@@ -153,6 +158,23 @@ def dc_resistance(width_m: float, thickness_m: float, sigma: float = SIGMA_COPPE
     return 1.0 / (sigma * width_m * thickness_m)
 
 
+@lru_cache(maxsize=4096)
+def _wheeler_per_m(w: float, t: float, h: float, h2: float | None) -> float:
+    """``Rac / Rs`` (1/m) of a smooth line by the incremental inductance rule
+    (see the module docstring): ``(dL/dn) / mu0`` with ``L = mu0 Z / eta0`` of
+    the air-filled line."""
+    def z_air(n: float) -> float:
+        # Every copper surface receded by n.
+        wn, tn, hn = w - 2.0 * n, t - 2.0 * n, h + 2.0 * n
+        if h2 is None:
+            return microstrip_z0_thick(wn, hn, tn, 1.0)
+        za = stripline_z0_thick(wn, 2.0 * hn + tn, tn, 1.0)
+        zb = stripline_z0_thick(wn, 2.0 * (h2 + 2.0 * n) + tn, tn, 1.0)
+        return 2.0 * za * zb / (za + zb)
+    n = 1e-3 * min(w, t, h)
+    return (z_air(n) - z_air(-n)) / (2.0 * n * ETA0)
+
+
 def ac_resistance(
     f: ArrayLike,
     width_m: float,
@@ -161,17 +183,17 @@ def ac_resistance(
     sigma: float = SIGMA_COPPER,
     roughness: Roughness | None = None,
     h_m: float | None = None,
-    crowding: float = 1.0,
+    h2_m: float | None = None,
 ) -> np.ndarray:
-    """Skin-effect resistance (ohm/m) of trace plus optional return plane,
-    roughness included; no DC blend."""
+    """Skin-effect resistance (ohm/m), roughness included; no DC blend.
+    ``h_m`` is the height to the plane of a microstrip, or with ``h2_m`` the
+    distances to the two planes of a stripline; the planes' loss is counted."""
     f = _f(f)
     rs = surface_resistance(f, sigma)
     k = roughness.factor(f, sigma) if roughness is not None else 1.0
-    r = crowding * rs / (2.0 * (width_m + thickness_m))
-    if h_m is not None:
-        r = r + rs / (width_m + 2.0 * math.pi * h_m)
-    return r * k
+    if h_m is None:
+        return k * rs / (2.0 * (width_m + thickness_m))
+    return k * rs * _wheeler_per_m(width_m, thickness_m, h_m, h2_m)
 
 
 def conductor_resistance(
@@ -182,12 +204,12 @@ def conductor_resistance(
     sigma: float = SIGMA_COPPER,
     roughness: Roughness | None = None,
     h_m: float | None = None,
-    crowding: float = 1.0,
+    h2_m: float | None = None,
 ) -> np.ndarray:
     """Conductor resistance R(f) (ohm/m): ``sqrt(Rdc^2 + Rac^2)``."""
     rdc = dc_resistance(width_m, thickness_m, sigma)
     rac = ac_resistance(
-        f, width_m, thickness_m, sigma=sigma, roughness=roughness, h_m=h_m, crowding=crowding
+        f, width_m, thickness_m, sigma=sigma, roughness=roughness, h_m=h_m, h2_m=h2_m
     )
     return np.sqrt(rdc * rdc + rac * rac)
 
@@ -307,9 +329,9 @@ def rlgc(
     df: float,
     dk: float,
     h_m: float | None = None,
+    h2_m: float | None = None,
     sigma: float = SIGMA_COPPER,
     roughness: Roughness | None = None,
-    crowding: float = 1.0,
     wideband: bool = True,
     f_ref: float = 1e9,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -319,7 +341,7 @@ def rlgc(
     at ``f_ref``, otherwise C is constant and Df is flat."""
     f = _f(f)
     rac = ac_resistance(
-        f, width_m, thickness_m, sigma=sigma, roughness=roughness, h_m=h_m, crowding=crowding
+        f, width_m, thickness_m, sigma=sigma, roughness=roughness, h_m=h_m, h2_m=h2_m
     )
     rdc = dc_resistance(width_m, thickness_m, sigma)
     r = np.sqrt(rdc * rdc + rac * rac)

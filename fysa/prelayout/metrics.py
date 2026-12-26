@@ -79,20 +79,65 @@ def crossings(t: np.ndarray, v: np.ndarray, level: float) -> tuple[np.ndarray, n
     return tc[up], tc[~up]
 
 
-def flight_times(t: np.ndarray, drv: np.ndarray, drv_level: float, rx: np.ndarray,
-                 rx_level: float, *, max_s: float | None = None) -> list[float]:
-    """Each driver crossing to the receiver's next crossing in the same
-    direction."""
-    out = []
-    du, dd = crossings(t, drv, drv_level)
+@dataclass(frozen=True)
+class Launch:
+    """The driver a flight time is measured from: its waveform, the levels
+    its rising and falling edges are timed at, and the bits it sends."""
+    v: np.ndarray
+    rise_level: float
+    fall_level: float
+    bits: np.ndarray               # as driven (an inverted driver's are inverted)
+    delay_s: float = 0.0
+    periodic: bool = True          # the waveforms are one period of a repeating pattern
+
+
+#: Below this correlation with the driver's bits a receiver is not following it.
+_MIN_CORRELATION = 0.3
+
+
+def flight_times(t: np.ndarray, drv: Launch, rx: np.ndarray, rx_level: float,
+                 ui: float) -> list[float]:
+    """Each edge the driver sends, from the driver's crossing to the
+    receiver's crossing of the same edge. The line may hold several bits, so
+    the edge is found by the lag at which the receiver best follows the
+    driver's bits; empty if it does not follow them."""
+    n = len(t)
+    dt = float(t[1] - t[0])
+    period = n * dt
+    k = np.floor((t - drv.delay_s) / ui + 1e-6).astype(int)
+    sent = drv.bits[k % len(drv.bits) if drv.periodic else
+                    np.where(k < 0, len(drv.bits) - 1, np.minimum(k, len(drv.bits) - 1))]
+    a, b = sent - np.mean(sent), rx - np.mean(rx)
+    norm = float(np.sqrt(np.sum(a * a) * np.sum(b * b)))
+    if norm <= 0.0:
+        return []
+    corr = np.fft.irfft(np.conj(np.fft.rfft(a)) * np.fft.rfft(b), n) / norm
+    best = float(np.max(corr))
+    if best < _MIN_CORRELATION:
+        return []
+    # A repeating pattern (a clock) matches at several lags: take the first.
+    lag = float(np.argmax(corr >= best - 1e-3 * abs(best))) * dt
+    du, dd = crossings(t, drv.v, drv.rise_level)[0], crossings(t, drv.v, drv.fall_level)[1]
     ru, rd = crossings(t, rx, rx_level)
-    for dc, rc in ((du, ru), (dd, rd)):
-        for x in dc[:40]:
-            later = rc[rc >= x]
-            if len(later):
-                f = float(later[0] - x)
-                if max_s is None or f <= max_s:
-                    out.append(f)
+
+    def first(times: np.ndarray, start: float, width: float) -> float | None:
+        """The first of *times* within *width* after *start*, as a time after *start*."""
+        d = times - start
+        if drv.periodic:
+            d = np.mod(d, period)
+        d = d[(d >= 0.0) & (d < width)]
+        return float(np.min(d)) if len(d) else None
+    out = []
+    for i, bit in enumerate(drv.bits):
+        if bit == drv.bits[i - 1]:
+            continue
+        sent_at = i * ui + drv.delay_s - dt
+        x = first(du if bit else dd, sent_at, ui)
+        y = first(ru if bit else rd, sent_at + lag - 0.5 * ui, ui)
+        if x is not None and y is not None:
+            f = lag - 0.5 * ui + y - x
+            if f >= 0.0:
+                out.append(f)
     return out
 
 
@@ -111,7 +156,7 @@ def rise_time(t: np.ndarray, v: np.ndarray, lo: float, hi: float) -> float:
 
 def receiver_metrics(block: str, diff: bool, t: np.ndarray, v: np.ndarray, *,
                      kind: str, spu: int, ui: float, vinh: float, vinl: float,
-                     drv: np.ndarray | None, drv_level: float, skip_ui: int,
+                     drv: Launch | None, skip_ui: int,
                      vcm: np.ndarray | None = None) -> ReceiverMetrics:
     m = ReceiverMetrics(block, diff, vinh=vinh, vinl=vinl)
     thr = 0.5 * (vinh + vinl)
@@ -193,7 +238,7 @@ def receiver_metrics(block: str, diff: bool, t: np.ndarray, v: np.ndarray, *,
     if np.isfinite(m.low_level_v):
         m.undershoot_v = max(0.0, m.low_level_v - m.v_min)
     if drv is not None:
-        fl = flight_times(t, drv, drv_level, v, thr, max_s=0.5 * t[-1])
+        fl = flight_times(t, drv, v, thr, ui)
         if fl:
             m.flight_s = float(np.median(fl))
     m.rise_s = rise_time(t, v, m.low_level_v, m.high_level_v)

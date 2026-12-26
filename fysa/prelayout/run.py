@@ -21,9 +21,9 @@ import numpy as np
 
 from fysa.prelayout.engine_linear import run_live
 from fysa.prelayout.engine_nonlinear import run_accurate
-from fysa.prelayout.metrics import ReceiverMetrics, receiver_metrics
+from fysa.prelayout.metrics import Launch, ReceiverMetrics, receiver_metrics
 from fysa.prelayout.netlist import build
-from fysa.prelayout.stimulus import make_pattern, time_step
+from fysa.prelayout.stimulus import bits_for, make_pattern, time_step
 from fysa.prelayout.topology import CORNER_LABELS, CORNERS, Topology, spec
 
 log = logging.getLogger(__name__)
@@ -269,7 +269,7 @@ def _run_ami(cr: CaseResult, net, r, pattern, dt: float, spu: int, engine: str,
         how = "judged against the receiver's thresholds"
     m = receiver_metrics(f"{r.block} (AMI)", r.diff, cr.t, res.wave, kind=pattern.kind,
                          spu=spu, ui=pattern.ui_s, vinh=vinh, vinl=vinl, drv=None,
-                         drv_level=0.0, skip_ui=skip)
+                         skip_ui=skip)
     m.probe = label
     names = [x for x in ((tx_ref.lib.name if tx_ref else None),
                          (r.ami_lib.name if r.ami_lib is not None else None)) if x]
@@ -302,6 +302,36 @@ def _clamp_warnings(net, v: dict[str, np.ndarray]) -> list[str]:
             "overshoot and ringing are overstated - run Accurate"]
 
 
+def _launch(net, probes: dict[str, Probe], pattern, engine: str) -> Launch | None:
+    """What flight times are measured from: the first driver that plays the
+    pattern, or else the first that switches at all."""
+    found = []
+    for label in net.drivers:
+        block = label.rsplit(".", 1)[0]
+        el = next((e for e in (*net.sources, *net.devices)
+                   if e.block == block and getattr(e, "kind", "pattern") == "pattern"
+                   and not e.data.startswith("quiet")), None)
+        if el is not None and label in probes:
+            found.append((el.data != "main", len(found), label, block, el))
+    if not found:
+        return None
+    _, _, label, block, el = min(found, key=lambda x: x[:2])
+    # A pair's P leg says which way the pair switches.
+    legs = [e for e in (*net.sources, *net.devices) if e.block == block]
+    p = probes[label]
+    invert = legs[0].polarity < 0
+    bits = bits_for(pattern, el.data, el.variant)
+    # A pair is timed at its zero crossing; a single line a quarter of the
+    # way into each edge, the middle of the wave sent into a matched line
+    # (half way can sit on the plateau before the reflection returns).
+    rise = fall = 0.0
+    if not p.diff:
+        lo, hi = float(np.min(p.v)), float(np.max(p.v))
+        rise, fall = lo + 0.25 * (hi - lo), hi - 0.25 * (hi - lo)
+    return Launch(p.v, rise, fall, 1 - bits if invert else bits, legs[0].delay_s,
+                  periodic=engine != "accurate")
+
+
 def run_case(topo: Topology, case: Case, engine: str,
              sub: Callable[[float], None] | None = None) -> CaseResult:
     cr = CaseResult(case)
@@ -328,14 +358,7 @@ def run_case(topo: Topology, case: Case, engine: str,
                 cr.probes[label] = Probe(label, v[a])
             else:
                 cr.probes[label] = Probe(label, v[a] - v[b], True, v[a], v[b])
-        drv = cr.probes.get(net.drivers[0]) if net.drivers else None
-        # The driver's reference crossing: a pair's zero crossing; a single
-        # line's 25 % point, the middle of the incident wave on a matched
-        # line (its 50 % point can sit on the incident plateau).
-        drv_level = 0.0
-        if drv is not None and not drv.diff:
-            lo, hi = float(np.min(drv.v)), float(np.max(drv.v))
-            drv_level = lo + 0.25 * (hi - lo)
+        drv = _launch(net, cr.probes, pattern, engine)
         skip = 0 if engine == "live" else int(math.ceil(net.delay_total_s / pattern.ui_s)) + 4
         for r in net.receivers:
             p = cr.probes[r.probe]
@@ -347,8 +370,7 @@ def run_case(topo: Topology, case: Case, engine: str,
                 vinl = r.vinl if r.vinl is not None else 0.8
             m = receiver_metrics(
                 r.block, r.diff, t, p.v, kind=pattern.kind, spu=spu, ui=pattern.ui_s,
-                vinh=vinh, vinl=vinl, drv=None if drv is None else drv.v,
-                drv_level=drv_level, skip_ui=skip, vcm=p.vcm)
+                vinh=vinh, vinl=vinl, drv=drv, skip_ui=skip, vcm=p.vcm)
             m.probe = r.probe
             cr.metrics.append(m)
             if (r.ami_lib is not None or net.tx_ami) and not m.quiet:
