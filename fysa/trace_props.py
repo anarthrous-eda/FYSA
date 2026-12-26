@@ -1,0 +1,570 @@
+"""The electrical properties of a trace, or of some of its segments.
+
+What the board view's Trace panel (:mod:`fysa.viewer.trace_panel`) shows for
+the net clicked, without Qt:
+
+* **Per unit length**: each cross-section (layer and width) with its Z0, C,
+  L and delay from the 2D field solver, and the length routed at it.
+* **Totals** of the routed copper. Capacitance is a shunt quantity, so it is
+  summed over all of the net's copper. Inductance, delay, resistance and loss
+  are series quantities, so on a net that branches they are summed along the
+  path between its two ends only. The two agree on a net with no branch.
+  Inductance is that of the loop the trace makes with its planes.
+* **Vias** apart from the totals, as the coaxial barrels of
+  :mod:`fysa.sim.netgraph`: a reduced model, good to about 25 %.
+* **The path** from one end to the other, section by section
+  (:func:`fysa.sim.tdr.path_sections`): the transmitter to the receiver
+  where the net has both, else the two pins furthest apart.
+* **Reference copper**: the solver takes the neighbouring copper layers as
+  solid planes. Here the board's real copper is laid under the trace, and the
+  share of it with ground or supply copper on each of those layers is given,
+  so the assumption can be judged.
+
+Segments are the design's own tracks and arcs, named by :class:`SegRef`.
+"""
+from __future__ import annotations
+
+import heapq
+import logging
+import math
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field, replace
+
+import numpy as np
+import shapely
+
+from fysa.board import NET_SIGNAL, Board
+from fysa.impedance import FAIL, PASS, UNCHECKED, WIDTH_ROUND
+from fysa.sim.loss import NP_TO_DB, dc_resistance
+from fysa.sim.models import ModelSet
+from fysa.sim.settings import SimSettings
+from fysa.sim.tdr import VIA, PathProfile, PathSection, path_sections
+from fysa.solver2d.board_xsec import TraceImpedance, trace_impedance
+from fysa.targets import Target, net_targets
+from fysa.traces import Segment
+
+log = logging.getLogger(__name__)
+
+#: Frequencies the loss is given at (Hz).
+LOSS_HZ = (1e9, 5e9)
+#: Less reference copper than this under a trace puts its impedance in doubt.
+REF_OK = 0.90
+#: Share of the length that has to be on target, as on the Impedance tab.
+WITHIN_OK = 0.95
+#: A line whose one-way delay is above this share of the edge is long.
+LONG_SHARE = 1.0 / 6.0
+_MIN_MM = 1e-3
+_ON_PATH_MM = 0.02
+
+
+@dataclass(frozen=True, slots=True)
+class SegRef:
+    """One track or arc: ``board.traces[(net, layer_id)][run].segments[index]``."""
+    net: str
+    layer_id: int
+    run: int
+    index: int
+
+
+def segment(board: Board, ref: SegRef) -> Segment:
+    return board.traces[(ref.net, ref.layer_id)][ref.run].segments[ref.index]
+
+
+def net_segments(board: Board, net: str) -> list[SegRef]:
+    """Every segment of *net* (zero-length dots left out)."""
+    return [SegRef(net, lid, i, j)
+            for (name, lid), runs in board.traces.items() if name == net
+            for i, t in enumerate(runs) for j, s in enumerate(t.segments)
+            if s.length_mm > _MIN_MM]
+
+
+def _line(s: Segment) -> shapely.LineString:
+    return shapely.LineString([(p.x, p.y) for p in s.points()])
+
+
+def segment_shape(s: Segment) -> shapely.Polygon:
+    """The segment's copper, round ends included."""
+    return _line(s).buffer(s.width_mm / 2)
+
+
+def segment_at(board: Board, layer_id: int, net: str, x: float, y: float) -> SegRef | None:
+    """The segment of *net* on *layer_id* under ``(x, y)``: of several that
+    overlap there, the one whose centre-line is nearest."""
+    pt = shapely.Point(x, y)
+    best: tuple[float, SegRef] | None = None
+    for ref in net_segments(board, net):
+        if ref.layer_id != layer_id:
+            continue
+        s = segment(board, ref)
+        d = _line(s).distance(pt)
+        if d <= s.width_mm / 2 + 1e-6 and (best is None or d < best[0]):
+            best = (d, ref)
+    return best[1] if best is not None else None
+
+
+def segments_between(board: Board, a: SegRef, b: SegRef) -> list[SegRef]:
+    """The segments of the net joining *a* to *b*, both included: the
+    shortest way through its trace and vias. ``[b]`` when the trace alone
+    doesn't join them."""
+    refs = net_segments(board, a.net)
+    if a not in refs or b not in refs or a == b:
+        return [b]
+    lines = [_line(segment(board, r)) for r in refs]
+    ends = [shapely.MultiPoint([ln.coords[0], ln.coords[-1]]) for ln in lines]
+    half = [segment(board, r).width_mm / 2 for r in refs]
+    tree = shapely.STRtree(lines)
+
+    def touches(i: int) -> Iterable[int]:
+        near = tree.query(lines[i], predicate="dwithin", distance=half[i] + max(half))
+        for j in near.tolist():
+            if j == i:
+                continue
+            reach = max(half[i], half[j]) + 1e-6
+            if refs[i].layer_id != refs[j].layer_id:
+                gap = ends[i].distance(ends[j])         # through a via
+            else:
+                gap = min(ends[i].distance(lines[j]), ends[j].distance(lines[i]))
+            if gap <= reach:
+                yield j
+
+    start, goal = refs.index(a), refs.index(b)
+    dist, came = {start: 0.0}, {start: start}
+    q = [(0.0, start)]
+    while q:
+        d, i = heapq.heappop(q)
+        if i == goal:
+            out = [goal]
+            while out[-1] != start:
+                out.append(came[out[-1]])
+            return [refs[k] for k in reversed(out)]
+        if d > dist[i]:
+            continue
+        for j in touches(i):
+            nd = d + lines[j].length
+            if nd < dist.get(j, math.inf):
+                dist[j], came[j] = nd, i
+                heapq.heappush(q, (nd, j))
+    return [b]
+
+
+# --- results --------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Section:
+    """The routing at one layer and width."""
+    layer_id: int
+    layer: str
+    width_mm: float
+    length_mm: float
+    z: TraceImpedance
+
+
+@dataclass(frozen=True)
+class RefCover:
+    """How much of the trace on *layer* has ground or supply copper on the
+    neighbouring layer *ref* (``share`` 0..1; None: the copper isn't known)."""
+    layer: str
+    ref: str
+    nets: tuple[str, ...]
+    share: float | None
+
+
+@dataclass(frozen=True)
+class ViaTotals:
+    count: int
+    height_mm: float
+    c_pf: float
+    l_nh: float
+    delay_ps: float
+
+
+@dataclass(frozen=True)
+class PairProps:
+    name: str
+    partner: str
+    coupled_mm: float
+    zdiff: tuple[float, float] | None       # lowest and highest coupled stretch
+    zdiff_mean: float | None
+    #: This leg less its partner, end to end (None: not both routed).
+    length_diff_mm: float | None
+    delay_diff_ps: float | None
+
+
+@dataclass
+class NetBase:
+    """What belongs to the whole net, kept while segments are picked on it."""
+    net: str
+    path: PathProfile | None
+    vias: ViaTotals | None
+    pair_name: str = ""
+    partner: str = ""
+    #: False until :func:`add_pair` has found the pair's coupled stretches.
+    pair_done: bool = False
+    stretches: list = field(default_factory=list)
+    partner_path: PathProfile | None = None
+    edge_s: float = 1e-9
+    notes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class TraceProps:
+    net: str
+    #: The segments these are of; empty: the whole net.
+    segments: tuple[SegRef, ...]
+    n_segments: int
+    sections: list[Section]
+    length_mm: float
+    c_pf: float
+    #: Series quantities, over :attr:`series_mm` of trace.
+    series_mm: float
+    l_nh: float
+    delay_ps: float
+    r_ohm: float
+    loss_db: dict[float, float]
+    base: NetBase
+    refs: list[RefCover]
+    target: Target | None = None
+    within: float | None = None
+    pair: PairProps | None = None
+    #: Where the segments lie on the path (mm from its start).
+    on_path: list[tuple[float, float]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def z_range(self) -> tuple[float, float]:
+        z = [s.z.z0 for s in self.sections]
+        return min(z), max(z)
+
+    @property
+    def branched(self) -> bool:
+        return self.length_mm - self.series_mm > 0.05
+
+    @property
+    def status(self) -> str:
+        if self.within is None:
+            return UNCHECKED
+        return PASS if self.within >= WITHIN_OK else FAIL
+
+    @property
+    def is_long(self) -> bool:
+        path = self.base.path
+        delay = path.delay_s if path is not None else self.delay_ps * 1e-12
+        return delay > LONG_SHARE * self.base.edge_s
+
+    @property
+    def largest_step(self) -> tuple[float, float, float] | None:
+        """``(Z before, Z after, reflected share)`` of the path's largest
+        change of trace impedance."""
+        if self.base.path is None:
+            return None
+        z = [s.z for s in self.base.path.sections if s.kind != VIA]
+        steps = [(a, b, abs(b - a) / (a + b)) for a, b in zip(z, z[1:], strict=False)]
+        best = max(steps, key=lambda s: s[2], default=None)
+        return best if best is not None and best[2] > 1e-3 else None
+
+
+# --- the path ---------------------------------------------------------------------------
+
+def _far(adj: dict, start: str) -> dict[str, float]:
+    """Delay from *start* to every node its copper reaches."""
+    dist = {start: 0.0}
+    q = [(0.0, start)]
+    while q:
+        d, u = heapq.heappop(q)
+        if d > dist[u]:
+            continue
+        for v, w, _info in adj.get(u, ()):
+            if d + w < dist.get(v, math.inf):
+                dist[v] = d + w
+                heapq.heappush(q, (d + w, v))
+    return dist
+
+
+def _ends_of(board: Board, project, net: str, models: ModelSet, pins: dict, adj: dict
+             ) -> tuple[str, str] | None:
+    """The nodes the net's path runs between."""
+    from fysa.sim.channel import _ends
+    tx, rx = _ends(board, project, [net], models)
+    if tx and tx[0] != rx[0] and tx[0] in pins and rx[0] in pins:
+        a, b = pins[tx[0]], pins[rx[0]]
+        if a != b and b in _far(adj, a):
+            return a, b
+    first = [pins[tx[0]]] if tx and tx[0] in pins else []
+    nodes = list(dict.fromkeys([*first, *pins.values()]))
+    best: tuple[float, str, str] | None = None
+    for a in nodes[:60]:
+        dist = _far(adj, a)
+        for b in nodes:
+            if b != a and b in dist and (best is None or dist[b] > best[0]):
+                best = (dist[b], a, b)
+    if best is not None:
+        return best[1], best[2]
+    if not adj:
+        return None
+    # One pin or none: out to the furthest open end.
+    if nodes:
+        start = nodes[0]
+    else:
+        dist = _far(adj, next(iter(adj)))
+        start = max(dist, key=lambda n: dist[n])
+    dist = _far(adj, start)
+    end = max(dist, key=lambda n: dist[n])
+    return (start, end) if end != start else None
+
+
+def net_path(board: Board, project, net: str, models: ModelSet | None = None
+             ) -> tuple[PathProfile | None, ViaTotals | None, list[str]]:
+    """The net's path from end to end, its vias, and notes."""
+    from fysa.sim.netgraph import build_graph
+    from fysa.sim.tdr import _edges
+    g = build_graph(board, [net])
+    adj = _edges(board, g, net)
+    pins = {k: n for k, n in g.pins.items() if n in adj}
+    ends = _ends_of(board, project, net, models or ModelSet(), pins, adj)
+    path = None
+    if ends is not None:
+        name_of = {n: f"{d}.{p}" for (d, p), n in reversed(list(pins.items()))}
+        secs = path_sections(board, g, net, *ends)
+        if secs:
+            path = PathProfile(name=net, nets=(net,), is_pair=False,
+                               tx=name_of.get(ends[0], "open end"),
+                               rx=name_of.get(ends[1], "open end"), sections=secs, z_ref=50.0)
+    vias = None
+    if g.vias:
+        on = [s for s in path.sections if s.kind == VIA] if path is not None else []
+        c0 = 299_792_458.0
+        c = sum(b.length_mm * 1e-3 * math.sqrt(b.dk) / c0 / b.z0 for b in g.barrels)
+        vias = ViaTotals(count=len(g.vias), height_mm=sum(s.length_mm for s in on), c_pf=c * 1e12,
+                         l_nh=sum(s.delay_s * s.z for s in on) * 1e9,
+                         delay_ps=sum(s.delay_s for s in on) * 1e12)
+    return path, vias, list(g.notes)
+
+
+def net_base(board: Board, project, net: str) -> NetBase:
+    """The parts of the properties that don't depend on the segments picked."""
+    s = SimSettings.from_dict(project.sim_settings if project else None)
+    models = ModelSet.from_dict(project.models if project else None)
+    if board.net_role(net) != NET_SIGNAL:
+        return NetBase(net, None, None)      # no path through a supply's planes
+    path, vias, notes = net_path(board, project, net, models)
+    base = NetBase(net, path, vias, edge_s=s.rise_s, notes=notes)
+    if path is not None and "." in path.tx:
+        base.edge_s = models.rise_s(*path.tx.split(".", 1)) or s.rise_s
+    try:
+        from fysa.importers.netclasses import design_classes
+        pair = next((p for p in design_classes(board).diff_pairs
+                     if net in (p.positive, p.negative)), None)
+    except Exception:  # noqa: BLE001 - classes are optional
+        log.exception("Differential pairs failed")
+        pair = None
+    if pair is not None:
+        other = pair.negative if net == pair.positive else pair.positive
+        if other in board.nets:
+            base.pair_name, base.partner = pair.name, other
+    return base
+
+
+def add_pair(board: Board, project, base: NetBase) -> NetBase:
+    """*base* with its differential pair's coupled stretches: slower than the
+    rest, so the panel asks for it second."""
+    from fysa.sim.channel import pair_stretches
+    models = ModelSet.from_dict(project.models if project else None)
+    return replace(base, pair_done=True,
+                   stretches=pair_stretches(board, base.net, base.partner),
+                   partner_path=net_path(board, project, base.partner, models)[0])
+
+
+# --- the pieces of the answer --------------------------------------------------------------
+
+def loss_db_per_mm(board: Board, z: TraceImpedance, settings: SimSettings,
+                   freqs: Sequence[float] = LOSS_HZ) -> np.ndarray:
+    """Matched-line loss with the simulations' own loss model."""
+    from fysa.sim.netcircuit import _loss_fns
+    f = np.asarray(freqs, float)
+    c, l = z.c_pf_per_mm * 1e-9, z.l_nh_per_mm * 1e-6
+    r_fn, g_fn = _loss_fns(board.stackup, z.layer_id, z.width_mm, c, z.eps_eff, settings)
+    jw = 2j * np.pi * f
+    return NP_TO_DB * np.abs(np.sqrt((r_fn(f) + jw * l) * (g_fn(f) + jw * c)).real) * 1e-3
+
+
+def reference_cover(board: Board, segs: Iterable[SegRef]) -> list[RefCover]:
+    """Ground and supply copper under (and over) the segments."""
+    st = board.stackup
+    by_layer: dict[int, list[SegRef]] = {}
+    for r in segs:
+        by_layer.setdefault(r.layer_id, []).append(r)
+    shapes = board.copper_shapes
+    out = []
+    for lid in sorted(by_layer, key=lambda k: st.layer(k).index):
+        lines = shapely.union_all([_line(segment(board, r)) for r in by_layer[lid]])
+        own = {r.net for r in by_layer[lid]}
+        i = st.layer(lid).index
+        for nb in (st.copper[j] for j in (i - 1, i + 1) if 0 <= j < len(st.copper)):
+            if shapes is None:
+                out.append(RefCover(st.layer(lid).name, nb.name, (), None))
+                continue
+            covered, nets = 0.0, []
+            for (layer, net), geom in shapes.items():
+                if not isinstance(geom, shapely.Geometry) \
+                        or layer != nb.layer_id or not net or net in own \
+                        or board.net_role(net) == NET_SIGNAL \
+                        or not shapely.box(*geom.bounds).intersects(lines):
+                    continue
+                part = lines.intersection(geom).length
+                if part > _MIN_MM:
+                    covered += part
+                    nets.append((part, net))
+            out.append(RefCover(st.layer(lid).name, nb.name,
+                                tuple(n for _part, n in sorted(nets, reverse=True)),
+                                min(covered / lines.length, 1.0)))
+    return out
+
+
+def _on_path(board: Board, path: PathProfile, segs: Iterable[SegRef]
+             ) -> list[tuple[float, float]]:
+    """The stretch of *path* each segment covers; segments off it are left out."""
+    lines = [(s, shapely.LineString(s.path)) for s in path.sections
+             if s.kind != VIA and len(s.path) > 1]
+
+    def place(lid: int, p) -> float | None:
+        pt = shapely.Point(p.x, p.y)
+        near = min(((ln.distance(pt), s.start_mm + ln.project(pt)) for s, ln in lines
+                    if s.layer_id == lid), default=None)
+        return near[1] if near is not None and near[0] <= _ON_PATH_MM else None
+
+    out = []
+    for r in segs:
+        s = segment(board, r)
+        pts = s.points()
+        mid = type(s.a)((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2) \
+            if len(pts) == 2 else pts[len(pts) // 2]
+        at = [place(r.layer_id, p) for p in (s.a, mid, s.b)]
+        got = [a for a in at if a is not None]
+        if len(got) == 3:
+            out.append((min(got), max(got)))
+    return sorted(out)
+
+
+def _pair_props(board: Board, base: NetBase, segs: Sequence[SegRef],
+                stopped: Callable[[], bool]) -> tuple[PairProps, list]:
+    """The pair's figures (over *segs*, when given) and its coupled sections."""
+    from fysa.sim.channel import pair_sections
+    stretches = base.stretches
+    if segs:
+        lines = [(r.layer_id, _line(segment(board, r))) for r in segs]
+
+        def touches(st) -> bool:
+            p0, p1, lid = ((st.a0, st.a1, st.agg_layer) if st.agg_net == base.net
+                           else (st.v0, st.v1, st.vic_layer))
+            mid = shapely.Point((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
+            return any(lid == layer and ln.distance(mid) <= _ON_PATH_MM for layer, ln in lines)
+        stretches = [s for s in stretches if touches(s)]
+    secs = []
+    for s in stretches:
+        if stopped():
+            break
+        secs += pair_sections(board, [s])
+    total = sum(s.length_mm for s in secs)
+    dl = dt = None
+    a, b = base.path, base.partner_path
+    if a is not None and b is not None and not segs:
+        dl = _trace_mm(a.sections) - _trace_mm(b.sections)
+        dt = (a.delay_s - b.delay_s) * 1e12
+    return PairProps(
+        name=base.pair_name, partner=base.partner, coupled_mm=total,
+        zdiff=(min(s.zdiff for s in secs), max(s.zdiff for s in secs)) if secs else None,
+        zdiff_mean=sum(s.zdiff * s.length_mm for s in secs) / total if total > 0 else None,
+        length_diff_mm=dl, delay_diff_ps=dt), secs
+
+
+def _trace_mm(sections: Iterable[PathSection]) -> float:
+    return sum(s.length_mm for s in sections if s.kind != VIA)
+
+
+def _within(target: Target | None, sections: list[Section], coupled: list) -> float | None:
+    """The share of the length inside the target's window."""
+    if target is None:
+        return None
+    items = [(s.length_mm, s.z.z0) for s in sections]
+    if target.diff:
+        # Twice Z0 where the legs run apart, as the Impedance tab judges it.
+        items = [(s.length_mm, s.zdiff) for s in coupled] or [(ln, 2 * z) for ln, z in items]
+    lo, hi = target.window
+    total = sum(ln for ln, _z in items)
+    return sum(ln for ln, z in items if lo <= z <= hi) / total if total > 0 else None
+
+
+def trace_props(board: Board, project, net: str, segs: Sequence[SegRef] = (),
+                base: NetBase | None = None, *, pair: bool = True,
+                stopped: Callable[[], bool] = lambda: False) -> TraceProps | None:
+    """The properties of *net*, or of its segments *segs*. None when it has
+    no routed trace, or once *stopped* says the answer is no longer wanted.
+    *base* is an earlier answer's, for the same net. Without *pair* a
+    differential pair's coupled figures are left out."""
+    st = board.stackup
+    segs = tuple(segs)
+    chosen = list(segs) or net_segments(board, net)
+    if not chosen:
+        return None
+    base = base if base is not None and base.net == net else net_base(board, project, net)
+    settings = SimSettings.from_dict(project.sim_settings if project else None)
+
+    lengths: dict[tuple[int, float], float] = {}
+    for r in chosen:
+        s = segment(board, r)
+        key = (r.layer_id, round(s.width_mm, WIDTH_ROUND))
+        lengths[key] = lengths.get(key, 0.0) + s.length_mm
+    solved = {}
+    for k in lengths:
+        if stopped():
+            return None
+        solved[k] = trace_impedance(st, *k)
+    sections = [Section(lid, st.layer(lid).name, w, ln, solved[(lid, w)])
+                for (lid, w), ln in sorted(lengths.items(),
+                                           key=lambda kv: (st.layer(kv[0][0]).index, kv[0][1]))]
+    total = sum(lengths.values())
+
+    # Series quantities: along the path, unless segments were picked.
+    series = lengths
+    if not segs and base.path is not None:
+        series = {}
+        for p in base.path.sections:
+            if p.kind != VIA and p.layer_id is not None:
+                key = (p.layer_id, round(p.width_mm, WIDTH_ROUND))
+                series[key] = series.get(key, 0.0) + p.length_mm
+    l_nh = delay = r_ohm = 0.0
+    loss = np.zeros(len(LOSS_HZ))
+    for key, ln in series.items():
+        z = solved.get(key) or trace_impedance(st, *key)
+        l_nh += z.l_nh_per_mm * ln
+        delay += z.delay_ps_per_mm * ln
+        r_ohm += dc_resistance(key[1] * 1e-3, z.thickness_mm * 1e-3) * ln * 1e-3
+        loss += loss_db_per_mm(board, z, settings) * ln
+
+    pair_props, coupled = None, []
+    if base.partner and pair:
+        if not base.pair_done:
+            base = add_pair(board, project, base)
+        pair_props, coupled = _pair_props(board, base, segs, stopped)
+        if stopped():
+            return None
+    target = None
+    try:
+        target = net_targets(board, project).get(net)
+    except Exception:  # noqa: BLE001 - classes are optional
+        log.exception("Targets failed")
+    notes = list(base.notes)
+    if base.path is None and not segs and board.net_role(net) == NET_SIGNAL:
+        notes.append("No trace joins two ends of this net, so L, delay, resistance and loss "
+                     "are summed over all of its trace.")
+    # A coupled pair is judged on Zdiff, which this answer doesn't have yet.
+    waiting = target is not None and target.diff and base.partner and pair_props is None
+    return TraceProps(
+        net=net, segments=segs, n_segments=len(chosen), sections=sections, length_mm=total,
+        c_pf=sum(s.z.c_pf_per_mm * s.length_mm for s in sections),
+        series_mm=sum(series.values()), l_nh=l_nh, delay_ps=delay, r_ohm=r_ohm,
+        loss_db=dict(zip(LOSS_HZ, loss.tolist(), strict=True)), base=base,
+        refs=reference_cover(board, chosen), target=target,
+        within=None if waiting else _within(target, sections, coupled), pair=pair_props,
+        on_path=_on_path(board, base.path, segs) if segs and base.path is not None else [],
+        notes=notes)

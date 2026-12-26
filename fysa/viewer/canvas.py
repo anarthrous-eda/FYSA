@@ -57,6 +57,7 @@ log = logging.getLogger(__name__)
 DRIVER_COLOUR = "#8f0da4"     # FYSA purple: transmitter / driver
 RECEIVER_COLOUR = "#f0f921"   # FYSA yellow: receiver
 VIOLATION_RGBA = (0.95, 0.12, 0.12, 1.0)
+SEGMENT_RGBA = (1.0, 0.25, 0.72, 1.0)
 MARKER_PX = 18.0
 _CLICK_SLOP_PX = 4.0
 _MIDDLE_ZOOM_PIXELS_PER_DOUBLING = 150.0   # as FYPA
@@ -166,6 +167,8 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
     keyClicked = Signal(str)
     #: True while :attr:`clicked` is emitted for a Ctrl+click.
     click_ctrl = False
+    #: The same for a Shift+click, which picks segments of a trace.
+    click_shift = False
     #: World position under the cursor.
     hovered = Signal(float, float)
     #: The view mode changed ("2d" / "3d").
@@ -218,6 +221,9 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         #: The part Find went to (fysa.viewer.find_bar): the same ring and
         #: dot, kept apart from the Impedance tab's cursor.
         self.find_point: tuple[float, float] | None = None
+        #: The trace segments picked for the Trace panel, as triangles (mm)
+        #: per layer.
+        self.segment_tris: dict[int, np.ndarray] = {}
         #: Legend of the colour mode, drawn in the corner: a title and
         #: ``(colour, label)`` rows. Empty: no legend.
         self.legend_title = ""
@@ -614,6 +620,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             self._paint_layers(GL)
             self.lit.draw(self, self.mvp(), self.body_draws[near])
             self._begin_flat(GL)
+        self._draw_segments(GL)
         self._draw_overlay(GL)
         self._draw_markers(GL)
         GL.glBindVertexArray(0)
@@ -799,6 +806,19 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             for a, b in zip(dot, dot[1:] + dot[:1], strict=True):
                 tris += [[x, y], list(a), list(b)]
         return np.asarray(tris, np.float32).reshape(-1, 2)
+
+    def _draw_segments(self, GL) -> None:
+        """The picked segments, over the selection's own highlight."""
+        if self._dyn is None or not self.segment_tris:
+            return
+        GL.glBindVertexArray(self._dyn.vao)
+        GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._dyn.vbo)
+        GL.glUniform4f(self._uni["color"], *SEGMENT_RGBA)
+        for lid, v in self.segment_tris.items():
+            GL.glUniform1f(self._uni["z"], self.layer_z.get(lid, 0.0) if self.mode == "3d"
+                           else 0.0)
+            GL.glBufferData(GL.GL_ARRAY_BUFFER, v.nbytes, v, GL.GL_DYNAMIC_DRAW)
+            GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(v))
 
     def _draw_overlay(self, GL) -> None:
         if self._dyn is None or (not len(self.overlay_lines) and not self.violations
@@ -1144,8 +1164,9 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             pos = ev.position()
             # Read by the click's receiver: Ctrl adds to the selection.
             self.click_ctrl = bool(ev.modifiers() & Qt.KeyboardModifier.ControlModifier)
+            self.click_shift = bool(ev.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             self.clicked.emit(*self.screen_to_world(pos.x(), pos.y()))
-            self.click_ctrl = False
+            self.click_ctrl = self.click_shift = False
         if ev.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             self._press = None
             self._dragging = False
@@ -1168,6 +1189,20 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             self._zoom_2d_about(pos.x(), pos.y(), wx, wy, self.mpp * factor)
         self.view_changed()
         ev.accept()
+
+
+def band_tris(pts: list[tuple[float, float]], width: float) -> np.ndarray:
+    """Triangles filling the open polyline *pts*, *width* wide with round
+    ends and joints."""
+    out: list[list[float]] = []
+    ang = np.linspace(0, 2 * math.pi, 20, endpoint=False)
+    for i, (x, y) in enumerate(pts):
+        if i + 1 < len(pts):
+            out += _outline_tris([pts[i], pts[i + 1]], width)[:6]
+        rim = [[x + width / 2 * math.cos(t), y + width / 2 * math.sin(t)] for t in ang]
+        for a, b in zip(rim, rim[1:] + rim[:1], strict=True):
+            out += [[x, y], a, b]
+    return np.asarray(out, np.float32).reshape(-1, 2)
 
 
 def _outline_tris(pts: list[tuple[float, float]], width: float) -> list[list[float]]:
