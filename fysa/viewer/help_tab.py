@@ -75,17 +75,23 @@ with that setup. If the design has moved, FYSA asks where it is.</p>
   <tr><td><kbd>F</kbd></td><td>Zoom to the selected signal</td></tr>
   <tr><td><kbd>T</kbd></td><td>Cursor tooltip on or off</td></tr>
   <tr><td><kbd>B</kbd></td><td>Collapse / expand the side panel</td></tr>
+  <tr><td><kbd>P</kbd></td><td>Collapse / expand the trace properties</td></tr>
   <tr><td><kbd>A</kbd> / <kbd>V</kbd></td><td>Tag the selection as aggressor / victim</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Find a part by designator or part number (see below)</td></tr>
   <tr><td><kbd>F3</kbd> / <kbd>Shift</kbd>+<kbd>F3</kbd></td><td>Next / previous Find match</td></tr>
-  <tr><td><kbd>Esc</kbd></td><td>Close Find, then clear the selection</td></tr>
+  <tr><td><kbd>Esc</kbd></td><td>Close Find, then drop the trace segments picked, then
+  clear the selection</td></tr>
   <tr><td><kbd>F1</kbd></td><td>This Help tab</td></tr>
 </table>
 <h3>Mouse</h3>
 <table>
   <tr><th>Gesture</th><th>Action</th></tr>
-  <tr><td>Click copper</td><td>Select its signal (the whole extended net); click a pad to
-  set a driver or receiver pin</td></tr>
+  <tr><td>Click copper</td><td>Select its signal (the whole extended net) and show its
+  trace's properties; click a pad to set a driver or receiver pin</td></tr>
+  <tr><td><kbd>Shift</kbd>+click a trace</td><td>Pick that segment alone for the trace
+  properties; again to drop it</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+click</td><td>Pick every segment from the last
+  one picked to this one</td></tr>
   <tr><td><kbd>Ctrl</kbd>+click</td><td>Add a signal to the selection, or take it out; the
   tag buttons then apply to every selected signal</td></tr>
   <tr><td>Left or right drag</td><td>Pan; in 3D, <kbd>Shift</kbd>+drag orbits about the
@@ -147,6 +153,31 @@ highlighted on top.</li>
 pin.</li>
 <li><b>Signals</b>: every signal; <kbd>Ctrl</kbd> or <kbd>Shift</kbd>+click selects several.
 &#9650; marks an aggressor, &#9670; a victim.</li>
+</ul>
+<h3>Trace properties</h3>
+<p>Click a trace and the panel on the right of the board shows its figures; for picked
+segments (drawn pink) the figures are theirs alone. <kbd>P</kbd> folds the panel away, and
+it then stays away until you open it again.</p>
+<ul>
+<li><b>Impedance</b>: Z&#8320; with its typical accuracy, the target and how much of the
+length meets it, and the largest step on the way. A differential pair's coupled
+Z<sub>diff</sub> follows a few seconds later.</li>
+<li>A <b>graph</b> of Z&#8320; from one end to the other appears when the width or the layer
+changes; its cursor marks the place on the board. <b>Impedance Tab</b> opens the same path
+there, with its TDR.</li>
+<li><b>Per unit length</b>: capacitance, inductance, delay and effective Dk, for each layer
+and width.</li>
+<li><b>Totals</b>: capacitance of all the net's trace; inductance, delay, DC resistance and
+loss from one end to the other, leaving out branches. The inductance is that of the loop the
+trace makes with its planes. Loss is for a matched line, with the losses and roughness set
+on the Simulation tab.</li>
+<li><b>Vias</b>, kept out of the totals: a reduced model, good to about 25&nbsp;%.</li>
+<li><b>Reference copper</b>: how much of the trace really has a ground or supply plane on
+each neighbouring layer. Every figure above is solved over <i>solid</i> planes there, for the
+trace on its own, so where this is below 100&nbsp;% the real impedance is higher. Pads,
+copper beside the trace and connected pins are left out too.</li>
+<li><b>Signal</b>: the delay against the driver's edge time. Above a sixth of the edge the
+trace behaves as a transmission line.</li>
 </ul>
 <p>The strip under the board reads the cursor's position and the net under it.
 Messages appear as cards in the bottom-right corner.</p>

@@ -681,6 +681,11 @@ class ImpedanceTab(QWidget):
             return
         self._start_path(nets)
 
+    def open_path(self, net: str) -> None:
+        """*net*'s path in front, for a link from elsewhere."""
+        self.views.setCurrentIndex(0)
+        self.show_path(net)
+
     def _start_path(self, nets: tuple[str, ...]) -> None:
         self._profile_for = nets
         self.profile = None

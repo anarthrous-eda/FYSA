@@ -1,0 +1,315 @@
+"""The properties of a clicked trace: fysa.trace_props and its panel."""
+from __future__ import annotations
+
+import math
+import shutil
+from pathlib import Path
+
+import pytest
+
+from fysa.board import load_board
+from fysa.project_file import load_beside
+from fysa.sim.loss import Hammerstad, dc_resistance, line_loss
+from fysa.sim.settings import SimSettings
+from fysa.solver2d.board_xsec import trace_impedance
+from fysa.trace_props import (
+    net_segments,
+    segment,
+    segment_at,
+    segments_between,
+    trace_props,
+)
+from fysa.viewer.copper import build_copper
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "ExampleDesigns"
+DEMO = EXAMPLES / "Demo_Board" / "Demo_Board.kicad_pcb"
+STEP = EXAMPLES / "Validation_FR4_Microstrip" / "FR4_Microstrip.kicad_pcb"
+
+
+def _load(path):
+    b = load_board(path, use_cache=False)
+    b.attach_copper(build_copper(b).shapes)
+    return b, load_beside(path)
+
+
+@pytest.fixture(scope="module")
+def demo():
+    return _load(DEMO)
+
+
+@pytest.fixture(scope="module")
+def step():
+    return _load(STEP)
+
+
+def _middle(board, ref):
+    pts = segment(board, ref).points()
+    a, b = pts[(len(pts) - 1) // 2], pts[(len(pts) - 1) // 2 + 1]
+    return (a.x + b.x) / 2, (a.y + b.y) / 2
+
+
+def test_uniform_trace_totals(demo):
+    board, project = demo
+    p = trace_props(board, project, "SPI_MOSI")
+    z = p.sections[0].z
+    assert len(p.sections) == 1 and p.length_mm == pytest.approx(30.0)
+    assert p.series_mm == pytest.approx(p.length_mm) and not p.branched
+    assert p.c_pf == pytest.approx(z.c_pf_per_mm * 30.0)
+    assert p.l_nh == pytest.approx(z.l_nh_per_mm * 30.0)
+    # The textbook relations between them: Z0 = sqrt(L/C), T = sqrt(LC).
+    assert math.sqrt(p.l_nh * 1e-9 / (p.c_pf * 1e-12)) == pytest.approx(z.z0, rel=1e-3)
+    assert math.sqrt(p.l_nh * 1e-9 * p.c_pf * 1e-12) * 1e12 == pytest.approx(p.delay_ps, rel=1e-3)
+    # rho * l / A, copper at 20 degrees C.
+    rho = 1.724e-8
+    assert p.r_ohm == pytest.approx(
+        rho * 30e-3 / (z.width_mm * z.thickness_mm * 1e-6), rel=0.01)
+    assert p.pair is None and p.on_path == []
+
+
+def test_loss_is_the_line_loss_models(demo):
+    board, project = demo
+    p = trace_props(board, project, "SPI_MOSI")
+    z = p.sections[0].z
+    s = SimSettings.from_dict(project.sim_settings)
+    from fysa.sim.netcircuit import _layer_loss_params
+    t, h, df = _layer_loss_params(board.stackup, z.layer_id)
+    ll = line_loss(1e9, z.l_nh_per_mm * 1e-6, z.c_pf_per_mm * 1e-9, width_m=z.width_mm * 1e-3,
+                   thickness_m=t, df=df, dk=z.eps_eff, h_m=h,
+                   roughness=Hammerstad(s.roughness_um * 1e-6) if s.roughness_um else None)
+    want = float(ll.attenuation_db_per_m()) * 30e-3
+    assert p.loss_db[1e9] == pytest.approx(want, rel=0.05)
+    assert p.loss_db[5e9] > p.loss_db[1e9]
+
+
+def test_width_changes_are_summed_by_section(step):
+    board, project = step
+    p = trace_props(board, project, "L90_STEP")
+    assert [round(s.width_mm, 2) for s in p.sections] == [0.88, 2.94]
+    assert [s.length_mm for s in p.sections] == pytest.approx([20.0, 50.0])
+    assert p.l_nh == pytest.approx(sum(s.z.l_nh_per_mm * s.length_mm for s in p.sections))
+    assert p.r_ohm == pytest.approx(sum(
+        dc_resistance(s.width_mm * 1e-3, s.z.thickness_mm * 1e-3) * s.length_mm * 1e-3
+        for s in p.sections))
+    a, b, r = p.largest_step
+    assert {round(a), round(b)} == {48, 85}
+    assert r == pytest.approx(abs(b - a) / (a + b))
+    assert [s.length_mm for s in p.base.path.sections] == pytest.approx([25.0, 20.0, 25.0])
+
+
+def test_picked_segment_is_alone_and_on_the_path(step):
+    board, project = step
+    narrow = next(r for r in net_segments(board, "L90_STEP")
+                  if segment(board, r).width_mm < 1)
+    p = trace_props(board, project, "L90_STEP", [narrow])
+    z = trace_impedance(board.stackup, narrow.layer_id, 0.88)
+    assert p.length_mm == pytest.approx(20.0)
+    assert p.c_pf == pytest.approx(20.0 * z.c_pf_per_mm)
+    assert p.on_path == [pytest.approx((25.0, 45.0), abs=0.01)]
+
+
+def test_segments_add_up_to_the_whole(demo):
+    board, project = demo
+    refs = net_segments(board, "SPI_CS")
+    whole = trace_props(board, project, "SPI_CS")
+    parts = [trace_props(board, project, "SPI_CS", [r], whole.base) for r in refs]
+    for name in ("length_mm", "c_pf", "l_nh", "delay_ps", "r_ohm"):
+        assert sum(getattr(q, name) for q in parts) == pytest.approx(getattr(whole, name))
+    assert whole.base.vias.count == 2 and whole.base.vias.l_nh > 0
+
+
+def test_a_branch_is_in_the_capacitance_only(demo):
+    board, project = demo
+    p = trace_props(board, project, "AMP_OUT")
+    z = p.sections[0].z
+    assert p.branched and p.series_mm < p.length_mm
+    assert p.c_pf == pytest.approx(z.c_pf_per_mm * p.length_mm)
+    assert p.l_nh == pytest.approx(z.l_nh_per_mm * p.series_mm)
+
+
+def test_reference_copper_is_measured(demo):
+    board, project = demo
+    full = trace_props(board, project, "SPI_MOSI").refs
+    assert [(r.ref, r.nets) for r in full] == [("In1.Cu", ("GND",))]
+    assert full[0].share == pytest.approx(1.0)
+    # The antipads of its two vias take some of this one's.
+    cut = trace_props(board, project, "SPI_CS").refs
+    assert all(0.8 < r.share < 0.99 for r in cut)
+
+
+def test_differential_pair(demo):
+    board, project = demo
+    first = trace_props(board, project, "LINK_P", pair=False)
+    assert first.pair is None and first.within is None and first.base.partner == "LINK_N"
+    p = trace_props(board, project, "LINK_P", base=first.base)
+    assert p.pair.partner == "LINK_N" and p.within == pytest.approx(1.0)
+    assert p.pair.zdiff[0] <= p.pair.zdiff_mean <= p.pair.zdiff[1] < 2 * p.sections[0].z.z0
+    q = trace_props(board, project, "LINK_N")
+    assert p.pair.length_diff_mm == pytest.approx(-q.pair.length_diff_mm)
+    assert p.pair.length_diff_mm == pytest.approx(p.length_mm - q.length_mm)
+
+
+def test_segment_under_the_cursor_and_runs(demo):
+    board, _project = demo
+    refs = net_segments(board, "LINK_P")
+    for r in refs:
+        assert segment_at(board, r.layer_id, "LINK_P", *_middle(board, r)) == r
+    assert segment_at(board, refs[0].layer_id, "LINK_P", -500.0, 0.0) is None
+    run = segments_between(board, refs[1], refs[4])
+    assert run[0] == refs[1] and run[-1] == refs[4] and set(run) == set(refs[1:5])
+    # Through two vias.
+    cs = net_segments(board, "SPI_CS")
+    top = [r for r in cs if r.layer_id == cs[0].layer_id]
+    assert len(segments_between(board, top[0], top[-1])) == len(cs)
+
+
+def test_stopped_and_unrouted(demo):
+    board, project = demo
+    assert trace_props(board, project, "SPI_CS", stopped=lambda: True) is None
+    assert trace_props(board, project, "no such net") is None
+
+
+# --- the panel --------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def qapp(tmp_path_factory):
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+                      str(tmp_path_factory.mktemp("qsettings")))
+    yield QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(scope="module")
+def loaded(tmp_path_factory, qapp):
+    from fysa.viewer.window import FysaWindow
+    folder = tmp_path_factory.mktemp("demo") / "d"
+    shutil.copytree(DEMO.parent, folder)
+    w = FysaWindow()
+    w.resize(1400, 900)
+    w.show()
+    w.open_design(folder / DEMO.name)
+    assert w.wait_loaded(300000)
+    for _ in range(10):
+        qapp.processEvents()
+    yield w
+    w.close()
+
+
+@pytest.fixture
+def window(loaded):
+    loaded.tabs.setCurrentWidget(loaded.board_page)
+    loaded.clear_selection()
+    yield loaded
+    assert loaded.trace_panel.wait()
+
+
+def _click(w, ref, shift=False, ctrl=False):
+    w.canvas.click_shift, w.canvas.click_ctrl = shift, ctrl
+    try:
+        w._on_canvas_click(*_middle(w.board, ref))
+    finally:
+        w.canvas.click_shift = w.canvas.click_ctrl = False
+
+
+def test_click_opens_the_panel_and_keeps_the_board_still(window):
+    w, c = window, window.canvas
+    w._set_trace_panel(False)
+    ref = net_segments(w.board, "SPI_MOSI")[0]
+    before = c.world_to_screen(*_middle(w.board, ref))
+    width = c.width()
+    _click(w, ref)
+    assert w.trace_panel.isVisible() and c.width() < width
+    assert c.world_to_screen(*_middle(w.board, ref)) == pytest.approx(before, abs=0.01)
+    assert w.trace_panel.wait()
+    assert w.selected == "SPI_MOSI" and w.trace_panel.net == "SPI_MOSI"
+    text = w.trace_panel.body.text()
+    assert "3.784 pF" in text and "8.907 nH" in text
+    assert w.trace_panel.plot.isHidden()          # one width: nothing to draw
+    w.trace_panel._on_copy()
+    from PySide6.QtWidgets import QApplication
+    assert "Capacitance\t3.784 pF" in QApplication.clipboard().text()
+
+
+def test_shift_click_picks_segments(window):
+    w, panel = window, window.trace_panel
+    refs = net_segments(w.board, "LINK_P")
+    _click(w, refs[1], shift=True)
+    assert w.selected == "LINK_P" and panel.segments == [refs[1]]
+    assert set(w.canvas.segment_tris) == {refs[1].layer_id}
+    _click(w, refs[4], shift=True, ctrl=True)
+    assert set(panel.segments) == set(refs[1:5])
+    _click(w, refs[2], shift=True)
+    assert refs[2] not in panel.segments and len(panel.segments) == 3
+    w._on_escape()                                # the segments first
+    assert panel.segments == [] and not w.canvas.segment_tris and w.selected == "LINK_P"
+    w._on_escape()
+    assert w.selected is None and panel.net is None
+
+
+def test_ctrl_click_still_selects_several_signals(window):
+    w = window
+    _click(w, net_segments(w.board, "SPI_MOSI")[0])
+    _click(w, net_segments(w.board, "SPI_MISO")[0], ctrl=True)
+    assert set(w.selected_many) == {"SPI_MOSI", "SPI_MISO"}
+    assert w.trace_panel.net is None and "2 signals" in w.trace_panel.sub.text()
+
+
+def test_a_supply_is_shown_by_segment(window):
+    w = window
+    net = next(n for n in w.board.nets
+               if w.board.net_role(n) != "signal" and net_segments(w.board, n))
+    ref = net_segments(w.board, net)[0]
+    x, y = _middle(w.board, ref)
+    if w.copper.net_at(w._pick_layers()[0], x, y) != net:
+        pytest.skip("hidden under another layer")
+    _click(w, ref)
+    assert len(w.trace_panel.segments) == 1 and w.trace_panel.net == net
+
+
+def test_profile_shows_with_a_layer_change_and_links_to_impedance(window):
+    w, panel = window, window.trace_panel
+    _click(w, net_segments(w.board, "SPI_CS")[0])
+    assert panel.wait()
+    assert not panel.plot.isHidden()
+    panel._on_probe(5.0)
+    assert w.canvas.probe_point is not None
+    panel._on_probe_left()
+    assert w.canvas.probe_point is None
+    panel._on_open_impedance()
+    assert w.tabs.currentWidget() is w.imp_tab
+    assert w.imp_tab.wait_path() and w.imp_tab.profile.nets == ("SPI_CS",)
+
+
+def test_folded_by_hand_it_stays_folded(window):
+    w = window
+    w._set_trace_panel(True)
+    w._toggle_trace_panel()
+    try:
+        _click(w, net_segments(w.board, "SPI_MOSI")[0])
+        assert not w.trace_panel.isVisible() and not w.trace_panel.runner.busy
+    finally:
+        w._toggle_trace_panel()
+    assert w.trace_panel.wait() and w.trace_panel.props.net == "SPI_MOSI"
+
+
+def test_a_stackup_change_is_followed(window):
+    w, panel = window, window.trace_panel
+    _click(w, net_segments(w.board, "SPI_MOSI")[0])
+    assert panel.wait()
+    before = panel.props.z_range[0]
+    ply = next(p for p in w.board.stackup.plies if p.kind != "copper" and p.thickness_mm > 0.05)
+    w._apply_stackup({ply.name: {"thickness_mm": ply.thickness_mm * 2}})
+    from PySide6.QtWidgets import QApplication
+    for _ in range(5):
+        QApplication.processEvents()
+    assert panel.wait()
+    after = panel.props.z_range[0]
+    w._apply_stackup({})
+    assert after > before + 5
+
+
+def test_names_from_the_design_are_not_markup(window):
+    panel = window.trace_panel
+    panel.show_net(None, note="<b>x</b> is a net")
+    assert "&lt;b&gt;" in panel.sub.text()

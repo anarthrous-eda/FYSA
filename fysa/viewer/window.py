@@ -81,12 +81,13 @@ from fysa.project_file import (
     save_beside,
 )
 from fysa.tags import ResolvedTags, Suggestion, resolve_tags, suggest_aggressors, tag_xnet
+from fysa.trace_props import net_segments, segment, segment_at
 from fysa.units import parse_si_value
 from fysa.viewer import board_colours as bc
 from fysa.viewer import board_key as bk
 from fysa.viewer import model
 from fysa.viewer.board_scene import BoardScene, saved_look
-from fysa.viewer.canvas import BoardCanvas, Marker
+from fysa.viewer.canvas import BoardCanvas, Marker, band_tris
 from fysa.viewer.checklist_tab import ChecklistTab
 from fysa.viewer.copper import BoardCopper, load_or_build_copper
 from fysa.viewer.features import BoardFeatures, load_or_build_features
@@ -126,6 +127,7 @@ from fysa.viewer.realistic import FINISHES, MASK_COLOURS, SILK_COLOURS
 from fysa.viewer.run_button import RunButton, RunQueue, Step
 from fysa.viewer.sections import add_section, show_section
 from fysa.viewer.stackup_tab import StackupTab
+from fysa.viewer.trace_panel import TracePanel
 from fysa.viewer.update_ui import add_update_controls, update_session
 from fysa.xnets import (
     DEFAULT_MAX_SERIES_OHM,
@@ -225,6 +227,10 @@ class FysaWindow(TitledWindow):
     _SIDEBAR_MIN_W = 180
     _SIDEBAR_MAX_W = 520
     _SIDEBAR_SCROLLBAR_W = 18
+    # The Trace panel on the right of the board.
+    _TRACE_DEFAULT_W = 340
+    _TRACE_MIN_W = 290
+    _TRACE_MAX_W = 700
 
     loaded = Signal()
 
@@ -440,6 +446,12 @@ class FysaWindow(TitledWindow):
         act.setShortcut("B")
         act.triggered.connect(self._toggle_sidebar)
         v.addAction(act)
+        act = QAction("Show / Hide Trace &Properties", self)
+        act.setShortcut("P")
+        act.setToolTip("The panel on the right of the board, with the properties of the trace "
+                       "clicked")
+        act.triggered.connect(self._toggle_trace_panel)
+        v.addAction(act)
 
         s = mb.addMenu("&Signals")
         act = QAction("&Suggest Aggressors…", self)
@@ -562,6 +574,22 @@ class FysaWindow(TitledWindow):
                                      QSizePolicy.Policy.Preferred)
         plot_lay.addWidget(self.pos_label)
         outer.addWidget(plot, 1)
+        self._trace_toggle_btn = SidebarToggleButton(mirrored=True)
+        self._trace_toggle_btn.setToolTip(
+            "Drag to resize the trace properties · Click to collapse / expand (P)")
+        self._trace_toggle_btn.setCollapsed(True)
+        self._trace_toggle_btn.clicked.connect(self._toggle_trace_panel)
+        self._trace_toggle_btn.pressed.connect(
+            lambda: setattr(self, "_trace_drag_start_w", self.trace_panel.width()))
+        self._trace_toggle_btn.resizedBy.connect(self._on_trace_panel_resized_by)
+        outer.addWidget(self._trace_toggle_btn)
+        self.trace_panel = TracePanel(notify=lambda m: self.statusBar().showMessage(m, 6000))
+        self.trace_panel.setFixedWidth(self._TRACE_DEFAULT_W)
+        self.trace_panel.setVisible(False)       # until a trace is clicked
+        self.trace_panel.picked.connect(self._on_segments_picked)
+        self.trace_panel.probe.connect(self._on_trace_probe)
+        self.trace_panel.openImpedance.connect(self._on_open_impedance)
+        outer.addWidget(self.trace_panel)
 
         self._tab_board = self.tabs.addTab(self.board_page, "Board")
         self.checklist = ChecklistTab(self)
@@ -848,6 +876,78 @@ class FysaWindow(TitledWindow):
         self._sidebar_widget.setFixedWidth(w)
         self.sidebar.setFixedWidth(w + self._SIDEBAR_SCROLLBAR_W)
 
+    # --- the Trace panel (fysa.viewer.trace_panel) ----------------------------------
+
+    def _toggle_trace_panel(self) -> None:
+        """The user's own choice, so it is kept: folded away, a click on a
+        trace no longer opens it."""
+        on = not self.trace_panel.isVisible()
+        save_view_option("trace_panel", on)
+        self._set_trace_panel(on)
+
+    def _set_trace_panel(self, on: bool, at_x: float | None = None) -> None:
+        """Show or fold the panel, without the board moving under the cursor
+        in 2D. *at_x* (mm) is kept in view: the trace just clicked."""
+        if on == self.trace_panel.isVisible():
+            return
+        c = self.canvas
+        x = at_x if at_x is not None else c.cx
+        px = c.world_to_screen(x, c.cy)[0] if c.mode == "2d" else 0.0
+        self.trace_panel.setVisible(on)
+        self._trace_toggle_btn.setCollapsed(not on)
+        lay = self.board_page.layout()
+        if lay is None or c.mode != "2d":
+            return
+        lay.activate()
+        px = min(px, c.width() - 40.0)
+        c.cx = x - (px - c.width() * 0.5) * c.mpp * c._x_direction
+        c.view_changed()
+
+    def _on_trace_panel_resized_by(self, delta_px: int) -> None:
+        start = getattr(self, "_trace_drag_start_w", self._TRACE_DEFAULT_W)
+        self.trace_panel.setFixedWidth(
+            max(self._TRACE_MIN_W, min(self._TRACE_MAX_W, start - int(delta_px))))
+
+    def _show_trace(self, x: ExtendedNet | None, net: str | None) -> None:
+        """The selection's trace in the panel: *net*, else the net of the
+        extended net *x* with the most trace."""
+        board = self.board
+        if board is None:
+            return
+        if net is None and x is not None:
+            length = dict.fromkeys(x.nets, 0.0)
+            for (name, _lid), runs in board.traces.items():
+                if name in length:
+                    length[name] += sum(t.length_mm for t in runs)
+            net = max(length, key=length.__getitem__, default=None)
+        if net and board.net_role(net) != NET_SIGNAL:
+            self.trace_panel.show_net(None, note=(
+                f"{net} is a power or ground net, with no one path along it. Click or "
+                "Shift+click a trace segment of it for that segment's properties."))
+        else:
+            self.trace_panel.show_net(net or None, list(x.nets) if x is not None else None)
+
+    def _open_trace_panel(self, at_x: float) -> None:
+        if view_option("trace_panel", True):
+            self._set_trace_panel(True, at_x)
+
+    def _on_segments_picked(self, segs: list) -> None:
+        tris: dict[int, list[np.ndarray]] = {}
+        if self.board is not None:
+            for r in segs:
+                s = segment(self.board, r)
+                tris.setdefault(r.layer_id, []).append(
+                    band_tris([(p.x, p.y) for p in s.points()], s.width_mm))
+        self.canvas.segment_tris = {lid: np.concatenate(v) for lid, v in tris.items()}
+        self.canvas.update()
+
+    def _on_trace_probe(self, x: float, y: float) -> None:
+        self._on_probe(x, y, -1)
+
+    def _on_open_impedance(self, net: str) -> None:
+        self._go_to_tab("Impedance")
+        self.imp_tab.open_path(net)
+
     # --- tab strip state (FYPA's RESULTS caption and marks) --------------------------
 
     def _mark_result(self, tab: int) -> None:
@@ -863,6 +963,7 @@ class FysaWindow(TitledWindow):
         self._queue_checklist()
         # Once the change that called this is in the project.
         QTimer.singleShot(0, self, self.whatif_tab.refresh)
+        QTimer.singleShot(0, self, self.trace_panel.refresh)
 
     def current_result(self, tab):
         """An analysis tab's result, or None when it has none or the setup
@@ -974,6 +1075,7 @@ class FysaWindow(TitledWindow):
         self._refresh_tab_strip_state()
         self._queue_checklist()
         self._refresh_canvas()
+        self.trace_panel.refresh()
 
     def _on_probe(self, x: float, y: float, _layer: int) -> None:
         """The Impedance tab's path cursor: mark that point on the board."""
@@ -1425,6 +1527,7 @@ class FysaWindow(TitledWindow):
         self._recompute_xnets()
         self._fill_layers()
         self.stackup_tab.fill()
+        self.trace_panel.set_board(board, project)
         self.imp_tab.set_board(board, project)
         self.whatif_tab.set_board(board, project.what_ifs)
         self.coupling_tab.clear()
@@ -1627,6 +1730,7 @@ class FysaWindow(TitledWindow):
         self._refresh_selection()
         self._refresh_canvas()
         self._sync_lists_to_selection()
+        self._show_trace(self._xnet(xnet), net)
 
     def select_many(self, xnets: list[str], *, sync_lists: bool = True) -> None:
         """Select several signals; one or none is a plain selection."""
@@ -1638,6 +1742,8 @@ class FysaWindow(TitledWindow):
         self.selected_net = None
         self.selected_many = names
         self.selected_pin = None
+        self.trace_panel.show_net(None, note=f"{len(names)} signals are selected. Click one "
+                                             "trace to see its properties.")
         self._refresh_selection()
         self._refresh_canvas()
         if sync_lists:
@@ -1658,10 +1764,13 @@ class FysaWindow(TitledWindow):
         self.select(None)
 
     def _on_escape(self) -> None:
-        """Esc: close Find (the part it found stays selected), else clear
-        the selection."""
+        """Esc: close Find (the part it found stays selected), else drop the
+        trace segments picked, else clear the selection."""
         if self.find_bar.isVisible():
             self.find_bar.close_bar()
+            return
+        if self.trace_panel.segments:
+            self.trace_panel.clear_segments()
             return
         self.clear_selection()
 
@@ -2305,14 +2414,34 @@ class FysaWindow(TitledWindow):
                 xn = self.xnets.of(net).name
             except KeyError:
                 xn = None
+            ref = segment_at(self.board, lid, net, x, y) if net else None
+            if self.canvas.click_shift:
+                self._pick_segment(ref, xn, x)
+                return
             if self.canvas.click_ctrl and xn is not None:
                 self.toggle_in_selection(xn)
                 return
             self.selected_pin = model.pin_at(self.board, lid, x, y)
             self.select(xn, net)
+            if ref is not None and self.board.net_role(net) != NET_SIGNAL:
+                self._pick_segment(ref, xn, x)
+            elif ref is not None or (net and net_segments(self.board, net)):
+                self._open_trace_panel(x)
             return
-        if not self.canvas.click_ctrl:
+        if not (self.canvas.click_ctrl or self.canvas.click_shift):
             self.clear_selection()
+
+    def _pick_segment(self, ref, xnet: str | None, x: float) -> None:
+        """Shift+click: add the segment to the ones picked, or take it out;
+        with Ctrl too, every segment from the last one picked to it."""
+        if ref is None:
+            self.statusBar().showMessage("There is no trace segment here to pick.", 4000)
+            return
+        if ref.net != self.trace_panel.net:
+            self.selected_pin = None
+            self.select(xnet, ref.net)
+        self.trace_panel.toggle_segment(ref, run=self.canvas.click_ctrl)
+        self._open_trace_panel(x)
 
     def hover_text(self, x: float, y: float) -> str | None:
         """The cursor tooltip's text at world ``(x, y)``, or None."""
@@ -2518,6 +2647,7 @@ class FysaWindow(TitledWindow):
         if self._thread is not None:
             self._thread.quit()
             self._thread.wait(2000)
+        self.trace_panel.shutdown()
         self._run_queue.cancel()
         self.whatif_tab.shutdown()
         self._flush_view_save()

@@ -43,6 +43,9 @@ and whether your fast signals arrive cleanly and on time.
   cross-section's field (odd or even mode for a pair).
 - Impedance **along a net's path** with its **TDR**; the plot's cursor marks
   the position on the board.
+- **Trace properties** on the board: click a trace, or pick segments of it, for
+  its impedance, capacitance, inductance, delay, resistance and loss, per unit
+  length and in total, and how much of it really runs over a plane.
 - Reflections at every receiver, with a suggested series termination.
 - Bus skew and SPI round-trip timing, via-stub resonance, eye diagrams. Via
   impedance uses each via's real antipad, measured from the copper.
