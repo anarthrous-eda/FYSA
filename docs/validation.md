@@ -115,7 +115,8 @@ whose Dk is taken as exact.
 ### What the solver leaves out
 
 - **Conductor loss (R).** An electrostatic solve doesn't give the current
-  distribution, so skin and proximity effect are not modelled. G (dielectric
+  distribution directly, so the solver itself gives no skin or proximity
+  effect (the simulations add skin effect: see Losses below). G (dielectric
   loss) is included, from each slab's loss tangent.
 - **Frequency dependence** of Dk and Df, and copper roughness.
 - **Non-TEM behaviour.** The quasi-static (quasi-TEM) model holds while the
@@ -178,7 +179,12 @@ The other modules are checked the same way:
   trace (4.93 Ω/m); the Hammerstad roughness factor's limits (1 and 2); the
   Djordjevic-Sarkar model matching Dk and Df at its reference frequency and
   staying causal; dielectric attenuation against Pozar's π f √εr tanδ / c to
-  0.1 %; conductor loss growing as √f and dielectric loss as f.
+  0.1 %; conductor loss growing as √f and dielectric loss as f. The skin-effect
+  resistance of trace and planes comes from Wheeler's incremental inductance
+  rule on published impedance formulas. Against the same rule applied to
+  FYSA's own field solver it is within 3 % on microstrips and centred
+  striplines, and 7 % high on a stripline five times nearer one plane. Extra
+  loss from the proximity of a neighbouring trace is left out.
 - **Touchstone and network parameters** (`tests/test_touchstone.py`): round
   trips of 1- to 4-port files in every format to 1e-12; a series 50 Ω
   resistor reading S11 = 1/3, S21 = 2/3; mixed-mode conversion of an ideal

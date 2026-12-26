@@ -81,16 +81,27 @@ def _layer_loss_params(st, layer_id: int) -> tuple[float, float, float]:
     return c.thickness_mm * 1e-3, h * 1e-3, df
 
 
+def _far_plane_m(st, layer_id: int) -> float | None:
+    """The distance to the farther plane of a layer between two (m); None on
+    an outer layer."""
+    c = st.layer(layer_id)
+    if c.above is None or c.below is None:
+        return None
+    return max(c.above.thickness_mm, c.below.thickness_mm) * 1e-3
+
+
 def _loss_fns(st, layer_id: int, width_mm: float, c_per_m: float, eps_eff: float,
               s: SimSettings):
     t_m, h_m, df = _layer_loss_params(st, layer_id)
     rough = lossmod.Hammerstad(s.roughness_um * 1e-6) if s.roughness_um > 0 else None
     w_m = width_mm * 1e-3
+    h2_m = _far_plane_m(st, layer_id)
 
     def r(f: np.ndarray) -> np.ndarray:
         fr = np.maximum(f, 1.0)
-        rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m)
-        rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m)
+        rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m,
+                                          h2_m=h2_m)
+        rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m, h2_m=h2_m)
         li = lossmod.internal_inductance(fr, rac)
         return rr + 1j * 2 * np.pi * fr * li
 

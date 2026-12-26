@@ -43,7 +43,7 @@ import numpy as np
 from fysa.prelayout.topology import Topology, auto_layout
 from fysa.sim.circuit import coupled_lc, coupled_lc_n
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet, part_kind
-from fysa.sim.netcircuit import _layer_loss_params, active_pins
+from fysa.sim.netcircuit import _far_plane_m, _layer_loss_params, active_pins
 from fysa.sim.netgraph import BarrelPiece, BundlePiece, CoupledPiece, LinePiece, build_graph
 from fysa.sim.settings import SimSettings
 from fysa.solver2d.board_xsec import trace_impedance
@@ -90,7 +90,8 @@ class _Builder:
         rough = lossmod.Hammerstad(self.s.roughness_um * 1e-6) if self.s.roughness_um > 0 \
             else None
         rdc = lossmod.dc_resistance(w_m, t_m)
-        rs = float(lossmod.ac_resistance(1e9, w_m, t_m, roughness=rough, h_m=h_m))
+        rs = float(lossmod.ac_resistance(1e9, w_m, t_m, roughness=rough, h_m=h_m,
+                                         h2_m=_far_plane_m(st, layer)))
         return {"definition": "rlgc", "l_nh_per_mm": round(ti.l_nh_per_mm, 6),
                 "c_pf_per_mm": round(ti.c_pf_per_mm, 7),
                 "r_ohm_per_mm": round(rdc * 1e-3, 7), "rs_ohm_per_mm": round(rs * 1e-3, 7),

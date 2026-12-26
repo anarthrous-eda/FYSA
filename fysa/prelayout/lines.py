@@ -159,11 +159,13 @@ def stackup_line(b: Block) -> LineModel:
     rough = lossmod.Hammerstad(float(b.p("roughness_um")) * 1e-6) \
         if float(b.p("roughness_um")) > 0 else None
     w_m, t_m, h_m = w * 1e-3, t * 1e-3, h * 1e-3
+    h2_m = h2 * 1e-3 if structure == "stripline" else None
 
     def r_fn(f: np.ndarray) -> np.ndarray:
         fr = np.maximum(np.asarray(f, float), 1.0)
-        rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m)
-        rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m)
+        rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m,
+                                          h2_m=h2_m)
+        rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m, h2_m=h2_m)
         li = lossmod.internal_inductance(fr, rac)
         z = rr + 1j * 2 * np.pi * fr * li
         return z[:, None, None] * np.eye(n)[None]
@@ -377,11 +379,13 @@ def coupled_line(b: Block) -> LineModel:
         rough = lossmod.Hammerstad(float(b.p("roughness_um")) * 1e-6) \
             if float(b.p("roughness_um")) > 0 else None
         w_m, t_m, h_m = w * 1e-3, t * 1e-3, h * 1e-3
+        h2_m = h2 * 1e-3 if structure == "stripline" else None
 
         def r_fn(f: np.ndarray) -> np.ndarray:
             fr = np.maximum(np.asarray(f, float), 1.0)
-            rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m)
-            rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m)
+            rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m,
+                                              h2_m=h2_m)
+            rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m, h2_m=h2_m)
             li = lossmod.internal_inductance(fr, rac)
             return (rr + 1j * 2 * np.pi * fr * li)[:, None, None] * np.eye(n)[None]
         g_fn = _ds_g(C, eps_eff, max(tan_eff, 0.0), 1e9) if tan_eff > 0 else None
