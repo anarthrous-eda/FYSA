@@ -1,0 +1,451 @@
+{
+  "format": "fysa-whatif",
+  "version": 1,
+  "name": "Loaded line",
+  "notes": "3 pF every inch of a 50 ohm line. The loads act as extra line capacitance: the impedance falls to about 0.73 x 50 ohm and the delay rises to about 1.37 times the bare line's 1.69 ns. Section 8.17.\nSource: Bogatin, Signal and Power Integrity - Simplified, 3rd ed.",
+  "settings": {
+    "corner": "typ",
+    "engine": "live",
+    "stimulus": {
+      "kind": "step",
+      "bit_rate_mbps": 800.0,
+      "prbs_order": 7,
+      "n_bits": 127,
+      "clock_mhz": 100.0,
+      "duty_pct": 50.0,
+      "pattern": "0110",
+      "window_ns": 40.0
+    },
+    "max_runs": 200,
+    "samples_per_edge": 12,
+    "max_samples": 131072,
+    "ami_enabled": true
+  },
+  "blocks": [
+    {
+      "id": "U1",
+      "type": "driver",
+      "params": {
+        "v_low_v": 0.0,
+        "v_high_v": 2.0,
+        "r_out_ohm": 50.0,
+        "rise_ps": 1000.0,
+        "fall_ps": 1000.0
+      },
+      "pos": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "GND1",
+      "type": "ground",
+      "params": {},
+      "pos": [
+        1200.0,
+        320.0
+      ]
+    },
+    {
+      "id": "T1",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "eps_eff": 4.0,
+        "length_mm": 25.4
+      },
+      "pos": [
+        200.0,
+        0.0
+      ]
+    },
+    {
+      "id": "C1",
+      "type": "capacitor",
+      "params": {
+        "c_pf": 3.0,
+        "esr_ohm": 0.0,
+        "esl_nh": 0.0
+      },
+      "pos": [
+        400.0,
+        140.0
+      ]
+    },
+    {
+      "id": "T2",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "eps_eff": 4.0,
+        "length_mm": 25.4
+      },
+      "pos": [
+        400.0,
+        0.0
+      ]
+    },
+    {
+      "id": "C2",
+      "type": "capacitor",
+      "params": {
+        "c_pf": 3.0,
+        "esr_ohm": 0.0,
+        "esl_nh": 0.0
+      },
+      "pos": [
+        600.0,
+        140.0
+      ]
+    },
+    {
+      "id": "T3",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "eps_eff": 4.0,
+        "length_mm": 25.4
+      },
+      "pos": [
+        600.0,
+        0.0
+      ]
+    },
+    {
+      "id": "C3",
+      "type": "capacitor",
+      "params": {
+        "c_pf": 3.0,
+        "esr_ohm": 0.0,
+        "esl_nh": 0.0
+      },
+      "pos": [
+        800.0,
+        140.0
+      ]
+    },
+    {
+      "id": "T4",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "eps_eff": 4.0,
+        "length_mm": 25.4
+      },
+      "pos": [
+        800.0,
+        0.0
+      ]
+    },
+    {
+      "id": "C4",
+      "type": "capacitor",
+      "params": {
+        "c_pf": 3.0,
+        "esr_ohm": 0.0,
+        "esl_nh": 0.0
+      },
+      "pos": [
+        1000.0,
+        140.0
+      ]
+    },
+    {
+      "id": "T5",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "eps_eff": 4.0,
+        "length_mm": 25.4
+      },
+      "pos": [
+        1000.0,
+        0.0
+      ]
+    },
+    {
+      "id": "C5",
+      "type": "capacitor",
+      "params": {
+        "c_pf": 3.0,
+        "esr_ohm": 0.0,
+        "esl_nh": 0.0
+      },
+      "pos": [
+        1200.0,
+        140.0
+      ]
+    },
+    {
+      "id": "T6",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "eps_eff": 4.0,
+        "length_mm": 25.4
+      },
+      "pos": [
+        1200.0,
+        0.0
+      ]
+    },
+    {
+      "id": "C6",
+      "type": "capacitor",
+      "params": {
+        "c_pf": 3.0,
+        "esr_ohm": 0.0,
+        "esl_nh": 0.0
+      },
+      "pos": [
+        1400.0,
+        140.0
+      ]
+    },
+    {
+      "id": "T7",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "eps_eff": 4.0,
+        "length_mm": 25.4
+      },
+      "pos": [
+        1400.0,
+        0.0
+      ]
+    },
+    {
+      "id": "C7",
+      "type": "capacitor",
+      "params": {
+        "c_pf": 3.0,
+        "esr_ohm": 0.0,
+        "esl_nh": 0.0
+      },
+      "pos": [
+        1600.0,
+        140.0
+      ]
+    },
+    {
+      "id": "T8",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "eps_eff": 4.0,
+        "length_mm": 25.4
+      },
+      "pos": [
+        1600.0,
+        0.0
+      ]
+    },
+    {
+      "id": "C8",
+      "type": "capacitor",
+      "params": {
+        "c_pf": 3.0,
+        "esr_ohm": 0.0,
+        "esl_nh": 0.0
+      },
+      "pos": [
+        1800.0,
+        140.0
+      ]
+    },
+    {
+      "id": "T9",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "eps_eff": 4.0,
+        "length_mm": 25.4
+      },
+      "pos": [
+        1800.0,
+        0.0
+      ]
+    },
+    {
+      "id": "C9",
+      "type": "capacitor",
+      "params": {
+        "c_pf": 3.0,
+        "esr_ohm": 0.0,
+        "esl_nh": 0.0
+      },
+      "pos": [
+        2000.0,
+        140.0
+      ]
+    },
+    {
+      "id": "T10",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "eps_eff": 4.0,
+        "length_mm": 25.4
+      },
+      "pos": [
+        2000.0,
+        0.0
+      ]
+    },
+    {
+      "id": "C10",
+      "type": "capacitor",
+      "params": {
+        "c_pf": 3.0,
+        "esr_ohm": 0.0,
+        "esl_nh": 0.0
+      },
+      "pos": [
+        2200.0,
+        140.0
+      ]
+    },
+    {
+      "id": "U2",
+      "type": "receiver",
+      "params": {
+        "c_in_pf": 0.0,
+        "r_in_ohm": 36.4,
+        "vinh_v": 0.7,
+        "vinl_v": 0.3
+      },
+      "pos": [
+        2400.0,
+        0.0
+      ]
+    }
+  ],
+  "wires": [
+    [
+      "U1.out",
+      "T1.a"
+    ],
+    [
+      "T1.b",
+      "C1.a"
+    ],
+    [
+      "C1.b",
+      "GND1.g"
+    ],
+    [
+      "T1.b",
+      "T2.a"
+    ],
+    [
+      "T2.b",
+      "C2.a"
+    ],
+    [
+      "C2.b",
+      "GND1.g"
+    ],
+    [
+      "T2.b",
+      "T3.a"
+    ],
+    [
+      "T3.b",
+      "C3.a"
+    ],
+    [
+      "C3.b",
+      "GND1.g"
+    ],
+    [
+      "T3.b",
+      "T4.a"
+    ],
+    [
+      "T4.b",
+      "C4.a"
+    ],
+    [
+      "C4.b",
+      "GND1.g"
+    ],
+    [
+      "T4.b",
+      "T5.a"
+    ],
+    [
+      "T5.b",
+      "C5.a"
+    ],
+    [
+      "C5.b",
+      "GND1.g"
+    ],
+    [
+      "T5.b",
+      "T6.a"
+    ],
+    [
+      "T6.b",
+      "C6.a"
+    ],
+    [
+      "C6.b",
+      "GND1.g"
+    ],
+    [
+      "T6.b",
+      "T7.a"
+    ],
+    [
+      "T7.b",
+      "C7.a"
+    ],
+    [
+      "C7.b",
+      "GND1.g"
+    ],
+    [
+      "T7.b",
+      "T8.a"
+    ],
+    [
+      "T8.b",
+      "C8.a"
+    ],
+    [
+      "C8.b",
+      "GND1.g"
+    ],
+    [
+      "T8.b",
+      "T9.a"
+    ],
+    [
+      "T9.b",
+      "C9.a"
+    ],
+    [
+      "C9.b",
+      "GND1.g"
+    ],
+    [
+      "T9.b",
+      "T10.a"
+    ],
+    [
+      "T10.b",
+      "C10.a"
+    ],
+    [
+      "C10.b",
+      "GND1.g"
+    ],
+    [
+      "T10.b",
+      "U2.in"
+    ]
+  ],
+  "sweeps": []
+}

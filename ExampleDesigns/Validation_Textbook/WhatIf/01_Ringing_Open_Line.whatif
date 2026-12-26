@@ -1,0 +1,79 @@
+{
+  "format": "fysa-whatif",
+  "version": 1,
+  "name": "Ringing on an open line",
+  "notes": "1 V, 10 ohm driver into an open 50 ohm, 1 ns line. The far end steps to 1.667, 0.556, 1.296, 0.803 V at 1, 3, 5, 7 ns. Section 8.5.\nSource: Bogatin, Signal and Power Integrity - Simplified, 3rd ed.",
+  "settings": {
+    "corner": "typ",
+    "engine": "live",
+    "stimulus": {
+      "kind": "step",
+      "bit_rate_mbps": 800.0,
+      "prbs_order": 7,
+      "n_bits": 127,
+      "clock_mhz": 100.0,
+      "duty_pct": 50.0,
+      "pattern": "0110",
+      "window_ns": 40.0
+    },
+    "max_runs": 200,
+    "samples_per_edge": 12,
+    "max_samples": 131072,
+    "ami_enabled": true
+  },
+  "blocks": [
+    {
+      "id": "U1",
+      "type": "driver",
+      "params": {
+        "v_low_v": 0.0,
+        "v_high_v": 1.0,
+        "r_out_ohm": 10.0,
+        "rise_ps": 50.0,
+        "fall_ps": 50.0
+      },
+      "pos": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "T1",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "eps_eff": 4.0,
+        "length_mm": 149.8962
+      },
+      "pos": [
+        200.0,
+        0.0
+      ]
+    },
+    {
+      "id": "U2",
+      "type": "receiver",
+      "params": {
+        "c_in_pf": 0.0,
+        "r_in_ohm": 0.0,
+        "vinh_v": 0.7,
+        "vinl_v": 0.3
+      },
+      "pos": [
+        400.0,
+        0.0
+      ]
+    }
+  ],
+  "wires": [
+    [
+      "U1.out",
+      "T1.a"
+    ],
+    [
+      "T1.b",
+      "U2.in"
+    ]
+  ],
+  "sweeps": []
+}

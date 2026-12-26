@@ -289,7 +289,8 @@ def test_launcher_offers_the_examples(qapp, monkeypatch):
     from fysa.viewer.launcher import LauncherWindow
     examples = example_designs()
     assert [p.name for _l, p, _d in examples] == [
-        "Demo_Board.kicad_pcb", SANDBOX.name, KICAD_SANDBOX.name, "FR4_Microstrip.kicad_pcb"]
+        "Demo_Board.kicad_pcb", SANDBOX.name, KICAD_SANDBOX.name, "FR4_Microstrip.kicad_pcb",
+        "Textbook_Lines.kicad_pcb"]
     lw = LauncherWindow()
     lw.show()
     btn = next(b for b in lw.tabs.widget(0).findChildren(QPushButton)
