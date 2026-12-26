@@ -271,3 +271,111 @@ def test_driver_section(qapp,  # noqa: F811
     d.use.setChecked(False)
     assert "U2.1" not in w.project.models["drivers"]
     w.close()
+
+
+# --- SI -------------------------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def bus():
+    from .test_sim_si import bus_board
+    b = bus_board().board()
+    return b, build_extended_nets(b)
+
+
+def si(bus, setup, *, key="U1.1", **settings):
+    from fysa.sim.si import simulate_net
+    b, x = bus
+    return simulate_net(b, ProjectFile(), x, "SCLK", settings=SimSettings(clock_hz=10e6, **settings),
+                        models=models(setup, key) if setup else ModelSet())
+
+
+def sclk(**kw) -> DriverSetup:
+    return DriverSetup(**{"v_high_v": 3.3, "r_out_ohm": 40.0, "rise_ps": 1000.0,
+                          "fall_ps": 1000.0, **kw})
+
+
+def test_si_with_the_settings_values_is_unchanged(bus):
+    a, b = si(bus, None), si(bus, sclk())
+    assert b.driver == a.driver == "U1.1"
+    assert b.waves["U2.1"] == pytest.approx(a.waves["U2.1"], abs=1e-9)
+    assert b.receivers[0].overshoot == pytest.approx(a.receivers[0].overshoot)
+    assert b.eye_wave == pytest.approx(a.eye_wave, abs=1e-9)
+
+
+def test_si_counts_the_worse_edge(bus):
+    """A quick falling edge rings as a quick rising one does."""
+    quiet = si(bus, sclk(rise_ps=8000.0, fall_ps=8000.0), rx_clamps=False)
+    fall = si(bus, sclk(rise_ps=8000.0, fall_ps=500.0, r_out_ohm=15.0), rx_clamps=False)
+    rise = si(bus, sclk(rise_ps=500.0, fall_ps=8000.0, r_out_ohm=15.0), rx_clamps=False)
+    assert fall.receivers[0].overshoot == pytest.approx(rise.receivers[0].overshoot, rel=0.02)
+    assert fall.receivers[0].overshoot > quiet.receivers[0].overshoot + 0.1
+    # The clamp estimate acts on the falling edge as on the rising one.
+    held = si(bus, sclk(rise_ps=8000.0, fall_ps=500.0, r_out_ohm=15.0))
+    assert held.receivers[0].overshoot < fall.receivers[0].overshoot
+    assert held.receivers[0].overshoot_unclamped == pytest.approx(fall.receivers[0].overshoot)
+
+
+def test_si_levels(bus):
+    """The waveforms and the eye sit at the setup's levels; what is measured
+    as a share of the swing does not move with them."""
+    low = si(bus, sclk(v_high_v=1.0), rx_clamps=False)
+    up = si(bus, sclk(v_low_v=1.0, v_high_v=2.0), rx_clamps=False)
+    assert up.waves["U2.1"] == pytest.approx(low.waves["U2.1"] + 1.0, abs=1e-6)
+    assert up.receivers[0].overshoot == pytest.approx(low.receivers[0].overshoot, abs=1e-6)
+    assert (up.eye.level_zero, up.eye.level_one) == pytest.approx((1.0, 2.0), abs=0.05)
+
+
+def test_si_eye_with_unequal_edges_agrees_with_what_if(bus):
+    """At 100 Mb/s with a slow falling edge, against the time-domain engine."""
+    from fysa.sim.si import simulate_net
+    b, x = bus
+    ms = models(sclk(v_low_v=0.3, v_high_v=2.1, rise_ps=1000.0, fall_ps=6000.0))
+    s = SimSettings(clock_hz=100e6, rx_clamps=False)
+    r = simulate_net(b, ProjectFile(), x, "SCLK", settings=s, models=ms)
+    topo = topology_from_net(b, ProjectFile(), "SCLK", settings=s, models=ms)
+    topo.settings["stimulus"].update(kind="prbs", bit_rate_mbps=100.0)
+    rx = next(m for m in simulate(topo).cases[0].metrics if m.probe.startswith("U2"))
+    assert rx.eye_height_v == pytest.approx(r.eye.height_v, rel=0.06)
+    assert rx.eye_width_ui == pytest.approx(r.eye.width_ui, abs=0.06)
+
+
+def test_a_pairs_n_leg_in_si(bus):
+    """Run by itself, the N leg is the P leg's mirror: the same result."""
+    p = si(bus, lvds(n_pin="U1.9", fall_ps=600.0))
+    n = si(bus, lvds(n_pin="U1.1", fall_ps=600.0, skew_ps=50.0), key="U1.9")
+    assert n.driver == "U1.1" and any("one leg" in t for t in n.notes)
+    assert n.waves["U2.1"] == pytest.approx(p.waves["U2.1"], abs=1e-9)
+
+
+@pytest.mark.parametrize("negative", [False, True])
+def test_accurate_with_a_setup_and_an_ibis_receiver(tmp_path, bus, negative):
+    """The setup drives an IBIS receiver in the Accurate run, at its levels,
+    in step with the linear one; also from a pair's N leg."""
+    from fysa.sim.si import simulate_net
+    from fysa.sim.si_accurate import simulate_net_accurate
+
+    from . import prelayout_ibis
+    ibs = tmp_path / "synth.ibs"
+    prelayout_ibis.write(ibs)
+    b = _ibis_line()
+    x = build_extended_nets(b)
+    su = lvds(rise_ps=600.0, fall_ps=900.0, n_pin="U1.1" if negative else "U1.9")
+    ms = models(su, "U1.9" if negative else "U1.1")
+    ms.parts["U2"] = {"ibis": str(ibs), "component": "SYNTH"}
+    s = SimSettings(clock_hz=50e6, losses=False)
+    lin = simulate_net(b, ProjectFile(), x, "DATA", settings=s, models=ms)
+    acc = simulate_net_accurate(b, ProjectFile(), x, lin, settings=s, models=ms)
+    w = acc.waves["U2.2"]
+    assert (float(w[0]), float(w[-1])) == pytest.approx((0.9, 1.6), abs=0.02)
+    assert acc.receivers[0].flight_s == pytest.approx(lin.receivers[0].flight_s, abs=0.1e-9)
+    assert acc.receivers[0].overshoot == pytest.approx(lin.receivers[0].overshoot, abs=0.05)
+
+
+def _ibis_line():
+    from .design_builder import DesignBuilder
+    from .test_coupling import four_layer_stackup
+    b = DesignBuilder(stackup=four_layer_stackup())
+    b.part("U1", "TX", {"1": "DATA"}, at=(0, 0))
+    b.part("U2", "RX", {"2": "DATA"}, at=(100, 0))
+    b.track("DATA", (0, 0), (100, 0), width=0.15)
+    return b.board()

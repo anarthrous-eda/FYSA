@@ -190,26 +190,6 @@ def pair_sections(board, stretches: Sequence) -> list[PairSection]:
     return out
 
 
-def _bit(ui: float, edge_s: float, period: float) -> wf.Pwl:
-    """A 1 V bit with the same 10-90 % edge each way, the falling one
-    starting one unit interval after the rising one. An edge longer than the
-    bit never reaches 1 V."""
-    ramp = edge_s / 0.8
-    a, b = min(ramp, ui), max(ramp, ui)
-    if b - a < 1e-6 * ui:
-        b = a + 1e-6 * ui
-    top = a / ramp
-    return wf.Pwl(np.array([0.0, a, b, a + b]), np.array([0.0, top, top, 0.0]), period)
-
-
-def _edge_change(up_s: float, down_s: float, period: float) -> wf.Pwl:
-    """A 1 V falling edge of *down_s* less one of *up_s* (10-90 %), both
-    starting at 0."""
-    a, b = up_s / 0.8, down_s / 0.8
-    peak = 1.0 - a / b if a < b else b / a - 1.0
-    return wf.Pwl(np.array([0.0, min(a, b), max(a, b)]), np.array([0.0, peak, 0.0]), period)
-
-
 # --- simulation --------------------------------------------------------------------
 
 def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
@@ -268,7 +248,7 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
     spu = int(min(max(16, math.ceil(ui / (rise / 16))), 256))
     n_ui = 256
     period = ui * n_ui
-    stim = _bit(ui, rise, period)
+    stim = wf.bit(ui, rise, period)
     n = min(int(max(s.fmax(rise), 2.5 * s.data_rate_bps) * period), n_ui * spu // 2 - 1)
     f = stim.freqs(n)
     sol = nc.circuit.solve(f)
@@ -285,9 +265,9 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
     for i, d in enumerate(legs):
         hi = (-1.0 if i else 1.0) * d.swing * vd(f"tx{i}") * np.exp(-2j * np.pi * f * d.delay_s)
         up, down = (d.fall_s, d.rise_s) if i else (d.rise_s, d.fall_s)
-        c = c + _bit(ui, up, period).harmonics(n) * hi
+        c = c + wf.bit(ui, up, period).harmonics(n) * hi
         if up != down:
-            c_fall = c_fall + _edge_change(up, down, period).harmonics(n) * hi
+            c_fall = c_fall + wf.edge_change(up, down, period).harmonics(n) * hi
     if is_pair:
         r_t = 2 * s.tx_r_ohm
         swing_pp = 2.0 * s.tx_swing_v if not any(drives) else (

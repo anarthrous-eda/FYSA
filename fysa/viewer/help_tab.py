@@ -285,7 +285,9 @@ Models, the settings, and an interface profile's swing, edge and impedance. The 
 data rate and pattern still come from the settings or the profile.</li>
 <li><b>Channels</b> and <b>Noise</b> use the swing, resistance, both edges and the skew.
 They work with changes in voltage, so the common mode does not alter them.</li>
-<li><b>SI</b> uses the swing, resistance and rise time, on each net by itself.</li>
+<li><b>SI</b> uses the levels, resistance and both edges, and reports the worse edge. It
+runs each net by itself, so a pair's legs separately. <b>Run Accurate</b> takes the setup
+too, but needs an IBIS model on another pin of the net, such as the receiver.</li>
 <li><b>Send to What-if</b> takes the whole setup along.</li>
 </ul>
 """),

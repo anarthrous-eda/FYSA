@@ -111,12 +111,34 @@ def burst(freq_hz: float, rise_s: float, n_cycles: int, frame_s: float, *,
     return _shifted(pts, frame_s, delay_s)
 
 
-def pulse(width_s: float, rise_s: float, period_s: float, *, v_low: float = 0.0,
+def pulse(width_s: float, rise_s: float, period_s: float, *, fall_s: float | None = None,
+          v_low: float = 0.0,
           v_high: float = 1.0) -> Pwl:
     """One pulse per period; with a long period it stands in for a step
     (the first half) and its return."""
-    return Pwl(np.array([0.0, rise_s, rise_s + width_s, 2 * rise_s + width_s]),
+    fall_s = rise_s if fall_s is None else fall_s
+    return Pwl(np.array([0.0, rise_s, rise_s + width_s, rise_s + width_s + fall_s]),
                np.array([v_low, v_high, v_high, v_low]), period_s)
+
+
+def bit(ui: float, edge_s: float, period: float) -> Pwl:
+    """A 1 V bit with the same 10-90 % edge each way, the falling one
+    starting one unit interval after the rising one. An edge longer than the
+    bit never reaches 1 V."""
+    ramp = edge_s / 0.8
+    a, b = min(ramp, ui), max(ramp, ui)
+    if b - a < 1e-6 * ui:
+        b = a + 1e-6 * ui
+    top = a / ramp
+    return Pwl(np.array([0.0, a, b, a + b]), np.array([0.0, top, top, 0.0]), period)
+
+
+def edge_change(up_s: float, down_s: float, period: float) -> Pwl:
+    """A 1 V falling edge of *down_s* less one of *up_s* (10-90 %), both
+    starting at 0."""
+    a, b = up_s / 0.8, down_s / 0.8
+    peak = 1.0 - a / b if a < b else b / a - 1.0
+    return Pwl(np.array([0.0, min(a, b), max(a, b)]), np.array([0.0, peak, 0.0]), period)
 
 
 def _shifted(pts: list[tuple[float, float]], period: float, delay: float) -> Pwl:

@@ -125,6 +125,8 @@ def simulate_net_accurate(board, project, xnets, linear: NetSI, *,
                                 xnets=xnets, driver=drv, supplies=True)
     if drv not in blocks:
         raise ValueError(f"no routed copper reaches the driver {linear.driver}")
+    # The net is run by itself: a pair's N leg as its P leg, rising first.
+    topo.block(blocks[drv]).params.pop("invert", None)
     tables = [k for k, b in blocks.items() if topo.block(b).p("source") == "ibis"]
     if not tables:
         raise ValueError("no pin has an IBIS model, so Accurate would repeat the linear result")
@@ -140,8 +142,9 @@ def simulate_net_accurate(board, project, xnets, linear: NetSI, *,
     # The step: high as long as the linear run, then low as long.
     m = models.pin_model(*drv, DRIVER, s)
     rise = m.rise_s or s.rise_s
-    swing = m.v_swing or s.v_io
-    ui = max(40 * linear.delay_s, 40 * rise, 200e-9) / 4
+    slow = max(rise, m.drive.fall_s) if m.drive else rise
+    v_high = m.drive.v_high if m.drive else m.v_swing or s.v_io
+    ui = max(40 * linear.delay_s, 40 * slow, 200e-9) / 4
     step = Pattern("step", np.array([0, 1, 1, 0, 0], dtype=np.int8), ui)
     dt, spu, more = time_step(step, net.edge_min_s)
     notes += more
@@ -150,7 +153,7 @@ def simulate_net_accurate(board, project, xnets, linear: NetSI, *,
     t_ref = rise / 0.8 / 2
     shift = _driver_reference(topo, blocks[drv], corner, dt) - t_ref
     probes = {k: net.probes[f"{b}.in"][0] for k, b in blocks.items() if k != drv}
-    clamps = {k: clamp_levels(models.pin_model(*k, RECEIVER, s), swing, s)
+    clamps = {k: clamp_levels(models.pin_model(*k, RECEIVER, s), v_high, s)
               for k in probes if s.rx_clamps and k not in tables}
 
     def at_pin(k, w: np.ndarray) -> np.ndarray:
