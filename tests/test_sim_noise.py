@@ -120,6 +120,8 @@ def test_pairs_by_name():
 def test_settings_round_trip():
     s = SimSettings(clock_hz=25e6, losses=False, ffe_taps="-0.1, 0.9")
     assert SimSettings.from_dict(s.to_dict()) == s
+    # A roughness saved in metres by an earlier version.
+    assert SimSettings.from_dict({"roughness_um": 1.5e-6}).roughness_um == 1.5
     assert s.changed() == {"clock_hz": 25e6, "losses": False, "ffe_taps": "-0.1, 0.9"}
     assert s.ffe() == [-0.1, 0.9]
     assert np.isclose(SimSettings().fmax(), 5e9)
