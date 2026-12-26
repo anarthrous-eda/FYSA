@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "design_path": "Textbook_Lines.kicad_pcb",
+  "source_kind": "kicad",
+  "net_tags": {
+    "MS_S1W_A": "aggressor",
+    "MS_S1W_B": "victim",
+    "MS_S2W_A": "aggressor",
+    "MS_S2W_B": "victim",
+    "MS_S3W_A": "aggressor",
+    "MS_S3W_B": "victim",
+    "SL_S1W_A": "aggressor",
+    "SL_S1W_B": "victim",
+    "SL_S2W_A": "aggressor",
+    "SL_S2W_B": "victim",
+    "SL_S3W_A": "aggressor",
+    "SL_S3W_B": "victim"
+  },
+  "targets": {
+    "fallback_ohm": 50.0
+  }
+}

@@ -66,6 +66,7 @@ class _Builder:
         self.topo = Topology()
         self.node_pins: dict[str, list[str]] = defaultdict(list)
         self.notes: list[str] = []
+        self._supplies: dict[str, str | None] = {}
 
     def unique(self, base: str) -> str:
         bid = _ident(base)
@@ -179,6 +180,9 @@ class _Builder:
                         **({"invert": True} if leg.polarity < 0 else {})}
         spec = self.m.part(designator)
         path = spec.get("ibis")
+        ov = self.m.pins.get(f"{designator}.{pin}")
+        if isinstance(ov, dict) and (ov.get("r") is not None or ov.get("c") is not None):
+            path = None                          # the pin's own R and C come first
         if path:
             try:
                 from fysa.sim.ibis import find_model_for_pin, load_ibis
@@ -186,6 +190,11 @@ class _Builder:
                 comp = spec.get("component") or (next(iter(ib.components))
                                                   if len(ib.components) == 1 else None)
                 model = find_model_for_pin(ib, comp, pin) if comp else None
+                if model is not None and role == DRIVER and not _can_drive(model):
+                    self.notes.append(f"{designator}.{pin}: {model.name} "
+                                      f"({model.model_type}) cannot drive; an ideal driver "
+                                      "is used")
+                    model = None
                 if model is not None:
                     return {"source": "ibis", "ibis_file": str(path),
                             "ibis_model": model.name, "ibis_pin": pin, "package": "ibis"}
@@ -204,7 +213,25 @@ class _Builder:
 
     # --- parts -------------------------------------------------------------------
 
-    def add_parts(self, nets: set[str], pin_node) -> None:
+    def supply(self, net: str) -> str | None:
+        """A block holding supply *net* at the voltage in its name (an ideal
+        driver that never switches), or ``None`` where the name has none."""
+        from fysa.netclass import rail_voltage
+        if net not in self._supplies:
+            volts = rail_voltage(net)
+            if volts is None:
+                self.notes.append(f"{net}: no voltage in its name; parts to it go to ground")
+                self._supplies[net] = None
+            else:
+                self._supplies[net] = self.topo.add_block("driver", params={
+                    "source": "ideal", "v_low_v": 0.0, "v_high_v": volts, "r_out_ohm": 0.001,
+                    "rise_ps": 1e6, "fall_ps": 1e6, "data": "quiet high"},
+                    block_id=self.unique(f"V_{net}")).id
+        return self._supplies[net]
+
+    def add_parts(self, nets: set[str], pin_node, supplies: bool = False) -> None:
+        """The parts on *nets*. *supplies*: a resistor to a supply goes to
+        that supply's voltage, not to (AC) ground."""
         done: set[str] = set()
         gnd_id: str | None = None
         for comp in self.board.components:
@@ -224,7 +251,7 @@ class _Builder:
                     if net in nets:
                         ends.append(("node", self._pin_of(comp, net, label, side, pin_node)))
                     elif self.board.net_role(net) in ("ground", "power"):
-                        ends.append(("gnd", None))
+                        ends.append(("gnd", net))
                     else:
                         ends.append(("skip", net))
                 if any(k == "skip" for k, _ in ends) or all(k == "gnd" for k, _ in ends):
@@ -244,8 +271,13 @@ class _Builder:
                     self.notes.append(f"{label}: no value read; set it in What-if")
                 b = self.topo.add_block(btype, params=params, block_id=self.unique(label))
                 for (kind, node), pin in zip(ends, ("a", "b"), strict=True):
+                    rail = self.supply(node) if (
+                        supplies and kind == "gnd" and btype == "resistor"
+                        and self.board.net_role(node) == "power") else None
                     if kind == "node" and node is not None:
                         self.attach(node, f"{b.id}.{pin}")
+                    elif rail is not None:
+                        self.topo.connect(f"{b.id}.{pin}", f"{rail}.out")
                     elif kind == "gnd":
                         if gnd_id is None:
                             gnd_id = self.topo.add_block("ground", block_id="GND").id
@@ -262,6 +294,11 @@ class _Builder:
         for _node, refs in self.node_pins.items():
             for a, b in zip(refs, refs[1:], strict=False):
                 self.topo.connect(a, b)
+
+
+def _can_drive(model) -> bool:
+    kind = str(model.model_type).lower()
+    return any(k in kind for k in ("output", "i/o", "3-state", "open"))
 
 
 def coupled_aggressors(board, project, xnets, victim: str, limit: int) -> tuple[list, list]:
@@ -296,12 +333,23 @@ def topology_from_net(board, project, net: str, *, settings: SimSettings | None 
                       models: ModelSet | None = None, aggressors: int = 0) -> Topology:
     """The extended net containing *net* as a What-if topology, with its
     *aggressors* strongest coupled neighbours (see the module docstring)."""
+    return net_topology(board, project, net, settings=settings, models=models,
+                        aggressors=aggressors)[0]
+
+
+def net_topology(board, project, net: str, *, settings: SimSettings | None = None,
+                 models: ModelSet | None = None, aggressors: int = 0, xnets=None,
+                 driver: tuple[str, str] | None = None, supplies: bool = False
+                 ) -> tuple[Topology, dict[tuple[str, str], str]]:
+    """:func:`topology_from_net`, with the block of each pin of the signal
+    itself. *driver* fixes the driving pin, *supplies* takes resistors to a
+    supply to its voltage (:meth:`_Builder.add_parts`)."""
     s = settings or SimSettings.from_dict(project.sim_settings if project else None)
     mset = models or ModelSet.from_dict(project.models if project else None)
-    res = build_extended_nets(board)
-    x = res.of(net)
+    res = xnets or build_extended_nets(board)
+    x = next((y for y in res.xnets if y.name == net), None) or res.of(net)
     from fysa.sim.crosstalk import choose_driver
-    drv = choose_driver(board, x, project, mset, {})
+    drv = driver or choose_driver(board, x, project, mset, {})
     if drv is None:
         raise ValueError(f"{x.name} has no active pin to drive it")
     pairs, between = coupled_aggressors(board, project, res, x.name, aggressors)
@@ -330,6 +378,7 @@ def topology_from_net(board, project, net: str, *, settings: SimSettings | None 
 
     def pin_node(d: str, p: str) -> str | None:
         return g.pins.get((d, p))
+    blocks: dict[tuple[str, str], str] = {}
     for sx, sdrv, data in signals:
         drive = mset.pin_model(*sdrv, DRIVER, s).drive
         for d, p in [(d, p) for n in sx.nets for d, p in active_pins(board, n)]:
@@ -348,8 +397,10 @@ def topology_from_net(board, project, net: str, *, settings: SimSettings | None 
                 params["data"] = data
             b = bld.topo.add_block(btype, params=params, block_id=bld.unique(f"{d}_{p}"))
             bld.attach(node, f"{b.id}.{'out' if btype == 'driver' else 'in'}")
-    bld.add_parts(set(nets), pin_node)
-    return _finish(bld, g)
+            if data == "main":
+                blocks[(d, p)] = b.id
+    bld.add_parts(set(nets), pin_node, supplies)
+    return _finish(bld, g), blocks
 
 
 def topology_from_pair(board, project, positive: str, negative: str, *,

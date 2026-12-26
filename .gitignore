@@ -56,6 +56,13 @@ ExampleDesigns/Demo_Board/*
 !ExampleDesigns/Validation_FR4_Microstrip/
 ExampleDesigns/Validation_FR4_Microstrip/*
 !ExampleDesigns/Validation_FR4_Microstrip/*.example.fysa
+!ExampleDesigns/Validation_Textbook/
+ExampleDesigns/Validation_Textbook/*
+!ExampleDesigns/Validation_Textbook/README.md
+!ExampleDesigns/Validation_Textbook/*.kicad_pcb
+!ExampleDesigns/Validation_Textbook/*.example.fysa
+!ExampleDesigns/Validation_Textbook/WhatIf/
+!ExampleDesigns/Validation_Textbook/reference/
 
 # Editor metadata
 .vscode/
