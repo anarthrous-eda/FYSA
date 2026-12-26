@@ -21,9 +21,11 @@ applies them to the topology itself.
 from __future__ import annotations
 
 import math
+from collections import deque
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import (
+    QActionGroup,
     QBrush,
     QColor,
     QFont,
@@ -37,19 +39,27 @@ from PySide6.QtGui import (
     QTransform,
 )
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
+    QFrame,
     QGraphicsItem,
     QGraphicsObject,
     QGraphicsPathItem,
     QGraphicsScene,
     QGraphicsSceneMouseEvent,
     QGraphicsView,
+    QHBoxLayout,
     QMenu,
+    QSpinBox,
+    QToolButton,
     QStyleOptionGraphicsItem,
     QWidget,
 )
 
 from fysa.prelayout.topology import BLOCK_LABELS, GRID, Block, Topology
+from fysa.viewer import prefs
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
 
 BLOCK_MIME = "application/x-fysa-block"
@@ -58,6 +68,15 @@ BLOCK_MIME = "application/x-fysa-block"
 DRIVER_COLOUR = "#8f0da4"
 RECEIVER_COLOUR = "#f0f921"
 PIN_R = 4.0
+_DISPLAY = "prelayout/canvas/"
+_LAYERS = {
+    "values": ("Component values", True),
+    "delays": ("Propagation delay", True),
+    "badges": ("Receiver margins", True),
+    "grid": ("Grid", True),
+    "junctions": ("Junction dots", True),
+    "directions": ("Signal direction", False),
+}
 
 
 def snap(v: float) -> float:
@@ -324,12 +343,19 @@ class BlockItem(QGraphicsObject):
         self.badge: tuple[str, bool | None] | None = None
         self.swept_length_mm: float | None = None
         self._body = body_rect(block.type, len(pins))
+        self._name_boxes: dict[str, QRectF] = {}
+        self._pin_bounds = QRectF()
+        for pt, _ in self.pin_geo.values():
+            # Include the label and hover halo in repaint bounds without
+            # obscuring wires where the name is hidden.
+            self._pin_bounds = self._pin_bounds.united(QRectF(pt.x() - 19, pt.y() - 43, 38, 54))
         cx = self._body.center().x()
         self._title = QRectF(cx - 74, self._body.top() - 34, 148, 25)
         if block.type == "ground":
             self._title.moveTop(self._body.bottom())
         self._values = QRectF(cx - 74, self._body.bottom() + 7, 148, 44)
         self._status = QRectF(cx - 68, self._body.bottom() + 30, 136, 23)
+        self._hover_pin: str | None = None
         self._shape = self._make_shape()
         self._update_tip()
         self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
@@ -340,7 +366,6 @@ class BlockItem(QGraphicsObject):
         pos = block.pos or (0.0, 0.0)
         self.setPos(pos[0], pos[1])
         self.setZValue(1)
-        self._hover_pin: str | None = None
 
     def n_ports(self) -> int:
         return len(self.pins)
@@ -353,10 +378,16 @@ class BlockItem(QGraphicsObject):
         return self.mapToScene(pt)
 
     def boundingRect(self) -> QRectF:
-        return self._shape.boundingRect().adjusted(-1, -1, 1, 1)
+        return self._shape.boundingRect().united(self._pin_bounds).adjusted(-1, -1, 1, 1)
 
     def shape(self) -> QPainterPath:
-        return self._shape
+        # Names scale with zoom. Include only the painted boxes so wires
+        # remain clickable where a label is hidden.
+        shape = QPainterPath(self._shape)
+        for name, rect in self._name_boxes.items():
+            if self.show_pin_name(name):
+                shape.addRect(rect)
+        return shape
 
     def _make_shape(self) -> QPainterPath:
         # Label space extends beyond the body. Keep the surrounding wires
@@ -367,16 +398,39 @@ class BlockItem(QGraphicsObject):
         for pt, _ in self.pin_geo.values():
             path.addRect(QRectF(pt.x() - 9, pt.y() - 9, 18, 18))
         path.addRect(self._title)
-        if self.summary:
+        if self.display_summary():
             path.addRect(self._values)
-        if self.badge:
+        if self.badge and self._scene.layers["badges"]:
             path.addRect(self._status)
         return path
+
+    def refresh_layers(self) -> None:
+        self.prepareGeometryChange()
+        self._shape = self._make_shape()
+        self.update()
+
+    def display_summary(self) -> str:
+        """The computed delay is the last field of a simulated line summary.
+        Edge times on driver symbols remain component values.
+        """
+        layers = self._scene.layers
+        summary = self.summary
+        if self.block.type in ("tline", "coupled") and summary.endswith(" ps"):
+            values, sep, delay = summary.rpartition(", ")
+            if sep:
+                if not layers["values"]:
+                    return delay if layers["delays"] else ""
+                if not layers["delays"]:
+                    return values
+        return summary if layers["values"] else ""
 
     def _update_tip(self) -> None:
         lines = [self.block.id, self.summary]
         if self.badge:
             lines.append(self.badge[0])
+        if self._hover_pin:
+            lines = [f"{self.block.id}.{self._hover_pin}", "Click to probe · Shift-click to add",
+                     "Drag to another pin to wire"]
         self.setToolTip(plain("\n".join(filter(None, lines))))
 
     @property
@@ -385,7 +439,7 @@ class BlockItem(QGraphicsObject):
 
     @summary.setter
     def summary(self, text: str) -> None:
-        resized = bool(text) != bool(self._summary)
+        resized = text != self._summary
         if resized:
             self.prepareGeometryChange()
         self._summary = text
@@ -406,6 +460,9 @@ class BlockItem(QGraphicsObject):
         for name, (pt, _base) in self.pin_geo.items():
             if (pt - local).manhattanLength() <= 9:
                 return name
+        for name, rect in self._name_boxes.items():
+            if rect.contains(local) and self.show_pin_name(name):
+                return name
         return None
 
     def paint(self, p: QPainter, option: QStyleOptionGraphicsItem,
@@ -420,6 +477,7 @@ class BlockItem(QGraphicsObject):
             p.setPen(QPen(col["sel"], 1.3, Qt.PenStyle.DashLine))
             p.drawRoundedRect(self._body.adjusted(-6, -6, 6, 6), 6, 6)
         paint_symbol(p, self.block.type, self.block, self.n_ports(), col, selected=selected)
+        self._name_boxes.clear()
         for name, (pt, base) in self.pin_geo.items():
             w = self.pin_width(name)
             p.setPen(QPen(col["fg"], 5.0 if w == 2 else 1.6,
@@ -428,21 +486,66 @@ class BlockItem(QGraphicsObject):
             if w == 2:
                 p.setPen(QPen(col["bg"], 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
                 p.drawLine(base, pt)
-            hot = name == self._hover_pin
-            p.setPen(QPen(col["accent"], 1.4))
-            p.setBrush(QBrush(col["accent"] if hot else col["bg"]))
-            rad = PIN_R + (1.5 if hot else 0.0)
-            p.drawEllipse(pt, rad, rad)
-            if self.block.type in ("nport", "coupled"):
-                f = QFont(p.font())
-                f.setPointSizeF(6.5)
-                p.setFont(f)
-                p.setPen(QPen(col["dim"]))
-                left = pt.x() < base.x()
-                p.drawText(QRectF(base.x() + (3 if left else -27), base.y() - 14, 24, 12),
-                           (Qt.AlignmentFlag.AlignLeft if left else Qt.AlignmentFlag.AlignRight),
-                           name[1:])
+            self._paint_pin(p, name, pt, base, col)
         self._paint_labels(p, selected, col)
+
+    def show_pin_name(self, name: str) -> bool:
+        mode = self._scene.pin_names
+        return (mode == "all" or (mode == "selected" and self.isSelected())
+                or (mode == "selected" and f"{self.block.id}.{name}" in self._scene.probed_pins)
+                or self._hover_pin == name
+                or self._scene.highlighted_probe == f"{self.block.id}.{name}")
+
+    def _paint_pin(self, p: QPainter, name: str, pt: QPointF, base: QPointF,
+                   col: dict[str, QColor]) -> None:
+        ref = f"{self.block.id}.{name}"
+        hot = name == self._hover_pin or ref == self._scene.highlighted_probe
+        mapped = self._scene.probe_colours.get(ref)
+        ink = QColor(mapped) if mapped else col["accent"]
+        if hot or ref in self._scene.probed_pins:
+            p.setPen(QPen(ink if hot else col["sel"], 2.1 if hot else 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(pt, 9, 9)
+        is_dot = self._scene.layers["junctions"] and (self.block.id, name) in self._scene._dots
+        p.setPen(QPen(ink, 2 if mapped else 1.4))
+        p.setBrush(ink if hot or is_dot else col["bg"])
+        radius = PIN_R + (1.5 if hot else 0.5 if is_dot else 0.0)
+        p.drawEllipse(pt, radius, radius)
+        if not self.show_pin_name(name):
+            return
+        # Centre each name above its marker. Selected pins get a colour key
+        # large enough to read at typical bus-fit scales. Multi-row ports use
+        # the space in their own channel to avoid the preceding row of pins.
+        keyed = bool(mapped or hot or self.isSelected() or ref in self._scene.probed_pins)
+        font = QFont(p.font())
+        zoom = max(0.1, abs(p.transform().m11()))
+        inside = self.block.type == "coupled"
+        maximum = 16 if inside else 24 if keyed else 19
+        if self.block.type == "nport":
+            maximum = min(maximum, 17)  # clear the pin in the row above
+        font.setPixelSize(min(maximum, max(14, round((13 if keyed else 11) / zoom))))
+        font.setBold(True)
+        while QFontMetricsF(font).horizontalAdvance(name) > 25 and font.pixelSize() > 10:
+            font.setPixelSize(font.pixelSize() - 1)
+        p.setFont(font)
+        width = QFontMetricsF(font).horizontalAdvance(name)
+        box = QRectF(0, 0, max(20, width + 8), font.pixelSize() + 6)
+        if inside:
+            offset = box.width() * 0.5 + 9
+            box.moveCenter(QPointF(base.x() + math.copysign(offset, base.x() - pt.x()), pt.y()))
+        else:
+            box.moveCenter(pt - QPointF(0, 11 + box.height() * 0.5))
+        self._name_boxes[name] = box
+        if keyed:
+            fill = ink if mapped or hot else col["sel"]
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(fill)
+            p.drawRoundedRect(box, 5, 5)
+            brightness = 0.299 * fill.red() + 0.587 * fill.green() + 0.114 * fill.blue()
+            p.setPen(QColor("#111820" if brightness > 145 else "#ffffff"))
+        else:
+            p.setPen(col["dim"])
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, name)
 
     def _paint_labels(self, p: QPainter, selected: bool, col: dict[str, QColor]) -> None:
         # Pixel sizes are in scene units. Compensate for a zoomed-out
@@ -460,7 +563,8 @@ class BlockItem(QGraphicsObject):
         f.setPixelSize(size)
         # Computed summaries include delay in place of length. Keep length
         # visible when exploring how changes affect the simulation.
-        if (self.block.type == "tline" and self.block.p("definition") == "simple"
+        if (self._scene.layers["values"] and self.block.type == "tline"
+                and self.block.p("definition") == "simple"
                 and " mm" not in self.summary):
             mm = self.swept_length_mm
             length = f"{mm if mm is not None else self.block.p('length_mm'):g} mm"
@@ -468,14 +572,14 @@ class BlockItem(QGraphicsObject):
             p.setFont(f)
             p.drawText(self._body.adjusted(4, 0, -10, 0), Qt.AlignmentFlag.AlignCenter,
                        length)
-        if self.summary:
+        if self.display_summary():
             f.setPixelSize(size)
             f.setBold(False)
             p.setFont(f)
             p.setPen(QPen(col["dim"]))
             p.drawText(self._values, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
                        self._summary_label(QFontMetricsF(f)))
-        if self.badge:
+        if self.badge and self._scene.layers["badges"]:
             text, passed = self.badge
             ink = col["dim" if passed is None else "ok" if passed else "err"]
             f.setBold(True)
@@ -491,13 +595,13 @@ class BlockItem(QGraphicsObject):
     def _summary_label(self, metrics: QFontMetricsF) -> str:
         """Wrap at field boundaries so a value never loses its units.
         The full computed summary remains available in the tooltip."""
-        text = self.summary
+        text = self.display_summary()
         if self.block.type == "tline" and self.block.p("definition") != "touchstone":
             text = text.replace(" ohm", " Ω")
         width = self._values.width()
         if metrics.horizontalAdvance(text) <= width:
             return text
-        if not self.badge:
+        if not self.badge or not self._scene.layers["badges"]:
             parts = text.split(", ")
             for i in range(len(parts) - 1, 0, -1):
                 first, last = ", ".join(parts[:i]), ", ".join(parts[i:])
@@ -521,13 +625,18 @@ class BlockItem(QGraphicsObject):
         pin = self.pin_at(event.pos())
         if pin != self._hover_pin:
             self._hover_pin = pin
+            self._update_tip()
+            self._scene.pin_hovered.emit(f"{self.block.id}.{pin}" if pin else "")
             self.setCursor(Qt.CursorShape.CrossCursor if pin else Qt.CursorShape.SizeAllCursor)
             self.update()
         super().hoverMoveEvent(event)
 
     def hoverLeaveEvent(self, event) -> None:  # noqa: N802
-        self._hover_pin = None
-        self.update()
+        if self._hover_pin:
+            self._hover_pin = None
+            self._update_tip()
+            self._scene.pin_hovered.emit("")
+            self.update()
         super().hoverLeaveEvent(event)
 
     def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:  # noqa: N802
@@ -538,12 +647,19 @@ class BlockItem(QGraphicsObject):
             event.accept()
             return
         self._press_pos = QPointF(self.pos())
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._scene.block_pressed.emit(self.block.id)
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event: QGraphicsSceneMouseEvent) -> None:  # noqa: N802
-        super().mouseReleaseEvent(event)
         start = getattr(self, "_press_pos", None)
-        if start is not None and start != self.pos():
+        if start is None:
+            # The pin press bypassed QGraphicsItem. Its default release would
+            # select the body and discard the previous Shift-click probes.
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+        if start != self.pos():
             self._scene.blocks_moved.emit()
         self._press_pos = None
 
@@ -561,6 +677,7 @@ class WireItem(QGraphicsPathItem):
         self.width_ = width
         self.ok = ok
         self.emphasised = False
+        self.direction = 0
         self.setToolTip(plain(f"{a} — {b}"))
         self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         self.setZValue(0)
@@ -631,6 +748,23 @@ class WireItem(QGraphicsPathItem):
             p.setPen(QPen(c, 3.2 if active else 1.8,
                           Qt.PenStyle.SolidLine if self.ok else Qt.PenStyle.DashLine))
             p.drawPath(self.path())
+        if self.direction:
+            # Use a straight span only, away from the label/connection points.
+            path = self.path()
+            pts = [QPointF(path.elementAt(i).x, path.elementAt(i).y)
+                   for i in range(path.elementCount())]
+            if len(pts) > 1:
+                a, b = max(zip(pts, pts[1:], strict=False),
+                           key=lambda pair: (pair[1] - pair[0]).manhattanLength())
+                span = (b - a).manhattanLength()
+                if span >= 32:
+                    centre = (a + b) * 0.5
+                    step = (b - a) * (self.direction / span)
+                    perp = QPointF(-step.y(), step.x())
+                    p.setBrush(c)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.drawPolygon(QPolygonF([centre + step * 6, centre - step * 5 + perp * 5,
+                                            centre - step * 5 - perp * 5]))
         # A wire on one leg of a pair: say which, at the pair's end.
         for ref, at in ((self.a, 0.0), (self.b, 1.0)):
             leg = ref.rpartition(".")[2]
@@ -651,6 +785,9 @@ class SchematicScene(QGraphicsScene):
     """See the module docstring. Signals carry what changed; the window
     applies it to the topology and calls :meth:`sync`."""
 
+    pin_hovered = Signal(str)                     # physical probe ref, or "" on leave
+    pin_clicked = Signal(str, bool)               # physical probe ref, Shift held
+    block_pressed = Signal(str)
     wire_requested = Signal(str, str)              # pin ref, pin ref
     blocks_moved = Signal()
     delete_requested = Signal(list, list)          # block ids, wires (pairs)
@@ -664,6 +801,12 @@ class SchematicScene(QGraphicsScene):
         self.blocks: dict[str, BlockItem] = {}
         self.wires: list[WireItem] = []
         self.topo: Topology | None = None
+        self.pin_names = "all"
+        self.layers = {key: default for key, (_, default) in _LAYERS.items()}
+        self.probe_colours: dict[str, str] = {}
+        self.probed_pins: set[str] = set()
+        self.highlighted_probe = ""
+        self._pin_moved = False
         self._dots: set[tuple[str, str]] = set()
         self._taken: dict[float, list[tuple[float, float]]] = {}
         self._drag_from: tuple[BlockItem, str] | None = None
@@ -699,11 +842,94 @@ class SchematicScene(QGraphicsScene):
             if (a, c) in sel_wires:
                 w.setSelected(True)
         self.reroute()
+        if self.layers["directions"]:
+            self._directions()
         # Large imported buses can extend past the default panning area.
         bounds = self.itemsBoundingRect().adjusted(-200, -200, 200, 200)
         self.setSceneRect(self.sceneRect().united(bounds))
         self._highlight_selection()
         self.update()
+
+    def set_probe_colours(self, colours: dict[str, str]) -> None:
+        if colours != self.probe_colours:
+            self.probe_colours = dict(colours)
+            self.update()
+
+    def pin_probe_selection(self, probes: list[str]) -> None:
+        """An explicit probe is separate from Qt selection and cannot be deleted."""
+        selected = set(probes)
+        if selected != self.probed_pins:
+            self.probed_pins = selected
+            self.update()
+
+    def highlight_probe(self, probe: str) -> None:
+        if probe != self.highlighted_probe:
+            old = self.highlighted_probe
+            self.highlighted_probe = probe
+            for name in (old, probe):
+                block = self.blocks.get(name.partition(".")[0])
+                if block is not None:
+                    block.update()
+
+    def set_layer(self, key: str, enabled: bool) -> None:
+        self.layers[key] = enabled
+        if key == "directions":
+            self._directions()
+        elif key in ("values", "delays", "badges"):
+            for item in self.blocks.values():
+                item.refresh_layers()
+        self.update()
+
+    def _directions(self) -> None:
+        """Nominal travel away from the driver, independent of wire order.
+
+        Follow the two terminals of passive components and each separate
+        channel of a coupled line. Never assume an ordering of S-ports,
+        or a unique source for a multiply driven component.
+        """
+        for wire in self.wires:
+            wire.direction = 0
+        if not self.layers["directions"]:
+            return
+        adj: dict[str, set[str]] = {}
+        sources = set()
+
+        def join(a: str, b: str) -> None:
+            adj.setdefault(a, set()).add(b)
+            adj.setdefault(b, set()).add(a)
+
+        for bid, item in self.blocks.items():
+            block = item.block
+            if block.type == "driver" and block.p("enabled"):
+                sources.add(f"{bid}.out")
+            elif block.type in ("tline", "resistor", "capacitor", "inductor"):
+                join(f"{bid}.a", f"{bid}.b")
+            elif block.type == "coupled":
+                for i in range(1, len(item.pins) // 2 + 1):
+                    join(f"{bid}.a{i}", f"{bid}.b{i}")
+        for wire in self.wires:
+            if wire.ok and wire.a.count(".") == wire.b.count(".") == 1:
+                join(wire.a, wire.b)
+
+        depths: dict[str, int] = {}
+        while sources:
+            root = sources.pop()
+            depth = {root: 0}
+            queue = deque([root])
+            while queue:
+                parent = queue.popleft()
+                for child in adj.get(parent, ()):
+                    if child not in depth:
+                        depth[child] = depth[parent] + 1
+                        queue.append(child)
+            others = sources.intersection(depth)
+            if others:
+                sources.difference_update(others)
+            else:
+                depths.update(depth)
+        for wire in self.wires:
+            if wire.ok and wire.a in depths and wire.b in depths:
+                wire.direction = depths[wire.b] - depths[wire.a]
 
     def set_badges(self, badges: dict[str, tuple[str, bool | None]]) -> None:
         """Replace receiver annotations without changing selection or topology.
@@ -762,12 +988,6 @@ class SchematicScene(QGraphicsScene):
         p = painter
         col = _colours()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(col["accent"]))
-        for bid, pin in self._dots:
-            item = self.blocks.get(bid)
-            if item is not None:
-                p.drawEllipse(item.pin_scene_pos(pin), 4.5, 4.5)
         if self._drag_from is not None:
             self._draw_targets(p, col, *self._drag_from)
         if self._insert is not None:
@@ -814,6 +1034,8 @@ class SchematicScene(QGraphicsScene):
         rect = QRectF(rect)
         t = _T()
         p.fillRect(rect, QColor(t["bg"]))
+        if not self.layers["grid"]:
+            return
         p.setPen(QPen(QColor(t["gridline"]), 0))
         # Show the actual snap pitch when there is room for it, then thin
         # the grid as we zoom out instead of generating invisible points.
@@ -834,6 +1056,13 @@ class SchematicScene(QGraphicsScene):
             p.drawPoints(pts)
 
     # --- selection ---------------------------------------------------------------
+
+    def clear_for_probe(self) -> None:
+        """Clear the selection without sending an intermediate focus to the graph."""
+        if self.selectedItems():
+            with QSignalBlocker(self):
+                self.clearSelection()
+            self._highlight_selection()
 
     def _highlight_selection(self) -> None:
         """Follow a selected branch through lines up to its first junction.
@@ -884,6 +1113,7 @@ class SchematicScene(QGraphicsScene):
     def start_wire(self, item: BlockItem, pin: str) -> None:
         self._cancel_wire()
         self._drag_from = (item, pin)
+        self._pin_moved = False
         self._rubber = QGraphicsPathItem()
         pen = QPen(_colours()["sel"], 1.5, Qt.PenStyle.DashLine)
         self._rubber.setPen(pen)
@@ -899,9 +1129,17 @@ class SchematicScene(QGraphicsScene):
             self._rubber = None
             self.update()
 
+    def mousePressEvent(self, event: QGraphicsSceneMouseEvent) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and not self.items(event.scenePos()):
+            self.block_pressed.emit("")
+        super().mousePressEvent(event)
+
     def mouseMoveEvent(self, event: QGraphicsSceneMouseEvent) -> None:  # noqa: N802
         if self._drag_from is not None and self._rubber is not None:
             item, pin = self._drag_from
+            delta = event.screenPos() - event.buttonDownScreenPos(Qt.MouseButton.LeftButton)
+            if delta.manhattanLength() >= QApplication.startDragDistance():
+                self._pin_moved = True
             a = item.pin_scene_pos(pin)
             b = event.scenePos()
             self._target = self.pin_near(b)
@@ -934,7 +1172,10 @@ class SchematicScene(QGraphicsScene):
             target = self.pin_near(event.scenePos())
             # Let the scene release its mouse grab before the topology changes.
             super().mouseReleaseEvent(event)
-            if target is not None and target != (item.block.id, pin):
+            if not self._pin_moved and item.pin_at(item.mapFromScene(event.scenePos())) == pin:
+                additive = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+                self.pin_clicked.emit(f"{item.block.id}.{pin}", additive)
+            elif target is not None and target != (item.block.id, pin):
                 self.wire_requested.emit(f"{item.block.id}.{pin}", f"{target[0]}.{target[1]}")
             return
         super().mouseReleaseEvent(event)
@@ -1064,6 +1305,7 @@ class SchematicView(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self.setAcceptDrops(True)
+        self._canvas = scene
         self._pan: QPointF | None = None
         self._space = False
         self._auto_fit = False
@@ -1074,6 +1316,135 @@ class SchematicView(QGraphicsView):
         # Where a left press landed, so a rubber band can tell which way it
         # is being dragged (see :meth:`_band_mode`).
         self._band_from: QPointF | None = None
+        self._build_controls()
+        self.set_mode("Draft")
+
+    def _build_controls(self) -> None:
+        # Child of the viewport: never exported or transformed with the drawing.
+        self.controls = QFrame(self.viewport())
+        self.controls.setObjectName("canvasControls")
+        row = QHBoxLayout(self.controls)
+        row.setContentsMargins(4, 4, 4, 4)
+        row.setSpacing(2)
+
+        def button(label: str, tip: str) -> QToolButton:
+            b = QToolButton()
+            b.setText(label)
+            b.setToolTip(plain(tip))
+            b.setAccessibleName(tip)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            row.addWidget(b)
+            return b
+
+        self.zoom_out = button("−", "Zoom out")
+        self.zoom_out.clicked.connect(lambda: self._zoom(1 / 1.15))
+        self.zoom_box = QSpinBox()
+        self.zoom_box.setAccessibleName("Schematic zoom percentage")
+        self.zoom_box.setToolTip("Type a scale and press Enter")
+        self.zoom_box.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.zoom_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.zoom_box.setKeyboardTracking(False)
+        self.zoom_box.setRange(1, 600)
+        self.zoom_box.setSuffix("%")
+        self.zoom_box.setValue(100)
+        self.zoom_box.valueChanged.connect(self._zoom_to)
+        row.addWidget(self.zoom_box)
+        self.zoom_in = button("+", "Zoom in")
+        self.zoom_in.clicked.connect(lambda: self._zoom(1.15))
+        self.fit_button = button("Fit", "Fit schematic (Home)")
+        self.fit_button.clicked.connect(self.fit)
+        self.pan_button = button("Pan", "Pan with left drag. Press again to resume editing.")
+        self.pan_button.setCheckable(True)
+        self.pan_button.toggled.connect(self._set_pan)
+        self.display_button = button("Display", "Pin names and schematic layers")
+        self.display_menu = QMenu(self.display_button)
+        self.display_button.setMenu(self.display_menu)
+        self.display_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        # Some Windows styles draw QMenu sections as an unlabelled line.
+        self.pin_section = self.display_menu.addAction("Pin names")
+        self.pin_section.setEnabled(False)
+        group = QActionGroup(self.display_menu)
+        self.pin_actions = {}
+        for key, label in (("off", "Off (hover only)"), ("selected", "Selected"), ("all", "All")):
+            action = self.display_menu.addAction(label)
+            action.setCheckable(True)
+            group.addAction(action)
+            action.triggered.connect(lambda _, k=key: self._set_pin_names(k))
+            self.pin_actions[key] = action
+        self.display_menu.addSeparator()
+        self.display_menu.addAction("Show").setEnabled(False)
+        self.layer_actions = {}
+        for key, (label, default) in _LAYERS.items():
+            action = self.display_menu.addAction(label)
+            action.setCheckable(True)
+            enabled = prefs._load_bool(_DISPLAY + key, default)
+            action.setChecked(enabled)
+            self._canvas.set_layer(key, enabled)
+            action.toggled.connect(lambda value, k=key: self._toggle_layer(k, value))
+            self.layer_actions[key] = action
+        themed_style(self.controls, lambda t: (
+            f"QFrame#canvasControls {{ background: {t['bg_alt']}; border: 1px solid {t['border']};"
+            " border-radius: 7px; }"
+            f"QToolButton {{ color: {t['fg']}; padding: 4px 7px; background: transparent;"
+            " border: none; border-radius: 4px; min-width: 14px; }"
+            f"QToolButton:hover {{ background: {t['bg_hover_strong']}; }}"
+            f"QToolButton:checked {{ background: {t['bg_selection']}; color: {t['fg_strong']}; }}"
+            "QToolButton::menu-indicator { image: none; width: 0px; }"
+            f"QSpinBox {{ border: none; background: {t['bg_input']}; border-radius: 4px;"
+            " padding: 3px; min-width: 48px; }"
+        ))
+        self._position_controls()
+
+    def _position_controls(self) -> None:
+        self.controls.adjustSize()
+        self.controls.move(max(0, self.viewport().width() - self.controls.width() - 10),
+                           max(0, self.viewport().height() - self.controls.height() - 10))
+
+    def set_mode(self, mode: str) -> None:
+        """Pin names are chosen per workspace. Other layers are shared."""
+        self._mode = mode
+        self.pin_section.setText(f"Pin names · {mode}")
+        choices = ("selected", "all", "off") if mode == "Draft" else ("all", "selected", "off")
+        value = prefs._load_choice(_DISPLAY + "pins/" + mode, choices)
+        self.pin_actions[value].setChecked(True)
+        self._canvas.pin_names = value
+        self._canvas.update()
+
+    def _set_pin_names(self, value: str) -> None:
+        prefs._save(_DISPLAY + "pins/" + self._mode, value)
+        self._canvas.pin_names = value
+        self._canvas.update()
+
+    def _toggle_layer(self, key: str, enabled: bool) -> None:
+        prefs._save(_DISPLAY + key, enabled)
+        self._canvas.set_layer(key, enabled)
+        self.refit()
+
+    def _set_pan(self, enabled: bool) -> None:
+        self.setInteractive(not enabled)
+        if enabled:
+            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.viewport().unsetCursor()
+
+    def _zoom(self, factor: float) -> None:
+        current = self.transform().m11() * 100
+        target = round(current * factor)
+        if target == round(current):
+            target += 1 if factor > 1 else -1
+        self._zoom_to(target)
+
+    def _zoom_to(self, percent: int) -> None:
+        self._manual_view()
+        centre = self.mapToScene(self.viewport().rect().center())
+        scale = min(600, max(1, percent)) / 100
+        self.setTransform(QTransform.fromScale(scale, scale))
+        self.centerOn(centre)
+        self._sync_zoom()
+
+    def _sync_zoom(self) -> None:
+        with QSignalBlocker(self.zoom_box):
+            self.zoom_box.setValue(round(self.transform().m11() * 100))
 
     def _band_mode(self, pos: QPointF) -> Qt.ItemSelectionMode:
         """The rubber band's selection test for a drag now at *pos*: every
@@ -1090,12 +1461,13 @@ class SchematicView(QGraphicsView):
         if (s > 0.15 or f > 1) and s < 6:
             self._manual_view()
             self.scale(f, f)
+            self._sync_zoom()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.MiddleButton or (
-                self._space and event.button() == Qt.MouseButton.LeftButton):
+                (self._space or self.pan_button.isChecked()) and event.button() == Qt.MouseButton.LeftButton):
             self._pan = event.position()
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton:
@@ -1120,13 +1492,25 @@ class SchematicView(QGraphicsView):
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if self._pan is not None:
             self._pan = None
-            self.unsetCursor()
+            self._set_pan(self.pan_button.isChecked())
             return
         if event.button() == Qt.MouseButton.LeftButton:
             self._band_from = None
         super().mouseReleaseEvent(event)
 
+    def event(self, event) -> bool:
+        if (event.type() == QEvent.Type.ShortcutOverride and event.key() == Qt.Key.Key_Escape
+                and (self.pan_button.isChecked() or self._canvas._drag_from is not None)):
+            # Escape cancels this gesture before the window's Stop shortcut.
+            event.accept()
+            return True
+        return super().event(event)
+
     def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape and self.pan_button.isChecked():
+            self.pan_button.setChecked(False)
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Space and not event.isAutoRepeat():
             self._space = True
         elif event.key() == Qt.Key.Key_Home:
@@ -1144,6 +1528,7 @@ class SchematicView(QGraphicsView):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self._position_controls()
         self.refit()
 
     def refit(self) -> None:
@@ -1160,11 +1545,15 @@ class SchematicView(QGraphicsView):
         view = self.maximumViewportSize()
         width = view.width() - self.verticalScrollBar().sizeHint().width()
         height = view.height() - self.horizontalScrollBar().sizeHint().height()
+        # Reserve a strip for navigation, even for a deep branching circuit.
+        footer = self.controls.height() + 12
+        height -= footer
         if width <= 0 or height <= 0:
             return
         scale = min(1.6, width / (rect.width() + 54), height / (rect.height() + 54))
         self.setTransform(QTransform.fromScale(scale, scale))
-        self.centerOn(rect.center())
+        self.centerOn(rect.center() + QPointF(0, footer / (2 * scale)))
+        self._sync_zoom()
 
 
 def render_png(topo: Topology, summaries: dict[str, str] | None = None,

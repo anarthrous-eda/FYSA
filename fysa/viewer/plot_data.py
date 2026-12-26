@@ -1,6 +1,7 @@
 """Sample coordinates used for drawing, cursor measurements and data export."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -38,6 +39,29 @@ class Trace:
         if i and x - self.x[i - 1] <= self.x[i] - x:
             i -= 1
         return float(self.y[i])
+
+    def distance_px(self, x: float, y: float, sx: float, sy: float, radius: float) -> float:
+        """Distance to a continuous waveform on linear axes, within a pick radius.
+
+        Work in display pixels so steep edges are as easy to hit as plateaus,
+        and search only segments inside the pointer's horizontal neighbourhood.
+        """
+        dx = radius / sx
+        if self.ends is not None or not len(self.x) or x + dx < self.x[0] or x - dx > self.x[-1]:
+            return math.inf
+        lo = max(0, int(self.x.searchsorted(x - dx)) - 1)
+        hi = int(self.x.searchsorted(x + dx, side="right")) + 1
+        ys = self.y[lo:hi]
+        if not len(ys) or ys.min() > y + radius / sy or ys.max() < y - radius / sy:
+            return math.inf
+        # Nearest point on each segment, including endpoints. Skip NaN gaps.
+        px, py = (self.x[lo:hi] - x) * sx, (ys - y) * sy
+        vx, vy = np.diff(px), np.diff(py)
+        denom = vx * vx + vy * vy
+        dot = -(px[:-1] * vx + py[:-1] * vy)
+        t = np.divide(dot, denom, out=np.zeros_like(dot), where=denom > 0).clip(0, 1)
+        distances = np.hypot(px[:-1] + vx * t, py[:-1] + vy * t)
+        return float(np.min(distances, where=np.isfinite(distances), initial=math.inf))
 
     def extreme(self, maximum: bool, bounds: tuple[float, float] | None = None) -> Point | None:
         """Search the samples, including partially visible constant sections."""

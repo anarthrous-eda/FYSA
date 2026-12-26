@@ -181,8 +181,8 @@ with `python FYSA.py gui --whatif multidrop` or `FYSA-WhatIf.cmd` on Windows.
 1. **Draft.** Open *Blocks* to drag symbols onto the canvas. Wire pins by
    dragging from pin to pin. Three or more pins form a multi-drop junction.
    Drop a series component on a highlighted single-ended wire to insert it.
-2. **Set it up.** Select a symbol to edit a number in the strip above the
-   canvas. Press Enter to apply a value with units (`2.5 in`, `1.2 ns`).
+2. **Set it up.** Select a symbol to edit its values above the canvas.
+   Drag a number horizontally or type a value with units and press Enter.
    Double-click the symbol for the full Inspector. For an IBIS buffer,
    *Choose IBIS Model…* opens the file and lists its models: type words to
    narrow them (`lvds 1.3`, `hstl12 40`). The details pane says what FYSA
@@ -193,22 +193,21 @@ with `python FYSA.py gui --whatif multidrop` or `FYSA-WhatIf.cmd` on Windows.
    the nonlinear buffers in time; use it where clamps conduct (Live warns).
    Choose a corner or all three; the ⇄ button beside any number sweeps it.
    *Stimulus…* sets a PRBS, clock, step or bit pattern.
-4. **Probe.** Select a block or wire to isolate its signals. Clear the
-   selection to restore the manual probe list. *Table* shows pass / fail
-   per receiver, with margins to its
-   thresholds, eye height and width, levels, overshoot, flight and rise
-   time. Click a row to pick that run out on the plots. *Waveforms*: tick
-   any pin or die pad. *Eye*: one receiver, one run. *File > Export Report*
-   (Ctrl+P) writes the schematic, setup, table, waveforms and eyes as PDF or
+4. **Probe.** Select a line to see both ends in *Measurements*. The pin
+   labels match the waveform colours. Hover either to find the other.
+   Click a pin to probe it and Shift-click to add or remove another.
+   Change pin names in *Display* beside *Fit* on the canvas. Search
+   *Signals* to keep specific waveforms visible across selections.
+   *Table* shows receiver verdicts and margins. Click a row to select
+   the run. *Eye* shows one receiver at a time. Use *File > Export Report*
+   (Ctrl+P) to save the schematic, setup, table, waveforms and eyes as PDF or
    HTML.
 5. **Compare.** Pin a completed simulation as A. Edit the design and compare
    the new B waveforms and receiver margins against the reference. A stays
    in this window until cleared, replaced or a different topology opens.
 
-The What-if window has board mode's tab strip: *Schematic* (the editor and
-results), *Messages* (the log, with the topology's problems and each run's
-notes), *Settings* (What-if's own: engine, corner, time step, stimulus,
-IBIS-AMI, Live re-runs, the IBIS index cache) and *Help* (F1).
+Use **Ctrl+1** to return to the schematic, **Ctrl+2** for Messages,
+**Ctrl+3** for Settings and **F1** for Help.
 
 More to try:
 

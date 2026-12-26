@@ -4,10 +4,10 @@ from __future__ import annotations
 from html import escape
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+    QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
     QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -277,6 +277,53 @@ class Inspector(QScrollArea):
                         f'<td align="right" style="color:{colour}">{val}</td></tr>')
         self.readings.setText('<table width="100%" cellspacing="2">' + "".join(rows) + "</table>")
 
+
+class TraceGestures(QObject):
+    """One filter per legend. Rebuilding its buttons cancels pending clicks."""
+
+    hovered = Signal(int)
+    solo = Signal(int)
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.pending: QToolButton | None = None
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.timeout.connect(self._activate)
+
+    def watch(self, button: QToolButton, index: int) -> None:
+        button.setProperty("traceIndex", index)
+        button.installEventFilter(self)
+
+    def cancel(self) -> None:
+        self.timer.stop()
+        self.pending = None
+
+    def _activate(self) -> None:
+        button, self.pending = self.pending, None
+        if button is not None:
+            button.click()
+
+    def eventFilter(self, button, event) -> bool:  # noqa: N802
+        kind = event.type()
+        if kind == QEvent.Type.Enter:
+            self.hovered.emit(button.property("traceIndex"))
+        elif kind == QEvent.Type.Leave:
+            self.hovered.emit(-1)
+        elif kind == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton:
+            self.cancel()
+            button.setDown(False)
+            self.solo.emit(button.property("traceIndex"))
+            return True
+        elif (kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton
+              and button.isDown() and button.rect().contains(event.position().toPoint())):
+            # Toggling immediately would replace the button before a double click.
+            button.setDown(False)
+            self.pending = button
+            self.timer.start(QApplication.doubleClickInterval())
+            return True
+        return False
 
 
 class GraphCanvas(FigureCanvasQTAgg):

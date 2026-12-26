@@ -3,17 +3,21 @@ from __future__ import annotations
 
 import os
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from fysa.prelayout.run import Case, CaseResult, Probe
 from fysa.prelayout.templates import cmos, lvds, multidrop
 from fysa.prelayout.topology import Sweep
 from fysa.viewer.prelayout import settings_tab
+from fysa.viewer.prelayout.measurements import crossing_delay, measure_pin
 from fysa.viewer.prelayout.window import PrelayoutWindow
 
 
@@ -47,7 +51,7 @@ def test_live_compare_from_canvas_and_back(win):
     win.scene.select_block("S2")
     assert bar.edit.param.currentData() == "length_mm"
     assert win.receiver_panel.active == "U3"
-    assert win.results.focus == ["S2.a", "U3.in"]
+    assert win.results.focus == ["S2.a", "S2.b"]  # always match physical pin names
     bar.edit.value.setText("0.3 m")
     QTest.keyClick(bar.edit.value, Qt.Key.Key_Return)
     assert win.topo.block("S2").p("length_mm") == pytest.approx(300)
@@ -167,3 +171,113 @@ def test_template_launcher():
     assert args.whatif == "multidrop" and args.design is None
     with pytest.raises(SystemExit):
         build_parser().parse_args(["gui", "other.whatif", "--whatif", "multidrop"])
+
+
+def test_t3_pin_names_match_graph_and_measurements(win, app):
+    assert win.wait_idle()
+    scene = win.scene
+    app.processEvents()
+    inspector_pos = win.workspace.inspector.pos()
+    scene.select_block("T3")
+    app.processEvents()
+    assert win.workspace.inspector.pos() == inspector_pos
+    panel = win.pin_panel
+    plot = win.results.wave_plot
+    plot.canvas.draw()
+    assert win.inspector_pane.currentWidget() is panel
+    assert panel.refs == win.results.focus == ["T3.a", "T3.b"]
+    case = win.result.cases[0]
+    for col, ref in enumerate(panel.refs, 1):
+        header = panel.table.horizontalHeaderItem(col)
+        assert header.text() == ref
+        colour = scene.probe_colours[ref]
+        assert header.foreground().color().name() == colour.lower() == plot.trace_colour(col - 1).lower()
+        assert panel.table.item(0, col).text() == f"{case.probes[ref].v.max():.4g} V"
+    assert case.line_delays_s["T3"] * 1e12 == pytest.approx(253.2, abs=0.1)
+    assert "253.2 ps" in win.workspace.edit.delay.text() and "253.2 ps" in panel.delay.text()
+    vp = win.view.viewport()
+    a, b = [win.view.mapFromScene(scene.blocks["T3"].pin_scene_pos(pin)) for pin in ("a", "b")]
+    QTest.mouseMove(vp, a)
+    assert plot._highlighted == {0}
+    QTest.mouseMove(vp, QPoint(15, 15))
+    assert not plot._highlighted
+    label = plot.key.widgetForAction(plot.key.actions()[1])
+    QTest.mouseMove(label, label.rect().center())
+    assert scene.highlighted_probe == "T3.b"
+    app.sendEvent(label, QEvent(QEvent.Type.Leave))
+    assert not scene.highlighted_probe
+
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, pos=a)
+    assert win.results.focus == ["T3.a"] and scene.probed_pins == {"T3.a"}
+    assert not scene.selectedItems()
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, b)
+    assert panel.refs == ["T3.a", "T3.b"]
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, a)
+    assert panel.refs == ["T3.b"] and win.results.focus == ["T3.b"]
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, pos=QPoint(15, 15))
+    assert not panel.refs and not win.results.focus and not scene.probed_pins
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=a)
+    assert scene._rubber is not None
+    QTest.keyClick(win.view, Qt.Key.Key_Escape)
+    assert scene._rubber is None
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=b)
+    win.view.pan_button.click()
+    QTest.keyClick(win.view, Qt.Key.Key_Escape)
+    assert win.view.isInteractive() and not win.results.focus
+    assert win.undo.count() == 0
+
+
+def test_contextual_controls_and_navigation(win, app):
+    assert win.wait_idle()
+    win.scene.select_block("T3")
+    edit = win.workspace.edit
+    assert [f.param.key for f in edit.fields if f.param] == ["length_mm", "z0_ohm", "eps_eff"]
+    field = edit.fields[1]
+    p = field.rect().center()
+    end = p + QPoint(18, 0)
+    QTest.mousePress(field, Qt.MouseButton.LeftButton, pos=p)
+    QTest.mouseMove(field, end)
+    assert win.undo.count() == 0
+    QTest.mouseRelease(field, Qt.MouseButton.LeftButton, pos=end)
+    assert win.undo.count() == 1 and win.topo.block("T3").p("z0_ohm") == 53
+    assert win.wait_idle()
+    field.setFocus()
+    app.processEvents()
+    event = QWheelEvent(p, field.mapToGlobal(p), QPoint(), QPoint(0, 120), Qt.MouseButton.NoButton,
+                        Qt.KeyboardModifier.ShiftModifier, Qt.ScrollPhase.ScrollUpdate, False)
+    app.sendEvent(field, event)
+    assert win.topo.block("T3").p("z0_ohm") == pytest.approx(53.1)
+    assert win.wait_idle()
+    field.selectAll()
+    QTest.keyClicks(field, "75")
+    QTest.keyClick(field, Qt.Key.Key_Escape)
+    assert field.text() == "53.1"
+    win.undo.undo()
+    assert win.topo.block("T3").p("z0_ohm") == 53
+    assert win.wait_idle()
+    win.scene.select_block("U2")
+    assert win.inspector_pane.currentWidget() is win.receiver_panel
+    assert edit.param.currentData() == "c_in_pf"
+    win.scene.select_block("U1")
+    assert edit.param.currentData() == "v_high_v"
+    win.workspace.pages[2].click()
+    assert win.tabs.currentIndex() == win._tab_settings and not edit.isVisible()
+    QTest.keyClick(win, Qt.Key.Key_1, Qt.KeyboardModifier.ControlModifier)
+    assert win.tabs.currentIndex() == win._tab_schematic and edit.isVisible()
+
+
+def test_pin_rise_and_crossing_delay():
+    samples = np.arange(400)
+    va = np.clip((samples - 100) / 10, 0, 1)
+    vb = np.clip((samples - 130) / 10, 0, 1)
+    case = CaseResult(Case("typ"), t=samples * 1e-12, ui_s=150e-12, line_delays_s={"T": 29e-12},
+                      probes={"T.a": Probe("T.a", va), "T.b": Probe("T.b", vb)})
+    pins = {ref: measure_pin(case, ref) for ref in case.probes}
+    assert pins["T.a"].rise * 1e12 == pytest.approx(6)
+    assert pins["T.a"].overshoot == 0
+    assert crossing_delay(case, "T", pins) * 1e12 == pytest.approx(30)
+    vb[142:148] = 0  # ringback makes the capture ambiguous
+    assert np.isnan(crossing_delay(case, "T", pins))
+    vb[:] = 0
+    pins["T.b"] = measure_pin(case, "T.b")
+    assert np.isnan(pins["T.b"].rise) and np.isnan(crossing_delay(case, "T", pins))

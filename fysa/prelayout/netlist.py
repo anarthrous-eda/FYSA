@@ -120,6 +120,7 @@ class Netlist:
     #: Touchstone data above this frequency is held at its last point
     f_data_max: float | None = None
     line_summaries: dict[str, str] = field(default_factory=dict)
+    line_delays_s: dict[str, float] = field(default_factory=dict)
 
 
 class _Nodes:
@@ -260,6 +261,7 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
         probe(f"{b.id}.b", bb)
         lm = line_model(b, topo.resolve)
         net.line_summaries[b.id] = lm.summary
+        net.line_delays_s[b.id] = lm.delay_s
         net.delay_total_s += lm.delay_s
         if lm.network is not None:
             order = [*a, *bb]
@@ -282,6 +284,7 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
             probe(f"{b.id}.a{i + 1}", [near[i]])
             probe(f"{b.id}.b{i + 1}", [far[i]])
         net.line_summaries[b.id] = lm.summary
+        net.line_delays_s[b.id] = lm.delay_s
         net.delay_total_s += lm.delay_s
         assert lm.L is not None and lm.C is not None
         c.add_mtl(near, far, lm.L, lm.C, lm.length_m, r_per_m=lm.r_fn, g_per_m=lm.g_fn,

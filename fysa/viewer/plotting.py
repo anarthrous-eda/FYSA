@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import csv
 import math
+from copy import copy
 from functools import partial
 
 import numpy as np
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
 from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import (
@@ -22,7 +24,7 @@ from fysa.viewer import prefs
 from fysa.viewer.fypa_copies.theme import _T, current_theme_mode
 from fysa.viewer.plain_text import plain
 from fysa.viewer.plot_controls import (
-    CursorButton, ElidedLabel, GraphCanvas, Inspector, RouteStrip, swatch, tool_icon,
+    CursorButton, ElidedLabel, GraphCanvas, Inspector, RouteStrip, TraceGestures, swatch, tool_icon,
 )
 from fysa.viewer.plot_data import Grid, Point, Trace, number, quantity
 
@@ -32,10 +34,15 @@ class PlotCanvas(QWidget):
 
     probe = Signal(float)
     probeLeft = Signal()
+    trace_hovered = Signal(int)  # index into traces, or -1 on leave
+    trace_double_clicked = Signal(int)
+    traces_changed = Signal()
     PAGE = 4
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, *, whatif: bool = False) -> None:
         super().__init__(parent)
+        self._whatif = whatif
+        self._hover_index = -1
         self.setObjectName("workbench")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -57,6 +64,8 @@ class PlotCanvas(QWidget):
                             ("figure_leave_event", self._leave), ("key_press_event", self._key)):
             self.canvas.mpl_connect(event, slot)
         self.canvas.mpl_connect("draw_event", lambda _event: self.strip.update())
+        if whatif:
+            self.canvas.mpl_connect("draw_event", self._draw_hover)
 
     @property
     def colours(self):
@@ -99,6 +108,10 @@ class PlotCanvas(QWidget):
         self.tools = QToolBar()
         self.key = QToolBar()
         self.key.setObjectName("traceKey")
+        self._gestures = TraceGestures(self.key) if self._whatif else None
+        if self._gestures:
+            self._gestures.hovered.connect(self._hover)
+            self._gestures.solo.connect(self.solo_trace)
         for bar in (self.tools, self.key):
             bar.setIconSize(QSize(17, 17))
             bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -108,7 +121,7 @@ class PlotCanvas(QWidget):
         self.split.setCheckable(True)
         self.split.setToolTip("Give visible traces separate axes with a shared cursor")
         self.split.triggered.connect(self._split)
-        self.dual = self.tools.addAction("A/B")
+        self.dual = self.tools.addAction("Cursors" if self._whatif else "A/B")
         self.dual.setCheckable(True)
         self.dual.setToolTip("Measure the difference between two cursors")
         self.dual.triggered.connect(self._dual)
@@ -121,8 +134,8 @@ class PlotCanvas(QWidget):
             action.triggered.connect(slot)
             self._icons.append((icon, action))
         self.panel = QToolButton()
-        self.panel.setText("Inspector")
-        self.panel.setAccessibleName("Inspector")
+        self.panel.setText("Plot settings" if self._whatif else "Inspector")
+        self.panel.setAccessibleName(self.panel.text())
         self.panel.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.panel.setToolTip("Cursor measurements, peaks, feature jumps and trace selection")
         self.panel.setCheckable(True)
@@ -289,6 +302,11 @@ class PlotCanvas(QWidget):
         self._present = False
         self.traces: list[Trace] = []
         self.hidden: set[int] = set()
+        self._solo: tuple[int, set[int], int] | None = None
+        self._trace_lines: dict[int, Line2D] = {}
+        self._highlighted: set[int] = set()
+        self._background = None
+        self._hover(-1)
         self.grids: list[Grid] = []
         self.landmarks: list[tuple[str, float]] = []
         self.metrics: list[str] = []
@@ -311,6 +329,8 @@ class PlotCanvas(QWidget):
         self.strip.hide()
 
     def _clear_key(self) -> None:
+        if self._gestures:
+            self._gestures.cancel()
         for action in self.key.actions():
             action.deleteLater()
         self.key.clear()
@@ -329,6 +349,7 @@ class PlotCanvas(QWidget):
         self.panel.hide()
         self.inspector.hide()
         self._restyle()
+        self.traces_changed.emit()
 
     def _begin(self, title, x_label, x_unit, y_label, unit, metrics, landmarks) -> None:
         self._reset()
@@ -377,6 +398,10 @@ class PlotCanvas(QWidget):
         start = self._page * self.PAGE
         groups = [[s] for s in shown[start:start + self.PAGE]] if split else [shown]
         self._groups = groups
+        self._hover(-1)
+        self._background = None
+        self._trace_lines.clear()
+        indices = {tr: i for i, tr in enumerate(self.traces)} if self._whatif else {}
         self._new_axes(len(groups))
         palette = self.colours
         for ax, traces in zip(self._axes, groups, strict=True):
@@ -396,9 +421,11 @@ class PlotCanvas(QWidget):
                     self._harmonics(ax, tr, colour)
                 else:
                     x, y = tr.coordinates()
-                    ax.plot(x, y, tr.style, color=colour, label=tr.name,
-                            alpha=tr.alpha, lw=2.0 if tr.emphasis else 1.45,
-                            zorder=4 if tr.emphasis else 3)
+                    line, = ax.plot(x, y, tr.style, color=colour, label=tr.name,
+                                    alpha=tr.alpha, lw=2.0 if tr.emphasis else 1.45,
+                                    zorder=4 if tr.emphasis else 3)
+                    if self._whatif:
+                        self._trace_lines[indices[tr]] = line
             if split:
                 tr = traces[0]
                 name = tr.name if len(tr.name) <= 40 else tr.name[:18] + "…" + tr.name[-20:]
@@ -417,6 +444,7 @@ class PlotCanvas(QWidget):
             self.axes().set_xlim(*xlim)
             self.nav.push_current()
         self._ready(initial=not keep)
+        self.traces_changed.emit()
 
     def _harmonics(self, ax, tr, colour) -> None:
         # A zero bin needs a display floor on a logarithmic axis. Never
@@ -438,6 +466,73 @@ class PlotCanvas(QWidget):
 
     def _colour(self, tr: Trace) -> str:
         return self.colours.colours[tr.colour % len(self.colours.colours)]
+
+    def trace_colour(self, index: int) -> str:
+        """Look up a trace by its original index, including hidden traces."""
+        return self._colour(self.traces[index])
+
+    def _hit_trace(self, ev) -> int:
+        if self.nav.mode or ev.inaxes not in self._axes or ev.xdata is None or ev.ydata is None:
+            return -1
+        ax = ev.inaxes
+        sx = ax.bbox.width / abs(np.ptp(ax.get_xlim()))
+        sy = ax.bbox.height / abs(np.ptp(ax.get_ylim()))
+        best, distance = -1, 6.0 * self.canvas.device_pixel_ratio
+        for index, line in self._trace_lines.items():
+            if line.axes is ax:
+                d = self.traces[index].distance_px(ev.xdata, ev.ydata, sx, sy, distance)
+                if d <= distance:  # prefer the last (topmost) trace at a crossing
+                    best, distance = index, d
+        return best
+
+    def _hover(self, index: int) -> None:
+        if self._hover_index != index:
+            self._hover_index = index
+            self.set_hovered_traces([index] if index >= 0 else [])
+            self.trace_hovered.emit(index)
+
+    def set_hovered_traces(self, indices: list[int]) -> None:
+        """Highlight a schematic pin's traces without moving cursors or redrawing axes."""
+        shown = self._trace_lines.keys() & set(indices)
+        if shown == self._highlighted:
+            return
+        self._highlighted = shown
+        if self._background is not None:
+            self.canvas.restore_region(self._background)
+        if getattr(self.canvas, "renderer", None) is not None:
+            self._draw_hover()
+            self.canvas.update()
+
+    def _draw_hover(self, event=None) -> None:
+        # Cache only while hovering. A draw event after resize or zoom replaces
+        # the old pixels. Draw copies so exports and the actual lines are unchanged.
+        self._background = None
+        if self.canvas.is_saving() or not self._highlighted:
+            return
+        self._background = self.canvas.copy_from_bbox(self.figure.bbox)
+        for index in self._highlighted:
+            if index in self._trace_lines:
+                line = copy(self._trace_lines[index])
+                line.set_linewidth(line.get_linewidth() + 2.0)
+                line.set_alpha(1.0)
+                if line.axes is not None:
+                    line.axes.draw_artist(line)
+
+    def solo_trace(self, index: int) -> None:
+        """Solo or restore without losing the previous split page or hidden traces."""
+        if not 0 <= index < len(self.traces):
+            return
+        if self._solo and self._solo[0] == index:
+            _, self.hidden, self._page = self._solo
+            self._solo = None
+        else:
+            _, hidden, page = self._solo or (index, self.hidden, self._page)
+            self._solo = (index, hidden, page)
+            self.hidden = set(range(len(self.traces))) - {index}
+            self._page = 0
+        self._jumps = {k: hit for k, hit in self._jumps.items() if hit[0] in self.visible}
+        self._lines(keep=True)
+        self.trace_double_clicked.emit(index)
 
     def set_field(self, title, section, solution, metrics=()) -> None:
         from fysa.viewer.field_plot import FieldLayers, draw_field
@@ -522,7 +617,13 @@ class PlotCanvas(QWidget):
             label = tr.name if len(tr.name) <= 30 else tr.name[:14] + "…" + tr.name[-12:]
             colour = self.colours.grid if i in self.hidden else self._colour(tr)
             a = self.key.addAction(swatch(colour, tr.style), label.replace("&", "&&"))
-            a.setToolTip(plain(f"Show or hide {tr.name}"))
+            tip = f"Show or hide {tr.name}"
+            if self._gestures:
+                tip += "\nDouble-click to solo this trace or restore the previous selection."
+                button = self.key.widgetForAction(a)
+                if isinstance(button, QToolButton):
+                    self._gestures.watch(button, i)
+            a.setToolTip(plain(tip))
             a.setCheckable(True)
             a.setChecked(i not in self.hidden)
             if i in self.hidden:
@@ -619,6 +720,7 @@ class PlotCanvas(QWidget):
         else:
             self._build_key()
             return
+        self._solo = None
         self._lines(keep=True)
 
     def _split(self, checked: bool) -> None:
@@ -776,6 +878,8 @@ class PlotCanvas(QWidget):
         self._dragging = False
 
     def _move(self, ev) -> None:
+        if self._whatif and self._trace_lines:
+            self._hover(self._hit_trace(ev))
         if (not self._present or self.nav.mode or ev.inaxes not in self._axes
                 or ev.xdata is None or ev.ydata is None
                 or (self.pin.isChecked() and not self._dragging)):
@@ -796,6 +900,7 @@ class PlotCanvas(QWidget):
         self._notify()
 
     def _leave(self, _ev) -> None:
+        self._hover(-1)
         if not self.pin.isChecked() and self.route:
             self.probeLeft.emit()
 

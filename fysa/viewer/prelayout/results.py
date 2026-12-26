@@ -24,24 +24,28 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
+    QLineEdit,
+    QMenu,
     QPushButton,
     QSplitter,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from fysa.atomic_write import write_text
 from fysa.prelayout.run import CaseResult, Probe, RunResult
+from fysa.viewer import prefs
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
 from fysa.viewer.plot_data import Trace, quantity
 from fysa.viewer.plotting import PlotCanvas
+from fysa.viewer.prelayout.signals import SignalTree
 
 _STYLES = ("-", "--", ":", "-.")
 
@@ -61,12 +65,19 @@ def _waves(probe: Probe, legs: bool) -> dict[str, np.ndarray]:
 
 class ResultsPanel(QWidget):
     case_picked = Signal(int)
+    probe_hovered = Signal(str)
+    probe_colours_changed = Signal(dict)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.result: RunResult | None = None
         self.baseline: RunResult | None = None
         self.focus: list[str] = []
+        self.pinned: set[str] = set()
+        self.probe_colours: dict[str, str] = {}
+        # One entry per plotted trace. Preserve the physical probe identity
+        # through comparisons, sweep labels and P/N/common mode expansion.
+        self._trace_probes: list[tuple[str, int]] = []
         self._saved_checks: dict[str, Qt.CheckState] = {}
         self.highlight: int | None = None
         self.follow: list[str] = []
@@ -78,7 +89,7 @@ class ResultsPanel(QWidget):
         self.tabs.addTab(self._build_waves(), "Waveforms")
         self.tabs.addTab(self._build_eye(), "Eye")
         self.tabs.addTab(self._build_table(), "Table")
-
+        self.tabs.currentChanged.connect(lambda index: self.wave_tools.setVisible(index == 0))
 
     # --- construction ------------------------------------------------------------
 
@@ -87,40 +98,148 @@ class ResultsPanel(QWidget):
         h = QHBoxLayout(w)
         h.setContentsMargins(2, 2, 2, 2)
         split = QSplitter(Qt.Orientation.Horizontal)
-        left = QWidget()
-        v = QVBoxLayout(left)
+        split.setChildrenCollapsible(False)
+        self.browser = QWidget()
+        v = QVBoxLayout(self.browser)
         v.setContentsMargins(0, 0, 0, 0)
-        self.follow_box = QCheckBox("Follow selection")
-        self.follow_box.setChecked(True)
-        self.follow_box.setToolTip("Isolate selected probes. Clear the selection or untick "
-                                   "to restore the manual probe list.")
-        self.follow_box.toggled.connect(self._update_focus)
-        v.addWidget(self.follow_box)
-        self.probe_list = QListWidget()
-        self.probe_list.setAccessibleName("Manual probes")
-        self.probe_list.itemChanged.connect(lambda _i: self.redraw())
-        self.focus_list = QListWidget()
-        self.focus_list.setAccessibleName("Selected probes")
-        self.focus_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.focus_list.setToolTip(plain(self.follow_box.toolTip()))
+        v.setSpacing(4)
+        self.search = QLineEdit()
+        self.search.setAccessibleName("Search probes")
+        self.search.setPlaceholderText("Find component or pin")
+        self.search.setClearButtonEnabled(True)
+        themed_style(self.search, lambda t: f"QLineEdit {{ placeholder-text-color: {t['fg_muted']}; }}")
+        v.addWidget(self.search)
+        self.probe_list = SignalTree("Manual probes")
+        self.focus_list = SignalTree("Selected probes")
         self.probe_stack = QStackedWidget()
-        self.probe_stack.addWidget(self.probe_list)
-        self.probe_stack.addWidget(self.focus_list)
+        for tree in (self.probe_list, self.focus_list):
+            self.probe_stack.addWidget(tree)
+            self.search.textChanged.connect(tree.set_search)
+            tree.probe_hovered.connect(self._browser_hover)
+            tree.pin_toggled.connect(self._toggle_pin)
+            tree.visibility_changed.connect(self._probe_changed)
         v.addWidget(self.probe_stack, 1)
         self.pair_mode = QComboBox()
-        self.pair_mode.addItems(["Pairs as Vp - Vn", "Pairs as legs + common mode"])
+        self.pair_mode.addItems(["Differential voltage", "P, N and common mode"])
+        self.pair_mode.setToolTip("Show differential pairs as Vp − Vn or as individual legs")
         self.pair_mode.currentIndexChanged.connect(lambda _i: self.redraw())
         v.addWidget(self.pair_mode)
         self.thr_box = QCheckBox("Receiver thresholds")
         self.thr_box.setChecked(True)
         self.thr_box.toggled.connect(lambda _o: self.redraw())
         v.addWidget(self.thr_box)
-        split.addWidget(left)
-        self.wave_plot = PlotCanvas()
+        split.addWidget(self.browser)
+        self.wave_plot = PlotCanvas(whatif=True)
+        self.wave_plot.trace_hovered.connect(self._trace_hover)
+        self.wave_plot.traces_changed.connect(self._sync_colours)
         split.addWidget(self.wave_plot)
-        split.setSizes([200, 900])
+        split.setStretchFactor(1, 1)
+        split.setSizes([222, 900])
         h.addWidget(split)
+
+        # Keep the reopen button outside the splitter so a collapsed browser
+        # needs no special gesture to bring it back.
+        self.wave_tools = QWidget()
+        row = QHBoxLayout(self.wave_tools)
+        row.setContentsMargins(0, 0, 4, 0)
+        self.follow_box = QCheckBox("Follow selection")
+        self.follow_box.setChecked(True)
+        self.follow_box.setToolTip("Show selected and pinned probes. Clear the selection or "
+                                   "untick to restore the manual probe list.")
+        self.follow_box.toggled.connect(self._update_focus)
+        row.addWidget(self.follow_box)
+        self.signals_button = QToolButton()
+        self.signals_button.setText("Signals")
+        self.signals_button.setToolTip("Show or hide the signal browser")
+        self.signals_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.signals_button.setCheckable(True)
+        menu = QMenu(self.signals_button)
+        self.auto_hide = menu.addAction("Collapse after selecting a probe")
+        self.auto_hide.setCheckable(True)
+        self.auto_hide.setChecked(prefs.view_option("whatif_signals_auto"))
+        self.auto_hide.toggled.connect(self._auto_changed)
+        self.unpin_all = menu.addAction("Unpin all signals")
+        self.unpin_all.setEnabled(False)
+        self.unpin_all.triggered.connect(self._unpin_all)
+        self.signals_button.setMenu(menu)
+        self.signals_button.toggled.connect(self.browser.setVisible)
+        self._browser_open = prefs.view_option("whatif_signals_open", True)
+        self.signals_button.clicked.connect(self._remember_browser)
+        self._sync_browser()
+        row.addWidget(self.signals_button)
+        self.tabs.setCornerWidget(self.wave_tools)
         return w
+
+    def _auto_changed(self, enabled: bool) -> None:
+        prefs.save_view_option("whatif_signals_auto", enabled)
+        self._sync_browser()
+
+    def _remember_browser(self, opened: bool) -> None:
+        self._browser_open = opened
+        prefs.save_view_option("whatif_signals_open", opened)
+
+    def _sync_browser(self) -> None:
+        hide = self.auto_hide.isChecked() and self.follow_box.isChecked() and bool(self.focus)
+        show = not hide and self._browser_open
+        self.signals_button.setChecked(show)
+        self.browser.setVisible(show)
+
+    def _toggle_pin(self, label: str) -> None:
+        if label in self.pinned:
+            self.pinned.remove(label)
+        else:
+            self.pinned.add(label)
+        self._sync_pins()
+
+    def _probe_changed(self, label: str) -> None:
+        self.pinned.discard(label)
+        self._sync_pins()
+
+    def _unpin_all(self) -> None:
+        self.pinned.clear()
+        self._sync_pins()
+
+    def _sync_pins(self) -> None:
+        for tree in (self.probe_list, self.focus_list):
+            tree.set_pins(self.pinned)
+        self.redraw()
+
+    def _trace_hover(self, index: int) -> None:
+        label = self._trace_probes[index][0] if 0 <= index < len(self._trace_probes) else ""
+        self._active_tree().highlight(label)
+        self.probe_hovered.emit(label)
+
+    def _browser_hover(self, label: str) -> None:
+        self.set_hovered_probe(label)
+        self.probe_hovered.emit(label)
+
+    def set_hovered_probe(self, label: str) -> None:
+        """Emphasise all plotted traces belonging to a physical pin."""
+        labels = {label}
+        bid, _, pin = label.partition(".")
+        if pin in ("in", "out") and label not in self.probe_colours:
+            # An IBIS buffer may only have a die or AMI trace on screen.
+            internal = {f"{bid}.die", f"{bid}.ami"}.intersection(self.probe_colours)
+            if internal:
+                labels = internal
+                label = min(internal)
+        self.wave_plot.set_hovered_traces(
+            [i for i, (probe, _) in enumerate(self._trace_probes) if probe in labels])
+        self._active_tree().highlight(label)
+
+    def _sync_colours(self) -> None:
+        """Pick a visible trace for each pin, preferring the selected case."""
+        colours = {}
+        plot = self.wave_plot
+        for i, (label, ci) in enumerate(self._trace_probes):
+            if i >= len(plot.traces) or i in plot.hidden:
+                continue
+            if label not in colours or (ci == self.highlight and colours[label][0] != ci):
+                colours[label] = (ci, plot.trace_colour(i))
+        self.probe_colours = {k: v[1] for k, v in colours.items()}
+        self.unpin_all.setEnabled(bool(self.pinned))
+        self._active_tree().decorate(self.probe_colours, self.pinned)
+        self.probe_colours_changed.emit(self.probe_colours)
 
     def _build_eye(self) -> QWidget:
         w = QWidget()
@@ -136,7 +255,7 @@ class ResultsPanel(QWidget):
         self.eye_case.currentIndexChanged.connect(lambda _i: self.draw_eye())
         row.addWidget(self.eye_case, 1)
         v.addLayout(row)
-        self.eye_plot = PlotCanvas()
+        self.eye_plot = PlotCanvas(whatif=True)
         v.addWidget(self.eye_plot, 1)
         return w
 
@@ -160,16 +279,14 @@ class ResultsPanel(QWidget):
 
     # --- data ---------------------------------------------------------------------
 
-    def _manual_checks(self) -> dict[str, Qt.CheckState]:
-        return {self.probe_list.item(i).text(): self.probe_list.item(i).checkState()
-                for i in range(self.probe_list.count())}
-
     def clear(self, message: str = "", *, keep_checks: bool = False) -> None:
         """Discard stale data. Optionally carry manual ticks through an edit and rerun."""
         if not keep_checks:
             self._saved_checks.clear()
+            self.pinned.clear()
+            self.search.clear()
         elif self.probe_list.count():
-            self._saved_checks = self._manual_checks()
+            self._saved_checks = self.probe_list.manual_checks()
         self.result = None
         self.baseline = None
         self.highlight = None
@@ -182,6 +299,8 @@ class ResultsPanel(QWidget):
         with QSignalBlocker(self.eye_rx), QSignalBlocker(self.eye_case):
             self.eye_rx.clear()
             self.eye_case.clear()
+        self._trace_probes.clear()
+        self._sync_browser()
         self.wave_plot.clear(message)
         self.eye_plot.clear(message)
         with QSignalBlocker(self.table):
@@ -194,7 +313,7 @@ class ResultsPanel(QWidget):
                    default_probes: list[str]) -> None:
         """Show *res*. *thresholds*: receiver probe -> (high, low, pair);
         *default_probes*: ticked when the probe list is new."""
-        prev = self._manual_checks() or self._saved_checks
+        prev = self.probe_list.manual_checks() or self._saved_checks
         self._saved_checks = {}
         self.result = res
         self.thresholds = thresholds
@@ -205,17 +324,11 @@ class ResultsPanel(QWidget):
                 if k not in labels:
                     labels.append(k)
         labels.sort(key=lambda s: (s.split(".")[0], s))
-        self.probe_list.blockSignals(True)
-        self.probe_list.clear()
-        for lab in labels:
-            it = QListWidgetItem(lab)
-            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            state = prev.get(lab)
-            if state is None:
-                state = Qt.CheckState.Checked if lab in default_probes else Qt.CheckState.Unchecked
-            it.setCheckState(state)
-            self.probe_list.addItem(it)
-        self.probe_list.blockSignals(False)
+        self.pinned.intersection_update(labels)
+        selected = {lab for lab in labels if prev.get(lab) == Qt.CheckState.Checked}
+        selected.update(lab for lab in default_probes if lab not in prev)
+        self.probe_list.populate(labels, selected, self.pinned)
+        self._populate_focus()
         # Eye selectors.
         self.eye_rx.blockSignals(True)
         self.eye_case.blockSignals(True)
@@ -253,11 +366,25 @@ class ResultsPanel(QWidget):
                     self.eye_rx.setCurrentText(probe)
                     break
 
-    def _update_focus(self) -> None:
+    def _populate_focus(self) -> None:
         focused = self.follow_box.isChecked() and bool(self.focus)
-        self.focus_list.clear()
-        self.focus_list.addItems(self.focus)
         self.probe_stack.setCurrentWidget(self.focus_list if focused else self.probe_list)
+        if focused:
+            extra = self.pinned.difference(self.focus)
+            names = dict.fromkeys([*self.focus, *sorted(extra), *self.probe_list.leaves])
+            self.focus_list.populate([lab for lab in names if lab in self.probe_list.leaves],
+                                     set(self.focus), self.pinned)
+        else:
+            self.focus_list.clear()
+        self._sync_browser()
+
+    def _active_tree(self) -> SignalTree:
+        if self.probe_stack.currentWidget() is self.focus_list:
+            return self.focus_list
+        return self.probe_list
+
+    def _update_focus(self) -> None:
+        self._populate_focus()
         self._focus_eye()
         self.redraw()
 
@@ -267,14 +394,8 @@ class ResultsPanel(QWidget):
             self.redraw()
 
     def _checked(self) -> list[str]:
-        if self.focus and self.follow_box.isChecked():
-            return self.focus.copy()
-        out = []
-        for i in range(self.probe_list.count()):
-            it = self.probe_list.item(i)
-            if it.checkState() == Qt.CheckState.Checked:
-                out.append(it.text())
-        if self.follow_box.isChecked():
+        out = self._active_tree().checked()
+        if self.follow_box.isChecked() and not self.focus:
             out += [p for p in self.follow if p not in out]
         return out
 
@@ -287,10 +408,11 @@ class ResultsPanel(QWidget):
         probes = self._checked()
         legs = self.pair_mode.currentIndex() == 1
         traces = []
+        trace_probes: list[tuple[str, int]] = []
         comparing = self.baseline is not None
         unmatched = 0
         for ci, cr in enumerate(res.cases):
-            if cr.error:
+            if cr.error or not len(cr.t):
                 continue
             alpha = 0.25 if self.highlight is not None and ci != self.highlight else 1.0
             t = cr.t * 1e9
@@ -306,10 +428,11 @@ class ResultsPanel(QWidget):
                 original = _waves(prior, legs) if prior is not None else {}
                 for leg, (suffix, wave) in enumerate(current.items()):
                     name = tag + suffix
+                    # Distinct colours for probes even when sweeping or plotting the pair legs.
+                    colour = (ci * len(probes) + pi) * (3 if legs else 1) + leg
                     if comparing:
-                        # Colour identifies the signal, dash pattern identifies the run.
-                        colour = (ci * len(probes) + pi) * (3 if legs else 1) + leg
-                        if ref_t is not None and suffix in original:
+                        if ref_t is not None and len(ref_t) and suffix in original:
+                            trace_probes.append((label, ci))
                             traces.append(Trace("A · " + name, ref_t, original[suffix],
                                                 colour, "--", alpha=alpha * 0.68))
                         else:
@@ -317,10 +440,11 @@ class ResultsPanel(QWidget):
                         name = "B · " + name
                         style = "-"
                     else:
-                        colour = ci if len(res.cases) > 1 else pi
                         style = _STYLES[(pi + leg) % len(_STYLES)]
+                    trace_probes.append((label, ci))
                     traces.append(Trace(name, t, wave, colour, style, alpha=alpha,
                                         emphasis=self.highlight == ci))
+        self._trace_probes = trace_probes
         if not traces:
             self.wave_plot.clear("No waveform for this selection" if probes else
                                  "Tick probes on the left to plot them")

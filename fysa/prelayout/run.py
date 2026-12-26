@@ -78,6 +78,7 @@ class CaseResult:
     error: str | None = None
     elapsed_s: float = 0.0
     lines: dict[str, str] = field(default_factory=dict)
+    line_delays_s: dict[str, float] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool | None:
@@ -339,6 +340,7 @@ def run_case(topo: Topology, case: Case, engine: str,
     try:
         net = build(topo, case.corner)
         cr.lines = dict(net.line_summaries)
+        cr.line_delays_s = dict(net.line_delays_s)
         stim = topo.stimulus()
         pattern = make_pattern(stim, delay_s=net.delay_total_s, edge_s=net.edge_min_s)
         dt, spu, notes = time_step(pattern, net.edge_min_s,
