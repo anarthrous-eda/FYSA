@@ -124,6 +124,26 @@ def _alive(widget: QWidget | None) -> QWidget | None:
         return None
 
 
+def _check_failed_text(error: BaseException) -> str:
+    """Why a check failed, in words. The connection is blamed only when
+    GitHub never answered."""
+    status = updates.http_status(error)
+    if status is None:
+        return ("FYSA couldn't check for updates. Check the internet connection "
+                "and try again.")
+    if status == 404:
+        # GitHub also says this of a private repository.
+        return ("FYSA couldn't check for updates. GitHub answered, but FYSA's "
+                "releases aren't publicly available there. The internet "
+                "connection is working.")
+    if status in (403, 429):
+        return ("FYSA couldn't check for updates. GitHub refused the request, "
+                "usually because of too many checks from this network. Try again "
+                "in an hour.")
+    return (f"FYSA couldn't check for updates. GitHub answered with error {status}. "
+            "Try again later.")
+
+
 class UpdatePrompt(QDialog):
     """A newer version is available: update, later or skip it. Closing the
     window means later. For an older version (a change of channel) the
@@ -428,9 +448,9 @@ class UpdateSession(QObject):
             if error is not None:
                 log.warning("The update check failed: %s", error)
                 self._message(
-                    owner, "FYSA couldn't check for updates. Check the internet "
-                    "connection and try again.", detail=str(error), link=True,
-                    warning=True)
+                    owner, _check_failed_text(error), detail=str(error),
+                    # The releases page would be missing too.
+                    link=updates.http_status(error) != 404, warning=True)
             elif update is None:
                 self._message(
                     owner, "FYSA is up to date on the "
