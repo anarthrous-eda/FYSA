@@ -5,7 +5,8 @@
 
 ``ExampleDesigns/`` holds a small Altium board and its KiCad twin (FYPA's
 sandboxes), a board with published measurements to validate against (its README
-has the measured values), and a made-up demo board that comes with its setup
+has the measured values), a board of worked cases from a textbook (with What-if
+designs beside it), and a made-up demo board that comes with its setup
 (``tools/make_example_board.py`` writes it). They sit beside the ``fysa`` package: at the
 repository root in a working copy, and in the application folder of a packaged
 build (``packaging/FYSA.spec`` copies the demo board and the sandboxes). The launcher's Board card
@@ -35,6 +36,8 @@ _EXAMPLES = (
      "The same kind of test board as a KiCad project"),
     ("Validation: FR4 microstrip lines", "Validation_FR4_Microstrip/FR4_Microstrip.kicad_pcb",
      "50 and 90 ohm lines on bare FR4, measured 0.1 - 14 GHz (Hatab 2023)"),
+    ("Validation: textbook lines", "Validation_Textbook/Textbook_Lines.kicad_pcb",
+     "Microstrip and stripline crosstalk cases worked in a textbook"),
 )
 
 
