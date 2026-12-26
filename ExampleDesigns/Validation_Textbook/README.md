@@ -54,8 +54,8 @@ Open one from the What-if window, or run it:
 | 03 Mid-line capacitor | added delay at 2 / 5 / 10 pF | 35 / 87 / 173 ps | 38 / 88 / 174 ps | exact | 8.15 |
 | | the book's estimate | 50 / 125 / 250 ps | | estimate | 8.15 |
 | 04 Loaded line | delay | 2.32 ns | 2.30 ns | exact | 8.17 |
-| 05 Bus noise, one aggressor | peak on `RX3` | 195 mV | 202 mV | solver | 10.14 |
-| 06 Bus noise, four aggressors | peak on `RX3` | 410 mV | 433 mV | solver | 10.14 |
+| 05 Bus noise, one aggressor | peak on `RX3` | 195 mV | 203 mV | solver | 10.14 |
+| 06 Bus noise, four aggressors | peak on `RX3` | 410 mV | 436 mV | solver | 10.14 |
 
 The exact values are for an ideal step (design 01 has a 50 ps edge, 03 a 50 ps
 one, so FYSA differs slightly). In 02 the book quotes 10-90 %, which is 2.2 x
