@@ -564,7 +564,10 @@ class SimSetupTab(QWidget):
             pdn["files"] = [{"touchstone": e["touchstone"],
                              **({"ports": dict(e["ports"])} if e.get("ports") else {})}
                             for e in self._pdn_entries]
-        return ModelSet(pins=pins, parts=parts, pdn=pdn)
+        # Set on the Board tab (Driver setup), not in these tables.
+        project = self.main.project
+        drivers = dict((project.models if project else {}).get("drivers") or {})
+        return ModelSet(pins=pins, parts=parts, pdn=pdn, drivers=drivers)
 
     def _on_models_changed(self, *_a) -> None:
         if self._loading or self.main.project is None:

@@ -92,6 +92,7 @@ from fysa.viewer.checklist_tab import ChecklistTab
 from fysa.viewer.copper import BoardCopper, load_or_build_copper
 from fysa.viewer.features import BoardFeatures, load_or_build_features
 from fysa.viewer.panels import FeaturesPanel, LayersPanel, RealisticFeaturesPanel, style_list
+from fysa.viewer.driver_panel import DriverPanel
 from fysa.viewer.models_panel import ModelsPanel
 from fysa.viewer.viewer_icons import swatch
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
@@ -824,6 +825,17 @@ class FysaWindow(TitledWindow):
             "signal as an aggressor (A) or a victim (V). Click a pad to mark its "
             "pin as the signal's driver or receiver.",
             body)
+
+        side.addSpacing(8)
+        self.driver_panel = DriverPanel(self)
+        self.driver_section = add_section(
+            side, "driver_setup", "Driver setup", "pins",
+            "Describe the selected driver as in What-if: single-ended with its low and "
+            "high levels, or differential with its open-circuit swing and common mode, "
+            "and its resistance, rise and fall times. Click the driver's pad, then tick "
+            "Set up this driver. It is used by Noise, SI, Channels and Send to What-if, "
+            "before an IBIS model or the simulation settings.",
+            self.driver_panel)
 
         side.addSpacing(8)
         body = QWidget()
@@ -1723,6 +1735,13 @@ class FysaWindow(TitledWindow):
         self._refresh_selection()
         self._refresh_canvas()
 
+    def driver_setup_changed(self) -> None:
+        """The Driver setup section changed the project."""
+        self._save_project()
+        self._mark_results_stale()
+        self._refresh_selection()
+        self._refresh_canvas()
+
     def select(self, xnet: str | None, net: str | None = None) -> None:
         self.selected = xnet
         self.selected_net = net
@@ -2071,6 +2090,7 @@ class FysaWindow(TitledWindow):
                                    + (f" - {role}" if role else "")))
         else:
             self.pin_label.setText("Click a pad to set a driver or receiver.")
+        self.driver_panel.refresh()
         for b in (self.btn_drv, self.btn_rcv, self.btn_pin_clear):
             b.setEnabled(pin is not None)
 

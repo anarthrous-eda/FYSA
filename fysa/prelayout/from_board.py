@@ -167,7 +167,16 @@ class _Builder:
     # --- buffers -----------------------------------------------------------------
 
     def buffer_params(self, designator: str, pin: str, role: str) -> dict:
-        """IBIS where the project assigns a file to the part, else ideal."""
+        """A driver's setup where the board has one, then IBIS where the
+        project assigns a file to the part, else ideal."""
+        if role == DRIVER:
+            leg = self.m.pin_model(designator, pin, role, self.s).drive
+            if leg is not None:
+                return {"source": "ideal", "v_low_v": round(leg.v_low, 6),
+                        "v_high_v": round(leg.v_high, 6), "r_out_ohm": round(leg.r_ohm, 3),
+                        "rise_ps": round(leg.rise_s * 1e12, 3),
+                        "fall_ps": round(leg.fall_s * 1e12, 3),
+                        **({"invert": True} if leg.polarity < 0 else {})}
         spec = self.m.part(designator)
         path = spec.get("ibis")
         if path:
@@ -322,6 +331,7 @@ def topology_from_net(board, project, net: str, *, settings: SimSettings | None 
     def pin_node(d: str, p: str) -> str | None:
         return g.pins.get((d, p))
     for sx, sdrv, data in signals:
+        drive = mset.pin_model(*sdrv, DRIVER, s).drive
         for d, p in [(d, p) for n in sx.nets for d, p in active_pins(board, n)]:
             node = pin_node(d, p)
             if node is None:
@@ -330,6 +340,10 @@ def topology_from_net(board, project, net: str, *, settings: SimSettings | None 
             role = DRIVER if (d, p) == sdrv else RECEIVER
             btype = "driver" if role == DRIVER else "receiver"
             params = bld.buffer_params(d, p, role)
+            if drive is not None and role == RECEIVER and params["source"] == "ideal":
+                # Thresholds at 30 and 70 % of the levels the setup drives.
+                params.update(vinh_v=round(drive.v_low + 0.7 * drive.swing, 3),
+                              vinl_v=round(drive.v_low + 0.3 * drive.swing, 3))
             if role == DRIVER and data != "main":
                 params["data"] = data
             b = bld.topo.add_block(btype, params=params, block_id=bld.unique(f"{d}_{p}"))
@@ -359,7 +373,20 @@ def topology_from_pair(board, project, positive: str, negative: str, *,
         d, p = ends[0]
         params = bld.buffer_params(d, p, role)
         params["diff"] = True
-        if params.get("source") == "ideal" and role == DRIVER:
+        setup = mset.driver_setup(d, p) if role == DRIVER else None
+        if setup is not None:
+            _key, su, negative = setup
+            if su.diff:
+                params = su.block_params()
+                if negative:            # its positive leg is this pair's negative net
+                    params.update(invert=True, skew_ps=-su.skew_ps)
+            else:
+                params = {"source": "ideal", "diff": True,
+                          "vod_v": round(su.v_high_v - su.v_low_v, 6),
+                          "vcm_v": round((su.v_high_v + su.v_low_v) / 2, 6),
+                          "r_out_ohm": su.r_out_ohm, "rise_ps": su.rise_ps,
+                          "fall_ps": su.fall_ps}
+        elif params.get("source") == "ideal" and role == DRIVER:
             params = {"source": "ideal", "diff": True, "vod_v": round(2 * s.tx_swing_v, 4),
                       "vcm_v": 1.2, "r_out_ohm": round(s.tx_r_ohm, 3),
                       "rise_ps": round(s.tx_rise_s * 1e12, 3),

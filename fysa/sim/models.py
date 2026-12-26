@@ -4,6 +4,9 @@ A simulated net ends at component pins. Passive parts (R, C, L, ferrite
 beads) are modelled from their values (:mod:`fysa.sim.netcircuit`). An
 active pin needs a model, chosen in this order:
 
+0. a **driver setup** (``models.drivers["U3.7"]``,
+   :mod:`fysa.sim.driver_setup`), where the pin drives: its levels,
+   resistance and edges;
 1. a **pin override** in the project file (``models.pins["U3.7"]``: a
    resistance and/or capacitance to AC ground, optionally a role);
 2. an **IBIS model** assigned to the part (``models.parts["U3"]``: file,
@@ -27,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from fysa.netclass import designator_prefix
+from fysa.sim.driver_setup import DriverSetup, LegDrive
 from fysa.sim.settings import SimSettings
 
 log = logging.getLogger(__name__)
@@ -55,6 +59,8 @@ class PinModel:
     #: Receivers: the pin voltages where the clamp diodes conduct (IBIS).
     clamp_lo_v: float | None = None
     clamp_hi_v: float | None = None
+    #: The driver setup's levels and edges, where the pin has one.
+    drive: LegDrive | None = None
 
     def describe(self) -> str:
         parts = []
@@ -89,12 +95,14 @@ class ModelSet:
     pins: dict[str, dict[str, Any]] = field(default_factory=dict)
     parts: dict[str, dict[str, Any]] = field(default_factory=dict)
     pdn: dict[str, Any] = field(default_factory=dict)
+    #: Driver setups by driving pin (a pair: its positive pin).
+    drivers: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> ModelSet:
         d = d or {}
         return cls(dict(d.get("pins") or {}), dict(d.get("parts") or {}),
-                   dict(d.get("pdn") or {}))
+                   dict(d.get("pdn") or {}), dict(d.get("drivers") or {}))
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -104,7 +112,25 @@ class ModelSet:
             out["parts"] = self.parts
         if self.pdn:
             out["pdn"] = self.pdn
+        if self.drivers:
+            out["drivers"] = self.drivers
         return out
+
+    # --- driver setups -------------------------------------------------------
+
+    def driver_setup(self, designator: str, pin: str) -> tuple[str, DriverSetup, bool] | None:
+        """The setup that covers a pin: ``(its key, the setup, whether the pin
+        is the pair's negative leg)``."""
+        key = f"{designator}.{pin}"
+        own = DriverSetup.from_dict(self.drivers.get(key))
+        if own is not None:
+            return key, own, False
+        for k, d in self.drivers.items():
+            if isinstance(d, dict) and d.get("diff") is True and d.get("n_pin") == key:
+                s = DriverSetup.from_dict(d)
+                if s is not None:
+                    return k, s, True
+        return None
 
     # --- per part ------------------------------------------------------------
 
@@ -159,7 +185,14 @@ class ModelSet:
         on a victim, or a pin whose role is unknown).
 
         A driver's edge rate is the one set on the pin, else on the part,
-        else its IBIS ramp, else the global edge rate."""
+        else its IBIS ramp, else the global edge rate. A driver setup comes
+        before all of them."""
+        if role == DRIVER and (found := self.driver_setup(designator, pin)) is not None:
+            leg = found[1].leg(found[2])
+            ov = self.pins.get(f"{designator}.{pin}")
+            c = ov.get("c") if isinstance(ov, dict) else None
+            return PinModel(DRIVER, leg.r_ohm, float(c) if c is not None else None,
+                            "driver setup", v_swing=leg.swing, rise_s=leg.rise_s, drive=leg)
         m = self._pin_model(designator, pin, role, s)
         if m.kind == DRIVER:
             rise = self.rise_s(designator, pin)

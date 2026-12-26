@@ -96,17 +96,18 @@ def clock(freq_hz: float, rise_s: float, *, fall_s: float | None = None,
 
 
 def burst(freq_hz: float, rise_s: float, n_cycles: int, frame_s: float, *,
-          v_low: float = 0.0, v_high: float = 1.0, delay_s: float = 0.0) -> Pwl:
+          fall_s: float | None = None, v_low: float = 0.0, v_high: float = 1.0, delay_s: float = 0.0) -> Pwl:
     """*n_cycles* clock cycles at *freq_hz*, repeated every *frame_s* (an
     SPI transfer every frame), low in between."""
     T = 1.0 / freq_hz
+    fall_s = rise_s if fall_s is None else fall_s
     if n_cycles * T >= frame_s:
-        return clock(freq_hz, rise_s, v_low=v_low, v_high=v_high, delay_s=delay_s)
+        return clock(freq_hz, rise_s, fall_s=fall_s, v_low=v_low, v_high=v_high, delay_s=delay_s)
     pts: list[tuple[float, float]] = []
     for i in range(n_cycles):
         t0 = i * T
         pts += [(t0, v_low), (t0 + rise_s, v_high), (t0 + T / 2, v_high),
-                (t0 + T / 2 + rise_s, v_low)]
+                (t0 + T / 2 + fall_s, v_low)]
     return _shifted(pts, frame_s, delay_s)
 
 

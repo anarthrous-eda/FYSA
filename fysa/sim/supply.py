@@ -366,11 +366,11 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
     clk = wf.clock(s.clock_hz, s.rise_s, v_high=s.v_io)
     frame = wf.burst(s.clock_hz, s.rise_s, s.burst_cycles, s.frame_s, v_high=s.v_io)
     rail_load: dict[str, float] = {}
-    #: Load capacitance per rail, split by the drivers' edge rates.
-    rail_edges: dict[str, dict[float, float]] = {}
+    #: Load capacitance per rail, split by the drivers' edge rates and swings.
+    rail_edges: dict[str, dict[tuple[float, float], float]] = {}
     rail_drivers: dict[str, list[str]] = {}
     rail_driver_parts: dict[str, list[str]] = {}
-    agg_rise: dict[str, float] = {}
+    agg_edge: dict[str, tuple[float, float]] = {}
     for a in scan.aggressors:
         ax = _xnet(xnets, a)
         drv = choose_driver(board, ax, project, mset, bus)
@@ -385,22 +385,24 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
                    and any(p.net == n for p in c.pins))
         c_load = c_line + n_rx * s.receiver_c_f
         from fysa.sim.crosstalk import aggressor_rise
-        rise_a = aggressor_rise(mset.pin_model(drv[0], drv[1], "driver", s), s)
-        agg_rise[a] = rise_a
+        m = mset.pin_model(drv[0], drv[1], "driver", s)
+        # A driver setup's own swing; any other driver's is the settings'.
+        edge_a = (aggressor_rise(m, s), m.drive.swing if m.drive else s.v_io)
+        agg_edge[a] = edge_a
         # Shared between the part's supply rails in proportion to their pins.
         for _pin, net in pp:
             rail_load[net] = rail_load.get(net, 0.0) + c_load / len(pp)
             by_edge = rail_edges.setdefault(net, {})
-            by_edge[rise_a] = by_edge.get(rise_a, 0.0) + c_load / len(pp)
+            by_edge[edge_a] = by_edge.get(edge_a, 0.0) + c_load / len(pp)
             drv_list = rail_drivers.setdefault(net, [])
             if a not in drv_list:
                 drv_list.append(a)
             parts_list = rail_driver_parts.setdefault(net, [])
             if drv[0] not in parts_list:
                 parts_list.append(drv[0])
-    rail_current = {r: sum(c * s.v_io / rise for rise, c in rail_edges[r].items())
+    rail_current = {r: sum(c * v / rise for (rise, v), c in rail_edges[r].items())
                     for r in rail_load}
-    fastest = min((rise for e in rail_edges.values() for rise in e), default=s.rise_s)
+    fastest = min((rise for e in rail_edges.values() for rise, _v in e), default=s.rise_s)
     n_h = max(1, int(s.fmax(fastest) / s.clock_hz))
     f_clk = clk.freqs(n_h)
 
@@ -408,16 +410,16 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
         """The rail's switching-current harmonics, each driver group with
         its own edges."""
         out = np.zeros(n + 1, complex)
-        for rise, c in rail_edges[rail_name].items():
-            out = out + supply_current_coeffs(stim_of(rise), c, n)
+        for (rise, v), c in rail_edges[rail_name].items():
+            out = out + supply_current_coeffs(stim_of(rise, v), c, n)
         return out
 
-    def clk_of(rise: float):
-        return wf.clock(s.clock_hz, rise, v_high=s.v_io)
+    def clk_of(rise: float, v: float):
+        return wf.clock(s.clock_hz, rise, v_high=v)
 
-    def band_of(rise: float):
-        return (wf.burst(s.clock_hz, rise, s.burst_cycles, s.frame_s, v_high=s.v_io)
-                if s.pattern == "burst" else clk_of(rise))
+    def band_of(rise: float, v: float):
+        return (wf.burst(s.clock_hz, rise, s.burst_cycles, s.frame_s, v_high=v)
+                if s.pattern == "burst" else clk_of(rise, v))
 
     # Return-path cavities: one network per aggressor layer change, observed
     # at every victim's source and receiver.
@@ -528,7 +530,7 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
             knee = 0.35 / fastest
             k = int(np.argmin(np.abs(f_all[: len(f_clk)] - knee)))
             filt = float(min(abs(h_v[k]), 1.0))
-        ctx = _ReturnCtx(s, f_clk, f_b, f_all, h_v, n_h, n_b, stim_band, v.band_hz, agg_rise)
+        ctx = _ReturnCtx(s, f_clk, f_b, f_all, h_v, n_h, n_b, stim_band, v.band_hz, agg_edge)
         lines += _return_lines(board, v, agg_returns, s, filt, cavity_of=cavity_of, ctx=ctx)
         budgets.append(VictimBudget(v.victim, v.receiver_pin, lines, vnotes))
     if not rail_current:
@@ -583,7 +585,8 @@ class _ReturnCtx:
     n_b: int
     stim_band: Any
     band_hz: float
-    agg_rise: dict[str, float]
+    #: Each aggressor's edge (s) and swing (V).
+    agg_edge: dict[str, tuple[float, float]]
 
 
 def _pin_xy(board, key: tuple[str, str] | None) -> tuple[float, float] | None:
@@ -605,9 +608,9 @@ def _cavity_line(iss, cav, v, ctx: _ReturnCtx) -> BudgetLine | None:
     t = cav.transfer(a, b, ctx.f_all)
     if t is None:
         return None
-    rise = ctx.agg_rise.get(iss.xnet, s.rise_s)
-    clk = wf.clock(s.clock_hz, rise, v_high=s.v_io)
-    band = (wf.burst(s.clock_hz, rise, s.burst_cycles, s.frame_s, v_high=s.v_io)
+    rise, swing = ctx.agg_edge.get(iss.xnet, (s.rise_s, s.v_io))
+    clk = wf.clock(s.clock_hz, rise, v_high=swing)
+    band = (wf.burst(s.clock_hz, rise, s.burst_cycles, s.frame_s, v_high=swing)
             if s.pattern == "burst" else clk)
     h = ctx.h_v if ctx.h_v is not None else np.ones(len(ctx.f_all))
     nk = len(ctx.f_clk)
@@ -656,8 +659,9 @@ def _return_lines(board, v, returns: Sequence, s: SimSettings, filt: float = 1.0
     for k, iss in enumerate(returns):
         if k in done:
             continue
-        rise = ctx.agg_rise.get(iss.xnet, s.rise_s) if ctx is not None else s.rise_s
-        di_dt = (s.v_io / 50.0) / rise
+        rise, swing = (ctx.agg_edge if ctx is not None else {}).get(iss.xnet,
+                                                                   (s.rise_s, s.v_io))
+        di_dt = (swing / 50.0) / rise
         d = float(np.min(np.hypot(arr[:, 0] - iss.x, arr[:, 1] - iss.y)))
         if d > RETURN_REACH_MM:
             continue

@@ -225,6 +225,7 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
             pins = [dp for n in members.get(name, ()) for dp in active_pins(board, n)]
             if pins and not any(
                     models.part(d) or (d, p) in roles or models.pins.get(f"{d}.{p}")
+                    or models.driver_setup(d, p) is not None
                     for d, p in pins):
                 out.append(name)
         return out
