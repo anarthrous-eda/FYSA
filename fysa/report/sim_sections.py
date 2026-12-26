@@ -59,6 +59,7 @@ def noise_section(noise, supply=None) -> tuple[SimSection, list[Finding]]:
 def si_sections(si) -> tuple[list[SimSection], list[Finding]]:
     s = si.settings
     rows, statuses = [], []
+    accurate = [r.accurate for r in si.nets[:MAX_ROWS] if r.accurate is not None]
     for r in si.nets[:MAX_ROWS]:
         mono = all(q.monotonic for q in r.receivers)
         rows.append([r.net, r.driver, f"{r.z0:.1f} Ω", f"{r.length_mm:.1f} mm",
@@ -67,7 +68,11 @@ def si_sections(si) -> tuple[list[SimSection], list[Finding]]:
                      "-" if r.overshoot_terminated is None
                      else f"{r.overshoot_terminated:.1%}",
                      "-" if r.eye is None else eng(r.eye.height_v, "V")])
-        statuses.append(WARN if r.flagged else PASS)
+        if accurate:
+            a = r.accurate
+            rows[-1].append("-" if a is None else f"{a.worst_overshoot:.1%} ({a.corner})"
+                            + ("" if a.monotonic else ", not monotonic"))
+        statuses.append(WARN if r.needs_attention else PASS)
     nets = SimSection(
         id="si", title="Reflections and termination",
         note=(f"{len(si.nets)} nets from their driver (IBIS-linearised, or {s.driver_r_ohm:g} Ω "
@@ -76,9 +81,12 @@ def si_sections(si) -> tuple[list[SimSection], list[Finding]]:
                  if s.rx_clamps else "; linear (no clamps)")
               + ". Flagged: overshoot over "
               f"{s.overshoot_limit:.0%} or a non-monotonic edge; the series R is Z0 minus the "
-              "driver's resistance (E24), with the overshoot it leaves."),
+              "driver's resistance (E24), with the overshoot it leaves."
+              + (f" {len(accurate)} nets were also run with their full IBIS tables (Accurate, at "
+                 "the IBIS corner shown); that result decides their verdict." if accurate
+                 else "")),
         columns=["Net", "Driver", "Z0", "Length", "Delay", "Overshoot", "Monotonic",
-                 "Series R", "With R", "Eye height"],
+                 "Series R", "With R", "Eye height"] + (["Accurate overshoot"] if accurate else []),
         rows=rows, statuses=statuses)
     brows, bstat = [], []
     for b in si.buses[:MAX_ROWS]:
@@ -103,7 +111,7 @@ def si_sections(si) -> tuple[list[SimSection], list[Finding]]:
               f"{s.via_stub_factor:g}× the signal's knee frequency."),
         columns=["Net", "At (mm)", "Stub", "Resonance"], rows=srows, statuses=sstat)
     findings = []
-    n_bad = sum(r.flagged for r in si.nets)
+    n_bad = sum(r.needs_attention for r in si.nets)
     if n_bad:
         findings.append(Finding(WARN, f"{n_bad} nets with overshoot or non-monotonic edges",
                                 "Series terminations are suggested in the SI section."))

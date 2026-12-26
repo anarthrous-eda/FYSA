@@ -396,7 +396,15 @@ cavity between its two reference planes.</p>
     ("SI", """
 <p>Each signal from its driver to every receiver: overshoot, ringing, monotonic edges,
 a suggested series resistor, bus skew and SPI round-trip timing, via stubs and eye
-diagrams.</p>
+diagrams. This check uses a linear version of each buffer, so it is quick on many nets.</p>
+<h3>Full IBIS tables</h3>
+<p><b>Run Accurate</b>, under the nets table, runs nets again with their full IBIS
+curves, clamps and switching waveforms, as What-if's Accurate engine does. Pick
+<i>Selected nets</i> (Ctrl or Shift for several) or <i>Flagged nets</i>, and the IBIS
+corner. Both results stay in the table and on the plots; the Accurate one decides the
+verdict. A net needs an IBIS file on its driver or a receiver (Simulation &gt; Models).
+Overshoot is the worse of the rising and falling edges. Point at an Accurate cell for
+what the run assumed.</p>
 """),
     ("Channels", """
 <p>Differential pairs and channels: impedance and skew, loss, mode conversion and PRBS

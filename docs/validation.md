@@ -241,7 +241,11 @@ The other modules are checked the same way:
   the part (Simulation > Models), else the IBIS ramp, else the global edge
   rate; a scenario's edge, when set, replaces them all.
 - Drivers are **linear** (an output resistance and an edge rate, from IBIS
-  where given); the nonlinear I-V curve is not simulated. **Receiver
+  where given); the nonlinear I-V curve is not simulated, except by the SI
+  tab's *Run Accurate*, which runs chosen nets through What-if's Accurate
+  engine (`tests/test_si_accurate.py`: the same peak as *Send to What-if*
+  within 10 mV, and the same waveform as the linear run where the buffer is
+  linear and nothing clamps). **Receiver
   clamps** are an estimate (*Receiver clamp estimate*, on by default): each
   receiver's voltage is clipped where its clamps conduct (its IBIS clamp
   curves, else 0.7 V beyond ground and the swing) before overshoot is
