@@ -297,6 +297,52 @@ def test_terminations_dc_levels():
     assert np.median(v[len(v) * 2 // 5: len(v) // 2]) == pytest.approx(2.475, abs=0.01)
 
 
+# --- lossless parts at DC -----------------------------------------------------------------
+
+_PAIR_100 = {"diff": True, "zdiff_ohm": 100}
+
+
+@pytest.mark.parametrize("line", [
+    {"loss_db_per_mm": 0.0},
+    {"definition": "rlgc", "r_ohm_per_mm": 0, "rs_ohm_per_mm": 0},
+])
+@pytest.mark.parametrize("engine", ["live", "accurate"])
+def test_lossless_pair_levels(engine, line):
+    """0.7 V open circuit, 2 x 50 ohm into 100 ohm: +/-0.35 V either engine."""
+    t = _link({"diff": True, "r_out_ohm": 50}, {"diff": True}, {**_PAIR_100, **line})
+    v = simulate(t, engine=engine).cases[0].probes["U2.in"].v
+    assert v.min() == pytest.approx(-0.35, abs=0.02)
+    assert v.max() == pytest.approx(0.35, abs=0.02)
+
+
+@pytest.mark.parametrize("engine", ["live", "accurate"])
+@pytest.mark.parametrize("middle", [
+    ("tline", {}), ("coupled", {"loss_db_per_mm": 0.0}), ("inductor", {"r_ohm": 0.0})])
+@pytest.mark.parametrize("ibis", [False, True])
+def test_lossless_part_passes_dc(synth, engine, middle, ibis):
+    """A part with no resistance is a short at DC: its two ends settle to
+    the same level into a 50 ohm load. The driver starts high (inverted):
+    from 0 V an open circuit would look right too."""
+    kind, params = middle
+    a, b = ("a1", "b1") if kind == "coupled" else ("a", "b")
+    t = Topology.from_dict({
+        "settings": {"stimulus": {"kind": "step", "window_ns": 40}},
+        "blocks": [{"id": "U1", "type": "driver",
+                    "params": _ibis(synth, "drv", invert=True) if ibis
+                    else {"r_out_ohm": 50, "invert": True}},
+                   {"id": "X", "type": kind, "params": params},
+                   {"id": "RT", "type": "termination", "params": {"r_ohm": 50}}],
+        "wires": [["U1.out", f"X.{a}"], [f"X.{b}", "RT.a"]]})
+    p = simulate(t, engine=engine).cases[0].probes
+    near, far = p["U1.out"].v, p["RT.a"].v
+    n = len(far)
+    if not ibis:
+        assert np.median(far[: n // 5]) == pytest.approx(1.65, abs=0.01)
+        assert np.median(far[n * 2 // 5: n // 2]) == pytest.approx(0.0, abs=0.01)
+    for part in (slice(0, n // 5), slice(n * 2 // 5, n // 2)):
+        assert np.median(near[part]) == pytest.approx(np.median(far[part]), abs=0.01)
+
+
 # --- command line -------------------------------------------------------------------------
 
 def test_cli_new_check_run(tmp_path, capsys):
