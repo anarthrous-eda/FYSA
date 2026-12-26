@@ -8,7 +8,7 @@ the topology stays the one source of truth and undo is a snapshot of it.
   pin and ends on another pin. A pin takes any number of wires - three or
   more pins on a node is a multi-drop junction, drawn with a dot.
 * Wires are routed for you (out of one pin, across, into the other);
-  a differential pair is one thick wire. A wire joining a pair to a
+  a differential pair is a double line. A wire joining a pair to a
   single-ended pin is drawn in the error colour.
 * A box dragged on bare canvas selects: dragged upward, the blocks and
   wires wholly inside it; dragged downward, every one it touches.
@@ -27,6 +27,7 @@ from PySide6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QFontMetricsF,
     QKeyEvent,
     QPainter,
     QPainterPath,
@@ -49,6 +50,7 @@ from PySide6.QtWidgets import (
 
 from fysa.prelayout.topology import BLOCK_LABELS, GRID, Block, Topology
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.plain_text import plain
 
 BLOCK_MIME = "application/x-fysa-block"
 #: FYSA's transmitter / receiver colours (the board canvas's pin markers,
@@ -122,8 +124,9 @@ def pin_points(block_type: str, pins: list[tuple[str, int]]) -> dict[str, tuple[
 
 def _colours() -> dict[str, QColor]:
     t = _T()
-    return {"fg": QColor(t["fg"]), "dim": QColor(t["fg_dim"]), "accent": QColor(t["accent"]),
+    return {"fg": QColor(t["fg"]), "dim": QColor(t["fg_muted"]), "accent": QColor(t["accent"]),
             "bg": QColor(t["bg"]), "err": QColor(t["err"]), "warn": QColor(t["warn"]),
+            "ok": QColor(t["ok"]),
             "sel": QColor(t.get("focus_gold", t["accent"])), "fill": QColor(t["bg_alt"]),
             "code": QColor(t["code"])}
 
@@ -140,30 +143,28 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
     ibis = block is not None and block.type in ("driver", "receiver") \
         and block.p("source") == "ibis"
     if block_type in ("driver", "receiver"):
-        # FYSA's colours, as the board's pin markers: purple transmits,
-        # yellow receives. Selection is a dashed frame, so the yellow and the
-        # selection colour never read as one another.
+        # Keep the board's TX/RX colours. Use a thin contrasting outline
+        # behind the brand stroke where it would blend into the canvas.
         brand = QColor(DRIVER_COLOUR if block_type == "driver" else RECEIVER_COLOUR)
         tri = QPolygonF([r.topLeft(), QPointF(r.right(), r.center().y()), r.bottomLeft()])
         fill = QColor(brand)
         fill.setAlpha(40)
+        if (col["bg"].lightness() < 128) == (block_type == "driver"):
+            contrast = brand.lighter(175) if block_type == "driver" else brand.darker(210)
+            p.setPen(QPen(contrast, 4))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPolygon(tri)
         p.setBrush(QBrush(fill))
         p.setPen(QPen(brand, 2.6 if selected else 2.2))
         p.drawPolygon(tri)
-        if selected:
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(col["sel"], 1.2, Qt.PenStyle.DashLine))
-            p.drawRoundedRect(r.adjusted(-6, -6, 6, 6), 4, 4)
         p.setPen(QPen(col["fg"], 1.6))
         if diff:
-            # A bubble on the inverting output / a second input mark.
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawText(QRectF(r.left() + 4, r.top() + 14, 24, 14), Qt.AlignmentFlag.AlignLeft,
-                       "+")
-            p.drawText(QRectF(r.left() + 4, r.bottom() - 28, 24, 14), Qt.AlignmentFlag.AlignLeft,
-                       "-")
+            # Polarity marks clear of the TX/RX label.
+            p.drawLine(QPointF(6, 14), QPointF(14, 14))
+            p.drawLine(QPointF(10, 10), QPointF(10, 18))
+            p.drawLine(QPointF(6, 46), QPointF(14, 46))
         f = QFont(p.font())
-        f.setPointSizeF(7)
+        f.setPixelSize(11)
         f.setBold(True)
         p.setFont(f)
         p.setPen(QPen(col["code"] if ibis else col["dim"]))
@@ -187,17 +188,15 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
         p.drawEllipse(QRectF(r.right() - 16, r.top(), 16, r.height()))
         if diff:
             p.setPen(QPen(pen.color(), 1.0))
-            p.drawLine(QPointF(r.left() + 10, r.center().y() - 6),
-                       QPointF(r.right() - 12, r.center().y() - 6))
-            p.drawLine(QPointF(r.left() + 10, r.center().y() + 6),
-                       QPointF(r.right() - 12, r.center().y() + 6))
+            for y in (r.center().y() - 11, r.center().y() + 11):
+                p.drawLine(QPointF(r.left() + 10, y), QPointF(r.right() - 18, y))
         defn = block.p("definition") if block is not None else "simple"
         if defn != "simple":
             f = QFont(p.font())
             f.setPointSizeF(6.5)
             p.setFont(f)
             p.setPen(QPen(col["code"]))
-            p.drawText(QRectF(r.left() + 14, r.top() + 2, r.width() - 30, 12),
+            p.drawText(QRectF(r.left() + 14, r.center().y() - 6, r.width() - 30, 12),
                        Qt.AlignmentFlag.AlignCenter,
                        {"stackup": "X-SECTION", "rlgc": "RLGC", "touchstone": "S-PARAM"}[defn])
     elif block_type == "coupled":
@@ -312,7 +311,7 @@ def symbol_pixmap(block_type: str, size: int = 40) -> QPixmap:
 # --- items ------------------------------------------------------------------------------
 
 class BlockItem(QGraphicsObject):
-    """One block: its symbol, pins, name and a one-line summary."""
+    """One block with its labels, pins and optional receiver result."""
 
     def __init__(self, scene: SchematicScene, block: Block, pins: list[tuple[str, int]],
                  summary: str = "") -> None:
@@ -320,8 +319,19 @@ class BlockItem(QGraphicsObject):
         self._scene = scene
         self.block = block
         self.pins = pins
-        self.summary = summary
+        self._summary = summary
         self.pin_geo = pin_points(block.type, pins)
+        self.badge: tuple[str, bool | None] | None = None
+        self.swept_length_mm: float | None = None
+        self._body = body_rect(block.type, len(pins))
+        cx = self._body.center().x()
+        self._title = QRectF(cx - 74, self._body.top() - 34, 148, 25)
+        if block.type == "ground":
+            self._title.moveTop(self._body.bottom())
+        self._values = QRectF(cx - 74, self._body.bottom() + 7, 148, 44)
+        self._status = QRectF(cx - 68, self._body.bottom() + 30, 136, 23)
+        self._shape = self._make_shape()
+        self._update_tip()
         self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
                       | QGraphicsItem.GraphicsItemFlag.ItemIsMovable
                       | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
@@ -343,10 +353,54 @@ class BlockItem(QGraphicsObject):
         return self.mapToScene(pt)
 
     def boundingRect(self) -> QRectF:
-        r = body_rect(self.block.type, self.n_ports())
+        return self._shape.boundingRect().adjusted(-1, -1, 1, 1)
+
+    def shape(self) -> QPainterPath:
+        return self._shape
+
+    def _make_shape(self) -> QPainterPath:
+        # Label space extends beyond the body. Keep the surrounding wires
+        # clickable even when they pass inside the overall bounds.
+        path = QPainterPath()
+        path.setFillRule(Qt.FillRule.WindingFill)
+        path.addRect(self._body.adjusted(-7, -7, 7, 7))
         for pt, _ in self.pin_geo.values():
-            r = r.united(QRectF(pt.x() - 6, pt.y() - 6, 12, 12))
-        return r.adjusted(-6, -30, 40, 28)
+            path.addRect(QRectF(pt.x() - 9, pt.y() - 9, 18, 18))
+        path.addRect(self._title)
+        if self.summary:
+            path.addRect(self._values)
+        if self.badge:
+            path.addRect(self._status)
+        return path
+
+    def _update_tip(self) -> None:
+        lines = [self.block.id, self.summary]
+        if self.badge:
+            lines.append(self.badge[0])
+        self.setToolTip(plain("\n".join(filter(None, lines))))
+
+    @property
+    def summary(self) -> str:
+        return self._summary
+
+    @summary.setter
+    def summary(self, text: str) -> None:
+        resized = bool(text) != bool(self._summary)
+        if resized:
+            self.prepareGeometryChange()
+        self._summary = text
+        if resized:
+            self._shape = self._make_shape()
+        self._update_tip()
+        self.update()
+
+    def set_badge(self, value: tuple[str, bool | None] | None) -> None:
+        if value != self.badge:
+            self.prepareGeometryChange()
+            self.badge = value
+            self._shape = self._make_shape()
+            self._update_tip()
+            self.update()
 
     def pin_at(self, local: QPointF) -> str | None:
         for name, (pt, _base) in self.pin_geo.items():
@@ -359,11 +413,21 @@ class BlockItem(QGraphicsObject):
         col = _colours()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         selected = self.isSelected()
+        if selected:
+            tint = QColor(col["sel"])
+            tint.setAlpha(24)
+            p.setBrush(tint)
+            p.setPen(QPen(col["sel"], 1.3, Qt.PenStyle.DashLine))
+            p.drawRoundedRect(self._body.adjusted(-6, -6, 6, 6), 6, 6)
         paint_symbol(p, self.block.type, self.block, self.n_ports(), col, selected=selected)
         for name, (pt, base) in self.pin_geo.items():
             w = self.pin_width(name)
-            p.setPen(QPen(col["fg"], 4.0 if w == 2 else 1.6))
+            p.setPen(QPen(col["fg"], 5.0 if w == 2 else 1.6,
+                          Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
             p.drawLine(base, pt)
+            if w == 2:
+                p.setPen(QPen(col["bg"], 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+                p.drawLine(base, pt)
             hot = name == self._hover_pin
             p.setPen(QPen(col["accent"], 1.4))
             p.setBrush(QBrush(col["accent"] if hot else col["bg"]))
@@ -378,22 +442,70 @@ class BlockItem(QGraphicsObject):
                 p.drawText(QRectF(base.x() + (3 if left else -27), base.y() - 14, 24, 12),
                            (Qt.AlignmentFlag.AlignLeft if left else Qt.AlignmentFlag.AlignRight),
                            name[1:])
-        r = body_rect(self.block.type, self.n_ports())
+        self._paint_labels(p, selected, col)
+
+    def _paint_labels(self, p: QPainter, selected: bool, col: dict[str, QColor]) -> None:
+        # Pixel sizes are in scene units. Compensate for a zoomed-out
+        # overview up to the space available between adjacent branches.
+        zoom = max(0.1, abs(p.transform().m11()))
+        size = min(18, max(13, round(10 / zoom)))
         f = QFont(p.font())
-        f.setPointSizeF(8.5)
+        f.setPixelSize(max(16, size))
         f.setBold(True)
         p.setFont(f)
         p.setPen(QPen(col["sel"] if selected else col["fg"]))
-        p.drawText(QRectF(r.left() - 10, r.top() - 24, r.width() + 40, 14),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom, self.block.id)
+        title = QFontMetricsF(f).elidedText(self.block.id, Qt.TextElideMode.ElideMiddle,
+                                           self._title.width())
+        p.drawText(self._title, Qt.AlignmentFlag.AlignCenter, title)
+        f.setPixelSize(size)
+        # Computed summaries include delay in place of length. Keep length
+        # visible when exploring how changes affect the simulation.
+        if (self.block.type == "tline" and self.block.p("definition") == "simple"
+                and " mm" not in self.summary):
+            mm = self.swept_length_mm
+            length = f"{mm if mm is not None else self.block.p('length_mm'):g} mm"
+            f.setPixelSize(min(size, 16 if len(length) <= 7 else 13))
+            p.setFont(f)
+            p.drawText(self._body.adjusted(4, 0, -10, 0), Qt.AlignmentFlag.AlignCenter,
+                       length)
         if self.summary:
+            f.setPixelSize(size)
             f.setBold(False)
-            f.setPointSizeF(7)
             p.setFont(f)
             p.setPen(QPen(col["dim"]))
-            p.drawText(QRectF(r.left() - 10, r.bottom() + 4, max(r.width() + 60, 150), 24),
-                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
-                       | Qt.TextFlag.TextWordWrap, self.summary)
+            p.drawText(self._values, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+                       self._summary_label(QFontMetricsF(f)))
+        if self.badge:
+            text, passed = self.badge
+            ink = col["dim" if passed is None else "ok" if passed else "err"]
+            f.setBold(True)
+            f.setPixelSize(min(size, 17))
+            while f.pixelSize() > 10 and QFontMetricsF(f).horizontalAdvance(text) > 126:
+                f.setPixelSize(f.pixelSize() - 1)
+            p.setFont(f)
+            p.setPen(QPen(ink, 1.1))
+            p.setBrush(col["fill"])
+            p.drawRoundedRect(self._status, 6, 6)
+            p.drawText(self._status, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _summary_label(self, metrics: QFontMetricsF) -> str:
+        """Wrap at field boundaries so a value never loses its units.
+        The full computed summary remains available in the tooltip."""
+        text = self.summary
+        if self.block.type == "tline" and self.block.p("definition") != "touchstone":
+            text = text.replace(" ohm", " Ω")
+        width = self._values.width()
+        if metrics.horizontalAdvance(text) <= width:
+            return text
+        if not self.badge:
+            parts = text.split(", ")
+            for i in range(len(parts) - 1, 0, -1):
+                first, last = ", ".join(parts[:i]), ", ".join(parts[i:])
+                if metrics.horizontalAdvance(first) <= width:
+                    if metrics.horizontalAdvance(last) > width and len(parts) > i + 1:
+                        last = "… " + parts[-1]
+                    return first + "\n" + metrics.elidedText(last, Qt.TextElideMode.ElideMiddle, width)
+        return metrics.elidedText(text, Qt.TextElideMode.ElideMiddle, width)
 
     # --- interaction ---------------------------------------------------------------
 
@@ -448,12 +560,19 @@ class WireItem(QGraphicsPathItem):
         self.a, self.b = a, b
         self.width_ = width
         self.ok = ok
+        self.emphasised = False
+        self.setToolTip(plain(f"{a} — {b}"))
         self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         self.setZValue(0)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def route(self, pa: QPointF, pb: QPointF, out_a: float = 1.0, out_b: float = -1.0,
               taken: dict[float, list[tuple[float, float]]] | None = None) -> None:
+        self.setPath(self.route_path(pa, pb, out_a, out_b, taken))
+
+    @staticmethod
+    def route_path(pa: QPointF, pb: QPointF, out_a: float, out_b: float,
+                   taken: dict[float, list[tuple[float, float]]] | None = None) -> QPainterPath:
         """Route from *pa* to *pb*; *taken* holds the vertical runs already
         placed (x -> y spans), and this one moves aside rather than overlap
         one of them (which would look like a junction)."""
@@ -483,7 +602,7 @@ class WireItem(QGraphicsPathItem):
             path.lineTo(xb, ym)
             path.lineTo(xb, pb.y())
         path.lineTo(pb)
-        self.setPath(path)
+        return path
 
     def shape(self) -> QPainterPath:
         from PySide6.QtGui import QPainterPathStroker
@@ -494,16 +613,23 @@ class WireItem(QGraphicsPathItem):
     def paint(self, p: QPainter, option, widget=None) -> None:
         col = _colours()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        c = col["err"] if not self.ok else (col["sel"] if self.isSelected() else col["accent"])
+        active = self.isSelected() or self.emphasised
+        c = col["err"] if not self.ok else col["sel"] if active else col["accent"]
+        if self.isSelected():
+            halo = QColor(c)
+            halo.setAlpha(68)
+            p.setPen(QPen(halo, 10))
+            p.drawPath(self.path())
         if self.width_ == 2:
-            p.setPen(QPen(c, 5.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap,
+            p.setPen(QPen(c, 6.5 if active else 5.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap,
                           Qt.PenJoinStyle.MiterJoin))
             p.drawPath(self.path())
             p.setPen(QPen(col["bg"], 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap,
                           Qt.PenJoinStyle.MiterJoin))
             p.drawPath(self.path())
         else:
-            p.setPen(QPen(c, 1.8, Qt.PenStyle.SolidLine if self.ok else Qt.PenStyle.DashLine))
+            p.setPen(QPen(c, 3.2 if active else 1.8,
+                          Qt.PenStyle.SolidLine if self.ok else Qt.PenStyle.DashLine))
             p.drawPath(self.path())
         # A wire on one leg of a pair: say which, at the pair's end.
         for ref, at in ((self.a, 0.0), (self.b, 1.0)):
@@ -530,6 +656,7 @@ class SchematicScene(QGraphicsScene):
     delete_requested = Signal(list, list)          # block ids, wires (pairs)
     block_activated = Signal(str)
     add_requested = Signal(str, float, float)      # type, scene x, y
+    insert_requested = Signal(str, str, str, float, float)  # type, pins, scene x, y
     context_requested = Signal(str, object)        # block id, global QPoint
 
     def __init__(self, parent=None) -> None:
@@ -537,8 +664,13 @@ class SchematicScene(QGraphicsScene):
         self.blocks: dict[str, BlockItem] = {}
         self.wires: list[WireItem] = []
         self.topo: Topology | None = None
+        self._dots: set[tuple[str, str]] = set()
+        self._taken: dict[float, list[tuple[float, float]]] = {}
         self._drag_from: tuple[BlockItem, str] | None = None
+        self._target: tuple[str, str] | None = None
+        self._insert: tuple[WireItem, str, QPointF] | None = None
         self._rubber: QGraphicsPathItem | None = None
+        self.selectionChanged.connect(self._highlight_selection)
         self.setSceneRect(QRectF(-2000, -2000, 6000, 4000))
 
     def sync(self, topo: Topology, summaries: dict[str, str] | None = None) -> None:
@@ -548,6 +680,9 @@ class SchematicScene(QGraphicsScene):
         self.blocks.clear()
         self.wires.clear()
         self.clear()
+        self._drag_from = None
+        self._target = None
+        self._insert = None
         self._rubber = None
         self.topo = topo
         summaries = summaries or {}
@@ -564,7 +699,21 @@ class SchematicScene(QGraphicsScene):
             if (a, c) in sel_wires:
                 w.setSelected(True)
         self.reroute()
+        # Large imported buses can extend past the default panning area.
+        bounds = self.itemsBoundingRect().adjusted(-200, -200, 200, 200)
+        self.setSceneRect(self.sceneRect().united(bounds))
+        self._highlight_selection()
         self.update()
+
+    def set_badges(self, badges: dict[str, tuple[str, bool | None]]) -> None:
+        """Replace receiver annotations without changing selection or topology.
+
+        Values are (display text, pass/fail or unknown) for the active run.
+        A sync or an empty mapping removes them.
+        """
+        for bid, item in self.blocks.items():
+            if item.block.type == "receiver":
+                item.set_badge(badges.get(bid))
 
     def _resolve(self, ref: str) -> tuple[BlockItem, str, int] | None:
         """A pin reference -> (item, pin name, width); a leg (``.p``/``.n``)
@@ -605,6 +754,8 @@ class SchematicScene(QGraphicsScene):
                     key = (r[0].block.id, r[1])
                     dots[key] = dots.get(key, 0) + 1
         self._dots = {k for k, n in dots.items() if n >= 2}
+        if block_id is None:
+            self._taken = taken
         self.update()
 
     def drawForeground(self, painter: QPainter, rect: QRectF | QRect) -> None:  # noqa: N802
@@ -613,10 +764,50 @@ class SchematicScene(QGraphicsScene):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(col["accent"]))
-        for bid, pin in getattr(self, "_dots", set()):
+        for bid, pin in self._dots:
             item = self.blocks.get(bid)
             if item is not None:
                 p.drawEllipse(item.pin_scene_pos(pin), 4.5, 4.5)
+        if self._drag_from is not None:
+            self._draw_targets(p, col, *self._drag_from)
+        if self._insert is not None:
+            wire, kind, at = self._insert
+            p.setPen(QPen(col["ok"], 3.5))
+            p.drawPath(wire.path())
+            p.setPen(QPen(col["ok"], 1.6, Qt.PenStyle.DashLine))
+            p.setBrush(col["bg"])
+            box = body_rect(kind).translated(at)
+            p.drawRoundedRect(box, 6, 6)
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, "Insert")
+
+    def _draw_targets(self, p: QPainter, col: dict[str, QColor], source: BlockItem, pin: str) -> None:
+        """Direct connections have a solid ring. A mixed pair and single
+        pin is legal but will ask for a leg, so show a dashed amber ring.
+        """
+        width = source.pin_width(pin)
+        for bid, item in self.blocks.items():
+            for name, w in item.pins:
+                if item is source and name == pin:
+                    continue
+                at = item.pin_scene_pos(name)
+                hot = self._target == (bid, name)
+                ink = col["ok" if w == width else "warn"]
+                style = Qt.PenStyle.SolidLine if w == width else Qt.PenStyle.DashLine
+                p.setPen(QPen(ink, 2.4 if hot else 1.3, style))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                r = 10 if hot else 8
+                p.drawEllipse(at, r, r)
+                if hot:
+                    label = f"{bid}.{name}" + (" · choose P/N" if w != width else "")
+                    f = QFont(p.font())
+                    f.setPixelSize(13)
+                    p.setFont(f)
+                    box = QRectF(0, 0, QFontMetricsF(f).horizontalAdvance(label) + 18, 24)
+                    box.moveCenter(at + QPointF(0, -29))
+                    p.setPen(QPen(ink, 1.2))
+                    p.setBrush(col["bg"])
+                    p.drawRoundedRect(box, 5, 5)
+                    p.drawText(box, Qt.AlignmentFlag.AlignCenter, label)
 
     def drawBackground(self, painter: QPainter, rect: QRectF | QRect) -> None:  # noqa: N802
         p = painter
@@ -624,7 +815,11 @@ class SchematicScene(QGraphicsScene):
         t = _T()
         p.fillRect(rect, QColor(t["bg"]))
         p.setPen(QPen(QColor(t["gridline"]), 0))
-        step = GRID * 2
+        # Show the actual snap pitch when there is room for it, then thin
+        # the grid as we zoom out instead of generating invisible points.
+        step = GRID
+        while step * abs(p.transform().m11()) < 13 and step < 16 * GRID:
+            step *= 2
         x0 = math.floor(rect.left() / step) * step
         y0 = math.floor(rect.top() / step) * step
         pts = []
@@ -639,6 +834,36 @@ class SchematicScene(QGraphicsScene):
             p.drawPoints(pts)
 
     # --- selection ---------------------------------------------------------------
+
+    def _highlight_selection(self) -> None:
+        """Follow a selected branch through lines up to its first junction.
+
+        Never select extra items. Deleting a receiver must leave its stub
+        intact, even though both sides of that stub are emphasised.
+        """
+        incident: dict[str, list[WireItem]] = {}
+        for wire in self.wires:
+            for ref in (wire.a, wire.b):
+                incident.setdefault(ref.partition(".")[0], []).append(wire)
+        pending = self.selected_wires()
+        for bid in self.selected_block_ids():
+            pending.extend(incident.get(bid, ()))
+        active: set[WireItem] = set()
+        while pending:
+            wire = pending.pop()
+            if wire in active:
+                continue
+            active.add(wire)
+            for ref in (wire.a, wire.b):
+                bid, _, pin = ref.partition(".")
+                item = self.blocks.get(bid)
+                if (item is not None and item.block.type == "tline" and pin in ("a", "b")
+                        and len(incident[bid]) == 2 and (bid, pin) not in self._dots):
+                    pending.extend(incident[bid])
+        for wire in self.wires:
+            if wire.emphasised != (wire in active):
+                wire.emphasised = wire in active
+                wire.update()
 
     def selected_block_ids(self) -> list[str]:
         return [i.block.id for i in self.selectedItems() if isinstance(i, BlockItem)]
@@ -657,32 +882,55 @@ class SchematicScene(QGraphicsScene):
     # --- wiring ------------------------------------------------------------------
 
     def start_wire(self, item: BlockItem, pin: str) -> None:
+        self._cancel_wire()
         self._drag_from = (item, pin)
         self._rubber = QGraphicsPathItem()
         pen = QPen(_colours()["sel"], 1.5, Qt.PenStyle.DashLine)
         self._rubber.setPen(pen)
         self._rubber.setZValue(5)
         self.addItem(self._rubber)
+        self.update()
+
+    def _cancel_wire(self) -> None:
+        self._drag_from = None
+        self._target = None
+        if self._rubber is not None:
+            self.removeItem(self._rubber)
+            self._rubber = None
+            self.update()
 
     def mouseMoveEvent(self, event: QGraphicsSceneMouseEvent) -> None:  # noqa: N802
         if self._drag_from is not None and self._rubber is not None:
             item, pin = self._drag_from
             a = item.pin_scene_pos(pin)
             b = event.scenePos()
-            path = QPainterPath(a)
-            path.lineTo(b.x(), a.y())
-            path.lineTo(b)
+            self._target = self.pin_near(b)
+            if self._target == (item.block.id, pin):
+                self._target = None
+            col = _colours()
+            if self._target is not None:
+                bid, name = self._target
+                other = self.blocks[bid]
+                b = other.pin_scene_pos(name)
+                # A preview must not reserve lanes for subsequent moves.
+                path = WireItem.route_path(a, b, _out_dir(item, pin), _out_dir(other, name),
+                                           {x: runs.copy() for x, runs in self._taken.items()})
+                ink = col["ok" if item.pin_width(pin) == other.pin_width(name) else "warn"]
+            else:
+                path = QPainterPath(a)
+                path.lineTo(b.x(), a.y())
+                path.lineTo(b)
+                ink = col["sel"]
+            self._rubber.setPen(QPen(ink, 2, Qt.PenStyle.DashLine))
             self._rubber.setPath(path)
+            self.update()
             return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QGraphicsSceneMouseEvent) -> None:  # noqa: N802
         if self._drag_from is not None:
             item, pin = self._drag_from
-            self._drag_from = None
-            if self._rubber is not None:
-                self.removeItem(self._rubber)
-                self._rubber = None
+            self._cancel_wire()
             target = self.pin_near(event.scenePos())
             # Let the scene release its mouse grab before the topology changes.
             super().mouseReleaseEvent(event)
@@ -702,6 +950,10 @@ class SchematicScene(QGraphicsScene):
         return best
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape and self._drag_from is not None:
+            self._cancel_wire()
+            event.accept()
+            return
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             ids = self.selected_block_ids()
             wires = [(w.a, w.b) for w in self.selected_wires()]
@@ -738,6 +990,19 @@ class SchematicScene(QGraphicsScene):
 
     # --- palette drops ------------------------------------------------------------
 
+    def _insertion(self, kind: str, pos: QPointF) -> tuple[WireItem, str, QPointF] | None:
+        """Only split an unambiguous, ordinary single-ended connection."""
+        if kind not in ("resistor", "inductor", "capacitor", "tline"):
+            return None
+        hits = self.items(pos)
+        if len(hits) != 1 or not isinstance(hits[0], WireItem):
+            return None
+        wire = hits[0]
+        if not wire.ok or wire.width_ != 1 or wire.a.count(".") != 1 or wire.b.count(".") != 1:
+            return None
+        origin = pos - body_rect(kind).center()
+        return wire, kind, QPointF(snap(origin.x()), snap(origin.y()))
+
     def dragEnterEvent(self, event) -> None:  # noqa: N802
         if event.mimeData().hasFormat(BLOCK_MIME):
             event.acceptProposedAction()
@@ -746,15 +1011,30 @@ class SchematicScene(QGraphicsScene):
 
     def dragMoveEvent(self, event) -> None:  # noqa: N802
         if event.mimeData().hasFormat(BLOCK_MIME):
+            kind = bytes(event.mimeData().data(BLOCK_MIME).data()).decode()
+            self._insert = self._insertion(kind, event.scenePos())
+            self.update()
             event.acceptProposedAction()
         else:
             super().dragMoveEvent(event)
+
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802
+        self._insert = None
+        self.update()
+        super().dragLeaveEvent(event)
 
     def dropEvent(self, event) -> None:  # noqa: N802
         if event.mimeData().hasFormat(BLOCK_MIME):
             t = bytes(event.mimeData().data(BLOCK_MIME).data()).decode()
             sp = event.scenePos()
-            self.add_requested.emit(t, snap(sp.x() - 30), snap(sp.y() - 30))
+            self._insert = None
+            self.update()
+            insert = self._insertion(t, sp)
+            if insert is not None:
+                wire, _, pos = insert
+                self.insert_requested.emit(t, wire.a, wire.b, pos.x(), pos.y())
+            else:
+                self.add_requested.emit(t, snap(sp.x() - 30), snap(sp.y() - 30))
             event.acceptProposedAction()
         else:
             super().dropEvent(event)
@@ -781,10 +1061,16 @@ class SchematicView(QGraphicsView):
                             | QPainter.RenderHint.TextAntialiasing)
         self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self.setAcceptDrops(True)
         self._pan: QPointF | None = None
         self._space = False
+        self._auto_fit = False
+        for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
+            # actionTriggered (unlike valueChanged) excludes scrolling caused
+            # by our own calls to centerOn() and the widget changing size.
+            bar.actionTriggered.connect(self._manual_view)
         # Where a left press landed, so a rubber band can tell which way it
         # is being dragged (see :meth:`_band_mode`).
         self._band_from: QPointF | None = None
@@ -800,7 +1086,9 @@ class SchematicView(QGraphicsView):
     def wheelEvent(self, event) -> None:  # noqa: N802
         f = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
         s = self.transform().m11() * f
-        if 0.15 < s < 6:
+        # A long bus can start fitted below the normal wheel-zoom floor.
+        if (s > 0.15 or f > 1) and s < 6:
+            self._manual_view()
             self.scale(f, f)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
@@ -818,6 +1106,7 @@ class SchematicView(QGraphicsView):
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         if self._pan is not None:
             d = event.position() - self._pan
+            self._manual_view()
             self._pan = event.position()
             self.horizontalScrollBar().setValue(int(self.horizontalScrollBar().value() - d.x()))
             self.verticalScrollBar().setValue(int(self.verticalScrollBar().value() - d.y()))
@@ -850,14 +1139,32 @@ class SchematicView(QGraphicsView):
             self._space = False
         super().keyReleaseEvent(event)
 
+    def _manual_view(self) -> None:
+        self._auto_fit = False
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.refit()
+
+    def refit(self) -> None:
+        """Keep a fitted drawing visible across pane and window resizes."""
+        if self._auto_fit:
+            self.fit()
+
     def fit(self) -> None:
+        self._auto_fit = True
         sc = self.scene()
         rect = sc.itemsBoundingRect() if sc is not None and sc.items() else QRectF(0, 0, 400, 200)
-        self.fitInView(rect.adjusted(-60, -60, 60, 60), Qt.AspectRatioMode.KeepAspectRatio)
-        if self.transform().m11() > 1.6:
-            self.resetTransform()
-            self.scale(1.6, 1.6)
-            self.centerOn(rect.center())
+        # Compute a stable scale independent of scrollbar visibility. Using
+        # fitInView in resizeEvent can repeatedly toggle the scrollbars.
+        view = self.maximumViewportSize()
+        width = view.width() - self.verticalScrollBar().sizeHint().width()
+        height = view.height() - self.horizontalScrollBar().sizeHint().height()
+        if width <= 0 or height <= 0:
+            return
+        scale = min(1.6, width / (rect.width() + 54), height / (rect.height() + 54))
+        self.setTransform(QTransform.fromScale(scale, scale))
+        self.centerOn(rect.center())
 
 
 def render_png(topo: Topology, summaries: dict[str, str] | None = None,

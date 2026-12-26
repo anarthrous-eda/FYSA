@@ -859,14 +859,83 @@ def sweep_values(s: dict[str, Any]) -> list[float]:
 
 GRID = 20.0
 COL_STEP = 200.0
-ROW_STEP = 120.0
+ROW_STEP = 160.0
+
+
+def _bus_positions(topo: Topology) -> dict[str, tuple[float, float]]:
+    """Keep a regular bus on one row, its receiver drops on a second.
+
+    A drop is a receiver, optionally preceded by a stub. Follow pin direction
+    through each junction, independent of wire order or component names. If
+    the trunk is ambiguous, leave the whole drawing to the general layout.
+    """
+    kind = {b.id: b.type for b in topo.blocks}
+    drivers = [k for k in kind if kind[k] == "driver"]
+    if len(drivers) != 1 or sum(t == "receiver" for t in kind.values()) < 2:
+        return {}
+    if len(kind) != len(topo.blocks) or len(topo.wires) != len(kind) - 1:
+        return {}
+    if set(kind.values()) - {"driver", "tline", "receiver", "termination", "resistor",
+                             "capacitor", "inductor"}:
+        return {}
+
+    outputs: dict[str, list[str]] = {}
+    for net in topo.nets():
+        sources = []
+        sinks = []
+        for ref in net:
+            name, _, pin = ref.partition(".")
+            if name not in kind:
+                return {}
+            if pin in ("out", "b"):
+                sources.append(name)
+            elif pin in ("in", "a"):
+                sinks.append(name)
+            else:
+                return {}
+        if len(sources) != 1 or not sinks:
+            return {}
+        outputs[sources[0]] = sinks
+
+    # Each tap needs enough horizontal space for its stub, receiver and
+    # margin badge before the next vertical wire descends from the trunk.
+    pitch = 9 * GRID
+    stub_pitch = 17 * GRID
+    pos: dict[str, tuple[float, float]] = {}
+    current = drivers[0]
+    x = 0.0
+    while current not in pos:
+        pos[current] = (x, 0.0)
+        children = outputs.get(current, [])
+        direct = [k for k in children if kind[k] == "receiver"]
+        stubs = [k for k in children if kind[k] == "tline" and len(outputs.get(k, [])) == 1
+                 and kind[outputs[k][0]] == "receiver"]
+        drop = direct or stubs
+        trunk = [k for k in children if k not in drop]
+        if len(drop) > 1 or len(trunk) > 1:
+            return {}
+        if drop:
+            pos[drop[0]] = (x + pitch, ROW_STEP)
+            if not direct:
+                pos[outputs[drop[0]][0]] = (x + 2 * pitch, ROW_STEP)
+        if not trunk:
+            return pos if len(pos) == len(kind) else {}
+        current = trunk[0]
+        x += stub_pitch if drop and not direct else pitch
+    return {}
 
 
 def auto_layout(topo: Topology, *, only_missing: bool = False) -> None:
-    """Place blocks as a tree grown from the drivers: each block one column
-    right of the block it hangs off; the branch reaching furthest (the
-    trunk of a bus) carries on along its parent's row and the others (the
-    stubs) start new rows below. Ground symbols sit under their block."""
+    """Align the drops on regular buses. Otherwise grow a tree from the
+    drivers. Each block goes one column right of its parent. The longest
+    branch continues along its parent's row and others start new rows
+    below. Ground symbols sit under their block."""
+    bus = _bus_positions(topo)
+    if bus:
+        for b in topo.blocks:
+            if not only_missing or b.pos is None:
+                b.pos = bus[b.id]
+        return
     adj: dict[str, list[str]] = {b.id: [] for b in topo.blocks}
     for a, c in topo.wires:
         ba, bc = a.split(".")[0], c.split(".")[0]

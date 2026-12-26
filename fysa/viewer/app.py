@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 
-def main(design: Path | None = None) -> int:
+def main(design: Path | None = None, *, template: str | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
     from fysa import splash
@@ -33,18 +33,18 @@ def main(design: Path | None = None) -> int:
         app.setWindowIcon(icon)
     from fysa.viewer.update_ui import update_session
     update_session().start_automatic()
+    if template is not None or (design is not None and design.suffix.lower() == ".whatif"):
+        from fysa.viewer.prelayout.window import open_whatif_window
+        splash.step("Opening the What-if window", 0.9)
+        open_whatif_window(design, template=template)
+        splash.close()
+        return app.exec()
     if design is None:
         # No design: the launcher, as FYPA starts.
         from fysa.viewer.launcher import LauncherWindow
         splash.step("Opening the launcher", 0.9)
         launcher = LauncherWindow()
         launcher.show()
-        splash.close()
-        return app.exec()
-    if design.suffix.lower() == ".whatif":
-        from fysa.viewer.prelayout.window import open_whatif_window
-        splash.step("Opening the What-if window", 0.9)
-        open_whatif_window(design)
         splash.close()
         return app.exec()
     from fysa.viewer.window import FysaWindow

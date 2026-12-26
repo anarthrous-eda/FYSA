@@ -174,15 +174,16 @@ tested on. The **Help** tab (`F1`) has every shortcut and what each tab does.
 ## What-if mode
 
 On the launcher, the **What-if** card starts a new topology from a template
-(LVDS point to point, single-ended point to point, multi-drop bus, blank) or
-opens a `.whatif` file. Nothing needs a board.
+(LVDS, single-ended, multi-drop bus, crosstalk or blank) or opens a
+`.whatif` file. No board is required. Try the [What-if walkthrough](docs/whatif-workspace.md)
+with `python FYSA.py gui --whatif multidrop` or `FYSA-WhatIf.cmd` on Windows.
 
-1. **Draw.** Drag blocks from the palette; wire pins by dragging from one pin
-   to another (three or more pins on a node is a multi-drop junction). Tick
-   *Differential* on a driver, line or receiver for a pair: one thick wire
-   carries both legs.
-2. **Set it up.** The inspector shows the selected block's parameters; a
-   number may be typed with a unit (`2.5 in`, `1.2 ns`). For an IBIS buffer,
+1. **Draft.** Open *Blocks* to drag symbols onto the canvas. Wire pins by
+   dragging from pin to pin. Three or more pins form a multi-drop junction.
+   Drop a series component on a highlighted single-ended wire to insert it.
+2. **Set it up.** Select a symbol to edit a number in the strip above the
+   canvas. Press Enter to apply a value with units (`2.5 in`, `1.2 ns`).
+   Double-click the symbol for the full Inspector. For an IBIS buffer,
    *Choose IBIS Model…* opens the file and lists its models: type words to
    narrow them (`lvds 1.3`, `hstl12 40`). The details pane says what FYSA
    will use: rails, C_comp, V-t tables, thresholds per corner, the pair and
@@ -192,12 +193,17 @@ opens a `.whatif` file. Nothing needs a board.
    the nonlinear buffers in time; use it where clamps conduct (Live warns).
    Choose a corner or all three; the ⇄ button beside any number sweeps it.
    *Stimulus…* sets a PRBS, clock, step or bit pattern.
-4. **Read.** *Table*: pass / fail per receiver, with margins to its
+4. **Probe.** Select a block or wire to isolate its signals. Clear the
+   selection to restore the manual probe list. *Table* shows pass / fail
+   per receiver, with margins to its
    thresholds, eye height and width, levels, overshoot, flight and rise
    time. Click a row to pick that run out on the plots. *Waveforms*: tick
    any pin or die pad. *Eye*: one receiver, one run. *File > Export Report*
    (Ctrl+P) writes the schematic, setup, table, waveforms and eyes as PDF or
    HTML.
+5. **Compare.** Pin a completed simulation as A. Edit the design and compare
+   the new B waveforms and receiver margins against the reference. A stays
+   in this window until cleared, replaced or a different topology opens.
 
 The What-if window has board mode's tab strip: *Schematic* (the editor and
 results), *Messages* (the log, with the topology's problems and each run's

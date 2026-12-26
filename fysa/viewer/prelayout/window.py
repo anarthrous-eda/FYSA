@@ -25,7 +25,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QMimeData, QObject, QSignalBlocker, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
@@ -53,7 +54,7 @@ from PySide6.QtWidgets import (
 
 from fysa.viewer.title_bar import TitledWindow
 from fysa.prelayout.report import block_summary
-from fysa.prelayout.run import Cancelled, RunResult, simulate
+from fysa.prelayout.run import Cancelled, Case, CaseResult, RunResult, apply_case, simulate
 from fysa.prelayout.templates import TEMPLATES
 from fysa.prelayout.templates import make as make_template
 from fysa.prelayout.topology import (
@@ -76,7 +77,8 @@ from fysa.viewer.share_prompt import apply_allowed_shares, ask_shares
 from fysa.viewer.update_ui import update_session
 from fysa.viewer.prelayout.ibis_picker import IbisPicker
 from fysa.viewer.prelayout.inspector import Inspector
-from fysa.viewer.prelayout.results import ResultsPanel
+from fysa.viewer.prelayout.results import ResultsPanel, matching_case
+from fysa.viewer.prelayout.workspace import ReceiverPanel, WorkspaceBar, badge, changes, measurements
 from fysa.viewer.prelayout.schematic import (
     BLOCK_MIME,
     SchematicScene,
@@ -289,9 +291,24 @@ HELP_HTML = """
 <h2>What-if mode</h2>
 <p>Try a link before there is a board: draw drivers, lines and receivers,
 choose ideal or IBIS buffers, and see waveforms, eyes and margins.</p>
+<h3>Draft, Probe and Compare</h3>
+<p><b>Draft</b> gives the drawing the whole canvas. Use Blocks to open the palette.
+Select a block to change a numeric parameter in the top strip (press Enter to apply),
+or double-click for its full Inspector. Swept parameters are edited in Sweeps.</p>
+<p><b>Probe</b> opens after the first simulation. Click a wire or a block to isolate
+its waveforms. Clear the selection or untick Follow selection for manual traces.
+Receiver badges show the smaller of the high and low margins for the selected run.
+Select a receiver in the margins panel to locate it. AMI results have separate Table rows.</p>
+<p><b>Compare</b> pins the completed simulation as A. Edit a value and let Live run,
+or press F5 for B. The dashed A traces and B − A figures use matching corners, sweep
+points and probes. Try the multi-drop template and change S2 from 8 to 300 mm.
+Replace A starts a new comparison. Clear A releases it. The reference lasts until
+you close or replace this topology. Reports and CSV use the current run only.</p>
 <h3>Drawing</h3>
 <ul>
 <li>Drag blocks from the <b>palette</b> (or right-click the schematic).</li>
+<li>Drop a resistor, capacitor, inductor or transmission line onto a highlighted
+single-ended wire to insert it in series. Ctrl+Z reverses the insertion and placement.</li>
 <li>Wire pins by dragging from one pin to another. A pin takes any number of
 wires: three or more pins on a node is a multi-drop junction.</li>
 <li>A <b>differential</b> block (tick <i>Differential</i>) has pair pins; one
@@ -384,7 +401,12 @@ class PrelayoutWindow(TitledWindow):
         self.result: RunResult | None = None
         self.summaries: dict[str, str] = {}
         self.undo = QUndoStack(self)
-        self.undo.cleanChanged.connect(lambda clean: self.setWindowModified(not clean))
+        self.undo.cleanChanged.connect(self._clean_changed)
+        self.mode = "Draft"
+        self.baseline: RunResult | None = None
+        self._baseline_topo: Topology | None = None
+        self._case_key: Case | None = None
+        self._open_probe = True
         self._gen = 0
         self._thread: QThread | None = None
         self._worker: _RunWorker | None = None
@@ -424,8 +446,9 @@ class PrelayoutWindow(TitledWindow):
         self.scene.blocks_moved.connect(self._on_moved, q)
         self.scene.delete_requested.connect(self._on_delete, q)
         self.scene.add_requested.connect(self._on_add, q)
+        self.scene.insert_requested.connect(self._on_insert, q)
         self.scene.context_requested.connect(self._on_context, q)
-        self.scene.block_activated.connect(lambda _b: self.inspector.setFocus())
+        self.scene.block_activated.connect(self._open_inspector)
         self.scene.selectionChanged.connect(self._on_selection)
 
         self.block_palette = _Palette()
@@ -438,7 +461,19 @@ class PrelayoutWindow(TitledWindow):
         self.inspector.setMinimumWidth(280)
         self.results = ResultsPanel()
 
-        # The Schematic tab: palette | schematic | inspector over the results.
+        self.workspace = WorkspaceBar()
+        self.workspace.mode_requested.connect(self.set_mode)
+        self.workspace.fit.clicked.connect(self.view.fit)
+        self.workspace.edit.edited.connect(self._on_param)
+        self.workspace.edit.invalid.connect(lambda msg: self.statusBar().showMessage(msg, 6000))
+        self.workspace.case.currentIndexChanged.connect(self._select_case)
+        self.results.case_picked.connect(self.workspace.case.setCurrentIndex)
+        self.results.eye_case.currentIndexChanged.connect(self._eye_case_changed)
+        self.receiver_panel = ReceiverPanel()
+        self.receiver_panel.picked.connect(self._locate_receiver)
+        self.receiver_panel.pin.clicked.connect(self.pin_baseline)
+        self.receiver_panel.clear.clicked.connect(self.clear_baseline)
+
         def titled(title: str, w: QWidget) -> QWidget:
             box = QWidget()
             v = QVBoxLayout(box)
@@ -451,18 +486,26 @@ class PrelayoutWindow(TitledWindow):
             return box
         self.palette_pane = titled("Blocks", self.block_palette)
         self.inspector_pane = titled("Inspector", self.inspector)
-        self.results_pane = titled("Results", self.results)
+        self.results_pane = self.results
         top = QSplitter(Qt.Orientation.Horizontal)
         top.addWidget(self.palette_pane)
         top.addWidget(self.view)
+        top.addWidget(self.receiver_panel)
         top.addWidget(self.inspector_pane)
+        top.setChildrenCollapsible(False)
         top.setStretchFactor(1, 1)
-        top.setSizes([200, 900, 320])
-        page = QSplitter(Qt.Orientation.Vertical)
-        page.addWidget(top)
-        page.addWidget(self.results_pane)
-        page.setStretchFactor(0, 1)
-        page.setSizes([560, 340])
+        top.setSizes([185, 900, 360, 340])
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.addWidget(top)
+        split.addWidget(self.results_pane)
+        split.setChildrenCollapsible(False)
+        split.setSizes([455, 300])
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.workspace)
+        layout.addWidget(split, 1)
         self.schematic_page = page
         self._tab_schematic = self.tabs.addTab(page, "Schematic")
 
@@ -551,13 +594,21 @@ class PrelayoutWindow(TitledWindow):
 
         v = mb.addMenu("&View")
         self._act(v, "&Fit Schematic", self.view.fit, QKeySequence("Home"))
-        for label, pane in (("&Blocks", self.palette_pane), ("&Inspector", self.inspector_pane),
-                            ("&Results", self.results_pane)):
+        for label, button, pane in (("&Blocks", self.workspace.blocks, self.palette_pane),
+                                    ("&Inspector", self.workspace.inspector, self.inspector_pane)):
             a = QAction(label, self)
             a.setCheckable(True)
-            a.setChecked(True)
-            a.toggled.connect(pane.setVisible)
+            a.toggled.connect(button.setChecked)
+            button.toggled.connect(a.setChecked)
+            button.toggled.connect(pane.setVisible)
+            pane.hide()
             v.addAction(a)
+        self.workspace.inspector.toggled.connect(self._toggle_inspector)
+        self.show_results = QAction("&Results", self)
+        self.show_results.setCheckable(True)
+        self.show_results.triggered.connect(lambda on: self.set_mode("Probe" if on else "Draft"))
+        v.addAction(self.show_results)
+        self.set_mode("Draft")
         v.addSeparator()
         for label, tab, key in (("&Schematic", "_tab_schematic", "Ctrl+1"),
                                 ("&Messages", "_tab_messages", "Ctrl+2"),
@@ -629,12 +680,22 @@ class PrelayoutWindow(TitledWindow):
     # --- topology -----------------------------------------------------------------
 
     def set_topology(self, topo: Topology, *, path: Path | None) -> None:
+        self._cancel_obsolete()
+        self.scene.clearSelection()
         self.topo = topo
         self.topo.path = path.resolve() if path is not None else topo.path
         self.undo.clear()
         self.result = None
         self.summaries = {}
+        self.baseline = self._baseline_topo = None
+        self._case_key = None
+        self.receiver_panel.active = ""
         self.results.clear("Run (F5) to simulate")
+        self.workspace.case.clear()
+        self.workspace.inspector.setChecked(False)
+        self.workspace.blocks.setChecked(not self.topo.blocks)
+        self.set_mode("Draft")
+        self._open_probe = True
         self._sync_controls()
         self.refresh(rerun=True)
         QTimer.singleShot(0, self, self.view.fit)
@@ -672,9 +733,16 @@ class PrelayoutWindow(TitledWindow):
 
     def refresh(self, *, rerun: bool) -> None:
         self._sync_controls()
+        if rerun:
+            self._cancel_obsolete()
+            if self.result is not None:
+                self.result = None
+                self.results.clear("Design changed. Run (F5) for updated results.", keep_checks=True)
+                self.workspace.case.clear()
         self.summaries = {b.id: block_summary(b, self.result) for b in self.topo.blocks}
-        self.scene.sync(self.topo, self.summaries)
-        self._on_selection()
+        with QSignalBlocker(self.scene):
+            self.scene.sync(self.topo, self.summaries)
+        self._update_workspace()
         probs = self.topo.problems()
         self._show_state(probs)
         if rerun and self.engine() == "live":
@@ -746,6 +814,9 @@ class PrelayoutWindow(TitledWindow):
     def engine(self) -> str:
         return str(self.topo.setting("engine"))
 
+    def _clean_changed(self, clean: bool) -> None:
+        self.setWindowModified(not clean)
+
     def _update_title(self) -> None:
         name = self.topo.path.name if self.topo.path else f"{self.topo.name} (unsaved)"
         self.setWindowTitle(f"FYSA What-if - {name}[*]")
@@ -808,6 +879,50 @@ class PrelayoutWindow(TitledWindow):
         if ids or wires:
             self._on_delete(ids, wires)
 
+    def _on_insert(self, block_type: str, a: str, b: str, x: float, y: float) -> None:
+        """Insert in the selected edge only. Make room in short horizontal spans."""
+        if (block_type not in {"resistor", "capacitor", "inductor", "tline"}
+                or (a, b) not in self.topo.wires
+                or any(pin.count(".") != 1 or self._pin_width(pin) != 1 for pin in (a, b))):
+            return
+
+        def pin_position(ref: str):
+            bid, pin = ref.split(".")
+            return self.scene.blocks[bid].pin_scene_pos(pin)
+
+        left, right = sorted((a, b), key=lambda ref: pin_position(ref).x())
+        start, end = pin_position(left), pin_position(right)
+        width = 100 if block_type == "tline" else 60
+        nid = self.topo.new_id(block_type)
+
+        def insert(t: Topology) -> None:
+            px, py = x, y
+            if start.y() == end.y() and start.x() < end.x():
+                # Keep 80 units on each side for pins, wire and parameter labels.
+                shift = max(0, snap(width + 160 - (end.x() - start.x())))
+                if shift:
+                    for block in t.blocks:
+                        if block.pos and block.pos[0] >= end.x():
+                            block.pos = (block.pos[0] + shift, block.pos[1])
+                px = snap(min(max(x, start.x() + 80), end.x() + shift - width - 80))
+                py = snap(start.y() - 30)
+            else:
+                # A vertical run often falls directly below another symbol.
+                for _ in range(len(t.blocks) + 1):
+                    if not any(k.pos and abs(k.pos[0] - px) < 160 and abs(k.pos[1] - py) < 140
+                               for k in t.blocks):
+                        break
+                    py += 160
+            t.add_block(block_type, (px, py), block_id=nid)
+            t.wires.remove((a, b))
+            t.connect(left, f"{nid}.a")
+            t.connect(f"{nid}.b", right)
+
+        if self.commit(f"Insert {nid}", insert):
+            self.scene.select_block(nid)
+            self.view.refit()
+            self.view.ensureVisible(self.scene.blocks[nid])
+
     def _on_add(self, block_type: str, x: float, y: float) -> None:
         holder: dict[str, str] = {}
 
@@ -832,18 +947,148 @@ class PrelayoutWindow(TitledWindow):
         if self.commit("Rename", lambda t: t.rename_block(old, new)):
             self.scene.select_block(new)
 
+    # --- adaptive schematic workspace --------------------------------------------
+
+    def _open_inspector(self, bid: str) -> None:
+        if bid not in self.scene.selected_block_ids():
+            self.scene.select_block(bid)
+        self.workspace.inspector.setChecked(True)
+        self.inspector.setFocus()
+
+    def _toggle_inspector(self, shown: bool) -> None:
+        self.receiver_panel.setVisible(self.mode != "Draft" and not shown)
+
+    def set_mode(self, mode: str) -> None:
+        """Switch the presentation only. Returning to Draft keeps any pinned run."""
+        if mode == "Compare" and self.baseline is None:
+            if not self._can_pin():
+                return
+            self.baseline = self.result
+            self._baseline_topo = self.topo.copy()
+        changed = self.mode != mode
+        self.mode = mode
+        self._open_probe = False
+        self.workspace.buttons[mode].setChecked(True)
+        self.show_results.setChecked(mode != "Draft")
+        self.results_pane.setVisible(mode != "Draft")
+        if mode != "Draft":
+            self.workspace.inspector.setChecked(False)
+            if changed:
+                self.results.tabs.setCurrentIndex(0)
+        self._toggle_inspector(self.workspace.inspector.isChecked())
+        self._update_workspace()
+        if changed:
+            QTimer.singleShot(0, self, self.view.refit)
+
+    def _can_pin(self) -> bool:
+        return self.result is not None and any(not cr.error for cr in self.result.cases)
+
+    def pin_baseline(self) -> None:
+        if self._can_pin():
+            self.baseline = self.result
+            self._baseline_topo = self.topo.copy()
+            self.set_mode("Compare")
+
+    def clear_baseline(self) -> None:
+        self.baseline = self._baseline_topo = None
+        self.set_mode("Probe")
+
+    def _locate_receiver(self, bid: str) -> None:
+        if bid in self.scene.blocks:
+            self.scene.select_block(bid)
+            self.view.ensureVisible(self.scene.blocks[bid])
+            self.results.follow_box.setChecked(True)
+            self.results.tabs.setCurrentIndex(0)
+
+    def _current_case(self) -> CaseResult | None:
+        i = self.workspace.case.currentIndex()
+        if self.result and 0 <= i < len(self.result.cases):
+            return self.result.cases[i]
+        return None
+
+    def _eye_case_changed(self, index: int) -> None:
+        if index >= 0:
+            self.workspace.case.setCurrentIndex(index)
+
+    def _select_case(self, index: int) -> None:
+        if index >= 0:
+            self._update_workspace()
+
+    def _update_workspace(self) -> None:
+        comparing = self.mode == "Compare"
+        can_pin = self._can_pin()
+        self.workspace.buttons["Compare"].setEnabled(can_pin or self.baseline is not None)
+        self.receiver_panel.pin.setEnabled(can_pin and self.result is not self.baseline)
+        self.workspace.case.setVisible(self.mode != "Draft" and self.workspace.case.count() > 1)
+        self.workspace.case.setToolTip(plain(self.workspace.case.currentText()))
+        case = self._current_case()
+        if case:
+            self._case_key = case.case
+            if self.workspace.case.count() > 1:
+                self.results.set_case(self.workspace.case.currentIndex())
+            # Update labels in place. A finishing simulation must not tear down
+            # a symbol while it is being dragged.
+            values = dict(case.case.values)
+            shown = apply_case(self.topo, case.case) if values else self.topo
+            for b in shown.blocks:
+                item = self.scene.blocks.get(b.id)
+                if item is not None:
+                    item.swept_length_mm = values.get(f"{b.id}.length_mm")
+                    item.summary = case.lines.get(b.id) or block_summary(b)
+                    item.update()
+        self.results.set_baseline(self.baseline if comparing else None)
+        reference = matching_case(self.baseline, case) if comparing and case else None
+        note = ""
+        diff = []
+        if comparing and self._baseline_topo is not None:
+            diff = changes(self._baseline_topo, self.topo)
+            note = diff[0] if diff else "A pinned. Edit a parameter to compare."
+            if len(diff) > 1:
+                note += f"  (+{len(diff) - 1} more)"
+            if case and not reference:
+                note = "No matching A run for this corner and sweep point."
+        if not case:
+            note = "Run (F5) to update B. A is pinned." if comparing else "Run (F5) to simulate."
+        elif case.error:
+            note = "Run failed. See Messages."
+        self.receiver_panel.note.setToolTip(plain("\n".join(diff)))
+        self.receiver_panel.display(case, reference, comparing=comparing, note=note)
+        stats = measurements(case) if self.mode != "Draft" else {}
+        self.scene.set_badges({bid: badge(m) for bid, m in stats.items()})
+        self._on_selection()
+
     def _on_selection(self) -> None:
         ids = self.scene.selected_block_ids()
         bid = ids[0] if len(ids) == 1 else None
-        detail = ""
-        if bid is not None and self.result is not None and self.result.cases:
-            detail = self.result.cases[0].lines.get(bid, "")
-        self.inspector.show_block(self.topo, bid, f"Computed: {detail}" if detail else "")
-        follow: list[str] = []
-        if self.result is not None and ids:
-            for cr in self.result.cases[:1]:
-                follow = [k for k in cr.probes if k.split(".")[0] in ids]
-        self.results.set_follow(follow)
+        case = self._current_case()
+        block = self.topo.block(bid) if bid and self.topo.has_block(bid) else None
+        detail = case.lines.get(bid, "") if bid and case else ""
+        focus = QApplication.focusWidget()
+        if (bid != self.inspector.block_id or self.inspector.topo is not self.topo
+                or not isinstance(focus, QLineEdit) or not self.inspector.isAncestorOf(focus)):
+            self.inspector.show_block(self.topo, bid, f"Computed: {detail}" if detail else "")
+        self.workspace.edit.show_block(self.topo, block)
+        probes: list[str] = []
+        if case and self.mode != "Draft":
+            probes = [k for k in case.probes if k.partition(".")[0] in ids]
+            for wire in self.scene.selected_wires():
+                # Either end of an ordinary wire has the same potential. A single
+                # leg tap must probe the single-ended end, not a differential pair.
+                ends = [k for k in (wire.a, wire.b) if k in case.probes]
+                if ends:
+                    probes.append(next((k for k in ends if k in self.results.thresholds), ends[0]))
+            if block is not None and block.type == "tline":
+                # Follow a stub into its receiver, while retaining the near-end trace.
+                output = f"{block.id}.b"
+                for a, b in self.topo.wires:
+                    if output in (a, b):
+                        load = b if a == output else a
+                        if load in self.results.thresholds and output in probes:
+                            probes[probes.index(output)] = load
+                            break
+            for name in probes:
+                self.receiver_panel.focus_receiver(name.partition(".")[0])
+        self.results.set_focus(probes)
 
     def _on_context(self, block_id: str, pos) -> None:
         if not self.topo.has_block(block_id):
@@ -1021,10 +1266,8 @@ class PrelayoutWindow(TitledWindow):
         self.topo.settings["engine"] = key
         self._mark_dirty()
         self._sync_controls()
-        if key == "live":
-            self.refresh(rerun=True)
-        else:
-            self._live_timer.stop()
+        self.refresh(rerun=True)
+        if key != "live":
             self.state_label.setText("Accurate: F5 to run")
 
     def _on_corner(self, _i: int) -> None:
@@ -1043,6 +1286,9 @@ class PrelayoutWindow(TitledWindow):
     # --- running -------------------------------------------------------------------------
 
     def run(self, *, auto: bool = False) -> None:
+        self._live_timer.stop()
+        if not auto and self.mode == "Draft":
+            self._open_probe = True
         probs = self.topo.problems()
         if probs:
             self._show_state(probs)
@@ -1074,7 +1320,13 @@ class PrelayoutWindow(TitledWindow):
         self.state_label.setStyleSheet(f"color: {_T()['accent']};")
         self._thread.start()
 
+    def _cancel_obsolete(self) -> None:
+        # A worker may already have posted done() when a model is edited or replaced.
+        self._running_gen = -1
+        self.stop()
+
     def stop(self) -> None:
+        self._live_timer.stop()
         self._pending = False
         if self._worker is not None:
             self._worker.cancelled = True
@@ -1091,8 +1343,17 @@ class PrelayoutWindow(TitledWindow):
         thresholds, defaults = result_probes(self.topo, res)
         self.results.set_result(res, thresholds, defaults)
         self.summaries = {b.id: block_summary(b, res) for b in self.topo.blocks}
-        self.scene.sync(self.topo, self.summaries)
-        self._on_selection()
+        with QSignalBlocker(self.workspace.case):
+            self.workspace.case.clear()
+            for cr in res.cases:
+                self.workspace.case.addItem(cr.case.label)
+            index = next((i for i, cr in enumerate(res.cases) if cr.case == self._case_key),
+                         next((i for i, cr in enumerate(res.cases) if not cr.error), 0))
+            self.workspace.case.setCurrentIndex(index)
+        if self._open_probe and self.mode == "Draft" and any(not c.error for c in res.cases):
+            self.set_mode("Probe")
+        else:
+            self._update_workspace()
         fails = sum(1 for cr in res.cases for m in cr.metrics if m.passed is False)
         errs = sum(1 for cr in res.cases if cr.error)
         t = _T()
@@ -1111,6 +1372,8 @@ class PrelayoutWindow(TitledWindow):
         self.run_finished.emit()
 
     def _on_failed(self, msg: str, gen: int) -> None:
+        if gen != self._running_gen:
+            return
         if msg:
             from fysa.viewer.messages_tab import record
             self.messages.set_records([record(logging.ERROR, "Run", f"Run failed: {msg}")])

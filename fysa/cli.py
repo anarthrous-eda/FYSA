@@ -424,8 +424,12 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--fail-exit", action="store_true",
                         help=f"Exit with status 1 when {when}")
 
-    sp = sub.add_parser("gui", help="Open the board viewer")
-    sp.add_argument("design", type=Path, nargs="?", default=None, help=_DESIGN_HELP)
+    from fysa.prelayout.templates import TEMPLATES
+    sp = sub.add_parser("gui", help="Open a board or What-if workspace")
+    source = sp.add_mutually_exclusive_group()
+    source.add_argument("design", type=Path, nargs="?", default=None, help=_DESIGN_HELP)
+    source.add_argument("--whatif", choices=sorted(TEMPLATES),
+                        help="Open a fresh What-if topology from a template")
     design_cmd("summary", "Summarise nets, layers, stackup and parts")
     design_cmd("stackup", "Show the ply-by-ply stack and the gap per layer")
     sp = design_cmd("traces", "Routed trace length and widths per net and layer")
@@ -530,7 +534,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     log_buffer.install()
     if args.command == "gui":
         from fysa.viewer.app import main as gui_main
-        return gui_main(args.design)
+        return gui_main(args.design, template=args.whatif)
     if args.command == "whatif":
         from fysa.prelayout.cli import run as run_whatif
         return run_whatif(args)
