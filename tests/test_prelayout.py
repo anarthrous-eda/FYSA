@@ -334,3 +334,43 @@ def test_agilex_lvds_link():
     m = res.cases[0].metrics[0]
     assert m.passed and 0.25 < m.high_level_v < 0.5
     assert any("R_ser_out_tds_13V_100" in n for n in res.notes)
+
+
+def _flight(name: str, engine: str = "live", **changes) -> float:
+    from fysa.prelayout.run import simulate
+    from fysa.prelayout.templates import make
+    t = make(name)
+    stim = changes.pop("stimulus", {})
+    t.settings["stimulus"].update(stim)
+    for key, value in changes.items():
+        block, param = key.split("__")
+        t.block(block).params[param] = value
+    return simulate(t, engine=engine).cases[0].metrics[0].flight_s
+
+
+def test_flight_time_of_a_matched_driver_on_both_edges():
+    """The driver's falling edge stops half way until the reflection is back."""
+    delay = 0.12 * 3.6 ** 0.5 / 299792458.0
+    got = _flight("cmos", stimulus={"window_ns": 20.0}, U1__r_out_ohm=17.0, U1__rise_ps=20.0,
+                  U1__fall_ps=20.0, U2__c_in_pf=0.0)
+    assert got == pytest.approx(delay, abs=0.03e-9)
+
+
+@pytest.mark.parametrize("engine", ["live", "accurate"])
+@pytest.mark.parametrize("length_mm, rate", [(150.0, 800.0), (600.0, 800.0), (600.0, 2500.0)])
+def test_flight_time_when_the_line_holds_several_bits(engine, length_mm, rate):
+    delay = length_mm * 1e-3 * 3.6 ** 0.5 / 299792458.0
+    got = _flight("lvds", engine, stimulus={"bit_rate_mbps": rate}, T1__length_mm=length_mm)
+    assert delay < got < delay + 0.15e-9
+
+
+def test_flight_time_is_blank_when_the_receiver_follows_another_driver():
+    from fysa.prelayout.metrics import Launch, flight_times
+    t = np.arange(400) * 1e-11
+    bits = np.array([0, 1, 1, 0], dtype=np.int8)
+    v = bits[(np.arange(400) // 100)].astype(float)
+    launch = Launch(v, 0.25, 0.75, bits)
+    assert flight_times(t, launch, np.roll(v, 30), 0.5, 1e-9) == pytest.approx(
+        [0.3e-9] * 2, abs=5e-12)
+    other = (np.arange(400) // 5 % 2).astype(float)
+    assert flight_times(t, launch, other, 0.5, 1e-9) == []

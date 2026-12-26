@@ -343,8 +343,8 @@ The library runs inside FYSA: use models from vendors you trust.</li>
 </ul>
 <h3>Results</h3>
 <p><b>Table</b>: pass / fail per receiver - margins to its thresholds, eye
-height and width, levels, overshoot, flight time (from the driver's 25 % or
-a pair's zero crossing) and 20-80 % rise. Click a row to pick that run out
+height and width, levels, overshoot, flight time (from a quarter of the way
+into the driver's edge, or a pair's zero crossing) and 20-80 % rise. Click a row to pick that run out
 on the plots. <b>Waveforms</b>: tick any pin or die pad.
 <b>Eye</b>: one receiver, one run.</p>
 <p><b>File &gt; Export Report</b> (Ctrl+P): the schematic, setup, table,
