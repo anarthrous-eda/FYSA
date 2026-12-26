@@ -292,6 +292,29 @@ def test_manual_check_reports_up_to_date_and_errors(ui, session, qapp, monkeypat
     assert "couldn't check" in ui.events[1][1]
 
 
+@pytest.mark.parametrize("error, says, blames_connection, link", [
+    ("Network error: Http error: http status: 404", "aren't publicly available", False, False),
+    ("Network error: Http error: http status: 403", "too many checks", False, True),
+    ("Network error: Http error: http status: 502", "error 502", False, True),
+    ("Network error: Http error: io: No connection could be made because the target "
+     "machine actively refused it. (os error 10061)", "Check the internet", True, True)])
+def test_a_failed_check_says_what_is_wrong(
+        ui, session, qapp, monkeypatch, error, says, blames_connection, link):
+    """Texts as Velopack words them."""
+    shown = []
+    monkeypatch.setattr(ui.UpdateSession, "_message",
+                        lambda self, parent, text, **k: shown.append((text, k)))
+
+    def fails(channel):
+        raise RuntimeError(error)
+    monkeypatch.setattr(updates, "check", fails)
+    session.check_now(None)
+    _wait(qapp, lambda: shown)
+    text, options = shown[0]
+    assert says in text and ("Check the internet" in text) == blames_connection
+    assert options["link"] == link and options["detail"] == error
+
+
 def test_the_check_uses_the_chosen_channel(ui, session, qapp, monkeypatch):
     from fysa.viewer import prefs
     asked = []
