@@ -5,6 +5,7 @@ setlocal
 rem Launch this copy of FYSA with the bundled four-layer Sandbox.
 set "PYTHONW=%~dp0.venv\Scripts\pythonw.exe"
 if not exist "%PYTHONW%" set "PYTHONW=%~dp0..\FYSA\.venv\Scripts\pythonw.exe"
+if not exist "%PYTHONW%" set "PYTHONW=%~dp0..\..\FYSA\.venv\Scripts\pythonw.exe"
 set "SANDBOX=%~dp0ExampleDesigns\Sandbox\Sandbox.PrjPcb"
 
 if not exist "%PYTHONW%" (
