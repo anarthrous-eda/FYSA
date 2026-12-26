@@ -25,7 +25,8 @@
   (:mod:`fysa.sim.eye`).
 
 IBIS drivers are linearised (output resistance and edge rate), so the
-driver's nonlinear I-V is not modelled. Receiver clamps are an estimate
+driver's nonlinear I-V is not modelled here; :mod:`fysa.sim.si_accurate`
+runs chosen nets again with the full tables. Receiver clamps are an estimate
 (setting *Receiver clamp estimate*, on): each receiver's voltage is clipped
 where its clamps conduct (its IBIS clamp curves, else a diode drop beyond
 ground and the swing) before overshoot is measured, and the linear figure
@@ -39,6 +40,7 @@ import math
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -49,6 +51,9 @@ from fysa.sim.netcircuit import NetCircuit, active_pins, build_net_circuit
 from fysa.sim.netgraph import NetGraph
 from fysa.sim.settings import SimSettings
 from fysa.solver2d.board_xsec import trace_impedance
+
+if TYPE_CHECKING:
+    from fysa.sim.si_accurate import AccurateSI
 
 log = logging.getLogger(__name__)
 
@@ -99,6 +104,15 @@ class NetSI:
     eye_wave: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
     eye_spu: int = 32
     notes: list[str] = field(default_factory=list)
+    driver_pin: tuple[str, str] | None = None
+    #: The full-table run, where one was asked for.
+    accurate: AccurateSI | None = None
+
+    @property
+    def needs_attention(self) -> bool:
+        """The verdict: the Accurate run's where there is one, else the
+        linear run's (*flagged*)."""
+        return self.flagged if self.accurate is None else self.accurate.flagged
 
     @property
     def worst_overshoot(self) -> float:
@@ -289,7 +303,7 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
     out = NetSI(net=net, nets=tuple(x.nets), driver=f"{drv[0]}.{drv[1]}",
                 driver_model=m.describe() if m else "", z0=z0, length_mm=length,
                 delay_s=total_delay, receivers=results, t=t, waves=waves,
-                notes=list(nc.notes))
+                notes=list(nc.notes), driver_pin=drv)
     if clipped:
         out.notes.append("Receiver clamp estimate: clipped at " + ", ".join(clipped[:4])
                          + (" and more" if len(clipped) > 4 else "")

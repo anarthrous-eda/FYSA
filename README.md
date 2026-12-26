@@ -321,7 +321,8 @@ receivers, an unmodelled pin as 1 kΩ to ground).
 
 *Simulation > Models* makes them yours, per part or pin:
 
-- an **IBIS** file (drivers linearised, receiver clamps from its curves),
+- an **IBIS** file (drivers linearised, receiver clamps from its curves; the SI
+  tab's *Run Accurate* uses the full tables on the nets you pick),
 - **PSRR** and **EMIRR**, and whether a part is a **regulator**,
 - an **edge rate** for a part's or a pin's outputs,
 - a resistance / capacitance to ground for a pin.
