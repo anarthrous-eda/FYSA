@@ -26,11 +26,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from fysa.sim.circuit import GROUND, Circuit
+import numpy as np
+
+from fysa.sim.circuit import GROUND, Circuit, FreqFn
 from fysa.sim.ibis import Corner, pin_parasitics
 from fysa.sim.ibis_index import IbisLibrary, open_library
 from fysa.prelayout.buffer import Buffer, make_buffer
 from fysa.prelayout.lines import (
+    LineModel,
     line_model,
     load_network,
     network_admittance,
@@ -40,6 +43,20 @@ from fysa.prelayout.lines import (
 from fysa.prelayout.topology import Block, Topology
 
 log = logging.getLogger(__name__)
+
+#: Least series resistance (ohm) of a line or inductor. With none at all it is
+#: purely reactive at the solver's DC floor, and the operating point, which
+#: keeps the conductances only, would see an open circuit instead of a short.
+R_SHORT_OHM = 1e-6
+
+
+def _series_r(lm: LineModel) -> FreqFn:
+    """A line's series impedance per metre, or the least resistance if it
+    has none."""
+    if lm.r_fn is not None:
+        return lm.r_fn
+    r = R_SHORT_OHM / max(lm.length_m, 1e-9)
+    return lambda f: np.broadcast_to(r * np.eye(lm.n), (len(f), lm.n, lm.n))
 
 
 @dataclass
@@ -271,7 +288,7 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
             net.f_data_max = fmax if net.f_data_max is None else min(net.f_data_max, fmax)
         else:
             assert lm.L is not None and lm.C is not None
-            c.add_mtl(a, bb, lm.L, lm.C, lm.length_m, r_per_m=lm.r_fn, g_per_m=lm.g_fn,
+            c.add_mtl(a, bb, lm.L, lm.C, lm.length_m, r_per_m=_series_r(lm), g_per_m=lm.g_fn,
                       label=b.id)
     elif t == "coupled":
         from fysa.prelayout.lines import coupled_line
@@ -284,7 +301,7 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
         net.line_summaries[b.id] = lm.summary
         net.delay_total_s += lm.delay_s
         assert lm.L is not None and lm.C is not None
-        c.add_mtl(near, far, lm.L, lm.C, lm.length_m, r_per_m=lm.r_fn, g_per_m=lm.g_fn,
+        c.add_mtl(near, far, lm.L, lm.C, lm.length_m, r_per_m=_series_r(lm), g_per_m=lm.g_fn,
                   label=b.id)
     elif t in ("resistor", "capacitor", "inductor"):
         (na,), (nb,) = pin_nodes(b, "a"), pin_nodes(b, "b")
@@ -296,7 +313,7 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
             c.add_rlc_series(na, nb, r=float(b.p("esr_ohm")), l=b.si("esl_nh"),
                              c=b.si("c_pf"))
         else:
-            c.add_rlc_series(na, nb, r=float(b.p("r_ohm")), l=b.si("l_nh"))
+            c.add_rlc_series(na, nb, r=max(float(b.p("r_ohm")), R_SHORT_OHM), l=b.si("l_nh"))
     elif t == "termination":
         ns = pin_nodes(b, "a")
         probe(f"{b.id}.a", ns)
@@ -442,7 +459,7 @@ def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circu
                              "no package modelled")
         for die, nd in zip(dies, pins, strict=True):
             if r > 0 or l_ > 0:
-                c.add_rlc_series(die, nd, r=r, l=l_)
+                c.add_rlc_series(die, nd, r=max(r, R_SHORT_OHM), l=l_)
             else:
                 c.add_r(die, nd, 1e-3)
             if cp > 0:
