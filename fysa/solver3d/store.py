@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 
 from fysa.solver3d.extract import (
+    MAX_PORTS,
     ModelError,
     footprint_model,
     gap_model,
@@ -72,7 +73,7 @@ class Target:
                    bool(d["losses"]))
 
 
-def _near(ax: float, ay: float, bx: float, by: float) -> bool:
+def same_place(ax: float, ay: float, bx: float, by: float) -> bool:
     return math.hypot(ax - bx, ay - by) <= SAME_MM
 
 
@@ -130,7 +131,7 @@ def model_for(board, t: Target, settings=None) -> Model3D:
     if t.kind == GAP:
         net, x, y = t.places[0]
         p = next((p for p in g.gaps if p.net == net and p.layer_id == t.layer_id
-                  and _near(p.x, p.y, x, y)), None)
+                  and same_place(p.x, p.y, x, y)), None)
         if p is None:
             raise ModelError(f"{net} no longer crosses a plane opening at ({x:.2f}, {y:.2f}).")
         return gap_model(board, net, p.layer_id, p.x, p.y, width_mm=p.width_mm,
@@ -139,7 +140,7 @@ def model_for(board, t: Target, settings=None) -> Model3D:
                          f_max_hz=t.f_max_hz, losses=t.losses)
     recs = []
     for net, x, y in t.places:
-        v = next((v for v in g.vias if v["net"] == net and _near(v["x"], v["y"], x, y)), None)
+        v = next((v for v in g.vias if v["net"] == net and same_place(v["x"], v["y"], x, y)), None)
         if v is None:
             raise ModelError(f"{net} has no via at ({x:.2f}, {y:.2f}) any more.")
         recs.append(v)
@@ -175,18 +176,23 @@ class Store:
         return out
 
     def save(self, t: Target, r: Result3D) -> None:
+        """Keep *r*, in place of any earlier result for the same structure."""
         self.folder.mkdir(parents=True, exist_ok=True)
+        earlier = [k for old, k in self.entries() if same_structure(old, t) and k != r.key]
         meta = {"target": t.to_dict(), "names": r.port_names, "nets": r.port_nets,
                 "layers": r.port_layers, "title": r.title, "cells": r.cells,
                 "fine_mm": r.fine_mm, "wall_s": r.wall_s, "line_z0": r.line_z0,
                 "reciprocity": r.reciprocity, "mesh_change": r.mesh_change, "notes": r.notes,
-                "z_ref": r.z_ref, "angles": r.port_angles}
+                "z_ref": r.z_ref, "angles": r.port_angles,
+                "quality": r.quality}
         tmp = self.folder / f"{r.key}.tmp.npz"
         np.savez_compressed(tmp, f=r.freqs_hz, s=r.s)
         os.replace(tmp, self.folder / f"{r.key}.npz")
         tj = self.folder / f"{r.key}.json.tmp"
         tj.write_text(json.dumps(meta, indent=1), encoding="utf-8")
         os.replace(tj, self.folder / f"{r.key}.json")
+        for k in earlier:
+            self.remove(k)
 
     def load(self, key: str) -> Result3D | None:
         try:
@@ -197,13 +203,50 @@ class Store:
                             tuple(meta["layers"]), meta["title"], key, meta["cells"],
                             meta["fine_mm"], meta["wall_s"], tuple(meta["line_z0"]),
                             meta["reciprocity"], meta["mesh_change"], list(meta["notes"]),
-                            z_ref=meta["z_ref"], port_angles=tuple(meta["angles"]))
+                            z_ref=meta["z_ref"], port_angles=tuple(meta["angles"]),
+                            quality=str(meta.get("quality", "")))
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
     def remove(self, key: str) -> None:
         for ext in (".json", ".npz"):
             (self.folder / f"{key}{ext}").unlink(missing_ok=True)
+
+
+def same_structure(a: Target, b: Target) -> bool:
+    """Whether two targets are the same place on the board, whatever the
+    frequency range or losses they are solved with."""
+    return (a.kind, a.layer_id, a.part, len(a.places)) == (b.kind, b.layer_id, b.part,
+                                                           len(b.places)) and all(
+        n == m and same_place(x, y, u, v)
+        for (n, x, y), (m, u, v) in zip(a.places, b.places, strict=True))
+
+
+NOT_SOLVED, CURRENT, STALE = "", "solved", "out of date"
+
+
+def state_of(board, t: Target, settings=None) -> tuple[str, Target, str]:
+    """``(state, the target as it was solved, key)`` of the newest kept
+    result for *t*'s place."""
+    for old, key in Store.of(board).entries():
+        if same_structure(t, old):
+            return (CURRENT if _current_key(board, old, settings) == key else STALE), old, key
+    return NOT_SOLVED, t, ""
+
+
+def candidates(board, nets: Sequence[str], settings=None, *, f_max_hz: float = 30e9,
+               losses: bool = True) -> list[Target]:
+    """Everything on *nets* that can be put to a 3D solve: vias, plane
+    crossings, and the footprints of the parts they end at."""
+    from fysa.sim.models import part_kind
+    out = find_targets(board, nets, settings, f_max_hz=f_max_hz, losses=losses)
+    for comp in board.components:
+        if comp.fitted and part_kind(comp.designator) in ("connector", "active") \
+                and any(p.net in nets for p in comp.pins):
+            t = footprint_target(board, comp.designator, nets, f_max_hz=f_max_hz, losses=losses)
+            if len(t.places) <= MAX_PORTS // 2:
+                out.append(t)
+    return out
 
 
 @dataclass
@@ -238,13 +281,13 @@ def place_results(board, g, settings) -> tuple[list[Placed], list[str]]:
             continue
         if t.kind == GAP:
             net, x, y = t.places[0]
-            k = next((i for i, p in enumerate(g.gaps) if p.net == net and _near(p.x, p.y, x, y)
+            k = next((i for i, p in enumerate(g.gaps) if p.net == net and same_place(p.x, p.y, x, y)
                       and p.layer_id == t.layer_id), None)
             if k is None or k in used_g:
                 continue
         else:
             here = {i: v for i, v in enumerate(g.vias) for net, x, y in t.places
-                    if v["net"] == net and _near(v["x"], v["y"], x, y)}
+                    if v["net"] == net and same_place(v["x"], v["y"], x, y)}
             if not here or used_v & set(here):
                 continue
         if _current_key(board, t, settings) != key:

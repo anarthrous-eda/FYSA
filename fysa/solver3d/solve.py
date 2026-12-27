@@ -20,6 +20,15 @@ from fysa.solver3d.ports import Z_REF, assemble
 F_POINTS = 240
 #: The runs stop when the energy left in the box is this far down.
 END_DB = 40.0
+#: Cells across the thinnest dielectric next to a port, per quality level.
+QUALITY = {"quick": 3.0, "normal": 3.5, "fine": 5.0}
+#: The mesh check's coarser mesh, as a share of the chosen one's cells.
+CHECK_SHARE = 0.75
+#: For the time estimate: how long the fields ring (s of simulated time; 220
+#: to 370 ps in docs/solver-3d.md's structures), and the speed of a run until
+#: this computer has done one.
+RING_S = 350e-12
+SPEED_MCELLS = 60.0
 
 
 @dataclass
@@ -44,6 +53,7 @@ class Result3D:
     steps: int = 0
     speed_mcells: float = 0.0
     z_ref: float = Z_REF
+    quality: str = ""
 
 
 def cpu_count() -> int:
@@ -111,6 +121,49 @@ def solve(m: Model3D, exe: Path, *, mesh: MeshSettings | None = None,
                     port_angles=tuple(getattr(p, "leaves", 0.0) for p in m.ports),
                     steps=max(s.steps for s in stats),
                     speed_mcells=min(s.speed_mcells for s in stats))
+
+
+def solve_at(m: Model3D, exe: Path, quality: str = "normal", *, check: bool = False,
+             progress: Callable[[float, str], None] | None = None,
+             cancel: threading.Event | None = None, cpus: int | None = None) -> Result3D:
+    """Solve *m* at a quality level. With *check* it is solved on a coarser
+    mesh first, and ``mesh_change`` says how far the two are apart (the
+    largest RMS difference of any S-parameter)."""
+    mesh = MeshSettings(cells=QUALITY[quality])
+    first = None
+    share = 0.0
+    if check:
+        coarse = MeshSettings(cells=CHECK_SHARE * QUALITY[quality])
+        a, b = _work(m, coarse), _work(m, mesh)
+        share = a / (a + b)
+        first = solve(m, exe, mesh=coarse, cancel=cancel, cpus=cpus,
+                      progress=None if progress is None else
+                      lambda x, s: progress(share * x, f"Coarse mesh: {s}"))
+    r = solve(m, exe, mesh=mesh, cancel=cancel, cpus=cpus,
+              progress=None if progress is None else
+              lambda x, s: progress(share + (1 - share) * x, s))
+    r.quality = quality
+    if first is not None:
+        d = np.sqrt(np.mean(np.abs(r.s - first.s) ** 2, axis=0))
+        r.mesh_change = float(d.max())
+        r.wall_s += first.wall_s
+    return r
+
+
+def _work(m: Model3D, mesh: MeshSettings) -> float:
+    """Cell updates of one run."""
+    g = build_grid(m, mesh)
+    return g.cells * RING_S / g.time_step_s
+
+
+def estimate_s(m: Model3D, quality: str = "normal", *, check: bool = False,
+               speed_mcells: float | None = None, cpus: int | None = None) -> float:
+    """Roughly how long :func:`solve_at` will take."""
+    at_once, _threads = plan_runs(len(m.ports), cpus or cpu_count())
+    rounds = -(-len(m.ports) // at_once)
+    speed = (speed_mcells or SPEED_MCELLS) * 1e6
+    cells = [QUALITY[quality]] + ([CHECK_SHARE * QUALITY[quality]] if check else [])
+    return sum(rounds * (2.0 + _work(m, MeshSettings(cells=c)) / speed) for c in cells)
 
 
 def grid_of(m: Model3D, mesh: MeshSettings | None = None) -> Grid:

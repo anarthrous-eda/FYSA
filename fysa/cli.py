@@ -510,6 +510,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_parsers(sub, design_cmd)
     from fysa.cli_ddr import add_parser as add_ddr
     add_ddr(design_cmd)
+    from fysa.cli_3d import add_parser as add_3d
+    add_3d(design_cmd)
     from fysa.prelayout.cli import add_parser as add_whatif
     add_whatif(sub)
     return p
@@ -624,6 +626,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Saved {where}", file=sys.stderr)
             else:
                 out += f"\nSaved {where}"
+    elif args.command == "solve3d":
+        from fysa.cli_3d import cmd_solve3d
+        out, failed = cmd_solve3d(board, project, args)
+        if failed:
+            print(_shown(out), file=sys.stderr)
+            return 1
     elif args.command == "impedance":
         out, failed = cmd_impedance(board, project, args.net, args.layer, args.width,
                                     args.gap, args.json)

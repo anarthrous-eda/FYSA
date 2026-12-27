@@ -24,7 +24,7 @@ import numpy as np
 from shapely.geometry import Polygon
 from shapely.geometry.polygon import orient
 
-from fysa.solver3d.mesh import Grid
+from fysa.solver3d.mesh import SQUARE, Grid
 from fysa.solver3d.model import LinePort, LumpedPort, Model3D, Port
 
 EPS0 = 8.8541878128e-12
@@ -102,10 +102,10 @@ def model_xml(m: Model3D, g: Grid, excite: int, *, end_db: float = 40.0,
             [_box((x0, y0, s.z0), (x1, y1, s.z1))])
     # Openings are drawn as dielectric of higher priority, islands in them as
     # copper of higher priority still: openEMS polygons have no holes.
-    solid = [b for b in m.barrels]
+    solid = list(m.barrels)
     add(_prop, "Metal", "barrels", "", [
-        f'<Cylinder Priority="60" Radius="{b.radius:.7g}">{_p("P1", b.x, b.y, b.z0)}'
-        f'{_p("P2", b.x, b.y, b.z1)}</Cylinder>' for b in solid])
+        _box((b.x - a, b.y - a, b.z0), (b.x + a, b.y + a, b.z1), 60)
+        for b in solid for a in [SQUARE * b.radius + 1e-6]])
     for sh in m.sheets:
         copper: list[str] = []
         holes: list[str] = []
@@ -244,7 +244,7 @@ def ports_quiet(folder: Path) -> bool:
     return peak > 0 and late < QUIET * peak
 
 
-def _spawn_kwargs() -> dict:
+def spawn_kwargs() -> dict:
     if sys.platform == "win32":                     # no console window, below normal priority
         return {"creationflags": 0x08000000 | 0x00004000}
     return {"start_new_session": True}
@@ -266,8 +266,8 @@ def run_openems(exe: Path, folder: Path, xml: str, *, threads: int = 0, end_db: 
     try:
         proc = subprocess.Popen(cmd, cwd=folder, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True,
-                                encoding="utf-8", errors="replace", env=_env(exe),
-                                **_spawn_kwargs())
+                                encoding="utf-8", errors="replace", env=program_env(exe),
+                                **spawn_kwargs())
     except OSError as e:
         raise SolverError(f"openEMS could not be started ({exe}): {e}") from e
     done = threading.Event()
@@ -327,7 +327,7 @@ def run_openems(exe: Path, folder: Path, xml: str, *, threads: int = 0, end_db: 
     return st
 
 
-def _env(exe: Path) -> dict[str, str]:
+def program_env(exe: Path) -> dict[str, str]:
     """The program's own folder first on the search path (its DLLs)."""
     env = dict(os.environ)
     env["PATH"] = str(exe.parent) + os.pathsep + env.get("PATH", "")

@@ -31,8 +31,17 @@ from fysa.solver3d.model import LinePort, Model3D
 
 C0 = 299_792_458.0
 GROWTH = 0.3
-MERGE = 0.45
+MERGE = 0.6
+#: An interval this much longer than a whole number of cells is not given one
+#: more: its cells are stretched a little instead of all being made short.
+ROUND = 0.4
 PML_CELLS = 8
+#: A round barrel is drawn as the square post of the same electrical radius,
+#: with its faces on grid lines: a circle on a coarse grid keeps only the grid
+#: points inside it and comes out too thin. The half side is the radius over
+#: ``Gamma(1/4)^2 / (2 pi^1.5) = 1.1803``, the logarithmic capacity of a
+#: square of half side 1.
+SQUARE = 1 / 1.1803
 #: Air between the board's face and the absorbing layer (mm).
 AIR_MM = 1.2
 
@@ -40,7 +49,7 @@ AIR_MM = 1.2
 @dataclass(frozen=True)
 class MeshSettings:
     """``cells`` across the thinnest dielectric a signal trace sits on."""
-    cells: float = 3.0
+    cells: float = 3.5
     #: Cells per wavelength (in the densest dielectric, at f_max) far away.
     per_wavelength: float = 15.0
     max_cells: int = 12_000_000
@@ -98,7 +107,16 @@ class _Axis:
         # never divided (the propagation constant comes from differences
         # centred on the middle line, so the two cells must be equal).
         whole: list[tuple[float, float]] = []
-        for pos in self.probes:
+        # Planes too close for cells of their own between them share one: a
+        # port is read at the line nearest to its plane, wherever that is.
+        planes: list[list[float]] = []
+        for pos in sorted(self.probes):
+            c = float(self.h(np.array([pos]))[0])
+            if planes and pos - planes[-1][0] < 3 * c:
+                planes[-1].append(pos)
+            else:
+                planes.append([pos])
+        for pos in (round(sum(q) / len(q), 6) for q in planes):
             c = float(self.h(np.array([pos]))[0])
             if any(abs(pos - p) < 1e-6 for p, _ in keep):
                 continue
@@ -120,7 +138,7 @@ class _Axis:
             t = np.linspace(a, b, 200)
             inv = 1.0 / self.h(t)
             cum = np.concatenate([[0.0], np.cumsum((inv[1:] + inv[:-1]) / 2 * np.diff(t))])
-            n = max(1, math.ceil(cum[-1] - 0.15))
+            n = max(1, math.ceil(cum[-1] - ROUND))
             out.append(np.interp(np.linspace(0, cum[-1], n + 1)[1:], cum, t))
         return np.concatenate(out)
 
@@ -169,6 +187,8 @@ def build_grid(m: Model3D, s: MeshSettings | None = None) -> Grid:
         c = fine if b.signal else 1.5 * fine
         for a, pos in ((0, b.x), (1, b.y)):
             ax[a].line(pos, c, 1 if b.signal else 0)
+            for side in (-1, 1):
+                ax[a].line(pos + side * SQUARE * b.radius, c, 6 if b.signal else 2)
             ax[a].size(pos - b.radius, pos + b.radius, c)
     for p in m.ports:
         if isinstance(p, LinePort):

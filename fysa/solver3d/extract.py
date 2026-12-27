@@ -31,6 +31,7 @@ import numpy as np
 import shapely
 from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon, box
+from shapely.geometry.base import BaseGeometry
 
 from fysa.sim.netgraph import _run_from_trace, build_graph
 from fysa.solver3d.mesh import PML_CELLS, C0
@@ -246,7 +247,7 @@ def _build(board, title: str, posts: Sequence[_Post], exits: Sequence[_Exit], ne
     # Reference copper around the structure, in the board's frame.
     span = 14.0 + max((math.hypot(p.x - ox, p.y - oy) for p in posts), default=0.0)
     window = box(ox - span, oy - span, ox + span, oy + span)
-    ref_cu: dict[int, object] = {}
+    ref_cu: dict[int, BaseGeometry] = {}
     for lid in order:
         parts = [g.intersection(window) for (layer, n), g in shapes.items()
                  if layer == lid and n in refs and g.intersects(window)]
@@ -458,13 +459,15 @@ def _build(board, title: str, posts: Sequence[_Post], exits: Sequence[_Exit], ne
             g = shapely.union_all([g.difference(pads.buffer(0.05)), pads])
         sheets.append(Sheet(lid, c.name, z[lid], g, c.thickness_mm))
 
-    barrels = [Barrel(*(round(v, 6) for v in turned(q.x, q.y, phi)), q.drill / 2,
-                      z[q.bottom], z[q.top], True) for q in posts]
+    barrels = []
+    for q in posts:
+        x, y = turned(q.x, q.y, phi)
+        barrels.append(Barrel(round(x, 6), round(y, 6), q.drill / 2, z[q.bottom], z[q.top], True))
     far = 0
     for r in returns:
         x, y = turned(r[0], r[1], phi)
-        ends = [z.get(r[3]), z.get(r[4])]
-        if None in ends or not (b[0] < x < b[2] and b[1] < y < b[3]):
+        ends = [z[k] for k in (r[3], r[4]) if k in z]
+        if len(ends) < 2 or not (b[0] < x < b[2] and b[1] < y < b[3]):
             far += 1
             continue
         barrels.append(Barrel(round(x, 6), round(y, 6), r[2] / 2, min(ends), max(ends)))

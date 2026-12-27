@@ -249,6 +249,7 @@ class FysaWindow(TitledWindow):
         self.xnets: XnetResult | None = None
         self.tags: ResolvedTags | None = None
         self.suggestions: list[Suggestion] = []
+        self.solve3d = None                           # the Solve in 3D window, once opened
         self.selected: str | None = None              # extended-net name
         #: Several signals selected at once (Ctrl+click, or several rows of a
         #: list); empty for a single selection, which is :attr:`selected`.
@@ -471,6 +472,14 @@ class FysaWindow(TitledWindow):
                        "topology: its routing as lines, its parts and buffers, to experiment on")
         act.triggered.connect(self.send_to_whatif)
         s.addAction(act)
+
+        sim = mb.addMenu("Si&mulate")
+        self.solve3d_act = QAction("Solve in &3D…", self)
+        self.solve3d_act.setToolTip("Solve a via, a plane crossing or a footprint of the selected "
+                                    "signal with a 3D field solver")
+        self.solve3d_act.triggered.connect(self.open_solve3d)
+        self.solve3d_act.setEnabled(False)
+        sim.addAction(self.solve3d_act)
 
         r = mb.addMenu("&Reports")
         self.report_act = QAction("&Generate Report…", self)
@@ -985,6 +994,20 @@ class FysaWindow(TitledWindow):
         has changed since: for a report, which runs what is missing."""
         stale = self._results_state.get(self.tabs.indexOf(tab)) == "stale"
         return None if stale else tab.result
+
+    def open_solve3d(self):
+        """The Solve in 3D window, on the selected signal."""
+        if self.board is None or self.project is None:
+            return None
+        if self.solve3d is None:
+            from fysa.viewer.solve3d_dialog import Solve3DDialog
+            self.solve3d = Solve3DDialog(self)
+            self.solve3d.resultsChanged.connect(self._mark_results_stale)
+        if self.selection_names():
+            self.solve3d.use_selection()
+        self.solve3d.show()
+        self.solve3d.raise_()
+        return self.solve3d
 
     # --- the Run button --------------------------------------------------------------
 
@@ -1541,6 +1564,9 @@ class FysaWindow(TitledWindow):
             act.setEnabled(True)
         self.reload_act.setEnabled(True)
         self.report_act.setEnabled(True)
+        self.solve3d_act.setEnabled(True)
+        if self.solve3d is not None:
+            self.solve3d.board_changed()
         self.design_watch.record(path)
         add_recent_design(str((project_path or path).resolve()))
         self._recompute_xnets()
@@ -2664,6 +2690,8 @@ class FysaWindow(TitledWindow):
             self._thread.quit()
             self._thread.wait(2000)
         self.trace_panel.shutdown()
+        if self.solve3d is not None:
+            self.solve3d.shutdown()
         self._run_queue.cancel()
         self.whatif_tab.shutdown()
         self.stackup_tab.shutdown()
