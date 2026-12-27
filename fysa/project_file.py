@@ -114,6 +114,9 @@ class ProjectFile:
     targets: dict[str, Any] = field(default_factory=dict)
     # Checklist items the user dismissed (fysa.readiness gap ids); additive.
     dismissed_gaps: list[str] = field(default_factory=list)
+    # Memory interfaces (fysa.ddr_roles.DdrSetup.to_dict): controller, memories,
+    # standard and speed, net roles, device timing, pin delays; additive.
+    ddr: dict[str, Any] = field(default_factory=dict)
 
     # --- tags ----------------------------------------------------------------
 
@@ -144,7 +147,7 @@ class ProjectFile:
     # --- serialisation ---------------------------------------------------------
 
     def to_dict(self, base: Path) -> dict[str, Any]:
-        return {
+        doc = {
             "schema_version": SCHEMA_VERSION,
             "design_path": _rel(self.design_path, base),
             "source_kind": self.source_kind,
@@ -163,6 +166,9 @@ class ProjectFile:
             "targets": dict(self.targets),
             "dismissed_gaps": sorted(self.dismissed_gaps),
         }
+        if self.ddr:                      # written only when a memory interface is set up
+            doc["ddr"] = dict(self.ddr)
+        return doc
 
     def save(self, path: str | Path) -> None:
         path = Path(path)
@@ -206,6 +212,7 @@ class ProjectFile:
             else {},
             dismissed_gaps=[str(g) for g in doc.get("dismissed_gaps") or ()
                             if isinstance(g, str)],
+            ddr=dict(doc.get("ddr") or {}) if isinstance(doc.get("ddr"), dict) else {},
         )
 
 
