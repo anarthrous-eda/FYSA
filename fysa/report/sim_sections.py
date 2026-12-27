@@ -142,6 +142,26 @@ def _mask_note(masks: list) -> str:
             "shrink). " + " ".join([*named, *why]) + f" {CAVEAT}")
 
 
+def _ber_note(ch) -> str:
+    """What the "Eye at BER" column is, for the channel section's note."""
+    s = ch.settings
+    bers = sorted({c.stat_eye.target_ber for c in ch.channels if c.stat_eye is not None})
+    if not bers:
+        return ""
+    jit = [f"{v:g} UI {name}" for v, name in ((s.rj_rms_ui, "rms random jitter"),
+                                              (s.dj_pp_ui, "dual-Dirac deterministic jitter"),
+                                              (s.sj_pp_ui, "sinusoidal jitter")) if v]
+    if s.rx_noise_v:
+        jit.append(f"{eng(s.rx_noise_v, 'V')} rms receiver noise")
+    return ("Eye at BER is the statistical eye for random data at a bit error ratio of "
+            f"{' or '.join(f'{b:g}' for b in bers)} (tallest opening, and width at the "
+            "threshold), from the pulse response after the transmit FFE, the receive CTLE "
+            "and the DFE, with " + (", ".join(jit) if jit else "no jitter or noise set, so "
+                                    "inter-symbol interference only")
+            + "; it has no crosstalk, no clock recovery and no DFE error propagation. Total "
+            "jitter is the dual-Dirac DJ + 2 Q RJ fitted to its timing bathtub. ")
+
+
 def channel_section(ch) -> tuple[SimSection, list[Finding]]:
     s = ch.settings
     rows, statuses = [], []
@@ -153,6 +173,10 @@ def channel_section(ch) -> tuple[SimSection, list[Finding]]:
                      f"{c.il_db_nyquist:.2f} dB", f"{c.rl_db_nyquist:.1f} dB",
                      "-" if c.eye is None else eng(c.eye.height_v, "V"),
                      "-" if c.eye is None else f"{c.eye.width_ui:.2f} UI",
+                     "-" if c.stat_eye is None else
+                     f"{eng(c.stat_eye.height_v, 'V')}, {c.stat_eye.width_ui:.2f} UI",
+                     "-" if c.jitter is None else f"{c.jitter.tj_ui:.2f} UI",
+                     c.equaliser or "-",
                      "-" if c.mode_conv_db_nyquist is None
                      else f"{c.mode_conv_db_nyquist:.0f} dB",
                      *([_mask_cell(c.mask)] if masked else []),
@@ -172,14 +196,17 @@ def channel_section(ch) -> tuple[SimSection, list[Finding]]:
         note=(f"{len(ch.channels)} channels at {eng(s.data_rate_bps, 'b/s')} with losses "
               f"(skin effect, {s.roughness_um:g} µm rms roughness, wideband dielectric); "
               f"transmitter {s.tx_swing_v:g} V, {s.tx_r_ohm:g} Ω, {eng(s.tx_rise_s, 's')}; "
-              "eye from PRBS superposition. A channel whose net class has an interface "
+              "eye from PRBS superposition. "
+              + _ber_note(ch) +
+              "A channel whose net class has an interface "
               "profile runs at the profile's rate, edge, swing and impedance and is judged "
               "against its guide limits (not a standard's compliance limits); others fail on "
               "an eye under 10 % of the swing and warn on skew over the limit or a coupled "
               f"section outside {s.zdiff_target_ohm:g} Ω ± {s.zdiff_tol_pct:g} % (or the "
               "class's target). Mode conversion (Scd21) is information." + _mask_note(masked)),
         columns=["Channel", "Kind", "Zdiff", "Length", "Uncoupled", "Skew", "IL at Nyquist",
-                 "RL at Nyquist", "Eye height", "Eye width", "Mode conv.", *(["Eye mask"] if masked else []),
+                 "RL at Nyquist", "Eye height", "Eye width", "Eye at BER", "Total jitter",
+                 "Receive equaliser", "Mode conv.", *(["Eye mask"] if masked else []),
                  "Profile", "Why"],
         rows=rows, statuses=statuses)
     return sec, findings

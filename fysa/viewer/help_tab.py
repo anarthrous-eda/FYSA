@@ -429,7 +429,7 @@ what the run assumed.</p>
 """),
     ("Channels", """
 <p>Differential pairs and channels: impedance and skew, loss, mode conversion and PRBS
-eyes with optional transmit FFE and receive CTLE. <i>sparams</i> (command line) exports
+eyes with optional transmit FFE, receive CTLE and DFE, and the eye for random data at a bit error ratio (with the jitter and noise set in Settings). <i>sparams</i> (command line) exports
 a net's or pair's S-parameters.</p>
 <h3>Profiles and verdicts</h3>
 <p>A channel whose net class has an <b>interface profile</b> (set under Impedance &gt;

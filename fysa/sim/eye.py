@@ -21,8 +21,10 @@ PRBS patterns come from Fibonacci LFSRs with the ITU-T O.150 / IEEE 802.3
 polynomials ``x^7+x^6+1``, ``x^9+x^5+1``, ``x^11+x^9+1``, ``x^15+x^14+1``,
 ``x^23+x^18+1`` and ``x^31+x^28+1``.
 
-Limits: NRZ only (no PAM4), no noise or random jitter, and no BER
-extrapolation. Eye height and width are measured on the simulated data, so
+Limits: NRZ only (no PAM4). The eyes made here have no noise or random
+jitter and are not extrapolated to a BER; :mod:`fysa.sim.stateye` does that
+from the same pulse response, and :mod:`fysa.sim.dfe` adds a receive DFE.
+Eye height and width are measured on the simulated data, so
 a short pattern may miss the worst case that PDA bounds. Samples are
 uniform with an integer number of samples per UI.
 """

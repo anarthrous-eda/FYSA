@@ -14,7 +14,10 @@
   receiver a differential termination of twice ``tx_r_ohm``. The
   differential pulse response at the receiver gives a PRBS eye
   (superposition) and a peak-distortion worst case, optionally with
-  transmit FFE taps and a receiver CTLE (:mod:`fysa.sim.eye`). A
+  transmit FFE taps and a receiver CTLE (:mod:`fysa.sim.eye`) and DFE
+  (:mod:`fysa.sim.dfe`). The same pulse response gives the statistical eye
+  (:mod:`fysa.sim.stateye`): the eye for random data at a target BER, its
+  bathtub curves and a jitter budget. A
   single-ended net is the same with one leg terminated to ground.
 * **Interface profiles**: a channel whose net class has a profile
   (:mod:`fysa.profiles`, through :mod:`fysa.targets`) runs at the profile's
@@ -42,12 +45,15 @@ import numpy as np
 from fysa.sim import eye as eyemod
 from fysa.sim import waveform as wf
 from fysa.sim.circuit import GROUND
+from fysa.sim.dfe import DfeResult
 from fysa.sim.driver_setup import LegDrive
 from fysa.sim.eye_mask import FAIL, NOT_JUDGED, MaskChoice, MaskResult, judge_choice
+from fysa.sim.jitter import JitterBudget
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet
 from fysa.sim.netcircuit import active_pins, build_net_circuit
 from fysa.sim.netparams import single_to_mixed, z_to_s
 from fysa.sim.settings import SimSettings
+from fysa.sim.stateye import StatEye
 from fysa.sim.touchstone import Network, write_touchstone
 from fysa.solver2d.board_xsec import pair_impedance, trace_impedance
 
@@ -106,6 +112,17 @@ class ChannelResult:
     swing_v: float = 0.0
     #: The driver setup it was run with, in words ("" without one).
     driver_setup: str = ""
+    #: The eye for random data at a BER (:class:`fysa.sim.stateye.StatEye`):
+    #: ``stat_eye.contour`` is its boundary at the target BER, with FFE, CTLE
+    #: and DFE in it (:func:`fysa.sim.stateye.ber_contour`). ``None`` when the
+    #: setting is off.
+    stat_eye: StatEye | None = None
+    #: The receive DFE that was set (:class:`fysa.sim.dfe.DfeResult`), if any.
+    dfe: DfeResult | None = None
+    #: RJ, DJ and TJ at the target BER (:class:`fysa.sim.jitter.JitterBudget`).
+    jitter: JitterBudget | None = None
+    #: The receive equaliser in words ("" for none).
+    equaliser: str = ""
 
     @property
     def reasons(self) -> str:
@@ -280,22 +297,35 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
         amp = swing_pp = legs[0].swing
     taps = s.ffe()
 
-    def received(coeffs: np.ndarray) -> np.ndarray:
-        if s.ctle_db > 0:
+    def received(coeffs: np.ndarray, ctle: np.ndarray | None = None) -> np.ndarray:
+        if ctle is not None:
+            coeffs = coeffs * ctle
+        elif s.ctle_db > 0:
             fn = s.data_rate_bps / 2
             coeffs = coeffs * eyemod.ctle_response(
                 f, -s.ctle_db, fn / 10 ** (s.ctle_db / 20), fn, 2 * fn)
         _t, y = wf.synthesize(coeffs, period, n_ui * spu)
         return eyemod.ffe(y, taps, spu) if taps else y
-    pulse = received(c)
     bits = eyemod.prbs(int(s.prbs_order), 1023 if int(s.prbs_order) > 7 else 127 * 4)
-    p_short = pulse[: 64 * spu]
-    wave = eyemod.waveform_from_pulse(p_short, bits, spu, v_high=0.5, v_low=-0.5)
-    if np.any(c_fall):
-        bump = received(c_fall)[: len(p_short)]
-        wave = eyemod.add_falling_edges(wave, bump, bits, spu)
-        p_short = p_short.copy()
-        p_short[spu:] += bump[: len(p_short) - spu]
+
+    def build(ctle: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """The pulse response and the PRBS waveform at the receiver, with
+        the settings' CTLE or the response *ctle* in its place."""
+        p_short = received(c, ctle)[: 64 * spu]
+        wave = eyemod.waveform_from_pulse(p_short, bits, spu, v_high=0.5, v_low=-0.5)
+        if np.any(c_fall):
+            bump = received(c_fall, ctle)[: len(p_short)]
+            wave = eyemod.add_falling_edges(wave, bump, bits, spu)
+            p_short = p_short.copy()
+            p_short[spu:] += bump[: len(p_short) - spu]
+        return p_short, wave
+    p_short, wave = build()
+    # The receive DFE, the statistical (BER) eye and the jitter budget; a
+    # profile's reference equaliser replaces the settings' CTLE and DFE.
+    from fysa.sim import chanstat
+    rx_eq = profile.rx_eq if profile is not None and profile.has_channel else None
+    stats = chanstat.analyse(build, p_short, wave, bits, spu, f, s, rx_eq)
+    p_short, wave = stats.pulse, stats.wave
     try:
         met = eyemod.eye_metrics(wave, spu, bits=bits,
                                  max_delay_ui=eyemod.delay_search_ui(p_short, spu))
@@ -335,7 +365,9 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
         il_db_nyquist=float(-20 * np.log10(max(abs(sdd21[k]), 1e-12))),
         rl_db_nyquist=float(-20 * np.log10(max(abs(sdd11[k]), 1e-12))),
         eye=met, pda=pda, eye_wave=wave, eye_spu=spu, freqs=fr, sdd21=sdd21, sdd11=sdd11,
-        scd21=scd21, notes=list(nc.notes), swing_v=amp)
+        scd21=scd21, notes=[*nc.notes, *stats.notes], swing_v=amp,
+        stat_eye=stats.stat_eye, dfe=stats.dfe, jitter=stats.jitter,
+        equaliser=stats.equaliser)
     found = mset.driver_setup(*tx[0])
     if found is not None and drives[0] is not None:
         res.driver_setup = found[1].describe()
@@ -363,7 +395,11 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
                    skew_s=skew, max_skew_s=s.max_skew_s,
                    eye_height_v=met.height_v if met is not None else None,
                    eye_width_ui=met.width_ui if met is not None else None,
-                   swing_v=swing_pp, is_pair=is_pair)
+                   swing_v=swing_pp, is_pair=is_pair,
+                   ber_eye_height_v=stats.stat_eye.height_v if stats.stat_eye else None,
+                   ber_eye_width_ui=stats.stat_eye.width_ui if stats.stat_eye else None,
+                   ber=stats.stat_eye.target_ber if stats.stat_eye else None,
+                   equaliser=stats.equaliser, reference_equaliser=stats.reference)
     res.verdict, res.checks, res.verdict_notes = v.status, v.checks, v.notes
     if profile is not None:
         res.profile, res.profile_label = profile.id, profile.label
