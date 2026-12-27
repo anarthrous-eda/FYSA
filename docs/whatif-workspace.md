@@ -87,6 +87,12 @@ to see how unequal arrival times affect the common-mode voltage.
 
 ![Independent breakouts on either side of a differential line](whatif-workspace/split.png)
 
+To model coupling explicitly, replace T1 with **Coupled lines**. Route
+P through a1 and b1, and N through a2 and b2. The diagonal dashes between
+channels indicate coupling. The two conductors stay electrically separate.
+
+![The same breakouts with a two-channel coupled line](whatif-workspace/coupled.png)
+
 ## Probe
 
 1. Open **Measurements** and select **T3**. The coloured `a` and `b` labels at its ends match
@@ -213,6 +219,15 @@ or set **Defined by** to **impedance** and type one. **Stub beyond a** and
 goes from layer 1 to layer 3 of a 1.6 mm board, the length is the depth of
 layer 3 and stub b is the rest of the 1.6 mm. A back-drilled via has a stub
 of 0, or whatever the drill leaves.
+
+Open [differential-vias.whatif](whatif-workspace/differential-vias.whatif)
+to try this layout. Each leg has its own 50 Ω breakout at each end. V1 and V2
+carry both legs to and from the shared 100 Ω differential line. Change
+`TX_N` from 8 mm to 16 mm and compare the arrival times at `RX.in.p` and
+`RX.in.n`. With the rest of this example unchanged, the receiver's common-mode
+voltage goes from nearly flat to about 122 mV peak to peak.
+
+![Separate breakouts and paired vias on either side of a differential line](whatif-workspace/differential-vias.png)
 
 After a run the Inspector shows the barrel's impedance, the frequency at which
 the longer stub resonates (a quarter wave) and the delay. Sweep a stub with

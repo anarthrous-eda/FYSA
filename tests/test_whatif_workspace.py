@@ -457,6 +457,7 @@ def test_insert_both_conductors_as_one_edit(win, kind):
     bid, = win.scene.selected_block_ids()
     assert win.undo.count() == 1
     assert len(win.scene.wires) == 6 and not win.topo.problems()
+    assert all(w.ok and not w.path().isEmpty() for w in win.scene.wires)
     for leg, i in (("p", 1), ("n", 2)):
         suffix = str(i) if kind == "coupled" else f".{leg}"
         assert (f"TX.out.{leg}", f"{bid}.a{suffix}") in win.topo.physical_wires()
