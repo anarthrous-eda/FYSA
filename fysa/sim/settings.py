@@ -176,6 +176,12 @@ class SimSettings:
                     "The trace inside a surface pad takes the pad's width, and pad copper "
                     "past the trace's end hangs there as a short open line: a pad is a brief "
                     "dip in impedance. Off: a pad is only the point where a part connects.")
+    plane_gaps: bool = _f(True, "Model plane gaps", "", CHAN,
+                          "Where a trace crosses a slot, a void or a split in its "
+                          "reference plane, put the opening's series impedance into the "
+                          "line: an inductance for a closed opening, the plane pair beyond "
+                          "and the capacitors across for a split (needs the board's "
+                          "copper). Off: every trace is solved over a solid plane.")
     # --- simulation -------------------------------------------------------------------
     f_max_hz: float = _f(0.0, "Highest frequency", "GHz", SIM,
                          "0 picks it from the fastest edge (5 / rise time).", 1e9, 0.0)

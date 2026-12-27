@@ -13,6 +13,10 @@ and each piece becomes a block:
 * a via is a **via** block with its hole, antipad, Dk and stubs (one block
   per section where it joins more than two layers); a via used on one layer
   only is a line left open at its far end;
+* a crossing of a slot, void or split in the reference plane
+  (:mod:`fysa.sim.planegap`, with *Model plane gaps* on) is an **inductor**
+  in series: the opening's inductance, or for a split its resistance and
+  reactance at 1 GHz;
 * a coupled stretch (of a differential pair, or of an aggressor beside the
   signal) is a **coupled-lines** block with the stretch's L and C matrices;
   where several aggressors run beside it together, the **bundle** of three
@@ -107,6 +111,23 @@ class _Builder:
                                 block_id=self.unique(f"T_{name}"))
         self.attach(p.a, f"{b.id}.a")
         self.attach(p.b, f"{b.id}.b")
+
+    def add_gap(self, p) -> None:
+        """A plane-gap crossing as an inductor in series. A closed opening
+        is one (:mod:`fysa.sim.planegap`); a split's impedance changes with
+        frequency, which no What-if block does, so it is sent as its
+        resistance and reactance at 1 GHz, with a note."""
+        z = complex(p.model.impedance(np.array([1e9]))[0])
+        b = self.topo.add_block("inductor", params={
+            "l_nh": round(z.imag / (2 * np.pi * 1e9) * 1e9, 4), "r_ohm": round(z.real, 4)},
+            block_id=self.unique("L_SPLIT" if p.geometry.is_open else "L_SLOT"))
+        self.attach(p.a, f"{b.id}.a")
+        self.attach(p.b, f"{b.id}.b")
+        what = "split" if p.geometry.is_open else "opening"
+        self.notes.append(f"{b.id}: {p.net} crosses a {what} in its reference plane at "
+                          f"({p.x:.2f}, {p.y:.2f}): {p.model.describe()}."
+                          + (" Sent as its value at 1 GHz (it changes with frequency in "
+                             "board mode)." if p.geometry.is_open else ""))
 
     def add_barrels(self, barrels: list[BarrelPiece]) -> None:
         """Each section of a via between two used layers as a via block, with
@@ -383,7 +404,8 @@ def net_topology(board, project, net: str, *, settings: SimSettings | None = Non
             signals.append((ax, adrv, "other"))
     nets = [n for sx, _d, _k in signals for n in sx.nets]
     stretches = [st for p in pairs for st in p.stretches]
-    g = build_graph(board, nets, stretches, agg_stretches=between, bundle=len(pairs) > 1)
+    g = build_graph(board, nets, stretches, agg_stretches=between, bundle=len(pairs) > 1,
+                    gaps=s.plane_gaps, cap_esr_ohm=s.cap_esr_ohm, cap_esl_h=s.cap_esl_h)
     bld = _Builder(board, project, s, mset)
     bld.topo.name = f"{x.name} from {board.path.name}"
     bld.topo.notes = (f"Sent from board mode: {board.path.name}, signal {x.name} "
@@ -435,7 +457,8 @@ def topology_from_pair(board, project, positive: str, negative: str, *,
     tx, rx = _ends(board, project, [positive, negative], mset)
     if len(tx) != 2 or len(rx) != 2:
         raise ValueError(f"{positive} / {negative}: no driver and receiver on both legs")
-    g = build_graph(board, [positive, negative], pair_stretches(board, positive, negative))
+    g = build_graph(board, [positive, negative], pair_stretches(board, positive, negative),
+                    gaps=s.plane_gaps, cap_esr_ohm=s.cap_esr_ohm, cap_esl_h=s.cap_esl_h)
     bld = _Builder(board, project, s, mset)
     bld.topo.name = f"{positive}/{negative} from {board.path.name}"
     bld.topo.notes = f"Sent from board mode: {board.path.name}, pair {positive} / {negative}."
@@ -487,6 +510,8 @@ def _build_pieces(bld: _Builder, g) -> None:
         bld.add_coupled(p)
     for p in g.bundles:
         bld.add_bundle(p)
+    for p in g.gaps:
+        bld.add_gap(p)
 
 
 def _finish(bld: _Builder, g) -> Topology:

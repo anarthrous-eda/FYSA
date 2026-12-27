@@ -40,6 +40,14 @@ to it (less than :data:`PAD_PLANE_MIN` covered, with the copper attached) is
 left at the trace's width, with a note. Through-hole and via pads, the part
 and its solder are not modelled.
 
+**Plane gaps** (with ``gaps=True`` and the copper attached): where a run
+crosses a slot, a void or a split in a reference plane
+(:func:`fysa.return_path.plane_gaps`), the run is cut at the middle of the
+crossing and the gap's series element (:mod:`fysa.sim.planegap`) joins the
+two halves (:class:`GapPiece`). A crossing inside a coupled stretch is not
+modelled (the traces share the opening, which this does not solve), and one
+with no modelled return path is only noted.
+
 **Coupled stretches** (:class:`fysa.coupling.Stretch`) are spliced in: the
 victim's and the aggressor's runs are split at the stretch ends, and the
 two pieces between become one coupled pair of lines. Stretches that
@@ -61,12 +69,21 @@ and a note says so.
 """
 from __future__ import annotations
 
+import logging
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+from fysa.sim.planegap import GapModel
+
+if TYPE_CHECKING:
+    from fysa.return_path import PlaneGap
+
+log = logging.getLogger(__name__)
 
 #: Points closer than this are one node (mm).
 JOIN_MM = 0.01
@@ -103,6 +120,8 @@ class _Run:
     coupled: list[tuple[float, float]] = field(default_factory=list)
     #: Stretches inside a pad: from, to, the pad's width across the run, name.
     pads: list[tuple[float, float, float, str]] = field(default_factory=list)
+    #: Plane-gap crossings: arc position -> (geometry, model).
+    gaps: dict[float, tuple[PlaneGap, GapModel]] = field(default_factory=dict)
 
     @property
     def length(self) -> float:
@@ -206,6 +225,22 @@ class BarrelPiece:
     antipad_mm: float = 0.0
 
 
+@dataclass(frozen=True, slots=True)
+class GapPiece:
+    """A crossing of an opening in the reference plane: a series element
+    between the two halves of the run (no length of its own)."""
+    a: str
+    b: str
+    net: str
+    layer_id: int
+    x: float
+    y: float
+    #: The trace's width at the crossing.
+    width_mm: float
+    geometry: PlaneGap
+    model: GapModel
+
+
 @dataclass
 class NetGraph:
     lines: list[LinePiece] = field(default_factory=list)
@@ -216,6 +251,8 @@ class NetGraph:
     pad_stubs: list[LinePiece] = field(default_factory=list)
     #: The modelled pads, by name.
     pads: list[str] = field(default_factory=list)
+    #: Modelled crossings of openings in the reference planes.
+    gaps: list[GapPiece] = field(default_factory=list)
     pins: dict[tuple[str, str], str] = field(default_factory=dict)
     pin_nets: dict[tuple[str, str], str] = field(default_factory=dict)
     node_xy: dict[str, tuple[float, float, int]] = field(default_factory=dict)
@@ -534,17 +571,65 @@ def _add_pads(board, g: NetGraph, by_net_layer, node_at) -> None:
                        + ": taken at the trace's width, not as pads.")
 
 
+def _add_gaps(board, g: NetGraph, runs: list[_Run], cap_esr_ohm: float,
+              cap_esl_h: float) -> None:
+    """Find each run's plane-gap crossings and cut the run there (see the
+    module docstring)."""
+    from fysa.return_path import gap_model, plane_gaps, ref_copper_of
+    ref = ref_copper_of(board)
+    if ref is None:
+        return
+    names = {c.layer_id: c.name for c in board.stackup.copper}
+    skipped = 0
+    for r in runs:
+        try:
+            found = plane_gaps(board, ref, r.pts, r.layer_id, r.net)
+        except Exception as e:  # noqa: BLE001 - odd copper must not stop a simulation
+            log.exception("plane gaps of %s failed", r.net)
+            g.notes.append(f"{r.net}: its reference planes could not be read for gaps "
+                           f"({type(e).__name__}); solved over solid planes.")
+            continue
+        for gap in found:
+            s = (gap.s0 + gap.s1) / 2
+            if any(lo - 1e-6 <= s <= hi + 1e-6 for lo, hi in r.coupled):
+                skipped += 1
+                continue
+            try:
+                m = gap_model(gap, r.width_at(s), cap_esr_ohm=cap_esr_ohm,
+                              cap_esl_h=cap_esl_h)
+            except Exception as e:  # noqa: BLE001
+                log.exception("plane gap model of %s failed", r.net)
+                g.notes.append(f"{r.net} at ({gap.x:.2f}, {gap.y:.2f}): the plane gap could "
+                               f"not be solved ({type(e).__name__}); left out.")
+                continue
+            where = (f"{r.net} at ({gap.x:.2f}, {gap.y:.2f}) crosses a "
+                     f"{gap.gap_mm:.2f} mm {'split' if gap.is_open else 'opening'} in "
+                     f"{names.get(gap.ref_layer, gap.ref_layer)}")
+            if not m.modelled:
+                g.notes.append(f"{where}: {m.describe()}.")
+                continue
+            r.splits.add(s)
+            r.gaps[s] = (gap, m)
+    if skipped:
+        g.notes.append(f"{skipped} plane-gap crossing(s) inside a coupled stretch were not "
+                       "modelled (traces sharing an opening are not solved).")
+
+
 def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 via_dk: float | None = None, agg_stretches: Sequence = (),
                 bundle: bool = False, measure_vias: bool = True,
-                pads: bool = False) -> NetGraph:
+                pads: bool = False, gaps: bool = False, cap_esr_ohm: float = 15e-3,
+                cap_esl_h: float = 0.6e-9) -> NetGraph:
     """The graph of *nets* (their routed copper, pins and vias), with
     *stretches* (aggressor-victim coupled stretches between these nets)
     spliced in; with *bundle*, aggressors sharing the victim's stretch form
     multi-line sections, coupled to each other by *agg_stretches*. With
     *measure_vias* (and the board's copper attached) each via's antipad is
     read from the copper; otherwise it is assumed. With *pads* the surface
-    pads the trace runs into have their own width."""
+    pads the trace runs into have their own width. With *gaps* (and the
+    copper attached) crossings of openings in the reference planes get their
+    series element; *cap_esr_ohm* and *cap_esl_h* are those of a capacitor
+    across a split."""
     nets = list(dict.fromkeys(nets))
     g = NetGraph(nets=tuple(nets))
     uf = _UF()
@@ -762,6 +847,8 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
 
     if pads:
         _add_pads(board, g, by_net_layer, node_at)
+    if gaps:
+        _add_gaps(board, g, runs, cap_esr_ohm, cap_esl_h)
 
     # Coupled sections, sliced along each victim run where any member run is
     # split or a stretch starts or ends: one aggressor beside the victim is a
@@ -849,6 +936,15 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
             if any(lo - 1e-6 <= mid <= hi + 1e-6 for lo, hi in r.coupled):
                 continue
             na, nb = node_at(r, sa), node_at(r, sb)
+            if sa in r.gaps:
+                # The far side of a plane gap: its series element joins the
+                # run's two halves.
+                gap, model = r.gaps[sa]
+                far = na + "|gap"
+                g.node_xy.setdefault(far, (*r.point_at(sa), r.layer_id))
+                g.gaps.append(GapPiece(na, far, r.net, r.layer_id, *r.point_at(sa),
+                                       r.width_at(sa), gap, model))
+                na = far
             if sb - sa < MIN_PIECE_MM:
                 uf.union(na, nb)
                 continue
@@ -883,6 +979,7 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
         return uf.find(lab)
     g.lines = [replace(p, a=c(p.a), b=c(p.b)) for p in g.lines if c(p.a) != c(p.b)]
     g.pad_stubs = [replace(p, a=c(p.a)) for p in g.pad_stubs]
+    g.gaps = [replace(p, a=c(p.a), b=c(p.b)) for p in g.gaps if c(p.a) != c(p.b)]
     g.coupled = [CoupledPiece((c(p.near[0]), c(p.near[1])), (c(p.far[0]), c(p.far[1])),
                               p.nets, p.layers, p.widths_mm, p.length_mm, p.k_l, p.k_c)
                  for p in g.coupled]
