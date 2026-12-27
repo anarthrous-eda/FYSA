@@ -11,6 +11,10 @@ to it or replaces entries by id.
 standard's compliance limit: the standards budget a whole channel
 (connectors, cables, the far board) and often an equalising receiver, which
 FYSA's board-only, unequalised check does not reproduce. The verdict says so.
+Where the standard's receiver equalises, a profile may carry its reference
+equaliser and the eye limits after it (:class:`RxEq`, ``rx_eq`` in the
+file); the statistical eye at the BER is then judged. No built-in profile
+has one, because none could be traced to a source (``docs/validation.md``).
 Each profile's ``basis`` records which of its numbers were checked against
 published sources and which are FYSA's own (``docs/validation.md`` has the
 table).

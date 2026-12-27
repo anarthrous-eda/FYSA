@@ -50,7 +50,10 @@ and whether your fast signals arrive cleanly and on time.
 - Bus skew and SPI round-trip timing, via-stub resonance, eye diagrams. Via
   impedance uses each via's real antipad, measured from the copper.
 - Differential pairs and channels: impedance, skew, loss, mode conversion and
-  PRBS eyes, with transmit FFE and receive CTLE; a pass / warning / fail
+  PRBS eyes, with transmit FFE, receive CTLE and DFE; the **eye at a bit
+  error ratio** (statistical eye: contour, height and width at BER 1e-12 or
+  the one you set, bathtub curves, and a jitter budget of RJ, DJ and TJ);
+  a pass / warning / fail
   **verdict** against an interface profile (USB, PCIe, DDR, HDMI, LVDS, MIPI
   and others, as guide values); Touchstone S-parameter export.
 - A design report (HTML or PDF), usable in CI.
@@ -303,11 +306,26 @@ A channel whose class has one gets a verdict on loss and return loss at
 Nyquist, skew and the eye: pass, warning (within 10 % of a limit, or the
 impedance outside its window) or fail.
 
+**Equalisation and BER** (Simulation > Settings, *Channel equalisation and
+BER*; `--set` on the command line). A receive DFE of any number of taps,
+with an optional tap limit and floating taps, comes after the transmit FFE
+and the CTLE. Every channel also gets a statistical eye: the eye for random
+data at the target BER, worked out from the pulse response rather than from
+simulated bits. Give it the random, deterministic and sinusoidal jitter and
+the receiver noise of your parts; they are 0 until set, and the eye then
+holds the board's inter-symbol interference only. It has no crosstalk, no
+clock recovery and no DFE error propagation
+([what it was checked against and leaves out](docs/validation.md#statistical-eye-jitter-and-dfe-fysasimstateyepy-jitterpy-dfepy)).
+`channel --json` carries it as `ber_eye`, contour included.
+
 > **Profile limits are guide values** for a first look at one board. They are
 > not any standard's compliance limits: a standard budgets a whole channel
 > and often an equalising receiver, which a board-only, linear check does not
 > reproduce. Where the receiver equalises (USB 3, PCIe 3 and up, HDMI 2.0)
-> the eye is listed and not judged. Impedances, loss budgets and edge rates
+> the eye is listed and not judged: a profile can carry a standard's
+> reference equaliser and eye limits (`rx_eq`), but none of the built-in ones
+> does, because no full set of numbers could be traced to a source.
+> Impedances, loss budgets and edge rates
 > were checked against published sources where one could be found; return
 > loss, most skew limits and the eye limits are FYSA's own
 > ([what was checked](docs/validation.md#what-the-profile-numbers-were-checked-against)).

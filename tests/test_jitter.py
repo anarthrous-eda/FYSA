@@ -57,8 +57,8 @@ def test_dual_dirac_derivation_against_numerical_integration() -> None:
         assert tj > literal
         assert tj - literal == pytest.approx(2 * rj * (q_of_ber(ber) - q_of_ber(4 * ber)),
                                              rel=1e-9)
-    # At 1e-12 the convention overstates the RJ term by 2.7 %.
-    assert q_of_ber(1e-12) / q_of_ber(4e-12) - 1 == pytest.approx(0.027, abs=0.002)
+    # At 1e-12 the convention overstates the RJ term by 2.9 %.
+    assert q_of_ber(1e-12) / q_of_ber(4e-12) - 1 == pytest.approx(0.0287, abs=0.0005)
 
 
 @pytest.mark.parametrize("spec", [JitterSpec(0.02, 0.0, 0.0), JitterSpec(0.0, 0.1, 0.0),

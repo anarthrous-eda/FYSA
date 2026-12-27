@@ -43,8 +43,8 @@ by ``dj/2 + Q_BER rj``, and with an edge on each side ::
 
 This is what :func:`total_jitter` returns. Keeping the factor (the model
 taken literally) gives ``DJ + 2 Qinv(BER / (rho / 2)) RJ``
-(:func:`dual_dirac_eye_closure`), which is smaller: 2.7 % less of the RJ
-term at 1e-12 with ``rho`` = 1/2. The convention is the conservative one.
+(:func:`dual_dirac_eye_closure`), which is smaller: the convention's RJ
+term is 2.9 % larger at 1e-12 with ``rho`` = 1/2. The convention is the conservative one.
 
 Sinusoidal jitter of peak-to-peak ``sj`` has the arcsine density
 ``1 / (pi sqrt((sj/2)^2 - t^2))`` (the time a sine spends at each value).
