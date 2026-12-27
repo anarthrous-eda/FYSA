@@ -69,7 +69,8 @@ def test_axisymmetric_parallel_plates_disc_and_ring():
 
 def test_axisymmetric_isolated_disc():
     # A thin disc of radius a alone in space: C = 8 eps0 a (W. R. Smythe,
-    # Static and Dynamic Electricity, 3rd ed. 1968, sect. 5.03). Here it sits
+    # Static and Dynamic Electricity, 3rd ed. 1968, sect. 5.03; the section
+    # number is from memory). Here it sits
     # in a grounded can 60 radii away, which adds about C / (4 pi eps0 * 60 a)
     # = 1 %, and is 1 % of its radius thick, which adds a little more.
     a, far = 1.0, 60.0

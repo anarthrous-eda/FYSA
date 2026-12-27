@@ -49,6 +49,15 @@ and whether your fast signals arrive cleanly and on time.
 - Reflections at every receiver, with a suggested series termination.
 - Bus skew and SPI round-trip timing, via-stub resonance, eye diagrams. Via
   impedance uses each via's real antipad, measured from the copper.
+- **Back-drilled vias**: a KiCad 10 via's back-drill is read from the board
+  file; for other designs, name the back-drilled nets and the stub the drill
+  leaves in Simulation setup (*Back-drilled nets*, *Stub left by
+  back-drilling*). The shortened stub goes into the stub check, eyes,
+  channels, TDR, S-parameters and What-if.
+- **Via pad capacitance** (a setting, off by default): each via pad's
+  capacitance to the planes round it, from a field solve of the pad, added
+  to the barrel at its layer. See docs/validation.md for what it does and
+  does not improve.
 - Differential pairs and channels: impedance, skew, loss, mode conversion and
   PRBS eyes, with transmit FFE and receive CTLE; a pass / warning / fail
   **verdict** against an interface profile (USB, PCIe, DDR, HDMI, LVDS, MIPI
@@ -246,7 +255,8 @@ More to try:
   you trust.
 - **From a board.** In board mode select a signal and choose *Signals > Send
   to What-if* (Ctrl+Shift+W): its routing becomes RLGC lines from the field
-  solver (vias as barrels, stubs left open), its series and shunt parts come
+  solver (vias as barrels, stubs left open, via pads as capacitors when
+  that setting is on), its series and shunt parts come
   along, and its driver and receivers use the IBIS models assigned in the
   project. It can bring the signal's three strongest aggressors too (found
   by the coupling scan), each driving its own pattern, with the stretches

@@ -878,7 +878,8 @@ def stub_resonance_hz(sections: Sequence[tuple[float, float, float]]) -> float |
     delay) = c / (4 L sqrt(Dk)). A capacitance C on the open end lowers it
     to the first root of ``cot(2 pi f delay) = 2 pi f C Z0`` (the input
     admittance of a line, e.g. D. M. Pozar, *Microwave Engineering*, 4th
-    ed., Wiley 2012, eq. 2.44, with a capacitor as the load). The general
+    ed., Wiley 2012, the transmission line impedance equation, eq. 2.44 -
+    the number is from memory - with a capacitor as the load). The general
     case is that formula applied section by section, from the open end in:
     the susceptance is kept as a ratio N / D, and the resonance is the
     first zero of D at the junction."""
