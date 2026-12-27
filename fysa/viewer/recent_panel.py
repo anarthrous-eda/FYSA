@@ -67,6 +67,7 @@ _KIND_CHIPS: dict[str, tuple[str, str]] = {
     "altium":   ("Altium",   "#f6c1b8"),
     "kicad":    ("KiCad",    "#bcd8f0"),
     "allegro":  ("Allegro",  "#cfe6e2"),     # a Cadence Allegro board (.brd)
+    "ipc2581":  ("IPC-2581", "#e6dcc8"),     # an IPC-2581 XML file
     "board":    ("Board",    "#f6e2a6"),     # an Altium .PcbDoc without its project
     "setup":    ("Project",  "#d6e9d0"),     # a design's .fysa saved anywhere
     "whatif":   ("What-if",  "#c9e8c3"),     # a pre-layout topology (.whatif)

@@ -2466,6 +2466,12 @@ def extract_project(prjpcb_path: str | Path,
         # schematic; fast enough not to cache, as KiCad.
         from fysa.importers.allegro.extract import extract_allegro_project
         return extract_allegro_project(prjpcb_path)
+    from fysa.importers.ipc2581 import is_ipc2581_path
+    if is_ipc2581_path(prjpcb_path):
+        # FYSA: an IPC-2581 XML file (fysa.importers.ipc2581). One board, no
+        # schematic, not cached.
+        from fysa.importers.ipc2581.extract import extract_ipc2581_project
+        return extract_ipc2581_project(prjpcb_path)
     prjpcb_path = Path(prjpcb_path)
     board_only = is_board_only_path(prjpcb_path)
     if not prjpcb_path.exists():

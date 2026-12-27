@@ -143,10 +143,11 @@ log = logging.getLogger(__name__)
 #: Each tag's row in the board's key, in the key's order.
 _TAG_KEYS = {TAG_AGGRESSOR: (bk.AGGRESSOR, "Aggressor"), TAG_VICTIM: (bk.VICTIM, "Victim")}
 
-DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.fysa);;"
+DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.xml *.cvg *.fysa);;"
                  "Altium project or board (*.PrjPcb *.PcbDoc);;"
                  "KiCad board or project (*.kicad_pcb *.kicad_pro);;"
                  "Allegro board (*.brd);;"
+                 "IPC-2581 file (*.xml *.cvg);;"
                  "FYSA project (*.fysa *.tysa)")
 TAG_LABEL = {TAG_AGGRESSOR: "Aggressor", TAG_VICTIM: "Victim", "": ""}
 #: A layer whose copper covers more of the board than this is drawn faint.
@@ -1316,7 +1317,8 @@ class FysaWindow(TitledWindow):
 
     def _show_empty_state(self) -> None:
         self.canvas.message = ("No design open.\n\nFile > Open Design… (Ctrl+O) opens an "
-                               "Altium .PrjPcb / .PcbDoc, a KiCad .kicad_pcb or an Allegro .brd.")
+                               "Altium .PrjPcb / .PcbDoc, a KiCad .kicad_pcb, an Allegro .brd or an "
+                               "IPC-2581 .xml.")
         self.canvas.update()
 
     def _on_open(self) -> None:
@@ -1470,7 +1472,7 @@ class FysaWindow(TitledWindow):
             return None
         picked, _ = QFileDialog.getOpenFileName(
             self, f"Find the Design for {setup.name}", str(setup.parent),
-            "Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd)")
+            "Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.xml *.cvg)")
         if not picked:
             return None
         picked_path = Path(picked)

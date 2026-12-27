@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written for FYSA's tests. NOT the output of any CAD tool.
+     It describes the same board as ExampleDesigns/Validation_FR4_Microstrip/FR4_Microstrip.kicad_pcb
+     in IPC-2581 revision C, laid out the way KiCad's exporter (pcbnew/pcb_io/ipc2581) writes a
+     board: y is the KiCad y negated, each net's tracks are Line elements inside
+     Set/Features/UserSpecial, a filled zone is a Contour. It validates against the IPC-2581
+     consortium's revision C schema (IPC-2581C.xsd). -->
+<IPC-2581 revision="C" xmlns="http://webstds.ipc.org/2581">
+  <Content roleRef="Owner">
+    <FunctionMode mode="ASSEMBLY"/>
+    <StepRef name="FR4_Microstrip"/>
+    <LayerRef name="F.Cu"/>
+    <LayerRef name="DIELECTRIC_1"/>
+    <LayerRef name="B.Cu"/>
+    <DictionaryLineDesc units="MILLIMETER"/>
+  </Content>
+  <LogisticHeader>
+    <Role id="Owner" roleFunction="SENDER"/>
+    <Enterprise id="UNKNOWN" code="NONE"/>
+    <Person name="UNKNOWN" enterpriseRef="UNKNOWN" roleRef="Owner"/>
+  </LogisticHeader>
+  <HistoryRecord number="1" origination="2026-12-27T00:00:00" software="hand-written" lastChange="2026-12-27T00:00:00">
+    <FileRevision fileRevisionId="1" comment="hand-written test file">
+      <SoftwarePackage name="hand-written" revision="1" vendor="FYSA tests">
+        <Certification certificationStatus="SELFTEST"/>
+      </SoftwarePackage>
+    </FileRevision>
+  </HistoryRecord>
+  <Ecad name="Design">
+    <CadHeader units="MILLIMETER">
+      <Spec name="SPEC_LAYER_F.Cu">
+        <General type="MATERIAL"><Property text="COPPER"/></General>
+        <Conductor type="CONDUCTIVITY"><Property unit="SIEMENS/M" value="5.959E7"/></Conductor>
+      </Spec>
+      <Spec name="SPEC_LAYER_DIELECTRIC_1">
+        <General type="MATERIAL"><Property text="FR4"/><Property text="Type : core"/></General>
+        <Dielectric type="DIELECTRIC_CONSTANT"><Property value="4.849"/></Dielectric>
+        <Dielectric type="LOSS_TANGENT"><Property value="0.0213"/></Dielectric>
+      </Spec>
+      <Spec name="SPEC_LAYER_B.Cu">
+        <General type="MATERIAL"><Property text="COPPER"/></General>
+        <Conductor type="CONDUCTIVITY"><Property unit="SIEMENS/M" value="5.959E7"/></Conductor>
+      </Spec>
+    </CadHeader>
+    <CadData>
+      <Layer name="F.Cu" layerFunction="CONDUCTOR" side="TOP" polarity="POSITIVE"/>
+      <Layer name="DIELECTRIC_1" layerFunction="DIELCORE" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="B.Cu" layerFunction="CONDUCTOR" side="BOTTOM" polarity="POSITIVE"/>
+      <Stackup name="Primary_Stackup" overallThickness="1.62" tolPlus="0.0" tolMinus="0.0" whereMeasured="MASK" stackupStatus="PROPOSED">
+        <StackupGroup name="Primary_Stackup_Group" thickness="1.62" tolPlus="0.0" tolMinus="0.0">
+          <StackupLayer layerOrGroupRef="F.Cu" thickness="0.035" tolPlus="0.0" tolMinus="0.0" sequence="0">
+            <SpecRef id="SPEC_LAYER_F.Cu"/>
+          </StackupLayer>
+          <StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.55" tolPlus="0.0" tolMinus="0.0" sequence="1">
+            <SpecRef id="SPEC_LAYER_DIELECTRIC_1"/>
+          </StackupLayer>
+          <StackupLayer layerOrGroupRef="B.Cu" thickness="0.035" tolPlus="0.0" tolMinus="0.0" sequence="2">
+            <SpecRef id="SPEC_LAYER_B.Cu"/>
+          </StackupLayer>
+        </StackupGroup>
+      </Stackup>
+      <Step name="FR4_Microstrip">
+        <Datum x="0.0" y="0.0"/>
+        <Profile>
+          <Polygon>
+            <PolyBegin x="100" y="-100"/>
+            <PolyStepSegment x="230" y="-100"/>
+            <PolyStepSegment x="230" y="-250"/>
+            <PolyStepSegment x="100" y="-250"/>
+            <PolyStepSegment x="100" y="-100"/>
+          </Polygon>
+        </Profile>
+        <LayerFeature layerRef="F.Cu">
+          <Set net="L50_0MM">
+            <Features>
+              <UserSpecial>
+                <Line startX="115" startY="-112.5" endX="165" endY="-112.5"><LineDesc lineEnd="ROUND" lineWidth="2.941"/></Line>
+              </UserSpecial>
+            </Features>
+          </Set>
+          <Set net="L50_2MM5">
+            <Features>
+              <UserSpecial>
+                <Line startX="115" startY="-137.5" endX="167.5" endY="-137.5"><LineDesc lineEnd="ROUND" lineWidth="2.941"/></Line>
+              </UserSpecial>
+            </Features>
+          </Set>
+          <Set net="L50_10MM">
+            <Features>
+              <UserSpecial>
+                <Line startX="115" startY="-162.5" endX="175" endY="-162.5"><LineDesc lineEnd="ROUND" lineWidth="2.941"/></Line>
+              </UserSpecial>
+            </Features>
+          </Set>
+          <Set net="L50_15MM">
+            <Features>
+              <UserSpecial>
+                <Line startX="115" startY="-187.5" endX="180" endY="-187.5"><LineDesc lineEnd="ROUND" lineWidth="2.941"/></Line>
+              </UserSpecial>
+            </Features>
+          </Set>
+          <Set net="L50_50MM">
+            <Features>
+              <UserSpecial>
+                <Line startX="115" startY="-212.5" endX="215" endY="-212.5"><LineDesc lineEnd="ROUND" lineWidth="2.941"/></Line>
+              </UserSpecial>
+            </Features>
+          </Set>
+          <Set net="L90_STEP">
+            <Features>
+              <UserSpecial>
+                <Line startX="115" startY="-237.5" endX="140" endY="-237.5"><LineDesc lineEnd="ROUND" lineWidth="2.941"/></Line>
+                <Line startX="140" startY="-237.5" endX="160" endY="-237.5"><LineDesc lineEnd="ROUND" lineWidth="0.88"/></Line>
+                <Line startX="160" startY="-237.5" endX="185" endY="-237.5"><LineDesc lineEnd="ROUND" lineWidth="2.941"/></Line>
+              </UserSpecial>
+            </Features>
+          </Set>
+        </LayerFeature>
+        <LayerFeature layerRef="B.Cu">
+          <Set net="GND">
+            <Features>
+              <UserSpecial>
+                <Contour>
+                  <Polygon>
+                    <PolyBegin x="100.5" y="-100.5"/>
+                    <PolyStepSegment x="229.5" y="-100.5"/>
+                    <PolyStepSegment x="229.5" y="-249.5"/>
+                    <PolyStepSegment x="100.5" y="-249.5"/>
+                    <PolyStepSegment x="100.5" y="-100.5"/>
+                  </Polygon>
+                </Contour>
+              </UserSpecial>
+            </Features>
+          </Set>
+        </LayerFeature>
+      </Step>
+    </CadData>
+  </Ecad>
+</IPC-2581>

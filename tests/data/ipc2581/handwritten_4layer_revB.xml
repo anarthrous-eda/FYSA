@@ -1,0 +1,533 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written for FYSA's tests. NOT the output of any CAD tool and not a real board.
+     A 40 mm x 30 mm, 4-layer board in IPC-2581 revision B, in MICRON, that holds one of each
+     thing the importer reads: a stack-up with solder mask and a dielectric with no Dk, lines,
+     arcs, a plane with cut-outs, a through via, a blind via, a back-drilled via, surface and
+     through-hole pads, an unplated hole, a slot, parts with a bill of materials.
+     It validates against the IPC-2581 consortium's revision B1 schema (IPC-2581B1.xsd). -->
+<IPC-2581 revision="B" xmlns="http://webstds.ipc.org/2581">
+  <Content roleRef="Owner">
+    <FunctionMode mode="USERDEF" level="1"/>
+    <StepRef name="demo"/>
+    <LayerRef name="TOP"/>
+    <LayerRef name="BOTTOM"/>
+    <BomRef name="BOM_demo"/>
+    <DictionaryStandard units="MICRON">
+      <EntryStandard id="VIA_PAD"><Circle diameter="600"/></EntryStandard>
+      <EntryStandard id="PIN_ROUND"><Circle diameter="1600"/></EntryStandard>
+      <EntryStandard id="PIN_SQUARE"><RectCenter width="1600" height="1600"/></EntryStandard>
+      <EntryStandard id="SMD_ROUNDRECT"><RectRound width="1000" height="600" radius="150" upperRight="true" upperLeft="true" lowerLeft="true" lowerRight="true"/></EntryStandard>
+      <EntryStandard id="SMD_OVAL"><Oval width="1200" height="600"/></EntryStandard>
+      <EntryStandard id="SMD_L">
+        <Contour>
+          <Polygon>
+            <PolyBegin x="-500" y="-300"/>
+            <PolyStepSegment x="500" y="-300"/>
+            <PolyStepSegment x="500" y="0"/>
+            <PolyStepSegment x="0" y="0"/>
+            <PolyStepSegment x="0" y="300"/>
+            <PolyStepSegment x="-500" y="300"/>
+            <PolyStepSegment x="-500" y="-300"/>
+          </Polygon>
+        </Contour>
+      </EntryStandard>
+      <EntryStandard id="SMD_CAP"><RectCenter width="800" height="900"/></EntryStandard>
+      <EntryStandard id="SMD_TURNED"><RectCenter width="1000" height="400"><Xform rotation="30"/></RectCenter></EntryStandard>
+    </DictionaryStandard>
+    <DictionaryLineDesc units="MICRON">
+      <EntryLineDesc id="W200"><LineDesc lineEnd="ROUND" lineWidth="200"/></EntryLineDesc>
+      <EntryLineDesc id="W150"><LineDesc lineEnd="ROUND" lineWidth="150"/></EntryLineDesc>
+    </DictionaryLineDesc>
+    <DictionaryFillDesc units="MICRON">
+      <EntryFillDesc id="SOLID"><FillDesc fillProperty="FILL"/></EntryFillDesc>
+    </DictionaryFillDesc>
+  </Content>
+  <LogisticHeader>
+    <Role id="Owner" roleFunction="SENDER"/>
+    <Enterprise id="UNKNOWN" code="NONE"/>
+    <Person name="UNKNOWN" enterpriseRef="UNKNOWN" roleRef="Owner"/>
+  </LogisticHeader>
+  <HistoryRecord number="1" origination="2026-12-27T00:00:00" software="hand-written" lastChange="2026-12-27T00:00:00">
+    <FileRevision fileRevisionId="1" comment="hand-written test file">
+      <SoftwarePackage name="hand-written" revision="1" vendor="FYSA tests">
+        <Certification certificationStatus="SELFTEST"/>
+      </SoftwarePackage>
+    </FileRevision>
+  </HistoryRecord>
+  <Bom name="BOM_demo">
+    <BomHeader assembly="demo" revision="1.0">
+      <StepRef name="demo"/>
+    </BomHeader>
+    <BomItem OEMDesignNumberRef="CAP-100N-0603" quantity="2" pinCount="2" category="ELECTRICAL">
+      <RefDes name="C1" packageRef="C0603" populate="true" layerRef="BOTTOM"/>
+      <RefDes name="C2" packageRef="C0603" populate="false" layerRef="BOTTOM"/>
+      <Characteristics category="ELECTRICAL">
+        <Textual definitionSource="TEST" textualCharacteristicName="VALUE" textualCharacteristicValue="100n"/>
+      </Characteristics>
+    </BomItem>
+    <BomItem OEMDesignNumberRef="HDR-1X2" quantity="1" pinCount="2" category="ELECTRICAL">
+      <RefDes name="J1" packageRef="HDR2" populate="true" layerRef="TOP"/>
+      <Characteristics category="ELECTRICAL"/>
+    </BomItem>
+  </Bom>
+  <Ecad name="Design">
+    <CadHeader units="MICRON">
+      <Spec name="SPEC_MASK_TOP">
+        <Dielectric type="DIELECTRIC_CONSTANT"><Property value="3.3"/></Dielectric>
+      </Spec>
+      <Spec name="SPEC_PREPREG">
+        <General type="MATERIAL"><Property text="FR-4 2116"/></General>
+        <Dielectric type="DIELECTRIC_CONSTANT"><Property value="4.2"/></Dielectric>
+        <Dielectric type="LOSS_TANGENT"><Property value="0.015"/></Dielectric>
+      </Spec>
+      <Spec name="SPEC_CORE">
+        <Dielectric type="DIELECTRIC_CONSTANT"><Property value="4.5"/></Dielectric>
+        <Dielectric type="LOSS_TANGENT"><Property value="0.02"/></Dielectric>
+      </Spec>
+      <Spec name="BD_1">
+        <Backdrill type="START_LAYER"><Property layerOrGroupRef="BOTTOM"/></Backdrill>
+        <Backdrill type="MUST_NOT_CUT_LAYER"><Property layerOrGroupRef="SIG3"/></Backdrill>
+        <Backdrill type="MAX_STUB_LENGTH"><Property value="50" unit="MICRON"/></Backdrill>
+      </Spec>
+    </CadHeader>
+    <CadData>
+      <Layer name="SILK_TOP" layerFunction="SILKSCREEN" side="TOP" polarity="POSITIVE"/>
+      <Layer name="MASK_TOP" layerFunction="SOLDERMASK" side="TOP" polarity="POSITIVE"/>
+      <Layer name="TOP" layerFunction="CONDUCTOR" side="TOP" polarity="POSITIVE"/>
+      <Layer name="PREPREG_1" layerFunction="DIELPREG" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="GND_PLANE" layerFunction="PLANE" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="CORE" layerFunction="DIELCORE" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="SIG3" layerFunction="SIGNAL" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="PREPREG_2" layerFunction="DIELPREG" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="BOTTOM" layerFunction="CONDUCTOR" side="BOTTOM" polarity="POSITIVE"/>
+      <Layer name="MASK_BOTTOM" layerFunction="SOLDERMASK" side="BOTTOM" polarity="POSITIVE"/>
+      <Layer name="DRILL_1_4" layerFunction="DRILL" side="ALL" polarity="POSITIVE">
+        <Span fromLayer="TOP" toLayer="BOTTOM"/>
+      </Layer>
+      <Layer name="DRILL_1_2" layerFunction="DRILL" side="TOP" polarity="POSITIVE">
+        <Span fromLayer="TOP" toLayer="GND_PLANE"/>
+      </Layer>
+      <Layer name="SLOT_1_4" layerFunction="ROUT" side="ALL" polarity="POSITIVE">
+        <Span fromLayer="TOP" toLayer="BOTTOM"/>
+      </Layer>
+      <Stackup name="PRIMARY" overallThickness="1545" tolPlus="0.0" tolMinus="0.0" whereMeasured="MASK">
+        <StackupGroup name="GROUP_PRIMARY" thickness="1545" tolPlus="0.0" tolMinus="0.0">
+          <StackupLayer layerOrGroupRef="MASK_TOP" thickness="20" tolPlus="0.0" tolMinus="0.0" sequence="1">
+            <SpecRef id="SPEC_MASK_TOP"/>
+          </StackupLayer>
+          <StackupLayer layerOrGroupRef="TOP" thickness="35" tolPlus="0.0" tolMinus="0.0" sequence="2"/>
+          <StackupLayer layerOrGroupRef="PREPREG_1" thickness="100" tolPlus="0.0" tolMinus="0.0" sequence="3">
+            <SpecRef id="SPEC_PREPREG"/>
+          </StackupLayer>
+          <StackupLayer layerOrGroupRef="GND_PLANE" thickness="17.5" tolPlus="0.0" tolMinus="0.0" sequence="4"/>
+          <StackupLayer layerOrGroupRef="CORE" thickness="1200" tolPlus="0.0" tolMinus="0.0" sequence="5">
+            <SpecRef id="SPEC_CORE"/>
+          </StackupLayer>
+          <StackupLayer layerOrGroupRef="SIG3" thickness="17.5" tolPlus="0.0" tolMinus="0.0" sequence="6"/>
+          <StackupLayer layerOrGroupRef="PREPREG_2" thickness="100" tolPlus="0.0" tolMinus="0.0" sequence="7"/>
+          <StackupLayer layerOrGroupRef="BOTTOM" thickness="35" tolPlus="0.0" tolMinus="0.0" sequence="8"/>
+          <StackupLayer layerOrGroupRef="MASK_BOTTOM" thickness="20" tolPlus="0.0" tolMinus="0.0" sequence="9"/>
+        </StackupGroup>
+      </Stackup>
+      <Step name="demo">
+        <PadStackDef name="VIA_600_300">
+          <PadstackHoleDef name="H300" diameter="300" platingStatus="VIA" plusTol="0" minusTol="0" x="0" y="0"/>
+          <PadstackPadDef layerRef="TOP" padUse="REGULAR">
+            <Location x="0" y="0"/>
+            <StandardPrimitiveRef id="VIA_PAD"/>
+          </PadstackPadDef>
+        </PadStackDef>
+        <PadStackDef name="PIN_1600_900">
+          <PadstackHoleDef name="H900" diameter="900" platingStatus="PLATED" plusTol="0" minusTol="0" x="0" y="0"/>
+          <PadstackPadDef layerRef="TOP" padUse="REGULAR">
+            <Location x="0" y="0"/>
+            <StandardPrimitiveRef id="PIN_ROUND"/>
+          </PadstackPadDef>
+        </PadStackDef>
+        <Datum x="0" y="0"/>
+        <Profile>
+          <Polygon>
+            <PolyBegin x="0" y="0"/>
+            <PolyStepSegment x="40000" y="0"/>
+            <PolyStepSegment x="40000" y="28000"/>
+            <PolyStepCurve x="38000" y="30000" centerX="38000" centerY="28000" clockwise="false"/>
+            <PolyStepSegment x="0" y="30000"/>
+            <PolyStepSegment x="0" y="0"/>
+          </Polygon>
+          <Cutout>
+            <PolyBegin x="24000" y="12000"/>
+            <PolyStepSegment x="28000" y="12000"/>
+            <PolyStepSegment x="28000" y="14000"/>
+            <PolyStepSegment x="24000" y="14000"/>
+            <PolyStepSegment x="24000" y="12000"/>
+          </Cutout>
+        </Profile>
+        <Package name="SOT3" type="OTHER" pinOneOrientation="OTHER">
+          <Outline>
+            <Polygon>
+              <PolyBegin x="-1000" y="-3000"/>
+              <PolyStepSegment x="1000" y="-3000"/>
+              <PolyStepSegment x="1000" y="3000"/>
+              <PolyStepSegment x="-1000" y="3000"/>
+              <PolyStepSegment x="-1000" y="-3000"/>
+            </Polygon>
+            <LineDesc lineEnd="ROUND" lineWidth="100"/>
+          </Outline>
+          <Pin number="1" type="SURFACE"><Location x="0" y="-2000"/><StandardPrimitiveRef id="SMD_ROUNDRECT"/></Pin>
+        </Package>
+        <Package name="HDR2" type="OTHER" pinOneOrientation="OTHER">
+          <Outline>
+            <Polygon>
+              <PolyBegin x="-800" y="-500"/>
+              <PolyStepSegment x="800" y="-500"/>
+              <PolyStepSegment x="800" y="500"/>
+              <PolyStepSegment x="-800" y="500"/>
+              <PolyStepSegment x="-800" y="-500"/>
+            </Polygon>
+            <LineDesc lineEnd="ROUND" lineWidth="100"/>
+          </Outline>
+          <Pin number="1" type="THRU"><Location x="-1270" y="0"/><StandardPrimitiveRef id="PIN_SQUARE"/></Pin>
+        </Package>
+        <Package name="C0603" type="OTHER" pinOneOrientation="OTHER">
+          <Outline>
+            <Polygon>
+              <PolyBegin x="-800" y="-500"/>
+              <PolyStepSegment x="800" y="-500"/>
+              <PolyStepSegment x="800" y="500"/>
+              <PolyStepSegment x="-800" y="500"/>
+              <PolyStepSegment x="-800" y="-500"/>
+            </Polygon>
+            <LineDesc lineEnd="ROUND" lineWidth="100"/>
+          </Outline>
+          <Pin number="1" type="SURFACE"><Location x="-750" y="0"/><StandardPrimitiveRef id="SMD_CAP"/></Pin>
+        </Package>
+        <Component refDes="U1" packageRef="SOT3" layerRef="TOP" part="LDO-3V3" mountType="SMT">
+          <NonstandardAttribute name="VALUE" type="STRING" value="3V3 LDO"/>
+          <Xform rotation="90"/>
+          <Location x="5000" y="7000"/>
+        </Component>
+        <Component refDes="J1" packageRef="HDR2" layerRef="TOP" part="HDR-1X2" mountType="THMT">
+          <Location x="31270" y="5000"/>
+        </Component>
+        <Component refDes="C1" packageRef="C0603" layerRef="BOTTOM" part="CAP-100N-0603" mountType="SMT">
+          <Xform rotation="180" mirror="true"/>
+          <Location x="20750" y="25000"/>
+        </Component>
+        <Component refDes="C2" packageRef="C0603" layerRef="BOTTOM" part="CAP-100N-0603" mountType="SMT">
+          <Location x="20750" y="27000"/>
+        </Component>
+        <LogicalNet name="GND">
+          <PinRef componentRef="U1" pin="2"/>
+          <PinRef componentRef="J1" pin="2"/>
+          <PinRef componentRef="C1" pin="2"/>
+        </LogicalNet>
+        <LogicalNet name="VCC">
+          <PinRef componentRef="U1" pin="3"/>
+          <PinRef componentRef="J1" pin="1"/>
+          <PinRef componentRef="C1" pin="1"/>
+        </LogicalNet>
+        <LogicalNet name="SIG_A">
+          <PinRef componentRef="U1" pin="1"/>
+        </LogicalNet>
+        <LogicalNet name="SIG_B">
+          <PinRef componentRef="U1" pin="4"/>
+        </LogicalNet>
+        <PhyNetGroup name="AllPhyNets">
+          <PhyNet name="SIG_A">
+            <PhyNetPoint x="5000" y="5000" layerRef="TOP" netNode="END" exposure="EXPOSED" via="false">
+              <StandardPrimitiveRef id="SMD_ROUNDRECT"/>
+            </PhyNetPoint>
+          </PhyNet>
+          <PhyNet name="TEST_ONLY">
+            <PhyNetPoint x="1000" y="1000" layerRef="TOP" netNode="END" exposure="EXPOSED" via="false">
+              <StandardPrimitiveRef id="VIA_PAD"/>
+            </PhyNetPoint>
+          </PhyNet>
+        </PhyNetGroup>
+        <LayerFeature layerRef="SILK_TOP">
+          <Set>
+            <Features>
+              <Location x="0" y="0"/>
+              <Line startX="1000" startY="1000" endX="9000" endY="1000"><LineDescRef id="W150"/></Line>
+            </Features>
+          </Set>
+        </LayerFeature>
+        <LayerFeature layerRef="TOP">
+          <Set net="SIG_A">
+            <Features>
+              <Location x="0" y="0"/>
+              <UserSpecial>
+                <Line startX="5000" startY="5000" endX="15000" endY="5000"><LineDescRef id="W200"/></Line>
+                <Arc startX="15000" startY="5000" endX="17000" endY="7000" centerX="15000" centerY="7000" clockwise="false"><LineDescRef id="W200"/></Arc>
+                <Polyline>
+                  <PolyBegin x="17000" y="7000"/>
+                  <PolyStepSegment x="17000" y="12000"/>
+                  <PolyStepCurve x="19000" y="14000" centerX="19000" centerY="12000" clockwise="true"/>
+                  <LineDesc lineEnd="ROUND" lineWidth="200"/>
+                </Polyline>
+              </UserSpecial>
+            </Features>
+          </Set>
+          <Set net="SIG_A" padUsage="VIA">
+            <Pad padstackDefRef="VIA_600_300">
+              <Location x="19000" y="14000"/>
+              <StandardPrimitiveRef id="VIA_PAD"/>
+            </Pad>
+          </Set>
+          <Set net="SIG_B">
+            <Features>
+              <Location x="0" y="0"/>
+              <Line startX="10000" startY="20000" endX="10000" endY="25000"><LineDescRef id="W150"/></Line>
+            </Features>
+          </Set>
+          <Set net="SIG_B" padUsage="VIA">
+            <Pad padstackDefRef="VIA_600_300">
+              <Location x="10000" y="20000"/>
+              <StandardPrimitiveRef id="VIA_PAD"/>
+            </Pad>
+          </Set>
+          <Set net="GND" padUsage="VIA">
+            <Pad padstackDefRef="VIA_600_300">
+              <Location x="30000" y="20000"/>
+              <StandardPrimitiveRef id="VIA_PAD"/>
+            </Pad>
+          </Set>
+          <Set net="SIG_A" padUsage="TERMINATION">
+            <Pad>
+              <Xform rotation="90"/>
+              <Location x="5000" y="5000"/>
+              <StandardPrimitiveRef id="SMD_ROUNDRECT"/>
+              <PinRef componentRef="U1" pin="1"/>
+            </Pad>
+          </Set>
+          <Set net="GND" padUsage="TERMINATION">
+            <Pad>
+              <Location x="5000" y="7000"/>
+              <StandardPrimitiveRef id="SMD_OVAL"/>
+              <PinRef componentRef="U1" pin="2"/>
+            </Pad>
+          </Set>
+          <Set net="VCC" padUsage="TERMINATION">
+            <Pad>
+              <Location x="5000" y="9000"/>
+              <StandardPrimitiveRef id="SMD_L"/>
+              <PinRef componentRef="U1" pin="3"/>
+            </Pad>
+          </Set>
+          <Set net="SIG_B" padUsage="TERMINATION">
+            <Pad>
+              <Location x="7000" y="9000"/>
+              <StandardPrimitiveRef id="SMD_TURNED"/>
+              <PinRef componentRef="U1" pin="4"/>
+            </Pad>
+          </Set>
+          <Set net="VCC" padUsage="TERMINATION">
+            <Pad padstackDefRef="PIN_1600_900">
+              <Location x="30000" y="5000"/>
+              <StandardPrimitiveRef id="PIN_SQUARE"/>
+              <PinRef componentRef="J1" pin="1"/>
+            </Pad>
+          </Set>
+          <Set net="GND" padUsage="TERMINATION">
+            <Pad padstackDefRef="PIN_1600_900">
+              <Location x="32540" y="5000"/>
+              <StandardPrimitiveRef id="PIN_ROUND"/>
+              <PinRef componentRef="J1" pin="2"/>
+            </Pad>
+          </Set>
+        </LayerFeature>
+        <LayerFeature layerRef="GND_PLANE">
+          <Set net="GND">
+            <Features>
+              <Location x="0" y="0"/>
+              <Contour>
+                <Polygon>
+                  <PolyBegin x="1000" y="1000"/>
+                  <PolyStepSegment x="39000" y="1000"/>
+                  <PolyStepSegment x="39000" y="29000"/>
+                  <PolyStepSegment x="1000" y="29000"/>
+                  <PolyStepSegment x="1000" y="1000"/>
+                  <FillDesc fillProperty="FILL"/>
+                </Polygon>
+                <Cutout>
+                  <PolyBegin x="19600" y="14000"/>
+                  <PolyStepCurve x="18400" y="14000" centerX="19000" centerY="14000" clockwise="false"/>
+                  <PolyStepCurve x="19600" y="14000" centerX="19000" centerY="14000" clockwise="false"/>
+                </Cutout>
+                <Cutout>
+                  <PolyBegin x="9400" y="19400"/>
+                  <PolyStepSegment x="10600" y="19400"/>
+                  <PolyStepSegment x="10600" y="20600"/>
+                  <PolyStepSegment x="9400" y="20600"/>
+                  <PolyStepSegment x="9400" y="19400"/>
+                </Cutout>
+                <Cutout>
+                  <PolyBegin x="28800" y="3800"/>
+                  <PolyStepSegment x="31200" y="3800"/>
+                  <PolyStepSegment x="31200" y="6200"/>
+                  <PolyStepSegment x="28800" y="6200"/>
+                  <PolyStepSegment x="28800" y="3800"/>
+                </Cutout>
+              </Contour>
+            </Features>
+          </Set>
+          <Set net="GND" padUsage="VIA">
+            <Pad padstackDefRef="VIA_600_300">
+              <Location x="30000" y="20000"/>
+              <StandardPrimitiveRef id="VIA_PAD"/>
+            </Pad>
+          </Set>
+          <Set net="VCC" padUsage="TERMINATION">
+            <Pad padstackDefRef="PIN_1600_900">
+              <Location x="30000" y="5000"/>
+              <StandardPrimitiveRef id="PIN_ROUND"/>
+              <PinRef componentRef="J1" pin="1"/>
+            </Pad>
+          </Set>
+          <Set net="GND" padUsage="TERMINATION">
+            <Pad padstackDefRef="PIN_1600_900">
+              <Location x="32540" y="5000"/>
+              <StandardPrimitiveRef id="PIN_ROUND"/>
+              <PinRef componentRef="J1" pin="2"/>
+            </Pad>
+          </Set>
+        </LayerFeature>
+        <LayerFeature layerRef="SIG3">
+          <Set net="SIG_B">
+            <Features>
+              <Location x="0" y="0"/>
+              <Line startX="10000" startY="20000" endX="25000" endY="20000"><LineDescRef id="W150"/></Line>
+            </Features>
+          </Set>
+          <Set net="SIG_B" padUsage="VIA">
+            <Pad padstackDefRef="VIA_600_300">
+              <Location x="10000" y="20000"/>
+              <StandardPrimitiveRef id="VIA_PAD"/>
+            </Pad>
+          </Set>
+          <Set net="SIG_A" padUsage="VIA">
+            <Pad padstackDefRef="VIA_600_300">
+              <Location x="19000" y="14000"/>
+              <StandardPrimitiveRef id="VIA_PAD"/>
+            </Pad>
+          </Set>
+          <Set net="VCC" padUsage="TERMINATION">
+            <Pad padstackDefRef="PIN_1600_900">
+              <Location x="30000" y="5000"/>
+              <StandardPrimitiveRef id="PIN_ROUND"/>
+              <PinRef componentRef="J1" pin="1"/>
+            </Pad>
+          </Set>
+          <Set net="GND" padUsage="TERMINATION">
+            <Pad padstackDefRef="PIN_1600_900">
+              <Location x="32540" y="5000"/>
+              <StandardPrimitiveRef id="PIN_ROUND"/>
+              <PinRef componentRef="J1" pin="2"/>
+            </Pad>
+          </Set>
+        </LayerFeature>
+        <LayerFeature layerRef="BOTTOM">
+          <Set net="SIG_A">
+            <Features>
+              <Location x="0" y="0"/>
+              <Line startX="19000" startY="14000" endX="19000" endY="22000"><LineDescRef id="W200"/></Line>
+            </Features>
+          </Set>
+          <Set net="SIG_A" padUsage="VIA">
+            <Pad padstackDefRef="VIA_600_300">
+              <Location x="19000" y="14000"/>
+              <StandardPrimitiveRef id="VIA_PAD"/>
+            </Pad>
+          </Set>
+          <Set net="VCC">
+            <Features>
+              <Location x="0" y="0"/>
+              <Contour>
+                <Polygon>
+                  <PolyBegin x="19000" y="24000"/>
+                  <PolyStepSegment x="20400" y="24000"/>
+                  <PolyStepSegment x="20400" y="26000"/>
+                  <PolyStepSegment x="19000" y="26000"/>
+                  <PolyStepSegment x="19000" y="24000"/>
+                </Polygon>
+              </Contour>
+            </Features>
+          </Set>
+          <Set net="VCC" padUsage="TERMINATION">
+            <Pad>
+              <Location x="20000" y="25000"/>
+              <StandardPrimitiveRef id="SMD_CAP"/>
+              <PinRef componentRef="C1" pin="1"/>
+            </Pad>
+          </Set>
+          <Set net="GND" padUsage="TERMINATION">
+            <Pad>
+              <Location x="21500" y="25000"/>
+              <StandardPrimitiveRef id="SMD_CAP"/>
+              <PinRef componentRef="C1" pin="2"/>
+            </Pad>
+          </Set>
+          <Set net="VCC" padUsage="TERMINATION">
+            <Pad padstackDefRef="PIN_1600_900">
+              <Location x="30000" y="5000"/>
+              <StandardPrimitiveRef id="PIN_ROUND"/>
+              <PinRef componentRef="J1" pin="1"/>
+            </Pad>
+          </Set>
+          <Set net="GND" padUsage="TERMINATION">
+            <Pad padstackDefRef="PIN_1600_900">
+              <Location x="32540" y="5000"/>
+              <StandardPrimitiveRef id="PIN_ROUND"/>
+              <PinRef componentRef="J1" pin="2"/>
+            </Pad>
+          </Set>
+        </LayerFeature>
+        <LayerFeature layerRef="DRILL_1_4">
+          <Set net="SIG_A" geometry="VIA_600_300">
+            <Hole name="H1" diameter="300" platingStatus="VIA" plusTol="0" minusTol="0" x="19000" y="14000"/>
+          </Set>
+          <Set net="SIG_B" geometry="VIA_600_300">
+            <Hole name="H2" diameter="300" platingStatus="VIA" plusTol="0" minusTol="0" x="10000" y="20000">
+              <SpecRef id="BD_1"/>
+            </Hole>
+          </Set>
+          <Set net="VCC" geometry="PIN_1600_900">
+            <Hole name="H3" diameter="900" platingStatus="PLATED" plusTol="0" minusTol="0" x="30000" y="5000"/>
+          </Set>
+          <Set net="GND" geometry="PIN_1600_900">
+            <Hole name="H4" diameter="900" platingStatus="PLATED" plusTol="0" minusTol="0" x="32540" y="5000"/>
+          </Set>
+          <Set>
+            <Hole name="H5" diameter="3000" platingStatus="NONPLATED" plusTol="0" minusTol="0" x="37000" y="3000"/>
+          </Set>
+        </LayerFeature>
+        <LayerFeature layerRef="DRILL_1_2">
+          <Set net="GND" geometry="VIA_600_300">
+            <Hole name="H6" diameter="300" platingStatus="VIA" plusTol="0" minusTol="0" x="30000" y="20000"/>
+          </Set>
+        </LayerFeature>
+        <LayerFeature layerRef="SLOT_1_4">
+          <Set>
+            <SlotCavity name="SLOT1" platingStatus="NONPLATED" plusTol="0" minusTol="0">
+              <Outline>
+                <Polygon>
+                  <PolyBegin x="34000" y="20000"/>
+                  <PolyStepSegment x="34000" y="24000"/>
+                  <PolyStepCurve x="35000" y="24000" centerX="34500" centerY="24000" clockwise="true"/>
+                  <PolyStepSegment x="35000" y="20000"/>
+                  <PolyStepCurve x="34000" y="20000" centerX="34500" centerY="20000" clockwise="true"/>
+                </Polygon>
+                <LineDesc lineEnd="ROUND" lineWidth="0"/>
+              </Outline>
+            </SlotCavity>
+          </Set>
+        </LayerFeature>
+      </Step>
+    </CadData>
+  </Ecad>
+  <Avl name="AVL_demo">
+    <AvlHeader title="demo" source="hand-written" author="FYSA tests" datetime="2026-12-27T00:00:00" version="1"/>
+    <AvlItem OEMDesignNumber="CAP-100N-0603"/>
+    <AvlItem OEMDesignNumber="HDR-1X2"/>
+  </Avl>
+</IPC-2581>

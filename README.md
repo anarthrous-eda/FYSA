@@ -1,7 +1,7 @@
 # FYSA - FEM Y-parameter Signal Analyser
 
 **Free, open-source signal-integrity (SI) analysis for PCBs.** FYSA reads an
-Altium, KiCad or Cadence Allegro design directly and tells you how much noise reaches your
+Altium, KiCad or Cadence Allegro design, or an IPC-2581 file, directly and tells you how much noise reaches your
 sensitive signals, by which path (crosstalk, the supply, the return path),
 and whether your fast signals arrive cleanly and on time.
 
@@ -167,7 +167,8 @@ On Linux or macOS, or to work on the code, see
 ## Quick start
 
 1. **Open your design.** *File > Open Design* (`Ctrl+O`): an Altium
-   `.PrjPcb` or `.PcbDoc`, a KiCad `.kicad_pcb` or an Allegro `.brd`.
+   `.PrjPcb` or `.PcbDoc`, a KiCad `.kicad_pcb`, an Allegro `.brd` or an
+   IPC-2581 `.xml`.
 2. **Read the Checklist tab.** It lists what the design does not say (a Dk,
    which signals matter, target impedances, driver models) with a button to
    the tab that sets each. An analysis is ready when nothing of high or
@@ -452,6 +453,37 @@ tab before you trust an impedance; the Checklist keeps the item open until you
 do. There is no schematic. Newer (18.0+) and older (pre-16.0) files are refused
 by name. Not affiliated with or endorsed by Cadence. Allegro is a trademark of
 Cadence Design Systems.
+
+## IPC-2581 files
+
+FYSA opens an IPC-2581 (IPC-DPMX) file: the single `.xml` that KiCad 8 and
+later, Allegro, Altium and other tools export with the whole board in it.
+Every command that takes a `.PrjPcb` takes it too; FYSA tells it from other
+XML by its root element. Export it with the copper layers, the drill layers
+and the stack-up included.
+
+- **Read:** the stack-up (layer order, copper and dielectric thickness, Dk and
+  Df where the file has them), tracks and arcs, filled copper with its
+  cut-outs, pads, vias with their layer span (a back-drilled via ends at the
+  layer its back-drill must not cut), unplated holes and slots, parts with
+  pins, values and fitted mark, nets, the board outline.
+- **Not read:** negative plane layers, solder mask openings, text, silkscreen
+  and drawings, 3D bodies, net classes, a panel's other boards. There is no
+  schematic.
+- **When the file lacks data:** with no stack-up section the board opens with a
+  default one (1 oz copper, 1.6 mm) and the Checklist asks for the real
+  thicknesses; a missing Dk or Df is asked for the same way as in any design.
+- **Tested with:** one real file, revision C from Allegro 17.4 (the IPC-2581
+  consortium's public "testcase 3"), and hand-written revision B and C files
+  that follow the consortium's schemas. **No file exported by KiCad, Altium or
+  any other tool was available, and revision A was not tested.** The standard
+  itself (a paid document) was not read. See
+  [docs/validation.md](docs/validation.md#ipc-2581-import-fysaimportersipc2581)
+  for what was checked and what was assumed; compare a board you depend on
+  with its source.
+
+The XML is read with Python's own parser with document type declarations
+refused, so a file cannot make FYSA expand entities or fetch anything.
 
 ## Running from source
 

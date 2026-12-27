@@ -103,6 +103,18 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
             "coupling depend directly on the height over the reference plane.",
             ANALYSES, TAB_STACKUP, "Type each layer's thickness from the fabricator's "
             "stackup.", _few(default_h)))
+    from fysa.importers.design_source import IPC2581
+    from fysa.importers.ipc2581.extract import STACKUP_DEFAULT_NOTE
+    if board.kind == IPC2581 and default_h and any(
+            n.startswith(STACKUP_DEFAULT_NOTE) for n in board.extract.load_notes):
+        gaps.append(Gap(
+            "stackup-thickness", HIGH, "Layer thicknesses not in the IPC-2581 file",
+            "The file has no usable stack-up section (it can be left out when the file is "
+            "exported), so these layers have a default thickness (a 1.6 mm board, evenly "
+            "divided, with 1 oz copper). Impedance and coupling depend directly on the "
+            "height over the reference plane.",
+            ANALYSES, TAB_STACKUP, "Type each layer's thickness from the fabricator's "
+            "stackup, or export the file again with its stack-up.", _few(default_h)))
     assumed = [p.name for p in st.plies if p.dk_assumed]
     if assumed:
         gaps.append(Gap(
