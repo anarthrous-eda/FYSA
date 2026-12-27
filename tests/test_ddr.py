@@ -490,6 +490,29 @@ def test_eyes_and_strobe_position(flyby, simulated):
     assert r.lane_quality(1, WRITE).margin.centred_s < 160e-12
 
 
+def test_a_matched_lane_puts_the_strobe_in_the_middle_of_the_eye():
+    """The known answer: equal nets, a driver and a termination equal to the
+    line's impedance, so nothing reflects. The eye is half the swing high
+    (less the line's loss), a full unit interval wide, and the strobe sits at
+    its centre."""
+    board = ddr_design().board()
+    x = build_extended_nets(board)
+    z0 = trace_impedance(board.stackup, 1, WIDTH_MM).z0
+    p = ProjectFile(ddr={"interfaces": {"U1": {"odt_ohm": {"memory": z0, "controller": z0}}}})
+    s = SimSettings(driver_r_ohm=z0, receiver_c_f=0.0)
+    (r,) = run_ddr(board, p, x, settings=s, crosstalk=False).interfaces
+    for direction in (WRITE, READ):
+        q = r.lane_quality(1, direction)
+        assert abs(q.strobe.mid_s) < 0.3e-12 and q.strobe.spread_s < 0.01e-12
+        for e in q.bits:
+            assert e.eye_width_ui > 0.995
+            assert e.eye_height_v == pytest.approx(0.75, rel=0.03)
+            assert e.xtalk_v == 0.0 and e.aggressors == 0
+    # With the lane's other nets beside it the strobe stays within 1 ps.
+    (r,) = run_ddr(board, p, x, settings=s).interfaces
+    assert abs(r.lane_quality(1, WRITE).strobe.mid_s) < 1e-12
+
+
 def test_strobe_positions_call(flyby):
     board, x = flyby
     got = strobe_positions(board, ProjectFile(), x, simulate=False)
@@ -508,13 +531,17 @@ def test_odt_terminates_and_closer_traces_couple_more():
     wide, x_wide = worst(1.0, {})
     close, x_close = worst(0.35, {})
     assert x_close > 3 * x_wide > 0
+    assert x_wide == pytest.approx(13e-3, rel=0.15) and x_close == pytest.approx(0.227, rel=0.15)
     term, _ = worst(1.0, {"memory": 50.0})
     assert any("No ODT" in n for n in wide.notes) and not any("No ODT" in n for n in term.notes)
     # Into 50 ohm at the end of a 50 ohm line the default 40 ohm driver gives
     # 50 / 90 of the swing, and the strobe sits nearer the middle of the eye.
     e = term.bits[0]
     assert e.eye_height_v == pytest.approx(1.5 * 50 / 90, rel=0.12)
-    assert abs(term.strobe.mid_s) < abs(wide.strobe.mid_s)
+    # Unterminated, the strobe (a clock pattern, whose reflections repeat every
+    # bit) sits about 11 ps late on a lane of equal lengths; terminated, 2 ps.
+    assert wide.strobe.mid_s == pytest.approx(10.8e-12, abs=1.5e-12)
+    assert term.strobe.mid_s == pytest.approx(2.3e-12, abs=1.5e-12)
 
 
 # --- command line, Checklist, report ---------------------------------------------------
