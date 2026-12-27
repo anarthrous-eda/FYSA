@@ -640,6 +640,24 @@ not judged), and every return-loss figure, none of which is a standard's.
   each side. It is a stand-in for simulated jitter: FYSA's own, not a standard's.
 - **A mask that is not for this eye is not judged**: another bit rate or test
   point, a single line against a pair's mask, or an IBIS-AMI model's output.
+- **At a bit error ratio** (USB 3, HDMI 2.0): the shape is held to the boundary
+  of the channel's statistical eye, middle on middle, not to simulated bits. USB
+  3 is read at 1e-12; no source gave HDMI's figure, so the run's own target is
+  used and shown. `test_contour_margin_by_hand` has margins worked out on paper.
+  It is judged only behind a receive equaliser (the settings' CTLE or DFE, or a
+  profile's `rx_eq`). FYSA has no traced figures for a standard's reference
+  equaliser, so the result names the one used. The outer limit is not judged there:
+  FYSA keeps only the signal after the equaliser, and a DFE's steps are not at a pin. The statistical eye has only the
+  jitter that was typed in, so with no random jitter (or *Transmitter jitter*)
+  set, entering the mask is a failure and clearing it is **not judged**.
+- **About the strobe** (LPDDR4, and any memory whose TdIVW and VdIVW are typed
+  in, DDR4 included): writes, at the memory, in the DDR timing check. The mask's
+  middle sits where the strobe does after the training that is set, and midway
+  between the bit's own levels. Half of the lane's worst-case crosstalk is added
+  to its voltage each side, and the time it takes off the eye to its width: a
+  worst case at the eye's middle and crossings, used over the whole mask (FYSA's
+  own estimate). The controller's data-to-strobe skew widens it on each side.
+  Where that is not set, clearing the mask is **not judged**.
 
 ### Where the built-in masks are from
 
@@ -655,25 +673,27 @@ opened. Check a quoted figure against the standard before relying on it.
 | QSGMII receiver, 5 Gb/s | 0 V at 0.30 UI; ±50 mV at 0.5 | ±450 mV | Receiver pins | Standard: Cisco EDCS-540123 rev 1.3, table 8; diamond is FYSA's reading |
 | HDMI 1.3 sink, to 1.65 Gb/s | 0 V at 0.25 UI; ±75 mV from 0.30 | ±780 mV | Sink connector (TP2) | Standard: HDMI 1.3a, figure 4-20; which time goes with which voltage is FYSA's reading |
 
-These are drawn and never judged, because FYSA does not simulate what they are
-defined with:
+These are judged only where FYSA simulates what they are defined with, and drawn
+on any other eye:
 
-| Mask | Shape | Needs | Source |
+| Mask | Shape | Judged | Source |
 |---|---|---|---|
-| USB 3 Gen 1 | 100 to 1200 mV p-p, 132 ps total jitter | Reference equaliser, jitter at 1e-12 | Quoted: TI TIDUBB8 |
+| USB 3 Gen 1 | 100 to 1200 mV p-p, 132 ps total jitter | On a channel's eye at 1e-12, equalised | Quoted: TI TIDUBB8 |
 | USB 3 Gen 2 | 70 to 1200 mV p-p, 0.671 UI total jitter | The same | Standard: USB 3.1 jitter budget change notice |
-| HDMI 2.0, 6 Gb/s | 150 mV p-p, 0.4 UI wide | Reference cable and equaliser | Quoted: ST AN5121, whose table prints 0.6 UI; its own formula gives 0.40 UI at 5.94 Gb/s, so 0.6 is read as the jitter |
-| LPDDR4 write, 3200 and 4266 | 0.25 UI by 140 and 120 mV | Strobe timing | Quoted: TI SPRACN9F, table 3-3 |
+| HDMI 2.0, 6 Gb/s | 150 mV p-p, 0.4 UI wide | On a channel's eye at the target BER, equalised; the link must include the cable | Quoted: ST AN5121, whose table prints 0.6 UI; its own formula gives 0.40 UI at 5.94 Gb/s, so 0.6 is read as the jitter |
+| LPDDR4 write, 3200 and 4266 | 0.25 UI by 140 and 120 mV | About the strobe (`ddr`) | Quoted: TI SPRACN9F, table 3-3 |
 
 DDR4 has no built-in mask: no source that could be opened gave its size at each
-speed. Type it in from the memory maker's datasheet.
+speed. Type it in from the memory maker's datasheet: `ddr --param TdIVW_ui=... --param
+VdIVW_v=...` judges it about the strobe.
 
 ### What the eye masks leave out
 
-- Random jitter, noise and any bit error ratio. Clearing a mask is not a
-  compliance result.
+- Random jitter, noise and any bit error ratio, except as above. Clearing a mask
+  is not a compliance result.
 - The test fixture, reference cable and reference equaliser of a compliance test.
-- A mask that follows a data strobe instead of the eye's own crossings.
+- A memory's read mask, and one reference voltage shared by a whole lane.
+
 ## DDR memory interface timing (`fysa/sim/ddr.py`, `fysa/ddr_roles.py`)
 
 `FYSA.py ddr` groups a memory interface's nets into roles, times each group

@@ -132,6 +132,8 @@ def draw_mask(ax, result) -> list:
                     edgecolor=colour, lw=1.4, ls=style, zorder=4)
     ax.add_patch(shape)
     artists: list = [shape]
+    if result.outline is not None:             # the eye at a bit error ratio
+        artists += ax.plot(*result.outline.T, color="#ffffff", lw=1.2, ls=":", zorder=4)
     levels = result.outer_levels()
     artists += [ax.axhline(y, color=colour, lw=1.4, ls=style, zorder=4) for y in levels]
     lo, hi = ax.get_ylim()

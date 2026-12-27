@@ -57,7 +57,8 @@ and whether your fast signals arrive cleanly and on time.
   **verdict** against an interface profile (USB, PCIe, DDR, HDMI, LVDS, MIPI
   and others, as guide values); Touchstone S-parameter export.
 - **Eye masks** on every eye: built-in (USB 2.0, PCIe 1.x, QSGMII, HDMI 1.3) or
-  typed in, with the margin in %, mV and UI.
+  typed in, with the margin in %, mV and UI. USB 3 and HDMI 2.0 are judged on the
+  equalised eye at a bit error ratio, LPDDR4 writes around the data strobe.
 - **DDR memory interfaces** (a first version, from the command line): the
   clock, address and byte-lane nets grouped from their names; flight times
   and skews from the field-solved delays (data to strobe, strobe to clock,

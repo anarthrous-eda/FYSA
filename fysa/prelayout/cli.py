@@ -185,7 +185,7 @@ def _masks() -> str:
         out.append(f"{m.id}: {m.label}, {m.shape}\n    from {m.x1_ui:g} UI, full height from "
                    f"{m.x2_ui:g} UI, inner ±{m.inner_v * 1e3:g} mV{outer}\n    {m.source()}")
         if m.needs:
-            out.append(f"    Drawn, not judged: it needs {m.needs}, which FYSA does not simulate.")
+            out.append(f"    Drawn, not judged here: it is judged only {m.needs}.")
     return "\n".join(out)
 
 

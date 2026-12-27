@@ -1,5 +1,5 @@
 {
-  "about": "Built-in eye masks. x1_ui and x2_ui: UI from the crossing to the mask's outer corner (at 0 V) and to its full height. inner_v and outer_v: plus and minus this about 0 V (a pair's Vp - Vn). grade: 'standard' for a figure read in the document that sets it, 'quoted' for one read in another maker's document that quotes it. needs: what the document judges with that FYSA does not simulate; such a mask is drawn, never judged.",
+  "about": "Built-in eye masks. x1_ui and x2_ui: UI from the crossing to the mask's outer corner (at 0 V) and to its full height. inner_v and outer_v: plus and minus this about 0 V (a pair's Vp - Vn). grade: 'standard' for a figure read in the document that sets it, 'quoted' for one read in another maker's document that quotes it. needs: where alone FYSA judges the mask, when that is not on a plain eye. ber: the bit error ratio the document sets, for a mask on the statistical eye; without one the run's own is used.",
   "masks": {
     "usb2_hs_rx": {
       "label": "USB 2.0 high-speed receive",
@@ -45,7 +45,7 @@
       "x1_ui": 0.33, "x2_ui": 0.50, "inner_v": 0.050, "outer_v": 0.600,
       "rate_bps": [4.99e9, 5.01e9], "diff": true, "point": "rx_connector",
       "document": "TI TIDUBB8, quoting the USB 3 specification", "table": "", "grade": "quoted",
-      "needs": "the reference receive equaliser and jitter at a bit error ratio of 1e-12",
+      "needs": "on a board channel's eye at a bit error ratio, behind a receive equaliser", "ber": 1e-12,
       "note": "100 to 1200 mV peak to peak and 132 ps of total jitter; the diamond is FYSA's reading."
     },
     "usb3_gen2_rx": {
@@ -53,7 +53,7 @@
       "x1_ui": 0.3355, "x2_ui": 0.45, "inner_v": 0.035, "outer_v": 0.600,
       "rate_bps": [9.99e9, 10.01e9], "diff": true, "point": "rx_connector",
       "document": "USB 3.1 jitter budget engineering change notice", "table": "", "grade": "standard",
-      "needs": "the reference receive equaliser and jitter at a bit error ratio of 1e-12",
+      "needs": "on a board channel's eye at a bit error ratio, behind a receive equaliser", "ber": 1e-12,
       "note": "70 to 1200 mV peak to peak over the middle 0.1 UI, and 0.671 UI of total jitter; the outline is FYSA's reading."
     },
     "hdmi20_sink": {
@@ -61,15 +61,15 @@
       "x1_ui": 0.30, "x2_ui": 0.50, "inner_v": 0.075, "outer_v": null,
       "rate_bps": [5.93e9, 6.01e9], "diff": true, "point": "rx_connector",
       "document": "ST AN5121, quoting HDMI 2.0", "table": "", "grade": "quoted",
-      "needs": "the reference cable and its equaliser (TP2_EQ)",
-      "note": "150 mV peak to peak and 0.4 UI. ST's document prints 0.6 UI for this rate, but its own formula gives 0.40 UI of opening at 5.94 Gb/s, so 0.6 UI is read as the jitter. Check it against the HDMI 2.0 specification. The diamond is FYSA's reading."
+      "needs": "on a board channel's eye at a bit error ratio, behind a receive equaliser",
+      "note": "After the reference cable and its equaliser (TP2_EQ), so the simulated link must include the cable. 150 mV peak to peak and 0.4 UI. ST's document prints 0.6 UI for this rate, but its own formula gives 0.40 UI of opening at 5.94 Gb/s, so 0.6 UI is read as the jitter. Check it against the HDMI 2.0 specification. The diamond is FYSA's reading."
     },
     "lpddr4_3200_dq": {
       "label": "LPDDR4-3200 write data",
       "x1_ui": 0.375, "x2_ui": 0.375, "inner_v": 0.070, "outer_v": null,
       "rate_bps": [3.19e9, 3.21e9], "diff": false, "point": "rx_pins",
       "document": "TI SPRACN9F, quoting JEDEC LPDDR4", "table": "Table 3-3", "grade": "quoted",
-      "needs": "the data strobe's timing and jitter",
+      "needs": "around the data strobe, by the DDR timing check (the ddr command)",
       "note": "0.25 UI by 140 mV at the DRAM pin."
     },
     "lpddr4_4266_dq": {
@@ -77,7 +77,7 @@
       "x1_ui": 0.375, "x2_ui": 0.375, "inner_v": 0.060, "outer_v": null,
       "rate_bps": [4.26e9, 4.27e9], "diff": false, "point": "rx_pins",
       "document": "TI SPRACN9F, quoting JEDEC LPDDR4", "table": "Table 3-3", "grade": "quoted",
-      "needs": "the data strobe's timing and jitter",
+      "needs": "around the data strobe, by the DDR timing check (the ddr command)",
       "note": "0.25 UI by 120 mV at the DRAM pin."
     }
   }

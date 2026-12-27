@@ -471,8 +471,12 @@ the shape. On a channel the mask is one of the checks behind its verdict; on the
 is shown beside the net's verdict, which stays the one on its edges.</p>
 <p>A built-in mask applies at one test point and bit rate. On any other eye it is drawn
 dashed and <b>not judged</b>. FYSA's board eyes are at the receiver's pins; if your net ends
-at a connector, set <i>The eye is at</i>. USB 3, HDMI 2.0 and LPDDR4 masks are drawn only:
-they need a receive equaliser, or the data strobe's timing, that FYSA does not simulate.</p>
+at a connector, set <i>The eye is at</i>.</p>
+<p><b>USB 3 and HDMI 2.0</b> masks are judged on the Channels tab only, against the eye at a
+bit error ratio (the dotted outline). Set a receive equaliser (CTLE or DFE) and the random
+jitter in the simulation settings first. FYSA cannot check your equaliser against the
+standard's. <b>LPDDR4</b> masks, and a <b>DDR4</b> one you type in, are judged around the data
+strobe by the <kbd>ddr</kbd> command and the report's DDR section.</p>
 <p class='muted'>The eyes have no random jitter or noise, so clearing a mask is not a
 compliance result. <i>Transmitter jitter</i> widens the mask by half of the figure on each
 side. <i>Best position</i> moves it in time to where it fits best, and says by how much.</p>

@@ -257,3 +257,27 @@ def test_judge_with_and_without_the_reference_eye():
     # No statistical eye at all: as before.
     v = prof.judge(**base)
     assert [c.name for c in v.checks if "eye" in c.name] == ["eye (unequalised)"]
+
+
+def test_usb3_mask_is_judged_on_the_ber_eye(board):
+    from fysa.sim.channel import MASK_CHECK, judge_mask
+    base = SimSettings(eye_mask="usb3_gen2_rx", mask_point="rx_connector", **FAST)
+    r = simulate_channel(board, ProjectFile(), NETS, settings=base)
+    assert not r.mask.judged and "receive equaliser" in r.mask.why
+    eq = replace(base, dfe_taps=2, rj_rms_ui=0.01)
+    r = simulate_channel(board, ProjectFile(), NETS, settings=eq)
+    assert r.mask.judged and r.mask.ber == 1e-12 and "2-tap DFE" in r.mask.basis
+    # The shape clears exactly when it fits inside the contour.
+    c = ber_contour(r)
+    a, b = r.mask.mask.half_widths()
+    t = np.linspace(-a, a, 401)
+    top = r.mask.mask.inner_v * np.minimum(1, (a - np.abs(t)) / (a - b))
+    with np.errstate(invalid="ignore"):
+        inside = bool(np.all(np.interp(t, c.t_ui, c.upper_v) >= top - 1e-9))
+    assert (r.mask.margin_pct >= 0) == inside
+    assert [k.status for k in r.checks if k.name == MASK_CHECK] == [r.mask.status]
+    # Heavy jitter closes it, and a new choice is judged without a new run.
+    bad = simulate_channel(board, ProjectFile(), NETS, settings=replace(eq, rj_rms_ui=0.05))
+    assert bad.mask.status == "FAIL" and bad.verdict == "FAIL"
+    judge_mask(bad, replace(eq, eye_mask="off"))
+    assert bad.mask is None and bad.verdict != "FAIL"

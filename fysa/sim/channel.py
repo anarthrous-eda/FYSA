@@ -47,13 +47,20 @@ from fysa.sim import waveform as wf
 from fysa.sim.circuit import GROUND
 from fysa.sim.dfe import DfeResult
 from fysa.sim.driver_setup import LegDrive
-from fysa.sim.eye_mask import FAIL, NOT_JUDGED, MaskChoice, MaskResult, judge_choice
+from fysa.sim.eye_mask import (
+    FAIL,
+    NOT_JUDGED,
+    MaskChoice,
+    MaskResult,
+    judge_choice,
+    judge_contour,
+)
 from fysa.sim.jitter import JitterBudget
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet
 from fysa.sim.netcircuit import active_pins, build_net_circuit
 from fysa.sim.netparams import single_to_mixed, z_to_s
 from fysa.sim.settings import SimSettings
-from fysa.sim.stateye import StatEye
+from fysa.sim.stateye import StatEye, ber_contour
 from fysa.sim.touchstone import Network, write_touchstone
 from fysa.solver2d.board_xsec import pair_impedance, trace_impedance
 
@@ -417,12 +424,24 @@ def judge_mask(res: ChannelResult, s: SimSettings) -> None:
     from fysa import profiles as prof
     choice = MaskChoice.from_dict(vars(s))
     res.mask = None
-    if res.eye_wave.size and choice.mask(res.profile) is not None:
+    mask = choice.mask(res.profile)
+    if res.eye_wave.size and mask is not None:
+        eye = None
         try:
             eye = eyemod.eye_diagram(res.eye_wave, res.eye_spu, max_traces=0)
         except ValueError as e:
             log.debug("no eye to hold to a mask: %s", e)
-        else:
+        contour = ber_contour(res, mask.ber) if mask.needs and mask.diff else None
+        if contour is not None:
+            # The statistical eye has its own jitter; the mask's allowance
+            # stands for it only where none was set.
+            own = s.rj_rms_ui > 0
+            res.mask = judge_contour(
+                contour, mask, diff=res.kind == "pair", rate_bps=res.data_rate,
+                point=choice.mask_point, equaliser=res.equaliser,
+                jitter_known=own or choice.mask_jitter_ui > 0,
+                jitter_ui=0.0 if own else choice.mask_jitter_ui, eye=eye)
+        elif eye is not None:
             res.mask = judge_choice(eye, choice, diff=res.kind == "pair",
                                     rate_bps=res.data_rate, profile=res.profile)
     v = prof.Verdict()

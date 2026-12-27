@@ -20,6 +20,14 @@ random jitter or noise.
 
 A built-in mask (``fysa/data/eye_masks.json``) belongs to one test point and
 bit rate. On any other eye it is drawn and not judged.
+
+Two kinds of mask are not judged on the simulated bits:
+
+* one defined behind a receive equaliser at a bit error ratio (USB 3, HDMI
+  2.0) is held to the boundary of the statistical eye there
+  (:func:`judge_contour`, with :class:`fysa.sim.stateye.BerContour`);
+* a memory's data mask is held to the bits about the **strobe**
+  (:func:`judge` with *at_ui*, called by :mod:`fysa.sim.ddr`).
 """
 from __future__ import annotations
 
@@ -29,11 +37,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from fysa.sim.eye import EyeData, _resample
+
+if TYPE_CHECKING:
+    from fysa.sim.stateye import BerContour
 
 PASS = "PASS"
 WARN = "WARN"
@@ -53,6 +64,7 @@ POINTS = {
 }
 
 CAVEAT = "Simulated without random jitter or noise; not a compliance result."
+BER_CAVEAT = "Simulated without crosstalk; not a compliance result."
 
 #: A margin under this (%) is marginal, as an interface profile's limits are.
 MARGINAL_PCT = 10.0
@@ -79,7 +91,10 @@ class Mask:
     document: str = ""
     table: str = ""
     grade: str = ""
+    #: Where alone it is judged, when that is not on the simulated bits.
     needs: str = ""
+    #: The bit error ratio its document sets, for a mask on the BER eye.
+    ber: float | None = None
     note: str = ""
 
     @property
@@ -137,7 +152,7 @@ def _load(mid: str, d: Mapping[str, Any]) -> Mask:
         outer_transition_v=d.get("outer_transition_v"),
         rate_bps=(float(rate[0]), float(rate[1])) if rate else None, diff=d.get("diff"),
         point=d.get("point", ""), document=d.get("document", ""), table=d.get("table", ""),
-        grade=d.get("grade", ""), needs=d.get("needs", ""), note=d.get("note", ""))
+        grade=d.get("grade", ""), needs=d.get("needs", ""), ber=d.get("ber"), note=d.get("note", ""))
 
 
 @lru_cache(maxsize=1)
@@ -252,6 +267,15 @@ class MaskResult:
     shift_ui: float = 0.0
     jitter_ui: float = 0.0
     x0_ui: float = field(default=1.0, repr=False)
+    #: Added to the shape's inner voltage each side, for crosstalk that is
+    #: not in the bits.
+    grow_v: float = 0.0
+    #: Judged on the statistical eye at this bit error ratio, not on bits;
+    #: its boundary on the eye's own axes, (UI, V) rows.
+    ber: float | None = None
+    outline: np.ndarray | None = field(default=None, repr=False)
+    #: What the result rests on, beyond the mask ("" when nothing to add).
+    basis: str = ""
 
     @property
     def judged(self) -> bool:
@@ -274,12 +298,13 @@ class MaskResult:
             "margin_v": num(self.margin_v), "margin_ui": num(self.margin_ui),
             "tightest_at_ui": num(self.at_ui), "tightest_at_v": num(self.at_v),
             "outer_margin_v": num(self.outer_margin_v), "centre_v": self.centre_v,
-            "jitter_ui": self.jitter_ui, "shift_ui": self.shift_ui}
+            "jitter_ui": self.jitter_ui, "shift_ui": self.shift_ui, "crosstalk_v": self.grow_v,
+            "ber": self.ber, "basis": self.basis or None}
 
     def polygon(self) -> np.ndarray:
         """The shape's corners on the eye's own axes: (UI, V) rows."""
         a, b = self.mask.half_widths(self.jitter_ui)
-        h = self.mask.inner_v
+        h = self.mask.inner_v + self.grow_v
         pts = [(-a, 0.0), (-b, h), (b, h), (a, 0.0), (b, -h), (-b, -h)]
         return np.array(list(dict.fromkeys(pts))) + (self.x0_ui + self.shift_ui, self.centre_v)
 
@@ -300,6 +325,11 @@ class MaskResult:
         if self.outer_margin_v < 0:
             fails.append(f"{'goes' if fails else 'Goes'} past the ±{self.outer_limit_v * 1e3:g} mV "
                          f"outer limit{'' if fails else f' of {name}'} at {self.outer_at_ui:.2f} UI")
+        if self.ber is not None:
+            at = f" at a bit error ratio of {self.ber:g}"
+            if fails:
+                return f"{fails[0]},{at}. {BER_CAVEAT}"
+            return f"Clears {name} by {self.margin_pct:.0f} %{at}. {BER_CAVEAT}"
         if fails:
             return (" and ".join(fails)
                     + f", in {self.n_hits:,} of {self.n_bits:,} bits. {CAVEAT}")
@@ -326,6 +356,8 @@ class MaskResult:
             out.append(f"Mask widened by {self.jitter_ui:g} UI of transmitter jitter.")
         if self.shift_ui:
             out.append(f"Mask moved {self.shift_ui:+.3f} UI to its best position.")
+        if self.basis:
+            out.append(self.basis)
         return " ".join(out)
 
 
@@ -438,16 +470,19 @@ def _best_shift(u: np.ndarray, v: np.ndarray, a: float, b: float, h: float) -> f
 
 def judge(eye: EyeData, mask: Mask, *, diff: bool, rate_bps: float, point: str = "rx_pins",
           centre_v: float | None = None, jitter_ui: float = 0.0, shift: bool = False,
-          model_units: bool = False) -> MaskResult:
+          model_units: bool = False, at_ui: float | None = None,
+          grow_v: float = 0.0) -> MaskResult:
     """*eye* against *mask*. *point* is where the eye is taken (a key of
     ``POINTS``); *model_units*: the signal is an IBIS-AMI model's own output,
-    which is not in volts at a pin."""
+    which is not in volts at a pin. *at_ui*: the mask's middle is a strobe,
+    this far from the eye's (and not moved further). *grow_v* is added to its
+    inner voltage each side, for crosstalk the bits do not have."""
     if centre_v is None:
         centre_v = 0.0 if diff else middle_v(eye)
     base = MaskResult(mask, NOT_JUDGED, centre_v=centre_v, jitter_ui=jitter_ui,
-                      x0_ui=eye.centre_ui)
+                      x0_ui=eye.centre_ui, shift_ui=at_ui or 0.0, grow_v=grow_v)
     why = mask.problem() or _why_not(mask, diff=diff, rate_bps=rate_bps, point=point,
-                                     model_units=model_units)
+                                     model_units=model_units, met=at_ui is not None)
     if why:
         return replace(base, why=why)
     at_middle = eye.folds[:, int(np.argmin(np.abs(eye.t_ui - eye.centre_ui))) + 1]
@@ -455,11 +490,11 @@ def judge(eye: EyeData, mask: Mask, *, diff: bool, rate_bps: float, point: str =
         # The shape would sit outside the eye and every bit would clear it.
         return replace(base, why=f"every bit is on one side of the mask's middle, {centre_v:.3g} V")
     a, b = mask.half_widths(jitter_ui)
-    h = mask.inner_v
+    h = mask.inner_v + grow_v
     u, pos = _bits(eye)
     folds = eye.folds
-    move = 0.0
-    if shift:
+    move = at_ui or 0.0
+    if shift and at_ui is None:
         thin = slice(None, None, max(1, len(u) // 256))
         rows = _resample(folds, pos[thin]) - centre_v
         move = _best_shift(u[thin], rows, a, b, h)
@@ -506,8 +541,10 @@ def judge(eye: EyeData, mask: Mask, *, diff: bool, rate_bps: float, point: str =
     return replace(out, status=WARN) if out.margin_pct < MARGINAL_PCT else out
 
 
-def _why_not(mask: Mask, *, diff: bool, rate_bps: float, point: str, model_units: bool) -> str:
-    """Why a built-in mask does not apply to this eye ("" when it does)."""
+def _why_not(mask: Mask, *, diff: bool, rate_bps: float, point: str, model_units: bool,
+             met: bool = False) -> str:
+    """Why a built-in mask does not apply to this eye ("" when it does).
+    *met*: this is the eye ``mask.needs`` asks for."""
     if mask.id == CUSTOM:
         return ""
     if model_units:
@@ -519,9 +556,68 @@ def _why_not(mask: Mask, *, diff: bool, rate_bps: float, point: str, model_units
         return f"it is for {mask.rate_text()} and this eye is at {rate_bps / 1e9:.4g} Gb/s"
     if mask.point and mask.point != point:
         return f"it applies at {POINTS[mask.point]} and this eye is taken at {POINTS[point]}"
-    if mask.needs:
-        return f"it applies with {mask.needs}, which FYSA does not simulate"
+    if mask.needs and not met:
+        return f"it is judged only {mask.needs}"
     return ""
+
+
+def judge_contour(contour: BerContour, mask: Mask, *, diff: bool, rate_bps: float,
+                  point: str = "rx_pins", equaliser: str = "", jitter_known: bool = False,
+                  jitter_ui: float = 0.0, eye: EyeData | None = None) -> MaskResult:
+    """The statistical eye's boundary at its bit error ratio against *mask*,
+    middle on middle.
+
+    *equaliser* is the receive equaliser in words; without one the mask is
+    not judged, because it is defined behind one. *jitter_known*: the contour
+    has random jitter in it, or *jitter_ui* stands for it. Without either,
+    the eye is wider than the real one: entering the mask is still a failure,
+    and clearing it is not a result. *eye* gives
+    the axes the outline is drawn on. The outer limits are not judged: the eye
+    is the signal after the equaliser, whose peaks (a DFE's steps among them)
+    are not at a pin."""
+    x0 = eye.centre_ui if eye is not None else 1.0
+    out = MaskResult(mask, NOT_JUDGED, jitter_ui=jitter_ui, x0_ui=x0)
+    why = mask.problem() or _why_not(mask, diff=diff, rate_bps=rate_bps, point=point,
+                                     model_units=False, met=True)
+    if not why and not equaliser:
+        why = ("it applies behind a receive equaliser and none is set (CTLE or DFE, in the "
+               "simulation settings)")
+    if why:
+        return replace(out, why=why)
+    out = replace(out, ber=contour.ber,
+                  basis=f"Behind this receive equaliser: {equaliser}. FYSA has not checked it "
+                        "against the standard's reference one."
+                  + (" The outer limit is not judged: the eye is the signal after that "
+                     "equaliser, not at its input." if mask.outer_v is not None else ""))
+    a, b = mask.half_widths(jitter_ui)
+    h = mask.inner_v
+    t = contour.t_ui
+    solid = np.isfinite(contour.upper_v) & np.isfinite(contour.lower_v) \
+        & (t > contour.left_ui) & (t < contour.right_ui)
+    if not contour.is_open or not solid.any():
+        out = replace(out, status=FAIL, margin_pct=-100.0, margin_v=-h, margin_ui=-a, at_ui=0.5,
+                      at_v=0.0)
+    else:
+        thr = contour.threshold_v
+        u = np.concatenate([[contour.left_ui], t[solid], [contour.right_ui]])
+        v = np.array([[thr, *contour.upper_v[solid], thr], [thr, *contour.lower_v[solid], thr]])
+        size, at_u, at_v = _segment_min(u, v, a, b, h)
+        i = int(np.argmin(size))
+        up, side = _distances(u, v, a, b, h)
+        margin = (float(size[i]) - 1.0) * 100
+        if not u[0] < 0.0 < u[-1]:                # closed at the mask's own middle
+            margin, up, side = -100.0, -h, -a
+        out = replace(
+            out, margin_pct=margin, margin_v=up, margin_ui=side, at_ui=float(at_u[i]) + 0.5,
+            at_v=float(at_v[i]),
+            status=FAIL if margin < -1e-7 else WARN if margin < MARGINAL_PCT else PASS,
+            outline=np.column_stack([np.concatenate([u, u[::-1]]) + x0,
+                                     np.concatenate([v[0], v[1][::-1]])]))
+    if out.status != FAIL and not jitter_known:
+        return replace(out, status=NOT_JUDGED, why=(
+            f"it clears by {out.margin_pct:.0f} % with no random jitter set, and the mask is for "
+            "an eye with jitter (set the random jitter in the simulation settings)"))
+    return out
 
 
 def judge_choice(eye: EyeData, choice: MaskChoice, *, diff: bool, rate_bps: float,

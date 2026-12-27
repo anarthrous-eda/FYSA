@@ -244,6 +244,11 @@ def result_text(res, top: int = 0) -> str:
                              f"{_ps(c.ck_stub_s, 9)}{c.ck_stub_mm:7.2f}"
                              f"{_ps(min(v) if v else None, 11)}{_ps(max(v) if v else None)}"
                              f"{_ps(m.setup_s if m else None)}{_ps(m.hold_s if m else None)}")
+        held = [e.mask for q in r.quality for e in q.bits if e.mask is not None]
+        if held:
+            lines.append("")
+            lines.append(f"  Data mask at the memory, middle on the strobe: {held[0].mask.source()} "
+                         f"{held[0].basis}")
         lines.append("")
         lines.append("  Checks")
         for c in r.checks:

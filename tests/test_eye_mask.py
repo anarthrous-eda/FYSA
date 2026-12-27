@@ -184,11 +184,11 @@ def test_a_built_in_mask_off_its_test_point_or_rate_is_not_judged():
         assert math.isnan(r.margin_pct) and len(r.polygon()) == 6     # still drawn
 
 
-def test_masks_that_need_more_than_fysa_simulates_are_never_judged():
+def test_masks_for_another_kind_of_eye_are_not_judged_on_bits():
     for mid in ("usb3_gen1_rx", "usb3_gen2_rx", "hdmi20_sink", "lpddr4_3200_dq"):
         m = em.builtin_masks()[mid]
         r = judge(eye(), m, diff=m.diff, rate_bps=sum(m.rate_bps) / 2, point=m.point)
-        assert r.status == em.NOT_JUDGED and "FYSA does not simulate" in r.verdict()
+        assert r.status == em.NOT_JUDGED and "judged only" in r.verdict()
 
 
 def test_every_built_in_mask_is_usable_and_says_where_it_is_from():
@@ -224,3 +224,73 @@ def test_periodic_eye_has_each_bit_once():
     assert ed.n_traces_total == len(ed.folds) == 127
     k = SPU + 1                                    # the middle of each fold
     assert np.count_nonzero(ed.folds[:, k] > 0) == int(prbs(7).sum())
+
+
+# --- the statistical eye's boundary ----------------------------------------------------
+
+def _contour(half_v=0.1, half_ui=0.4, n=201):
+    """A diamond opening: *half_v* tall in the middle, *half_ui* wide each side."""
+    from fysa.sim.stateye import BerContour
+    t = np.linspace(-0.5, 0.5, n)
+    up = np.where(np.abs(t) < half_ui, half_v * (1 - np.abs(t) / half_ui), np.nan)
+    return BerContour(1e-12, t, up, -up, 2 * half_v, 2 * half_ui, 0.0, -half_ui, half_ui)
+
+
+def _held(c, mid="usb3_gen1_rx", **kw):
+    m = em.builtin_masks()[mid]
+    args = {"diff": True, "rate_bps": sum(m.rate_bps) / 2, "point": "rx_connector",
+            "equaliser": "CTLE 6 dB", "jitter_known": True} | kw
+    return em.judge_contour(c, m, **args)
+
+
+def test_contour_margin_by_hand():
+    """USB 3 Gen 1 is a diamond of 50 mV by 0.17 UI. Inside a diamond of 100 mV by
+    0.34 UI it can double; one of 100 mV by 0.204 UI is met at its sides, at 1.2."""
+    r = _held(_contour(0.1, 0.34))
+    assert r.status == em.PASS and r.margin_pct == pytest.approx(100, abs=0.5)
+    assert r.ber == 1e-12 and "bit error ratio of 1e-12" in r.verdict()
+    assert "CTLE 6 dB" in r.details() and r.outline is not None
+    r = _held(_contour(0.1, 0.204))
+    assert r.margin_pct == pytest.approx(20, abs=0.5) and r.margin_ui == pytest.approx(0.034, abs=1e-3)
+    r = _held(_contour(0.04, 0.4))
+    assert r.status == em.FAIL and r.margin_pct == pytest.approx(-20, abs=0.5)
+    assert "bits" not in r.verdict()
+
+
+def test_jitter_stands_in_on_a_contour():
+    # 0.068 UI of jitter makes the shape 0.204 UI each side: exactly the opening.
+    r = _held(_contour(0.1, 0.204), jitter_ui=0.068)
+    assert r.margin_pct == pytest.approx(0, abs=0.5)
+
+
+def test_contour_needs_an_equaliser_and_jitter():
+    r = _held(_contour(), equaliser="")
+    assert r.status == em.NOT_JUDGED and "receive equaliser" in r.why
+    r = _held(_contour(0.1, 0.34), jitter_known=False)
+    assert r.status == em.NOT_JUDGED and "clears by 100 %" in r.why
+    # Without jitter the eye is wider than the real one, so a failure stands.
+    assert _held(_contour(0.04, 0.4), jitter_known=False).status == em.FAIL
+    assert _held(_contour(), rate_bps=8e9).status == em.NOT_JUDGED
+    assert _held(_contour(), point="rx_pins").status == em.NOT_JUDGED
+
+
+def test_a_closed_contour_fails():
+    from fysa.sim.stateye import BerContour
+    t = np.linspace(-0.5, 0.5, 11)
+    nan = np.full(11, np.nan)
+    r = _held(BerContour(1e-12, t, nan, nan, 0.0, 0.0, 0.0, 0.0, 0.0))
+    assert r.status == em.FAIL and r.margin_pct == -100 and r.verdict() and r.details()
+
+
+def test_a_strobe_off_the_middle_costs_margin():
+    ed = eye()
+    m = custom(0.3, 0.3)
+    mid, late = judge(ed, m, at_ui=0.0), judge(ed, m, at_ui=0.15)
+    assert late.margin_pct < mid.margin_pct and late.shift_ui == 0.15
+    assert judge(ed, m, at_ui=0.0, grow_v=0.05).margin_pct < mid.margin_pct
+
+
+def test_outer_limit_is_not_judged_behind_an_equaliser():
+    r = _held(_contour(0.1, 0.34), eye=eye(swing=0.9))
+    assert r.status == em.PASS and math.isnan(r.outer_margin_v)
+    assert "outer limit is not judged" in r.details() and r.outer_levels()
