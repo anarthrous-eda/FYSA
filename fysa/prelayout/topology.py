@@ -42,6 +42,7 @@ import copy
 import json
 import math
 import re
+from collections import Counter, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -100,6 +101,26 @@ _diff = _is("diff", True)
 _single = _is("diff", False)
 _ideal = _is("source", "ideal")
 _ibis = _is("source", "ibis")
+
+# Imported line sections carry layer presets from their board. The inspector
+# displays the layer names and applies the entire cross-section in one edit.
+_BOARD_LAYER = Param("board_layer", "Layer", "", "text", when=lambda p: False)
+
+
+def _separate_dimensions() -> tuple[Param, ...]:
+    """Width is indexed by conductor, spacing by gap in the physical order."""
+    dims = [Param("per_line", "Separate widths and gaps", False, "bool",
+                  when=_all(_is("definition", "stackup"), lambda p: bool(p.get("board_layer"))))]
+    for i in range(2, 9):
+        dims.append(Param(f"width{i}_mm", f"Line {i} width", 0.15, unit="mm",
+                          when=_all(_is("definition", "stackup"), _is("per_line", True),
+                                    lambda p, i=i: p.get("n_lines", 2) >= i)))
+        if i < 8:
+            dims.append(Param(f"spacing{i}_mm", f"Gap {i}", 0.2, unit="mm",
+                              when=_all(_is("definition", "stackup"), _is("per_line", True),
+                                        lambda p, i=i: p.get("n_lines", 2) > i)))
+    return tuple(dims)
+
 
 _PACKAGE = (
     Param("package", "Package", "ibis", "choice", choices=("ibis", "none", "touchstone"),
@@ -191,7 +212,7 @@ _SPECS: dict[str, tuple[Param, ...]] = {
     "tline": (
         Param("diff", "Differential pair", False, "bool"),
         Param("definition", "Defined by", "simple", "choice",
-              choices=("simple", "stackup", "rlgc", "touchstone")),
+              choices=("simple", "stackup", "rlgc", "touchstone", "via")),
         Param("length_mm", "Length", 100.0, unit="mm", scale=1e-3,
               when=lambda p: p.get("definition") != "touchstone"),
         Param("z0_ohm", "Impedance Z0", 50.0, unit="ohm",
@@ -209,6 +230,10 @@ _SPECS: dict[str, tuple[Param, ...]] = {
               "(grows as sqrt f), half dielectric (grows as f)"),
         Param("loss_at_ghz", "Loss quoted at", 1.0, unit="GHz", scale=1e9,
               when=_is("definition", "simple")),
+        Param("drill_mm", "Drill diameter", 0.3, unit="mm", when=_is("definition", "via")),
+        Param("antipad_mm", "Antipad diameter", 0.9, unit="mm", when=_is("definition", "via"),
+              help="Diameter of the clearance in the reference planes"),
+        _BOARD_LAYER,
         Param("structure", "Structure", "microstrip", "choice",
               choices=("microstrip", "stripline"), when=_is("definition", "stackup")),
         Param("width_mm", "Trace width", 0.15, unit="mm", when=_is("definition", "stackup")),
@@ -220,7 +245,7 @@ _SPECS: dict[str, tuple[Param, ...]] = {
               when=_is("definition", "stackup")),
         Param("height2_mm", "Dielectric to the other plane", 0.1, unit="mm",
               when=_all(_is("definition", "stackup"), _is("structure", "stripline"))),
-        Param("er", "Dk", 4.2, when=_is("definition", "stackup")),
+        Param("er", "Dk", 4.2, when=_is("definition", "stackup", "via")),
         Param("df", "Df (loss tangent)", 0.02, when=_is("definition", "stackup")),
         Param("mask_um", "Soldermask thickness", 0.0, unit="um",
               when=_all(_is("definition", "stackup"), _is("structure", "microstrip")),
@@ -264,11 +289,13 @@ _SPECS: dict[str, tuple[Param, ...]] = {
         Param("loss_db_per_mm", "Loss", 0.0, unit="dB/mm", when=_is("definition", "simple")),
         Param("loss_at_ghz", "Loss quoted at", 1.0, unit="GHz", scale=1e9,
               when=_is("definition", "simple")),
+        _BOARD_LAYER,
         Param("structure", "Structure", "microstrip", "choice",
               choices=("microstrip", "stripline"), when=_is("definition", "stackup")),
         Param("width_mm", "Trace width", 0.15, unit="mm", when=_is("definition", "stackup")),
         Param("spacing_mm", "Spacing (edge to edge)", 0.2, unit="mm",
               when=_is("definition", "stackup")),
+        *_separate_dimensions(),
         Param("thickness_um", "Copper thickness", 35.0, unit="um",
               when=_is("definition", "stackup")),
         Param("height_mm", "Dielectric to the plane", 0.1, unit="mm",
@@ -431,6 +458,9 @@ class Block:
     type: str
     params: dict[str, Any] = field(default_factory=dict)
     pos: tuple[float, float] | None = None
+    # Source copper, pins and cross-section. Independent of the editable
+    # electrical parameters so a rename or a length change keeps its link.
+    origin: dict[str, Any] = field(default_factory=dict)
 
     def p(self, key: str) -> Any:
         """A parameter's stored value (default when unset)."""
@@ -517,6 +547,14 @@ class Topology:
     notes: str = ""
     #: the file this topology was read from / saved to (resolves relative paths)
     path: Path | None = None
+    board_key: str = ""
+    board_reference: Topology | None = None
+
+    def keep_board_reference(self, board_key: str) -> None:
+        """Capture the circuit once, without serialising waveforms or a nested history."""
+        self.board_key = board_key
+        self.board_reference = None
+        self.board_reference = self.copy()
 
     # --- lookups -------------------------------------------------------------------
 
@@ -599,7 +637,7 @@ class Topology:
         """What stops this topology simulating, as sentences."""
         out: list[str] = []
         ids = [b.id for b in self.blocks]
-        for d in sorted({i for i in ids if ids.count(i) > 1}):
+        for d in sorted(i for i, count in Counter(ids).items() if count > 1):
             out.append(f"Two blocks are called {d}.")
         for b in self.blocks:
             if b.type not in _SPECS:
@@ -632,6 +670,21 @@ class Topology:
                     and float(b.p("zcomm_ohm")) <= float(b.p("zdiff_ohm")) / 4):
                 out.append(f"{b.id}: common-mode impedance must exceed Zdiff / 4 "
                            f"({float(b.p('zdiff_ohm')) / 4:g} ohm).")
+            if b.type in ("tline", "coupled") and b.p("definition") in ("stackup", "via"):
+                if checked.get("er", 1) < 1:
+                    out.append(f"{b.id}: Dk must be at least 1.")
+                if b.p("definition") == "via":
+                    if checked.get("drill_mm") == 0:
+                        out.append(f"{b.id}: drilled diameter must be above zero.")
+                    elif checked.get("antipad_mm", math.inf) <= checked.get("drill_mm", 0):
+                        out.append(f"{b.id}: antipad must be wider than the drill.")
+                else:
+                    for key, value in checked.items():
+                        if value == 0 and key.startswith(("width", "height", "gap", "spacing",
+                                                         "thickness")):
+                            out.append(f"{b.id}: {spec(b.type, key).label} must be above zero.")
+                    if checked.get("mask_um", 0) > 0 and checked.get("mask_er", 1) < 1:
+                        out.append(f"{b.id}: soldermask Dk must be at least 1.")
             if b.type == "coupled":
                 n = int(b.p("n_lines"))
                 if not 2 <= n <= 8:
@@ -754,12 +807,17 @@ class Topology:
                     v = _relative(self.resolve(v) or Path(v), base)
                 params[k] = v
             d: dict[str, Any] = {"id": b.id, "type": b.type, "params": params}
+            if b.origin:
+                d["origin"] = copy.deepcopy(b.origin)
             if b.pos is not None:
                 d["pos"] = [round(b.pos[0], 1), round(b.pos[1], 1)]
             blocks.append(d)
         return {
             "format": FORMAT, "version": VERSION, "name": self.name,
             "notes": self.notes,
+            **({"board_key": self.board_key} if self.board_key else {}),
+            **({"board_reference": self.board_reference.to_dict(relative_to=base)}
+               if self.board_reference is not None else {}),
             "settings": copy.deepcopy(self.settings),
             "blocks": blocks,
             "wires": [list(w) for w in self.wires],
@@ -786,6 +844,12 @@ class Topology:
                 settings[k] = v
         topo = cls(name=str(d.get("name") or (path.stem if path else "Untitled")),
                    settings=settings, notes=str(d.get("notes") or ""), path=path)
+        topo.board_key = str(d.get("board_key") or "")
+        ref = d.get("board_reference")
+        if ref is not None:
+            if not isinstance(ref, dict) or "board_reference" in ref:
+                raise ValueError("Invalid board reference in What-if file")
+            topo.board_reference = cls.from_dict(ref, path)
         for raw in d.get("blocks") or []:
             btype = str(raw.get("type", ""))
             if btype not in _SPECS:
@@ -800,8 +864,12 @@ class Topology:
                                      f"{k!r}") from None
                 params[k] = coerce(p, v) if p.kind not in ("file", "text") else str(v)
             pos = raw.get("pos")
+            origin = raw.get("origin", {})
+            if not isinstance(origin, dict):
+                raise ValueError(f"block {raw.get('id')!r}: invalid board origin")
             topo.blocks.append(Block(str(raw.get("id") or topo.new_id(btype)), btype, params,
-                                     (float(pos[0]), float(pos[1])) if pos else None))
+                                     (float(pos[0]), float(pos[1])) if pos else None,
+                                     copy.deepcopy(origin)))
         for w in d.get("wires") or []:
             if len(w) != 2:
                 raise ValueError(f"a wire joins two pins: {w!r}")
@@ -822,7 +890,7 @@ class Topology:
         except json.JSONDecodeError as e:
             raise ValueError(f"{p.name} is not valid JSON: {e}") from None
         topo = cls.from_dict(data, p.resolve())
-        for b in topo.blocks:
+        for b in [*topo.blocks, *(topo.board_reference.blocks if topo.board_reference else ())]:
             for k, v in b.params.items():
                 if v and spec(b.type, k).kind == "file":
                     refuse_other_share(str(v), p)
@@ -838,15 +906,17 @@ class Topology:
         text = self.to_json(relative_to=p.parent)
         write_text(p, text + "\n")
         # File params now resolve against the new folder: store them as written.
-        self.path = p
-        for b in self.blocks:
-            for k, v in list(b.params.items()):
-                try:
-                    if spec(b.type, k).kind == "file" and v:
-                        b.params[k] = _relative(Path(v) if Path(v).is_absolute()
-                                                else p.parent / v, p.parent)
-                except KeyError:
-                    pass
+        for circuit in (self, self.board_reference):
+            if circuit is None:
+                continue
+            for b in circuit.blocks:
+                for k, v in list(b.params.items()):
+                    try:
+                        if spec(b.type, k).kind == "file" and v:
+                            b.params[k] = _relative(circuit.resolve(v) or Path(v), p.parent)
+                    except KeyError:
+                        pass
+            circuit.path = p
         return p
 
     def copy(self) -> Topology:
@@ -922,8 +992,8 @@ def _bus_positions(topo: Topology) -> dict[str, tuple[float, float]]:
 
     # Each tap needs enough horizontal space for its stub, receiver and
     # margin badge before the next vertical wire descends from the trunk.
-    pitch = 9 * GRID
-    stub_pitch = 17 * GRID
+    pitch = 10 * GRID
+    stub_pitch = 20 * GRID
     pos: dict[str, tuple[float, float]] = {}
     current = drivers[0]
     x = 0.0
@@ -949,15 +1019,16 @@ def _bus_positions(topo: Topology) -> dict[str, tuple[float, float]]:
 
 
 def auto_layout(topo: Topology, *, only_missing: bool = False) -> None:
-    """Align the drops on regular buses. Otherwise grow a tree from the
-    drivers. Each block goes one column right of its parent. The longest
-    branch continues along its parent's row and others start new rows
-    below. Ground symbols sit under their block."""
-    bus = _bus_positions(topo)
-    if bus:
+    """Align the drops on regular buses and channels of coupled lines.
+    Otherwise grow a tree from the drivers. Each block goes one column
+    right of its parent. The longest branch continues along its parent's
+    row and others start new rows below. Ground symbols sit under their block."""
+    from fysa.prelayout.layout import channel_positions
+    structured = _bus_positions(topo) or channel_positions(topo)
+    if structured:
         for b in topo.blocks:
             if not only_missing or b.pos is None:
-                b.pos = bus[b.id]
+                b.pos = structured[b.id]
         return
     adj: dict[str, list[str]] = {b.id: [] for b in topo.blocks}
     for a, c in topo.wires:
@@ -974,11 +1045,11 @@ def auto_layout(topo: Topology, *, only_missing: bool = False) -> None:
     parent: dict[str, str | None] = {}
 
     def grow(starts: list[str]) -> None:
-        queue = list(starts)
+        queue = deque(starts)
         for s0 in starts:
             parent[s0] = None
         while queue:
-            cur = queue.pop(0)
+            cur = queue.popleft()
             for nb in adj[cur]:
                 if nb not in parent and not is_gnd[nb]:
                     parent[nb] = cur
@@ -995,26 +1066,25 @@ def auto_layout(topo: Topology, *, only_missing: bool = False) -> None:
             children[p].append(k)
     reach: dict[str, int] = {}
 
-    def depth_of(n: str) -> int:
-        if n not in reach:
-            reach[n] = 1 + max((depth_of(c) for c in children[n]), default=0)
-        return reach[n]
+    # Parents entered the breadth-first traversal before their children.
+    # Avoid recursion limits on boards with a long run of unmerged segments.
+    for n in reversed(parent):
+        reach[n] = 1 + max((reach[c] for c in children[n]), default=0)
     pos: dict[str, tuple[float, float]] = {}
-    next_row = [0]
-
-    def place(n: str, col: int, row: int) -> None:
+    next_row = 0
+    pending: list[tuple[str, int, int | None]] = [
+        (k, 0, None) for k in reversed(parent) if parent[k] is None]
+    while pending:
+        n, col, row = pending.pop()
+        if row is None:
+            row = next_row
+            next_row += 1
         pos[n] = (col * COL_STEP, row * ROW_STEP)
-        kids = sorted(children[n], key=lambda c: -depth_of(c))
-        # Stubs first, so the rows below fill in order along the trunk.
-        for c in kids[1:]:
-            next_row[0] += 1
-            place(c, col + 1, next_row[0])
+        kids = sorted(children[n], key=lambda c: -reach[c])
         if kids:
-            place(kids[0], col + 1, row)
-    for k, p in parent.items():
-        if p is None:
-            place(k, 0, next_row[0])
-            next_row[0] += 1
+            # Place stubs first, then continue along the longest branch.
+            pending.append((kids[0], col + 1, row))
+            pending.extend((c, col + 1, None) for c in reversed(kids[1:]))
     for b in topo.blocks:
         if only_missing and b.pos is not None:
             continue
@@ -1025,4 +1095,4 @@ def auto_layout(topo: Topology, *, only_missing: bool = False) -> None:
             continue
         host = next(iter(adj[b.id]), None)
         hp = topo.block(host).pos if host else None
-        b.pos = (hp[0] + 20.0, hp[1] + 100.0) if hp else (0.0, next_row[0] * ROW_STEP)
+        b.pos = (hp[0] + 20.0, hp[1] + 100.0) if hp else (0.0, next_row * ROW_STEP)

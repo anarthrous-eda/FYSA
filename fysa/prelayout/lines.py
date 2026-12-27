@@ -11,6 +11,8 @@ user typed, a cross-section, RLGC values or a Touchstone file.
   (:mod:`fysa.sim.loss`).
 * **rlgc** - L, C (and mutual terms for a pair), DC and skin resistance, a
   loss tangent: the W-element form.
+* **via** - the board model of a barrel or open stub, from its drill,
+  plane clearance and surrounding dielectric.
 * **touchstone** - an S-parameter file, with its ports mapped to the
   line's ends.
 """
@@ -27,7 +29,7 @@ from fysa.sim import loss as lossmod
 from fysa.sim import netparams
 from fysa.sim.circuit import FreqFn
 from fysa.sim.touchstone import Network, read_touchstone
-from fysa.solver2d.fem import CrossSection, Slab, Strip
+from fysa.solver2d.fem import CrossSection
 from fysa.solver2d.lines import LineParams, solve_lines
 from fysa.prelayout.topology import Block
 
@@ -113,75 +115,70 @@ def simple_line(b: Block) -> LineModel:
 
 
 @lru_cache(maxsize=256)
-def _solve_section(structure: str, w: float, gap: float, t: float, h: float, h2: float,
-                   er: float, df: float, mask_t: float, mask_er: float, pair: bool
-                   ) -> LineParams:
-    widths = (w, w) if pair else (w,)
-    span = sum(widths) + (gap if pair else 0.0)
-    slabs = [Slab(0.0, h, er, df)]
-    if structure == "stripline":
-        top = h + t + h2
-        slabs = [Slab(0.0, top, er, df)]
-        half = 8.0 * top + span
-        ground_top = True
-    else:
-        if mask_t > 0:
-            slabs.append(Slab(h, h + t + mask_t, mask_er, 0.0))
-        top = 60.0 * max(h + t, span / 4)
-        half = top + span
-        ground_top = False
-    x = -span / 2
-    strips = []
-    for i, wi in enumerate(widths):
-        strips.append(Strip(f"t{i}", x, x + wi, h, h + t))
-        x += wi + gap
-    xs = CrossSection(strips=tuple(strips), slabs=tuple(slabs), top=top, half_width=half,
-                      ground_top=ground_top)
-    return solve_lines(xs)
+def _solve_section(section: CrossSection) -> LineParams:
+    return solve_lines(section)
 
 
 def stackup_line(b: Block) -> LineModel:
-    w = float(b.p("width_mm"))
-    t = float(b.p("thickness_um")) * 1e-3
-    h = float(b.p("height_mm"))
-    h2 = float(b.p("height2_mm"))
-    er, df = float(b.p("er")), float(b.p("df"))
-    gap = float(b.p("gap_mm")) if b.is_diff else 0.0
-    structure = str(b.p("structure"))
-    mask_t = float(b.p("mask_um")) * 1e-3 if structure == "microstrip" else 0.0
-    lp = _solve_section(structure, round(w, 6), round(gap, 6), round(t, 6), round(h, 6),
-                        round(h2, 6), er, df, round(mask_t, 6), float(b.p("mask_er")),
-                        b.is_diff)
+    """Evaluate the same physical section for a trace, pair or coupled bundle."""
+    from fysa.prelayout.board_geometry import cross_section
+    xs = cross_section(b)
+    lp = _solve_section(xs)
     L, C = lp.L.copy(), lp.C.copy()
     n = L.shape[0]
     length = b.si("length_mm")
-    eps_eff = float(lp.C[0, 0] / lp.C0[0, 0])
-    tan_eff = float(lp.G_per_omega[0, 0] / lp.C[0, 0]) if lp.C[0, 0] else df
+    eps_eff = lp.eps_eff()
+    tan_eff = float(lp.G_per_omega[0, 0] / lp.C[0, 0]) if lp.C[0, 0] else float(b.p("df"))
     rough = lossmod.Hammerstad(float(b.p("roughness_um")) * 1e-6) \
         if float(b.p("roughness_um")) > 0 else None
-    w_m, t_m, h_m = w * 1e-3, t * 1e-3, h * 1e-3
-    h2_m = h2 * 1e-3 if structure == "stripline" else None
+    strip = xs.strips[0]
+    t_m = (strip.y1 - strip.y0) * 1e-3
+    h_m = strip.y0 * 1e-3
+    h2_m = (xs.top - strip.y1) * 1e-3 if xs.ground_top else None
+    widths = [round(tr.x1 - tr.x0, 9) * 1e-3 for tr in xs.strips]
 
     def r_fn(f: np.ndarray) -> np.ndarray:
         fr = np.maximum(np.asarray(f, float), 1.0)
-        rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m,
-                                          h2_m=h2_m)
-        rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m, h2_m=h2_m)
-        li = lossmod.internal_inductance(fr, rac)
-        z = rr + 1j * 2 * np.pi * fr * li
-        return z[:, None, None] * np.eye(n)[None]
+        by_width = {}
+        for w_m in set(widths):
+            rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m,
+                                              h2_m=h2_m)
+            rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m, h2_m=h2_m)
+            li = lossmod.internal_inductance(fr, rac)
+            by_width[w_m] = rr + 1j * 2 * np.pi * fr * li
+        z = np.stack([by_width[w] for w in widths], axis=-1)
+        return z[:, :, None] * np.eye(n)[None]
     g_fn = _ds_g(C, eps_eff, max(tan_eff, 0.0), 1e9) if tan_eff > 0 else None
-    v = 1.0 / math.sqrt(L[0, 0] * C[0, 0])
-    if b.is_diff:
-        imp = lp.zdiff()
-        summary = f"Zdiff {imp:.1f} ohm"
+    delay = length * math.sqrt(L[0, 0] * C[0, 0])
+    imp = lp.zdiff() if b.is_diff else lp.z0()
+    if b.type == "coupled":
+        kb = lp.next_coefficient(0, 1)
+        summary = (f"{n} lines, Z0(1) {imp:.1f} ohm, Kb(1,2) {kb * 100:.2f} %, "
+                   f"FEXT {lp.fext_per_m(0, 1) * 1e12 / 1e3:.3f} ps/mm")
     else:
-        imp = lp.z0()
-        summary = f"Z0 {imp:.1f} ohm"
-    delay = length / v
-    summary += f", eps_eff {eps_eff:.2f}, {delay * 1e12:.0f} ps"
+        summary = f"{'Zdiff' if b.is_diff else 'Z0'} {imp:.1f} ohm, eps_eff {eps_eff:.2f}"
+    summary += f", {delay * 1e12:.0f} ps"
     return LineModel(n, length, L, C, r_fn, g_fn, summary=summary, delay_s=delay,
                      impedance=imp, section=lp)
+
+
+def via_line(b: Block) -> LineModel:
+    """Lossless barrel model shared with the board, one uncoupled barrel per leg."""
+    from fysa.sim.netgraph import barrel_z0
+    drill, antipad, er = float(b.p("drill_mm")), float(b.p("antipad_mm")), float(b.p("er"))
+    if drill <= 0 or antipad <= drill or er < 1:
+        raise ValueError(f"{b.id}: need a positive drill, larger antipad and Dk of at least 1")
+    z0 = barrel_z0(drill, antipad, er)
+    n = 2 if b.is_diff else 1
+    v = C_LIGHT / math.sqrt(er)
+    length = b.si("length_mm")
+    delay = length / v
+    summary = f"Via Z0 {z0:.1f} ohm" + (" per leg" if n == 2 else "")
+    if b.origin.get("geometry", {}).get("stub") and length > 0:
+        summary += f", open stub resonance {v / (4 * length) / 1e9:.3g} GHz"
+    summary += f", {delay * 1e12:.3g} ps"
+    return LineModel(n, length, np.eye(n) * z0 / v, np.eye(n) / (z0 * v), summary=summary,
+                     delay_s=delay, impedance=z0)
 
 
 def rlgc_line(b: Block) -> LineModel:
@@ -297,6 +294,8 @@ def line_model(b: Block, resolve) -> LineModel:
         return stackup_line(b)
     if d == "rlgc":
         return rlgc_line(b)
+    if d == "via":
+        return via_line(b)
     path = resolve(b.p("sparam_file"))
     if path is None or not path.exists():
         raise ValueError(f"{b.id}: Touchstone file not found")
@@ -317,29 +316,6 @@ def parse_matrix(text: str, n: int) -> np.ndarray:
     if not np.allclose(m, m.T, rtol=1e-6, atol=1e-12):
         raise ValueError("must be symmetric")
     return m
-
-
-@lru_cache(maxsize=128)
-def _solve_multi(structure: str, n: int, w: float, s: float, t: float, h: float, h2: float,
-                 er: float, df: float, mask_t: float, mask_er: float) -> LineParams:
-    span = n * w + (n - 1) * s
-    if structure == "stripline":
-        top = h + t + h2
-        slabs = [Slab(0.0, top, er, df)]
-        half, ground_top = 8.0 * top + span, True
-    else:
-        slabs = [Slab(0.0, h, er, df)]
-        if mask_t > 0:
-            slabs.append(Slab(h, h + t + mask_t, mask_er, 0.0))
-        top = 60.0 * max(h + t, span / 4)
-        half, ground_top = top + span, False
-    x = -span / 2
-    strips = []
-    for i in range(n):
-        strips.append(Strip(f"t{i}", x, x + w, h, h + t))
-        x += w + s
-    return solve_lines(CrossSection(strips=tuple(strips), slabs=tuple(slabs), top=top,
-                                    half_width=half, ground_top=ground_top))
 
 
 def coupled_line(b: Block) -> LineModel:
@@ -366,33 +342,7 @@ def coupled_line(b: Block) -> LineModel:
         if scale < 1.0:
             summary += f" (coupling scaled {scale:.2f} to be physical)"
     elif d == "stackup":
-        w, s = float(b.p("width_mm")), float(b.p("spacing_mm"))
-        t = float(b.p("thickness_um")) * 1e-3
-        h, h2 = float(b.p("height_mm")), float(b.p("height2_mm"))
-        er, df = float(b.p("er")), float(b.p("df"))
-        structure = str(b.p("structure"))
-        mask_t = float(b.p("mask_um")) * 1e-3 if structure == "microstrip" else 0.0
-        lp = _solve_multi(structure, n, round(w, 6), round(s, 6), round(t, 6), round(h, 6),
-                          round(h2, 6), er, df, round(mask_t, 6), float(b.p("mask_er")))
-        L, C = lp.L.copy(), lp.C.copy()
-        eps_eff = float(lp.C[0, 0] / lp.C0[0, 0])
-        tan_eff = float(lp.G_per_omega[0, 0] / lp.C[0, 0]) if lp.C[0, 0] else df
-        rough = lossmod.Hammerstad(float(b.p("roughness_um")) * 1e-6) \
-            if float(b.p("roughness_um")) > 0 else None
-        w_m, t_m, h_m = w * 1e-3, t * 1e-3, h * 1e-3
-        h2_m = h2 * 1e-3 if structure == "stripline" else None
-
-        def r_fn(f: np.ndarray) -> np.ndarray:
-            fr = np.maximum(np.asarray(f, float), 1.0)
-            rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m,
-                                              h2_m=h2_m)
-            rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m, h2_m=h2_m)
-            li = lossmod.internal_inductance(fr, rac)
-            return (rr + 1j * 2 * np.pi * fr * li)[:, None, None] * np.eye(n)[None]
-        g_fn = _ds_g(C, eps_eff, max(tan_eff, 0.0), 1e9) if tan_eff > 0 else None
-        kb = lp.next_coefficient(0, 1)
-        summary = (f"{n} x Z0 {lp.z0(0):.1f} ohm, Kb {kb * 100:.2f} %, "
-                   f"FEXT {lp.fext_per_m(0, 1) * 1e12 / 1e3:.3f} ps/mm")
+        return stackup_line(b)
     else:
         L = parse_matrix(str(b.p("l_matrix")), n) * 1e-6       # nH/mm -> H/m
         C = parse_matrix(str(b.p("c_matrix")), n) * 1e-9       # pF/mm -> F/m

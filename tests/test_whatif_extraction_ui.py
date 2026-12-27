@@ -1,0 +1,178 @@
+"""Exercise the actual Board action, extraction review and saved cross-probe/compare workflow."""
+from __future__ import annotations
+
+import shutil
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QMessageBox
+
+from fysa.prelayout.topology import Sweep, Topology
+from fysa.trace_props import net_segments, segment
+from fysa.viewer.board_extraction import ExtractionDialog
+from fysa.viewer.board_link import follow_board, show_on_board
+from fysa.viewer.prelayout.results import matching_case
+from fysa.viewer.prelayout.window import open_whatif_window
+from fysa.viewer.window import FysaWindow
+
+from .conftest import REPO
+from .test_prelayout_board_gui import qapp  # noqa: F401
+
+
+pytestmark = pytest.mark.usefixtures("qapp")
+
+
+@pytest.fixture
+def demo(tmp_path, monkeypatch):
+    def fail(parent, title, msg, *args, **kwargs):
+        pytest.fail(f"{title} {msg}")
+    monkeypatch.setattr(QMessageBox, "warning", fail)
+    folder = REPO / "ExampleDesigns" / "Demo_Board"
+    for item in folder.iterdir():
+        if item.is_file():
+            shutil.copy(item, tmp_path / item.name)
+    w = FysaWindow()
+    w.show()
+    w.open_design(tmp_path / "Demo_Board.kicad_pcb")
+    assert w.wait_loaded(300000)
+    try:
+        yield w
+    finally:
+        w.close()
+
+
+def _close(win):
+    win.setWindowModified(False)
+    win.undo.setClean()
+    win.close()
+
+
+def test_review_segments_and_explicit_neighbour(demo):
+    w = demo
+    w.select("SPI_CS", "SPI_CS")
+    assert w.create_whatif_action in w.signal_list.actions()
+    assert w.create_whatif_action in w.nets_table.actions()
+    assert w.create_whatif_action.shortcut().toString() == "Ctrl+Shift+W"
+    seg = net_segments(w.board, "SPI_CS")[0]
+    w._pick_segment(seg, "SPI_CS", 1)
+    assert w.trace_panel.whatif_btn.isVisible()
+    d = ExtractionDialog(w, w.selection_names(), w.trace_panel.segments)
+    d.show()
+    try:
+        assert d.options()["scope"] == "whole" and d.options()["segments"] == [seg]
+        d.search.setText("MISO")
+        item = next(d.others.item(i) for i in range(d.others.count())
+                    if d.others.item(i).data(Qt.ItemDataRole.UserRole) == "SPI_MISO")
+        assert not item.isHidden()
+        item.setCheckState(Qt.CheckState.Checked)
+        assert d.options()["nets"] == ["SPI_CS", "SPI_MISO"]
+        d.next.click()
+        assert d.runner.wait(120)
+        assert d.topology is not None, d.status.text()
+        assert d.topology.board_reference is not None
+        text = d.review.toPlainText()
+        assert "SPI_MISO" in text and "Picked sections" in text and "Drivers" in text
+        assert any(b.type == "coupled" for b in d.topology.blocks)
+        d.back.click()
+        d.scope.setCurrentIndex(d.scope.findData("segments"))
+        assert d.options()["nets"] == ["SPI_CS"] and not d.options()["pairs"]
+        d.load.setValue(75.0)
+        d.next.click()
+        assert d.runner.wait(120)
+        assert d.topology is not None, d.status.text()
+        assert d.topology.block("CUT_LOAD").p("r_in_ohm") == 75
+        d.back.click()
+        d.scope.setCurrentIndex(d.scope.findData("path"))
+        assert len(d.options()["pins"]) == 2
+        d.next.click()
+        assert d.runner.wait(120)
+        assert d.topology is not None, d.status.text()
+        assert "Shortest routed path" in d.review.toPlainText()
+    finally:
+        d.close()
+
+
+def test_multiple_signals_open_together(demo):
+    demo.select_many(["SPI_CS", "SPI_MISO"])
+    win = demo.send_to_whatif(ask=False)
+    try:
+        assert "SPI_CS" in win.topo.notes and "SPI_MISO" in win.topo.notes
+        assert sum(b.type == "driver" for b in win.topo.blocks) == 2
+        assert win.wait_idle()
+    finally:
+        _close(win)
+
+
+def test_picked_copper_survives_edit_and_reopen(demo, tmp_path):
+    seg = net_segments(demo.board, "SPI_CS")[0]
+    demo._pick_segment(seg, "SPI_CS", 1)
+    w = demo.send_to_whatif(ask=False)
+    file = tmp_path / "trial.whatif"
+    try:
+        assert w.wait_idle()
+        original = next(b for b in w.topo.blocks if b.origin.get("selected"))
+        bid, length = original.id, original.p("length_mm")
+        assert bid in w.scene.selected_block_ids()
+        assert show_on_board(w.topo, [bid])
+        assert demo.canvas.link_tris and demo.trace_panel.segments == [seg]
+        w.scene.clearSelection()
+        s = segment(demo.board, seg)
+        points = list(s.points())
+        x, y = (points[0].x + points[1].x) / 2, (points[0].y + points[1].y) / 2
+        follow_board(demo, seg, None, "SPI_CS", x, y)
+        assert bid in w.scene.selected_block_ids()
+        w._on_param(bid, "length_mm", length + 10)
+        w.undo.undo()
+        assert w.topo.block(bid).p("length_mm") == length
+        w.undo.redo()
+        assert w._write(file)
+        assert w.wait_idle()
+    finally:
+        _close(w)
+    win = open_whatif_window(file)
+    try:
+        assert win.topo.block(bid).p("length_mm") == length + 10
+        assert win.topo.board_reference.block(bid).p("length_mm") == length
+        assert win.wait_idle()
+        win.compare_board()
+        assert win.wait_idle()
+        assert win.mode == "Compare" and win.baseline is not None
+        assert win._baseline_topo.block(bid).p("length_mm") == length
+        assert win.result and not win.result.cases[0].error
+        assert win.baseline.cases[0].line_delays_s[bid] < win.result.cases[0].line_delays_s[bid]
+        win.commit("Sweep", lambda t: t.sweeps.append(Sweep(f"{bid}.length_mm", [2, 4])))
+        win.run()
+        assert win.wait_idle()
+        assert len(win.result.cases) == 2
+        for point in win.result.cases:
+            assert matching_case(win.baseline, point) is win.baseline.cases[0]
+        assert show_on_board(win.topo, [bid])
+        other = win.topo.copy()
+        other.board_key = "different board"
+        assert not show_on_board(other, [bid])
+        win.scene.select_block(bid)
+        win.duplicate()
+        duplicate = win.topo.blocks[-1]
+        assert set(duplicate.origin) == {"geometry"}
+        assert win.wait_idle()
+    finally:
+        _close(win)
+
+
+def test_reference_paths_and_no_nested_history(tmp_path):
+    here = tmp_path / "original"
+    here.mkdir()
+    topo = Topology(path=here / "test.whatif")
+    b = topo.add_block("driver", params={"ibis_file": "example.ibs"})
+    topo.keep_board_reference("key")
+    b.params["ibis_file"] = "other.ibs"
+    path = topo.save(tmp_path / "trial.whatif")
+    loaded = Topology.load(path)
+    assert loaded.resolve(loaded.blocks[0].p("ibis_file")) == here / "other.ibs"
+    ref = loaded.board_reference
+    assert ref.resolve(ref.blocks[0].p("ibis_file")) == here / "example.ibs"
+    assert ref.board_reference is None
+    data = loaded.to_dict()
+    data["board_reference"]["board_reference"] = {}
+    with pytest.raises(ValueError, match="board reference"):
+        Topology.from_dict(data)

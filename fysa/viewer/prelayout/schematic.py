@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from itertools import pairwise
 
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import (
@@ -57,11 +58,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fysa.prelayout.layout import mirrored_blocks
 from fysa.prelayout.topology import BLOCK_LABELS, GRID, Block, Topology
 from fysa.viewer import prefs
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
+from fysa.viewer.prelayout.routing import Point, Rect, Router, Segment, intersection
 from fysa.viewer.viewer_icons import icon
 
 BLOCK_MIME = "application/x-fysa-block"
@@ -153,7 +156,7 @@ def _colours() -> dict[str, QColor]:
 
 
 def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int,
-                 col: dict[str, QColor], *, selected: bool = False) -> None:
+                 col: dict[str, QColor], *, selected: bool = False, mirrored: bool = False) -> None:
     """Draw a block's body (no pins or labels) in block-local coordinates."""
     pen = QPen(col["sel"] if selected else col["fg"], 2.0 if selected else 1.6)
     pen.setCosmetic(False)
@@ -166,7 +169,9 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
     if block_type in ("driver", "receiver"):
         # Match the board's TX/RX colours with a single stroke on each triangle.
         brand = QColor(DRIVER_COLOUR if block_type == "driver" else RECEIVER_COLOUR)
-        tri = QPolygonF([r.topLeft(), QPointF(r.right(), r.center().y()), r.bottomLeft()])
+        back, tip = (r.right(), r.left()) if mirrored else (r.left(), r.right())
+        tri = QPolygonF([QPointF(back, r.top()), QPointF(tip, r.center().y()),
+                        QPointF(back, r.bottom())])
         fill = QColor(brand)
         fill.setAlpha(40)
         p.setBrush(QBrush(fill))
@@ -177,16 +182,18 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
         p.setPen(QPen(col["fg"], 1.6))
         if diff:
             # Polarity marks clear of the TX/RX label.
-            p.drawLine(QPointF(6, 14), QPointF(14, 14))
-            p.drawLine(QPointF(10, 10), QPointF(10, 18))
-            p.drawLine(QPointF(6, 46), QPointF(14, 46))
+            x = back - 10 if mirrored else back + 10
+            p.drawLine(QPointF(x - 4, 14), QPointF(x + 4, 14))
+            p.drawLine(QPointF(x, 10), QPointF(x, 18))
+            p.drawLine(QPointF(x - 4, 46), QPointF(x + 4, 46))
         f = QFont(p.font())
         f.setPixelSize(11)
         f.setBold(True)
         p.setFont(f)
         p.setPen(QPen(col["code"] if ibis else col["dim"]))
-        p.drawText(QRectF(r.left() + 6, r.center().y() - 7, 36, 14),
-                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        align = Qt.AlignmentFlag.AlignRight if mirrored else Qt.AlignmentFlag.AlignLeft
+        p.drawText(QRectF(r.left() + 6, r.center().y() - 7, r.width() - 12, 14),
+                   align | Qt.AlignmentFlag.AlignVCenter,
                    "IBIS" if ibis else ("TX" if block_type == "driver" else "RX"))
         if block is not None and block.type == "driver" and not block.p("enabled"):
             p.setPen(QPen(col["warn"], 1.2, Qt.PenStyle.DashLine))
@@ -331,7 +338,7 @@ class BlockItem(QGraphicsObject):
     """One block with its labels, pins and optional receiver result."""
 
     def __init__(self, scene: SchematicScene, block: Block, pins: list[tuple[str, int]],
-                 summary: str = "") -> None:
+                 summary: str = "", *, mirrored: bool = False) -> None:
         super().__init__()
         self._scene = scene
         self.block = block
@@ -341,6 +348,11 @@ class BlockItem(QGraphicsObject):
         self.badge: tuple[str, bool | None] | None = None
         self.swept_length_mm: float | None = None
         self._body = body_rect(block.type, len(pins))
+        self._mirrored = mirrored
+        if mirrored:
+            for point, base in self.pin_geo.values():
+                point.setX(self._body.width() - point.x())
+                base.setX(self._body.width() - base.x())
         self._name_boxes: dict[str, QRectF] = {}
         self._pin_bounds = QRectF()
         for pt, _ in self.pin_geo.values():
@@ -374,6 +386,25 @@ class BlockItem(QGraphicsObject):
     def pin_scene_pos(self, name: str) -> QPointF:
         pt = self.pin_geo[name][0]
         return self.mapToScene(pt)
+
+    def routing_box(self) -> Rect:
+        """Include optional labels so toggling annotations never moves wires."""
+        box = self._body.united(self._pin_bounds).united(self._title)
+        if self.block.type != "ground":
+            box = box.united(self._values).united(self._status)
+        else:
+            box.setTop(-5)
+        box = box.translated(self.pos()).adjusted(-5, -5, 5, 5)
+        return box.left(), box.top(), box.right(), box.bottom()
+
+    def port(self, pin: str) -> tuple[Point, Point]:
+        """Pin and the end of its straight lead outside the routing box."""
+        pt = self.pin_scene_pos(pin)
+        tip, base = self.pin_geo[pin]
+        left, top, right, _ = self.routing_box()
+        if tip.x() == base.x():
+            return pt.toTuple(), (pt.x(), top)
+        return pt.toTuple(), (left if tip.x() < base.x() else right, pt.y())
 
     def boundingRect(self) -> QRectF:
         return self._shape.boundingRect().united(self._pin_bounds).adjusted(-1, -1, 1, 1)
@@ -424,6 +455,8 @@ class BlockItem(QGraphicsObject):
 
     def _update_tip(self) -> None:
         lines = [self.block.id, self.summary]
+        if self.block.origin.get("selected"):
+            lines.append("Includes a trace segment picked on the board")
         if self.badge:
             lines.append(self.badge[0])
         if self._hover_pin:
@@ -480,7 +513,15 @@ class BlockItem(QGraphicsObject):
             width = 4.0 if self.pin_width(name) == 2 else 1.6
             p.setPen(QPen(col["fg"], width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
             p.drawLine(base, pt)
-        paint_symbol(p, self.block.type, self.block, self.n_ports(), col, selected=selected)
+        paint_symbol(p, self.block.type, self.block, self.n_ports(), col,
+                     selected=selected, mirrored=self._mirrored)
+        if self.block.origin.get("selected"):
+            p.setPen(QPen(col["warn"], 2.5))
+            edge = self._body.adjusted(-4, -4, 4, 4)
+            for x, dx in ((edge.left(), 10), (edge.right(), -10)):
+                for y, dy in ((edge.top(), 8), (edge.bottom(), -8)):
+                    p.drawPolyline(QPolygonF([QPointF(x + dx, y), QPointF(x, y),
+                                              QPointF(x, y + dy)]))
         self._name_boxes.clear()
         for name, (pt, base) in self.pin_geo.items():
             self._paint_pin(p, name, pt, base, col)
@@ -614,8 +655,9 @@ class BlockItem(QGraphicsObject):
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionChange:
             v = value if isinstance(value, QPointF) else QPointF(value)
             return QPointF(snap(v.x()), snap(v.y()))
-        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
-            self._scene.reroute(self.block.id)
+        if (change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged
+                and self.scene() is not None):
+            self._scene.reroute()
         return super().itemChange(change, value)
 
     def hoverMoveEvent(self, event) -> None:  # noqa: N802
@@ -674,48 +716,18 @@ class WireItem(QGraphicsPathItem):
         self.width_ = width
         self.ok = ok
         self.emphasised = False
+        self.crossings: set[Point] = set()
         self.direction = 0
         self.setToolTip(plain(f"{a} — {b}"))
         self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         self.setZValue(0)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-    def route(self, pa: QPointF, pb: QPointF, out_a: float = 1.0, out_b: float = -1.0,
-              taken: dict[float, list[tuple[float, float]]] | None = None) -> None:
-        self.setPath(self.route_path(pa, pb, out_a, out_b, taken))
-
     @staticmethod
-    def route_path(pa: QPointF, pb: QPointF, out_a: float, out_b: float,
-                   taken: dict[float, list[tuple[float, float]]] | None = None) -> QPainterPath:
-        """Route from *pa* to *pb*; *taken* holds the vertical runs already
-        placed (x -> y spans), and this one moves aside rather than overlap
-        one of them (which would look like a junction)."""
-        path = QPainterPath(pa)
-        xa = pa.x() + 10 * out_a
-        xb = pb.x() + 10 * out_b
-        if (out_a > 0 and xb >= xa) or (out_a < 0 and xb <= xa):
-            xm = snap((xa + xb) / 2)
-            if taken is not None:
-                y0, y1 = sorted((pa.y(), pb.y()))
-                lo, hi = sorted((xa, xb))
-                for step in (0, 10, -10, 20, -20, 30, -30, 40, -40):
-                    x = xm + step
-                    if not lo <= x <= hi:
-                        continue
-                    if all(e1 < y0 or e0 > y1 for e0, e1 in taken.get(x, ())):
-                        xm = x
-                        break
-                taken.setdefault(xm, []).append((y0, y1))
-            path.lineTo(xm, pa.y())
-            path.lineTo(xm, pb.y())
-        else:
-            ym = snap((pa.y() + pb.y()) / 2) if abs(pa.y() - pb.y()) > 40 else \
-                max(pa.y(), pb.y()) + 60
-            path.lineTo(xa, pa.y())
-            path.lineTo(xa, ym)
-            path.lineTo(xb, ym)
-            path.lineTo(xb, pb.y())
-        path.lineTo(pb)
+    def route_path(points: list[Point]) -> QPainterPath:
+        path = QPainterPath(QPointF(*points[0]))
+        for point in points[1:]:
+            path.lineTo(*point)
         return path
 
     def shape(self) -> QPainterPath:
@@ -729,6 +741,13 @@ class WireItem(QGraphicsPathItem):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         active = self.isSelected() or self.emphasised
         c = col["err"] if not self.ok else col["sel"] if active else col["accent"]
+        # Break the lower stroke at an unavoidable crossing. A connection
+        # between branches of the same pin is explicitly dotted instead.
+        if self.crossings:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(col["bg"])
+            for point in self.crossings:
+                p.drawEllipse(QPointF(*point), 5.5, 5.5)
         if self.isSelected():
             halo = QColor(c)
             halo.setAlpha(68)
@@ -762,18 +781,21 @@ class WireItem(QGraphicsPathItem):
                     p.setPen(Qt.PenStyle.NoPen)
                     p.drawPolygon(QPolygonF([centre + step * 6, centre - step * 5 + perp * 5,
                                             centre - step * 5 - perp * 5]))
-        # A wire on one leg of a pair: say which, at the pair's end.
-        for ref, at in ((self.a, 0.0), (self.b, 1.0)):
+        # Label the two legs on opposite sides of the lead, clear of the
+        # pin name. An offset based on total wire length can land on a bend.
+        for ref, at in ((self.a, 0), (self.b, self.path().elementCount() - 1)):
             leg = ref.rpartition(".")[2]
-            if ref.count(".") >= 2 and leg in ("p", "n"):
-                pt = self.path().pointAtPercent(0.04 if at == 0.0 else 0.96)
+            if ref.count(".") >= 2 and leg in ("p", "n") and self.path().elementCount() >= 2:
+                pt = self.path().elementAt(at)
+                other = self.path().elementAt(at + (1 if at == 0 else -1))
+                x = pt.x + math.copysign(25, other.x - pt.x)
+                y = pt.y + (-11 if leg == "p" else 11)
                 f = QFont(p.font())
-                f.setPointSizeF(7)
+                f.setPixelSize(12)
                 f.setBold(True)
                 p.setFont(f)
                 p.setPen(QPen(col["code"]))
-                p.drawText(QRectF(pt.x() - 6, pt.y() - 15, 12, 12), Qt.AlignmentFlag.AlignCenter,
-                           leg.upper())
+                p.drawText(QRectF(x - 7, y - 8, 14, 16), Qt.AlignmentFlag.AlignCenter, leg.upper())
 
 
 # --- scene ------------------------------------------------------------------------------
@@ -805,7 +827,8 @@ class SchematicScene(QGraphicsScene):
         self.highlighted_probe = ""
         self._pin_moved = False
         self._dots: set[tuple[str, str]] = set()
-        self._taken: dict[float, list[tuple[float, float]]] = {}
+        self._junctions: set[Point] = set()
+        self._router = Router([])
         self._drag_from: tuple[BlockItem, str] | None = None
         self._target: tuple[str, str] | None = None
         self._insert: tuple[WireItem, str, QPointF] | None = None
@@ -826,8 +849,10 @@ class SchematicScene(QGraphicsScene):
         self._rubber = None
         self.topo = topo
         summaries = summaries or {}
+        mirrored = mirrored_blocks(topo)
         for b in topo.blocks:
-            item = BlockItem(self, b, topo.pins_of(b), summaries.get(b.id, ""))
+            item = BlockItem(self, b, topo.pins_of(b), summaries.get(b.id, ""),
+                             mirrored=b.id in mirrored)
             self.addItem(item)
             self.blocks[b.id] = item
             if b.id in selected:
@@ -959,32 +984,62 @@ class SchematicScene(QGraphicsScene):
         return max(ra[2], rc[2]), ra[2] == rc[2]
 
     def reroute(self, block_id: str | None = None) -> None:
-        dots: dict[tuple[str, str], int] = {}
-        taken: dict[float, list[tuple[float, float]]] = {}
-        for w in self.wires:
-            ra, rc = self._resolve(w.a), self._resolve(w.b)
-            if ra is None or rc is None:
-                continue
-            if block_id is not None and block_id not in (ra[0].block.id, rc[0].block.id):
-                continue
-            pa = ra[0].pin_scene_pos(ra[1])
-            pc = rc[0].pin_scene_pos(rc[1])
-            w.route(pa, pc, _out_dir(ra[0], ra[1]), _out_dir(rc[0], rc[1]), taken)
+        """Reconsider every route on a move, including wires under the moved block."""
+        self._router = Router([block.routing_box() for block in self.blocks.values()])
+        self._junctions.clear()
+        refs = {}
         for w in self.wires:
             for ref in (w.a, w.b):
-                r = self._resolve(ref)
-                if r is not None:
-                    key = (r[0].block.id, r[1])
-                    dots[key] = dots.get(key, 0) + 1
-        self._dots = {k for k, n in dots.items() if n >= 2}
-        if block_id is None:
-            self._taken = taken
+                if ref not in refs and (resolved := self._resolve(ref)) is not None:
+                    pt, exit_pt = resolved[0].port(resolved[1])
+                    if ref.endswith((".p", ".n")):
+                        # Separate legs leave opposite edges of the same
+                        # differential pin. There is no junction between them.
+                        dy = -3 if ref.endswith(".p") else 3
+                        pt = pt[0], pt[1] + dy
+                        exit_pt = exit_pt[0], exit_pt[1] + dy
+                    refs[ref] = pt, exit_pt
+        counts: dict[str, int] = {}
+
+        def priority(wire: WireItem) -> tuple[bool, float]:
+            # Lay down straight trunks before adding the branches at their taps.
+            a, b = refs[wire.a][0], refs[wire.b][0]
+            return a[1] != b[1], abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+        routed: list[tuple[WireItem, Segment]] = []
+        valid = [w for w in self.wires if w.a in refs and w.b in refs]
+        for order, wire in enumerate(sorted(valid, key=priority)):
+            a, start = refs[wire.a]
+            b, end = refs[wire.b]
+            points = self._router.route(a, start, end, b)
+            wire.setPath(WireItem.route_path(points))
+            wire.setZValue(order / (1 + len(valid)))
+            wire.crossings.clear()
+            for ref in (wire.a, wire.b):
+                counts[ref] = counts.get(ref, 0) + 1
+            for segment in pairwise(points):
+                for other, track in routed:
+                    point = intersection(segment, track)
+                    if point is None or point in (a, b):
+                        continue
+                    if wire.a in (other.a, other.b) or wire.b in (other.a, other.b):
+                        self._junctions.add(point)
+                    else:
+                        wire.crossings.add(point)
+            routed.extend((wire, segment) for segment in pairwise(points))
+        self._dots = {(r.partition(".")[0], r.split(".")[1])
+                      for r, n in counts.items() if n >= 2}
         self.update()
 
     def drawForeground(self, painter: QPainter, rect: QRectF | QRect) -> None:  # noqa: N802
         p = painter
         col = _colours()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.layers["junctions"] and self._junctions:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(col["accent"])
+            for point in self._junctions:
+                p.drawEllipse(QPointF(*point), 3.6, 3.6)
         if self._drag_from is not None:
             self._draw_targets(p, col, *self._drag_from)
         if self._insert is not None:
@@ -1147,9 +1202,10 @@ class SchematicScene(QGraphicsScene):
                 bid, name = self._target
                 other = self.blocks[bid]
                 b = other.pin_scene_pos(name)
-                # A preview must not reserve lanes for subsequent moves.
-                path = WireItem.route_path(a, b, _out_dir(item, pin), _out_dir(other, name),
-                                           {x: runs.copy() for x, runs in self._taken.items()})
+                _, start = item.port(pin)
+                _, end = other.port(name)
+                points = self._router.route(a.toTuple(), start, end, b.toTuple(), preview=True)
+                path = WireItem.route_path(points)
                 ink = col["ok" if item.pin_width(pin) == other.pin_width(name) else "warn"]
             else:
                 path = QPainterPath(a)
@@ -1238,6 +1294,8 @@ class SchematicScene(QGraphicsScene):
         wire = hits[0]
         if not wire.ok or wire.width_ != 1 or wire.a.count(".") != 1 or wire.b.count(".") != 1:
             return None
+        if any(w is not wire and {w.a, w.b} == {wire.a, wire.b} for w in self.wires):
+            return None
         origin = pos - body_rect(kind).center()
         return wire, kind, QPointF(snap(origin.x()), snap(origin.y()))
 
@@ -1276,15 +1334,6 @@ class SchematicScene(QGraphicsScene):
             event.acceptProposedAction()
         else:
             super().dropEvent(event)
-
-
-def _out_dir(item: BlockItem, pin: str) -> float:
-    """+1 when a pin leaves its body to the right, -1 to the left (0 for a
-    ground pin, which leaves upward)."""
-    pt, base = item.pin_geo[pin]
-    if abs(pt.x() - base.x()) < 1e-6:
-        return 1.0 if pt.y() < base.y() else -1.0
-    return 1.0 if pt.x() > base.x() else -1.0
 
 
 class _ModeControls(QFrame):

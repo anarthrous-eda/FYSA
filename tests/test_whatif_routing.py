@@ -1,0 +1,147 @@
+"""Schematic layout and routing on the drawing users get from Send to What-if."""
+from itertools import combinations, pairwise
+
+import pytest
+from PySide6.QtCore import QRectF
+from PySide6.QtWidgets import QApplication
+
+from fysa.board import load_board
+from fysa.cli_sim import _attach_copper
+from fysa.prelayout.from_board import topology_from_net, topology_from_pair
+from fysa.prelayout.templates import multidrop
+from fysa.prelayout.topology import Topology, auto_layout
+from fysa.project_file import load_beside
+from fysa.viewer.prelayout.schematic import SchematicScene
+
+from .conftest import REPO
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def _points(wire):
+    path = wire.path()
+    return [(path.elementAt(i).x, path.elementAt(i).y) for i in range(path.elementCount())]
+
+
+def _check_routes(scene, *, crossings=False):
+    """Check actual Qt geometry independently of the routing algorithm."""
+    for wire in scene.wires:
+        points = _points(wire)
+        if not crossings:
+            assert not wire.crossings
+        for pt, ref in ((points[0], wire.a), (points[-1], wire.b)):
+            bid, pin = ref.split(".")
+            assert pt == scene.blocks[bid].pin_scene_pos(pin).toTuple()
+        for (x, y), (u, v) in pairwise(points):
+            assert (x == u) != (y == v)
+            stroke = QRectF(x, y, u - x, v - y).normalized().adjusted(-2, -2, 2, 2)
+            for name, item in scene.blocks.items():
+                if name not in (wire.a.split(".")[0], wire.b.split(".")[0]):
+                    assert not item.sceneBoundingRect().intersects(stroke), (name, wire.a, wire.b)
+    for one, two in combinations(scene.wires, 2):
+        if {one.a, one.b} & {two.a, two.b}:
+            continue
+        for a, b in pairwise(_points(one)):
+            for c, d in pairwise(_points(two)):
+                for i in (0, 1):
+                    if a[i] == b[i] == c[i] == d[i]:
+                        s, e = sorted((a[1 - i], b[1 - i]))
+                        f, g = sorted((c[1 - i], d[1 - i]))
+                        assert e < f or g < s, (a, b, c, d)
+
+
+@pytest.fixture(scope="module")
+def demo():
+    design = REPO / "ExampleDesigns" / "Demo_Board" / "Demo_Board.kicad_pcb"
+    project = load_beside(design)
+    board = load_board(design)
+    board.set_stackup_overrides(project.stackup_overrides)
+    _attach_copper(board)
+    return board, project
+
+
+def test_spi_cs_and_opposite_direction_aggressor(app, tmp_path, demo):
+    topo = topology_from_net(*demo, "SPI_CS", aggressors=3)
+    assert sum(b.type == "coupled" for b in topo.blocks) >= 2
+    scene = SchematicScene()
+    scene.sync(topo)
+    _check_routes(scene)
+    # The MISO receiver and driver face left while CS travels to the right.
+    assert scene.blocks["U1_3"].pin_scene_pos("in").x() > scene.blocks["U1_3"].pos().x()
+    assert scene.blocks["U2_5"].pin_scene_pos("out").x() < scene.blocks["U2_5"].pos().x()
+    original = scene.positions()
+    connections = topo.wires.copy()
+    topo.block("U2_5").pos = (800, -400)
+    topo = Topology.load(topo.save(tmp_path / "moved.whatif"))
+    assert topo.block("U2_5").pos == (800, -400)
+    auto_layout(topo)
+    scene.sync(topo)
+    assert scene.positions() == original
+    assert topo.wires == connections
+    _check_routes(scene)
+
+
+def test_sck_coupled_bundle_series_resistors_and_shunt(app, demo):
+    topo = topology_from_net(*demo, "SPI_SCK", aggressors=3)
+    assert any(b.type == "coupled" and b.p("n_lines") == 3 for b in topo.blocks)
+    scene = SchematicScene()
+    scene.sync(topo)
+    _check_routes(scene)
+    pos = scene.positions()
+    assert pos["U1_1"][1] == pos["R2"][1] == pos["U2_3"][1]
+    assert pos["C1"][1] != pos["R1"][1] == pos["U2_1"][1]
+
+
+def test_differential_legs_do_not_look_like_a_junction(app, demo):
+    topo = topology_from_pair(*demo, "LINK_P", "LINK_N")
+    scene = SchematicScene()
+    scene.sync(topo)
+    ends = {}
+    for wire in scene.wires:
+        assert not wire.crossings
+        for pin, pt in ((wire.a, _points(wire)[0]), (wire.b, _points(wire)[-1])):
+            if pin.endswith((".p", ".n")):
+                ends[pin] = pt
+    assert len(ends) == len(set(ends.values())) == 4
+    assert not scene._dots and not scene._junctions
+
+
+def test_manual_move_onto_unrelated_wire_and_back(app):
+    topo = Topology()
+    topo.add_block("driver", (0, 0), block_id="TX")
+    topo.add_block("receiver", (800, 0), block_id="RX")
+    obstacle = topo.add_block("tline", (400, 200), block_id="T")
+    obstacle.origin["selected"] = True
+    topo.connect("TX.out", "RX.in")
+    scene = SchematicScene()
+    scene.sync(topo)
+    item = scene.blocks["T"]
+    assert "picked on the board" in item.toolTip()
+    assert len(_points(scene.wires[0])) == 2
+    item.setPos(400, 0)
+    _check_routes(scene)
+    assert len(_points(scene.wires[0])) >= 6
+    item.setPos(400, 200)
+    assert len(_points(scene.wires[0])) == 2
+
+
+def test_protect_horizontal_and_vertical_tracks(app):
+    topo = Topology()
+    for n, (x, y) in enumerate(((0, 0), (240, 0), (0, 200), (0, 400))):
+        topo.add_block("driver", (x, y), block_id=f"TX{n}")
+        topo.add_block("receiver", (1200 - x, 0 if not y else y + 400), block_id=f"RX{n}")
+        topo.connect(f"TX{n}.out", f"RX{n}.in")
+    scene = SchematicScene()
+    scene.sync(topo)
+    _check_routes(scene, crossings=True)
+    assert len(_points(scene.wires[0])) > 2
+
+
+def test_bus_keeps_dotted_connections_and_no_crossings(app):
+    scene = SchematicScene()
+    scene.sync(multidrop())
+    _check_routes(scene)
+    assert len(scene._junctions) == 3

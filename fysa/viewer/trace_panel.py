@@ -219,6 +219,11 @@ class TracePanel(QWidget):
         self.sub.setWordWrap(True)
         themed_style(self.sub, lambda t: f"QLabel {{ color: {t['fg_dim']}; }}")
         box.addWidget(self.sub)
+        self.whatif_btn = QPushButton("Create What-if Schematic…")
+        self.whatif_btn.setToolTip(
+            "Keep the whole signal with picked segments individually editable, "
+            "or extract just a section (Ctrl+Shift+W)")
+        box.addWidget(self.whatif_btn)
         row = QHBoxLayout()
         self.whole_btn = QPushButton("Whole Trace")
         self.whole_btn.setToolTip("Drop the segments picked and show the whole trace")
@@ -390,6 +395,7 @@ class TracePanel(QWidget):
         fresh = p is not None and p.segments == tuple(self.segments)
         self.title.setText(f"<b>{html.escape(net)}</b>" if net else "<b>Trace properties</b>")
         self.title.setToolTip(plain(net or ""))
+        self.whatif_btn.setVisible(bool(net))
         for b in (self.imp_btn, self.copy_btn):
             b.setVisible(net is not None)
             b.setEnabled(p is not None)

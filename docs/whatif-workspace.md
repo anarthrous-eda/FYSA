@@ -20,6 +20,51 @@ In the **Inspector**, choose **Properties**, **Measurements** or **Receivers**.
 The tab stays selected as you click components, wires or pins, clear the
 selection or switch modes. Double-clicking a symbol opens its **Properties**.
 
+## Working from a board
+
+Open **Demo Board** in Board mode and select **SPI_CS**. Ctrl-click **SPI_MISO**
+to include that specific neighbour. Alternatively select just **SPI_CS** and
+ask for the three strongest aggressors. Choose **Signals > Create What-if
+Schematic** (Ctrl+Shift+W). The same command is on the board's right-click
+menu, the Signals list, the Nets table and Trace Properties.
+
+![SPI_CS and SPI_MISO on the demo board, with two coupled sections and two vias](whatif-workspace/spi-cs.png)
+
+To investigate one stretch of copper, Shift-click a track or arc. Shift-click
+more to add or remove them. Ctrl+Shift-click the last track to pick a connected
+run. Choose the scope that fits the question.
+
+| Scope | What you can investigate |
+|---|---|
+| Whole circuit | The default keeps drivers, loads, series parts, branches and stubs. Picked tracks stay separately editable, marked with amber corners. A via, tap or change in coupling can split one track into several blocks. |
+| Picked segments only | A continuous section with adjustable ideal source and load. Set the load to zero for high impedance. The rest of the circuit is omitted. |
+| Between two pins | The shortest route between the two selected pins, with attached active pin models where available. Branches and shunts outside the route are omitted. |
+
+Use **Keep every track and arc separate** to edit the entire route piece by piece.
+In the whole circuit, choose a main signal and check any additional signals.
+Recognised pairs can bring both legs across series components. Coupled runs
+appear together on the schematic. Other drivers use independent patterns.
+
+Choose **Review circuit** to see exactly which endpoints and passive parts came
+through. Read the assumptions and fix any wrong pin roles or missing models in
+Board before extraction. **Open in What-if** opens a separate copy. The PCB
+stays unchanged. **Messages** keeps the extraction notes.
+
+1. Click an extracted block to highlight its original copper on an open board.
+   Right-click **Show on Board** to bring the board forward and zoom in.
+   Click copper or a pad on the board to select matching schematic blocks.
+   Reopening a saved extraction links it again when the same routing is open.
+2. Double-click a line. Change its length directly, or choose **Edit board
+   geometry** for a field solve with editable dimensions. Extracted electrical
+   values remain the starting point. Some coupled cross-sections require
+   matrix values and cannot be edited as side-by-side traces.
+3. Try a shorter section or different termination and choose **Compare**.
+   **Simulate > Compare with Original Board** restores the extracted circuit as
+   A after replacing or clearing a comparison. FYSA saves the original circuit
+   with the edited copy and reruns it when needed. Each sweep point in B is
+   compared with this fixed board reference at the same corner. Keep the referenced IBIS
+   and model files available. Simulation results are not embedded.
+
 ## Draft
 
 Choose **Draft** to expand the drawing. Open **Blocks** to add components.
@@ -198,8 +243,9 @@ delay per millimetre and total one-way delay.
 
 ![U2 failure with both voltage traces and margin differences](whatif-workspace/compare.png)
 
-A comparison matches the corner, exact sweep values and measured probe.
+A manually pinned comparison matches the corner, exact sweep values and measured probe.
 Missing matches have no A trace or numeric difference. The reference lives
 in the current window and is cleared when a new topology opens.
+Board extractions also retain their original circuit as described above.
 Saving a topology and exporting a report or CSV do not include the pinned
 simulation. **Cursors** controls the two time cursors independently.

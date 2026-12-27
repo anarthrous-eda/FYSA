@@ -96,7 +96,9 @@ def matching_case(baseline: RunResult | None, current: CaseResult) -> CaseResult
     """Match the full, unrounded sweep settings and corner, never a row number."""
     if baseline is None or current.error:
         return None
-    return next((cr for cr in baseline.cases if cr.case == current.case and not cr.error), None)
+    return next((cr for cr in baseline.cases if not cr.error and (
+        cr.case == current.case or (baseline.original_board and not cr.case.values
+                                    and cr.case.corner == current.case.corner))), None)
 
 
 def _waves(probe: Probe, legs: bool) -> dict[str, np.ndarray]:

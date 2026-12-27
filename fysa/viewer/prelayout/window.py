@@ -23,6 +23,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QObject, QSignalBlocker, Qt, QThread, QTimer, Signal
@@ -146,15 +147,33 @@ class _RunWorker(QObject):
     done = Signal(object, int)
     failed = Signal(str, int)
 
-    def __init__(self, topo: Topology, gen: int) -> None:
+    def __init__(self, topo: Topology, gen: int, *, compare_board: bool = False) -> None:
         super().__init__()
         self.topo = topo
         self.gen = gen
         self.cancelled = False
+        self.reference = topo.board_reference if compare_board else None
+        self.reference_run: RunResult | None = None
+        # The worker and each sweep point only need the active circuit.
+        self.topo.board_reference = None
 
     def run(self) -> None:
         try:
-            res = simulate(self.topo, progress=lambda m, f: self.progress.emit(m, f),
+            ref = self.reference
+            if ref is not None:
+                # Compare the original copper at the same corner and engine.
+                # Never apply the edited circuit's component sweeps to A.
+                for key in ("engine", "corner"):
+                    ref.settings[key] = self.topo.setting(key)
+                self.reference_run = simulate(
+                    ref, progress=lambda m, f: self.progress.emit(f"Original board · {m}", f / 2),
+                    cancel=lambda: self.cancelled)
+                self.reference_run.original_board = True
+                if not any(not case.error for case in self.reference_run.cases):
+                    raise ValueError("Original board simulation failed. " + next(
+                        (c.error for c in self.reference_run.cases if c.error), "No results."))
+            start = 0.5 if ref is not None else 0.0
+            res = simulate(self.topo, progress=lambda m, f: self.progress.emit(m, start + (1 - start) * f),
                            cancel=lambda: self.cancelled)
         except Cancelled:
             self.failed.emit("", self.gen)
@@ -406,9 +425,12 @@ on the plots. <b>Waveforms</b>: tick any pin or die pad.
 <b>Eye</b>: one receiver, one run.</p>
 <p><b>File &gt; Export Report</b> (Ctrl+P): the schematic, setup, table,
 waveforms and eyes of the last run, as PDF or HTML.</p>
-<p>From board mode, <b>Signals &gt; Send to What-if</b> (Ctrl+Shift+W) opens a
-routed signal or pair here, its routing as RLGC lines from the field solver,
-optionally with its strongest aggressors on coupled lines.</p>
+<p>From board mode, <b>Signals &gt; Create What-if Schematic</b> (Ctrl+Shift+W)
+opens an editable circuit. Amber corners mark tracks picked on the board.
+Double-click a line to edit length or choose <b>Edit board geometry</b> to
+recalculate its electrical model. Click a symbol to highlight its original
+copper. <b>Simulate &gt; Compare with Original Board</b> uses the saved extraction
+as A. Each sweep point in B is compared with the original at the same corner.</p>
 <p>The file is JSON; it can be written by hand or a script and run from the
 command line: <code>FYSA whatif run link.whatif --corner all --pdf link.pdf</code>.</p>
 <h3>Tabs and settings</h3>
@@ -519,6 +541,7 @@ class PrelayoutWindow(TitledWindow):
         self.block_palette.itemDoubleClicked.connect(self._add_from_palette)
         self.inspector = Inspector()
         self.inspector.param_changed.connect(self._on_param, q)
+        self.inspector.geometry_changed.connect(self._on_geometry, q)
         self.inspector.rename_requested.connect(self._on_rename, q)
         self.inspector.sweep_requested.connect(self.edit_sweeps, q)
         self.inspector.choose_ibis.connect(self.choose_ibis, q)
@@ -678,6 +701,9 @@ class PrelayoutWindow(TitledWindow):
 
         v = mb.addMenu("&View")
         self._act(v, "&Fit Schematic", self.view.fit, QKeySequence("Home"))
+        self.locate_action = self._act(v, "Show Selection on &Board", self._show_on_board,
+                                       tip="Locate the original copper in the open board")
+        self.locate_action.setVisible(False)
         for label, button, pane in (("&Blocks", self.view.modes.blocks, self.palette_pane),
                                     ("&Inspector", self.workspace.inspector, self.details)):
             a = QAction(label, self)
@@ -709,6 +735,9 @@ class PrelayoutWindow(TitledWindow):
         s.addSeparator()
         self._act(s, "S&timulus and Settings…", self.edit_stimulus)
         self._act(s, "S&weeps…", lambda: self.edit_sweeps(None))
+        self.board_action = self._act(s, "Compare with Original &Board", self.compare_board,
+                                      tip="Use the saved board extraction as A and this circuit as B")
+        self.board_action.setVisible(False)
 
         h = mb.addMenu("&Help")
         self._act(h, "What-if &Help", self.show_help, QKeySequence("F1"))
@@ -766,6 +795,8 @@ class PrelayoutWindow(TitledWindow):
 
     def set_topology(self, topo: Topology, *, path: Path | None) -> None:
         self._cancel_obsolete()
+        self.board_action.setVisible(topo.board_reference is not None)
+        self.locate_action.setVisible(bool(topo.board_key))
         self._pins.clear()
         self.scene.highlight_probe("")
         self.scene.clearSelection()
@@ -787,6 +818,12 @@ class PrelayoutWindow(TitledWindow):
         self._open_probe = True
         self._sync_controls()
         self.refresh(rerun=True)
+        picked = [b.id for b in self.topo.blocks if b.origin.get("selected")]
+        if picked:
+            with QSignalBlocker(self.scene):
+                for bid in picked:
+                    self.scene.blocks[bid].setSelected(True)
+            self._on_selection()
         QTimer.singleShot(0, self, self.view.fit)
         self._update_title()
 
@@ -889,6 +926,10 @@ class PrelayoutWindow(TitledWindow):
         and a line about the run."""
         from fysa.viewer.messages_tab import record
         out = [record(logging.ERROR, *_split_source(p, "Topology")) for p in probs]
+        if self.topo.board_key or self.topo.notes.startswith("Sent from board mode"):
+            for line in self.topo.notes.splitlines():
+                if line.strip():
+                    out.append(record(_note_level(line), "Board extraction", line))
         if self.result is not None:
             res = self.result
             out.append(record(logging.INFO, "Run",
@@ -1058,6 +1099,10 @@ class PrelayoutWindow(TitledWindow):
         if self.inspector.is_structural(key) or key in ("ibis_model", "ibis_file"):
             self._on_selection()
 
+    def _on_geometry(self, block_id: str, params: dict) -> None:
+        self.commit(f"{block_id} cross-section", lambda t: t.block(block_id).params.update(params))
+        self._on_selection()
+
     def _on_rename(self, old: str, new: str) -> None:
         if self.commit("Rename", lambda t: t.rename_block(old, new)):
             self.scene.select_block(new)
@@ -1074,6 +1119,9 @@ class PrelayoutWindow(TitledWindow):
     def set_mode(self, mode: str) -> None:
         """Switch the presentation only. Returning to Draft keeps any pinned run."""
         if mode == "Compare" and self.baseline is None:
+            if self.topo.board_reference is not None:
+                self.compare_board()
+                return
             if not self._can_pin():
                 return
             self.baseline = self.result
@@ -1097,6 +1145,20 @@ class PrelayoutWindow(TitledWindow):
 
     def _can_pin(self) -> bool:
         return self.result is not None and any(not cr.error for cr in self.result.cases)
+
+    def compare_board(self) -> None:
+        """Recompute A from the saved circuit, even after editing or reopening B."""
+        ref = self.topo.board_reference
+        if ref is None:
+            return
+        if (self.result is not None and self._can_pin() and ref.blocks == self.topo.blocks
+                and ref.wires == self.topo.wires
+                and ref.settings == self.topo.settings and ref.sweeps == self.topo.sweeps):
+            self.baseline = replace(self.result, original_board=True)
+            self._baseline_topo = ref
+            self.set_mode("Compare")
+        else:
+            self.run(compare_board=True)
 
     def pin_baseline(self) -> None:
         if self._can_pin():
@@ -1132,7 +1194,8 @@ class PrelayoutWindow(TitledWindow):
     def _update_workspace(self) -> None:
         comparing = self.mode == "Compare"
         can_pin = self._can_pin()
-        self.view.modes.buttons["Compare"].setEnabled(can_pin or self.baseline is not None)
+        self.view.modes.buttons["Compare"].setEnabled(can_pin or self.baseline is not None
+                                                     or self.topo.board_reference is not None)
         self.receiver_panel.pin.setEnabled(can_pin and self.result is not self.baseline)
         self.workspace.case.setVisible(self.mode != "Draft" and self.workspace.case.count() > 1)
         self.workspace.case.setToolTip(plain(self.workspace.case.currentText()))
@@ -1160,6 +1223,8 @@ class PrelayoutWindow(TitledWindow):
             note = diff[0] if diff else "A pinned. Edit a parameter to compare."
             if len(diff) > 1:
                 note += f"  (+{len(diff) - 1} more)"
+            if self.baseline and self.baseline.original_board:
+                note = "A = original board. " + note
             if case and not reference:
                 note = "No matching A run for this corner and sweep point."
         if not case and self._run_blocker:
@@ -1177,6 +1242,16 @@ class PrelayoutWindow(TitledWindow):
     def _selection_changed(self) -> None:
         self._pins.clear()
         self._on_selection()
+        if self.topo.board_key:
+            from fysa.viewer.board_link import show_on_board
+            show_on_board(self.topo, self.scene.selected_block_ids())
+
+    def _show_on_board(self, bid: str | None = None) -> None:
+        from fysa.viewer.board_link import show_on_board
+        ids = [bid] if bid else self.scene.selected_block_ids()
+        if not ids or not show_on_board(self.topo, ids, zoom=True):
+            self.statusBar().showMessage("Select an extracted block and open the matching "
+                                         "board revision in Board mode.", 7000)
 
     def _body_pressed(self, bid: str) -> None:
         if self._pins:
@@ -1191,6 +1266,9 @@ class PrelayoutWindow(TitledWindow):
             pins.append(ref)
         self.scene.clear_for_probe()
         self._pins = pins
+        if self.topo.board_key:
+            from fysa.viewer.board_link import show_on_board
+            show_on_board(self.topo, [p.partition(".")[0] for p in pins])
         self.results.follow_box.setChecked(True)
         self.results.tabs.setCurrentIndex(0)
         if self.mode == "Draft":
@@ -1293,6 +1371,10 @@ class PrelayoutWindow(TitledWindow):
             return
         b = self.topo.block(block_id)
         menu = QMenu(self)
+        a_locate = None
+        if self.topo.board_key and b.origin.get("nets"):
+            a_locate = menu.addAction("Show on Board")
+            menu.addSeparator()
         a_rename = menu.addAction("Rename…")
         a_dup = menu.addAction("Duplicate")
         a_del = menu.addAction("Delete")
@@ -1313,7 +1395,9 @@ class PrelayoutWindow(TitledWindow):
         chosen = menu.exec(pos)
         if chosen is None:
             return
-        if chosen == a_rename:
+        if chosen == a_locate:
+            self._show_on_board(block_id)
+        elif chosen == a_rename:
             new, ok = QInputDialog.getText(self, "Rename", "Name", text=block_id)
             if ok and new.strip():
                 self._on_rename(block_id, new.strip())
@@ -1346,7 +1430,14 @@ class PrelayoutWindow(TitledWindow):
         if not ids:
             return None
         d = self.topo.to_dict()
+        d.pop("board_reference", None)
+        d.pop("board_key", None)
+        d["notes"] = ""
         d["blocks"] = [b for b in d["blocks"] if b["id"] in ids]
+        for b in d["blocks"]:
+            origin = b.pop("origin", {})
+            if "geometry" in origin:
+                b["origin"] = {"geometry": origin["geometry"]}
         d["wires"] = [w for w in d["wires"]
                       if w[0].split(".")[0] in ids and w[1].split(".")[0] in ids]
         d["sweeps"] = []
@@ -1382,7 +1473,9 @@ class PrelayoutWindow(TitledWindow):
                     nid = t.new_id(b.type)
                 rename[b.id] = nid
                 pos = (b.pos[0] + 40, b.pos[1] + 40) if b.pos else None
-                t.add_block(b.type, pos, dict(b.params), nid)
+                copy = t.add_block(b.type, pos, dict(b.params), nid)
+                if "geometry" in b.origin:
+                    copy.origin["geometry"] = b.origin["geometry"]
                 new_ids.append(nid)
             for a, c in src.wires:
                 ra = rename[a.split(".")[0]] + a[len(a.split(".")[0]):]
@@ -1506,7 +1599,7 @@ class PrelayoutWindow(TitledWindow):
         self.run_btn.setToolTip("Stop the simulation (Esc)" if running else "Run the simulation (F5)")
         self.run_btn.setEnabled(not stopping)
 
-    def run(self, *, auto: bool = False) -> None:
+    def run(self, *, auto: bool = False, compare_board: bool = False) -> None:
         self._live_timer.stop()
         if auto and not self.auto_run.isChecked():
             return
@@ -1521,7 +1614,7 @@ class PrelayoutWindow(TitledWindow):
         if self._thread is not None:
             if self._worker is not None:
                 self._worker.cancelled = True
-            self._pending = "auto" if auto else "manual"
+            self._pending = "board" if compare_board else "auto" if auto else "manual"
             self._sync_run_button()
             return
         self._gen += 1
@@ -1529,7 +1622,7 @@ class PrelayoutWindow(TitledWindow):
         self._running_gen = gen
         topo = self.topo.copy()
         self._thread = QThread(self)
-        self._worker = _RunWorker(topo, gen)
+        self._worker = _RunWorker(topo, gen, compare_board=compare_board)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.progress.connect(self._on_progress)
@@ -1576,7 +1669,11 @@ class PrelayoutWindow(TitledWindow):
             index = next((i for i, cr in enumerate(res.cases) if cr.case == self._case_key),
                          next((i for i, cr in enumerate(res.cases) if not cr.error), 0))
             self.workspace.case.setCurrentIndex(index)
-        if self._open_probe and self.mode == "Draft" and any(not c.error for c in res.cases):
+        if self._worker is not None and self._worker.reference_run is not None:
+            self.baseline = self._worker.reference_run
+            self._baseline_topo = self._worker.reference
+            self.set_mode("Compare")
+        elif self._open_probe and self.mode == "Draft" and any(not c.error for c in res.cases):
             self.set_mode("Probe")
         else:
             self._update_workspace()
@@ -1618,7 +1715,7 @@ class PrelayoutWindow(TitledWindow):
         self._sync_run_button()
         if self._pending:
             pending, self._pending = self._pending, None
-            self.run(auto=pending == "auto")
+            self.run(auto=pending == "auto", compare_board=pending == "board")
 
     def wait_idle(self, ms: int = 120000) -> bool:
         """Process events until no run is going or due (tests)."""
@@ -1765,6 +1862,9 @@ class PrelayoutWindow(TitledWindow):
         if not self._confirm_discard():
             event.ignore()
             return
+        if self.topo.board_key:
+            from fysa.viewer.board_link import show_on_board
+            show_on_board(self.topo, [])
         self.stop()
         self._live_timer.stop()
         if self._thread is not None:
@@ -1773,7 +1873,8 @@ class PrelayoutWindow(TitledWindow):
         super().closeEvent(event)
 
 
-_CAUTION = ("vin fail", "not run", "would conduct", "fewer than", "not found", "left out", "skew",
+_CAUTION = ("ibis not used", "inferred", "omitted", "no value", "no voltage", "unavailable",
+            "vin fail", "not run", "would conduct", "fewer than", "not found", "left out", "skew",
             "not modelled", "is not", "held", "scaled", "limited", "cannot", "no library")
 
 

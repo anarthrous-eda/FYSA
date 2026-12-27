@@ -6,6 +6,22 @@ from fysa.prelayout.templates import crosstalk, multidrop
 from fysa.prelayout.topology import GRID, Topology, auto_layout
 
 
+def test_individually_editable_tracks_can_form_a_long_unbranched_path():
+    t = Topology()
+    t.add_block("driver", block_id="TX")
+    last = "TX.out"
+    for index in range(1100):
+        line = t.add_block("tline", block_id=f"T{index}")
+        t.connect(last, f"{line.id}.a")
+        last = f"{line.id}.b"
+    t.add_block("receiver", block_id="RX")
+    t.connect(last, "RX.in")
+    auto_layout(t)
+    positions = _positions(t)
+    assert positions["RX"][0] > positions["T1099"][0]
+    assert all(y == 0 for _, y in positions.values())
+
+
 def _positions(t: Topology) -> dict[str, tuple[float, float]]:
     out = {}
     for b in t.blocks:

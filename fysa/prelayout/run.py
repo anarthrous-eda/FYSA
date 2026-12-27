@@ -98,6 +98,8 @@ class RunResult:
     cases: list[CaseResult] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     elapsed_s: float = 0.0
+    # An unswept original board is a fixed control for every edit at its corner.
+    original_board: bool = False
 
     def rows(self) -> list[dict]:
         """One row per case and receiver, for the results table and CSV."""

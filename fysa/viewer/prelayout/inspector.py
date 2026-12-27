@@ -59,7 +59,8 @@ _FILE_FILTERS = {
 }
 
 #: Parameters whose change shows or hides others: rebuild the form.
-_STRUCTURAL = {"diff", "source", "definition", "mode", "structure", "package", "odt"}
+_STRUCTURAL = {"diff", "source", "definition", "mode", "structure", "package", "odt",
+               "per_line", "n_lines"}
 
 
 def _fmt(v) -> str:
@@ -147,6 +148,7 @@ class StackupReadout(QFrame):
 
 class Inspector(QWidget):
     param_changed = Signal(str, str, object)       # block id, key, value
+    geometry_changed = Signal(str, dict)           # layer and cross-section as one undo step
     rename_requested = Signal(str, str)            # old, new
     sweep_requested = Signal(str)                  # "BLOCK.key"
     choose_ibis = Signal(str)                      # block id
@@ -206,6 +208,8 @@ class Inspector(QWidget):
         name.editingFinished.connect(lambda e=name, bid=b.id: self._rename(bid, e))
         form.addRow("Name", name)
         self._edits = {"__name__": name}
+        if b.type in ("tline", "coupled") and b.origin.get("geometry"):
+            self._geometry(form, b)
         params = {**default_params(b.type), **b.params}
         swept = {s.key for s in topo.sweeps if s.block == b.id}
         ratings = []
@@ -216,7 +220,13 @@ class Inspector(QWidget):
                 ratings.append(p)
                 continue
             row = self._row(b, p, p.key in swept)
-            label = p.label + (f" ({p.unit})" if p.unit and p.kind in ("float", "int") else "")
+            label = p.label
+            if p.key == "length_mm" and b.origin.get("geometry", {}).get("stub"):
+                label = "Open stub length"
+            elif b.type == "coupled" and b.p("per_line"):
+                label = {"width_mm": "Line 1 width", "spacing_mm": "Gap 1"}.get(p.key, label)
+            if p.unit and p.kind in ("float", "int"):
+                label += f" ({p.unit})"
             form.addRow(label, row)
         if b.type in ("driver", "receiver") and b.p("source") == "ibis":
             btn = QPushButton("Choose IBIS Model…")
@@ -238,6 +248,76 @@ class Inspector(QWidget):
             limits.addRow(hint)
             form.addRow(group)
         self._scroll.setWidget(host)
+
+    def _geometry(self, form: QFormLayout, b: Block) -> None:
+        """Offer the actual board dimensions before changing the electrical definition."""
+        geo = b.origin["geometry"]
+        via = geo.get("kind") == "via"
+        group = QGroupBox("Board geometry")
+        grid = QFormLayout(group)
+        grid.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        grid.setContentsMargins(8, 6, 8, 8)
+
+        def note(text: str) -> None:
+            w = QLabel(plain(text))
+            w.setWordWrap(True)
+            themed_style(w, lambda t: f"color: {t['fg_muted']};")
+            grid.addRow(w)
+
+        form.addRow(group)
+        if geo.get("warning"):
+            note(geo["warning"])
+            return
+        physical = "via" if via else "stackup"
+        electrical = "simple" if via else "rlgc"
+        active = b.p("definition") == physical
+        if via:
+            kind = "Open stub" if geo.get("stub") else "Barrel"
+            names = " to ".join(b.origin.get("layer_names", []))
+            note(f"{kind} {names}".strip())
+            if not active:
+                note(f"Drill {b.p('drill_mm'):g} mm, antipad {b.p('antipad_mm'):g} mm, "
+                     f"Dk {b.p('er'):g}")
+            if source := geo.get("antipad_source"):
+                note(f"Board antipad source is {source}")
+        else:
+            layers = geo["layers"]
+            profile = layers.get(b.p("board_layer"))
+            if not profile:
+                note("Saved layer unavailable. Check the cross-section before running.")
+                return
+            if active:
+                combo = QComboBox()
+                for key, layer in layers.items():
+                    if not layer["plane"] or key == b.p("board_layer"):
+                        combo.addItem(layer["name"], key)
+                combo.setCurrentIndex(combo.findData(b.p("board_layer")))
+                combo.setToolTip("Load this layer's board dimensions and material properties")
+                combo.currentIndexChanged.connect(
+                    lambda i: self.geometry_changed.emit(
+                        b.id, dict(layers[combo.itemData(i)]["params"])) if i >= 0 else None)
+                self._edits["board_layer"] = combo
+                grid.addRow("Layer", combo)
+                note("Referenced to " + " and ".join(profile["refs"]))
+                if len(profile["slabs"]) > 1:
+                    note("Editing Dk or Df sets that value across the laminate. "
+                         "Soldermask is separate.")
+            else:
+                text = f"{profile['name']}, {b.p('structure')}, width {b.p('width_mm'):g} mm"
+                if b.type == "coupled":
+                    text += f", gap {b.p('spacing_mm'):g} mm"
+                note(text)
+            if order := geo.get("order"):
+                note("From left to right, " + ", ".join(f"line {i + 1}" for i in order))
+        label = ("Use impedance" if via else "Use RLGC") if active else "Edit board geometry"
+        button = QPushButton(label)
+        button.setToolTip("Switch to the stored electrical values" if active else
+                          "Recalculate this block from the saved dimensions and materials")
+        definition = electrical if active else physical
+        button.clicked.connect(lambda _checked=False: self.param_changed.emit(
+            b.id, "definition", definition))
+        grid.addRow(button)
+        self._edits["__geometry__"] = button
 
     def _row(self, b: Block, p: Param, swept: bool) -> QWidget:
         value = b.p(p.key)
@@ -302,6 +382,11 @@ class Inspector(QWidget):
         if self.topo is None or not self.topo.has_block(block_id):
             return
         text = edit.text().strip()
+        # Focusing an imported combined Dk must not round it and inadvertently
+        # replace all the ply values with that rounded number.
+        if text == _fmt(self.topo.block(block_id).p(p.key)):
+            edit.setStyleSheet("")
+            return
         try:
             value = coerce(p, text)
         except ValueError as e:

@@ -16,8 +16,8 @@ and each piece becomes a block:
   signal) is a **coupled-lines** block with the stretch's L and C matrices;
   where several aggressors run beside it together, the **bundle** of three
   or more lines is one block of that many lines;
-* series parts between the nets, and parts to a supply or ground (AC
-  ground), are resistors, capacitors and inductors;
+* series parts and shunts are resistors, capacitors and inductors. Pull-ups
+  go to the voltage in the supply name when it can be read;
 * the driver and receivers are the pins board mode picks (tagged roles,
   else IBIS outputs, else by designator): IBIS where the project assigns a
   file to the part (the pin's own model and package), else ideal from the
@@ -37,17 +37,26 @@ from __future__ import annotations
 import logging
 import re
 from collections import defaultdict
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from fysa.prelayout.topology import Topology, auto_layout
+from fysa.prelayout.topology import Block, Topology, auto_layout
 from fysa.sim.circuit import coupled_lc, coupled_lc_n
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet, part_kind
-from fysa.sim.netcircuit import _far_plane_m, _layer_loss_params, active_pins
-from fysa.sim.netgraph import BarrelPiece, BundlePiece, CoupledPiece, LinePiece, build_graph
+from fysa.sim.netcircuit import _far_plane_m, _layer_loss_params, _pin_for_net, active_pins
+from fysa.sim.netgraph import (
+    BarrelPiece, BundlePiece, CoupledPiece, LinePiece, NetGraph, SegmentKey, build_graph,
+)
 from fysa.sim.settings import SimSettings
 from fysa.solver2d.board_xsec import trace_impedance
-from fysa.xnets import build_extended_nets, part_value, two_terminal_elements
+from fysa.xnets import ExtendedNet, XnetRules, build_extended_nets, part_value, two_terminal_elements
+
+if TYPE_CHECKING:
+    from fysa.trace_props import SegRef
+
+Pin = tuple[str, str]
 
 log = logging.getLogger(__name__)
 
@@ -67,20 +76,50 @@ class _Builder:
         self.node_pins: dict[str, list[str]] = defaultdict(list)
         self.notes: list[str] = []
         self._supplies: dict[str, str | None] = {}
+        self.selected: frozenset[SegmentKey] = frozenset()
+        self.split_all = False
+        self._ids: set[str] = set()
+        self._next_suffix: dict[str, int] = {}
 
     def unique(self, base: str) -> str:
-        bid = _ident(base)
-        if not self.topo.has_block(bid):
-            return bid
-        i = 2
-        while self.topo.has_block(f"{bid}_{i}"):
-            i += 1
-        return f"{bid}_{i}"
+        # Hundreds of individually editable sections can share the same layer.
+        root = bid = _ident(base)
+        if bid in self._ids:
+            i = self._next_suffix.get(root, 2)
+            while f"{root}_{i}" in self._ids:
+                i += 1
+            bid = f"{root}_{i}"
+            self._next_suffix[root] = i + 1
+        self._ids.add(bid)
+        return bid
 
     def attach(self, node: str, ref: str) -> None:
         self.node_pins[node].append(ref)
 
     # --- lines -------------------------------------------------------------------
+
+    def record_line(self, block: Block,
+                    p: LinePiece | BarrelPiece | CoupledPiece | BundlePiece) -> None:
+        from fysa.prelayout.board_geometry import attach_geometry
+        layers = [p.layer_id] if isinstance(p, LinePiece) else list(p.layers)
+        block.origin.update(
+            nets=[p.net] if isinstance(p, (LinePiece, BarrelPiece)) else list(p.nets),
+            layers=layers, layer_names=[self.layer_name(lid) for lid in layers],
+            length_mm=p.length_mm)
+        if isinstance(p, BarrelPiece):
+            block.origin.update(via=[p.x, p.y], stub=p.stub)
+            if p.antipad_source != "measured":
+                self.notes.append(f"{block.id}: via antipad from {p.antipad_source} "
+                                  f"({p.antipad_mm:.3g} mm)")
+        else:
+            block.origin.update(
+                widths_mm=[p.width_mm] if isinstance(p, LinePiece) else list(p.widths_mm),
+                segments=[list(k) for k in p.segments],
+                spans=[list(span) for span in p.spans],
+                selected=not self.selected.isdisjoint(p.segments))
+        attach_geometry(block, self.board, p, self.s)
+        if warning := block.origin["geometry"].get("warning"):
+            self.notes.append(f"{block.id}: {warning}")
 
     def rlgc_params(self, layer: int, width: float) -> dict:
         from fysa.sim import loss as lossmod
@@ -104,6 +143,7 @@ class _Builder:
         params["length_mm"] = round(p.length_mm, 4)
         b = self.topo.add_block("tline", params=params,
                                 block_id=self.unique(f"T_{name}"))
+        self.record_line(b, p)
         self.attach(p.a, f"{b.id}.a")
         self.attach(p.b, f"{b.id}.b")
 
@@ -112,6 +152,7 @@ class _Builder:
             "definition": "simple", "z0_ohm": round(p.z0, 3), "eps_eff": round(p.dk, 3),
             "length_mm": round(p.length_mm, 4)}, block_id=self.unique("VIA_STUB" if p.stub
                                                                      else "VIA"))
+        self.record_line(b, p)
         self.attach(p.a, f"{b.id}.a")
         self.attach(p.b, f"{b.id}.b")
 
@@ -131,6 +172,7 @@ class _Builder:
             "l_matrix": text(Lm), "c_matrix": text(Cm),
             "r_ohm_per_mm": rl["r_ohm_per_mm"], "rs_ohm_per_mm": rl["rs_ohm_per_mm"],
             "tand": rl["tand"]}, block_id=self.unique("X_PAIR"))
+        self.record_line(b, p)
         for i in range(2):
             self.attach(p.near[i], f"{b.id}.a{i + 1}")
             self.attach(p.far[i], f"{b.id}.b{i + 1}")
@@ -146,8 +188,8 @@ class _Builder:
                               "to make a physical set")
         n = len(p.nets)
         if n > 8:
-            self.notes.append(f"Bundle {'/'.join(p.nets)}: {n} lines; What-if takes 8")
-            return
+            raise ValueError(f"Bundle {'/'.join(p.nets)} has {n} lines. "
+                             "What-if supports up to eight. Select fewer neighbours.")
 
         def text(m) -> str:
             return "; ".join(" ".join(f"{v:.6g}" for v in row) for row in m)
@@ -157,6 +199,7 @@ class _Builder:
             "l_matrix": text(L * 1e6), "c_matrix": text(C * 1e9),
             "r_ohm_per_mm": rl["r_ohm_per_mm"], "rs_ohm_per_mm": rl["rs_ohm_per_mm"],
             "tand": rl["tand"]}, block_id=self.unique("X_BUNDLE"))
+        self.record_line(b, p)
         for i in range(n):
             self.attach(p.near[i], f"{b.id}.a{i + 1}")
             self.attach(p.far[i], f"{b.id}.b{i + 1}")
@@ -223,13 +266,17 @@ class _Builder:
                 self.notes.append(f"{net}: no voltage in its name; parts to it go to ground")
                 self._supplies[net] = None
             else:
-                self._supplies[net] = self.topo.add_block("driver", params={
+                rail = self.topo.add_block("driver", params={
                     "source": "ideal", "v_low_v": 0.0, "v_high_v": volts, "r_out_ohm": 0.001,
                     "rise_ps": 1e6, "fall_ps": 1e6, "data": "quiet high"},
-                    block_id=self.unique(f"V_{net}")).id
+                    block_id=self.unique(f"V_{net}"))
+                rail.origin.update(nets=[net])
+                self._supplies[net] = rail.id
+                self.notes.append(f"{net}: pull-up supply inferred as {volts:g} V")
         return self._supplies[net]
 
-    def add_parts(self, nets: set[str], pin_node, supplies: bool = False) -> None:
+    def add_parts(self, nets: set[str], pin_node, supplies: bool = True, *,
+                  only: set[str] | None = None) -> None:
         """The parts on *nets*. *supplies*: a resistor to a supply goes to
         that supply's voltage, not to (AC) ground."""
         done: set[str] = set()
@@ -246,10 +293,15 @@ class _Builder:
                 continue
             val = part_value(comp)
             for label, na, nb in elems:
+                if only is not None and label not in only:
+                    continue
                 ends = []
+                pins = []
                 for side, net in ((0, na), (1, nb)):
+                    pin = _pin_for_net(comp, net, label, side)
+                    pins.append([comp.designator, pin])
                     if net in nets:
-                        ends.append(("node", self._pin_of(comp, net, label, side, pin_node)))
+                        ends.append(("node", pin_node(comp.designator, pin)))
                     elif self.board.net_role(net) in ("ground", "power"):
                         ends.append(("gnd", net))
                     else:
@@ -270,6 +322,7 @@ class _Builder:
                 if val is None:
                     self.notes.append(f"{label}: no value read; set it in What-if")
                 b = self.topo.add_block(btype, params=params, block_id=self.unique(label))
+                b.origin.update(nets=[na, nb], pins=pins, part=comp.designator)
                 for (kind, node), pin in zip(ends, ("a", "b"), strict=True):
                     rail = self.supply(node) if (
                         supplies and kind == "gnd" and btype == "resistor"
@@ -280,15 +333,9 @@ class _Builder:
                         self.topo.connect(f"{b.id}.{pin}", f"{rail}.out")
                     elif kind == "gnd":
                         if gnd_id is None:
-                            gnd_id = self.topo.add_block("ground", block_id="GND").id
+                            gnd_id = self.topo.add_block("ground", block_id=self.unique("GND")).id
                         self.topo.connect(f"{b.id}.{pin}", f"{gnd_id}.g")
                 done.add(comp.designator)
-
-    @staticmethod
-    def _pin_of(comp, net: str, label: str, side: int, pin_node) -> str | None:
-        from fysa.sim.netcircuit import _pin_for_net
-        pin = _pin_for_net(comp, net, label, side)
-        return pin_node(comp.designator, pin)
 
     def wire_nodes(self) -> None:
         for _node, refs in self.node_pins.items():
@@ -301,13 +348,14 @@ def _can_drive(model) -> bool:
     return any(k in kind for k in ("output", "i/o", "3-state", "open"))
 
 
-def coupled_aggressors(board, project, xnets, victim: str, limit: int) -> tuple[list, list]:
-    """The *limit* signals most strongly coupled to *victim* (the coupling
-    scan's pairs, ranked by score) and the stretches among them: ``(pairs,
-    aggressor-to-aggressor stretches)``."""
+def coupled_aggressors(board, project, xnets, victim: str, limit: int, *,
+                       include: Sequence[str] = ()) -> tuple[list, list]:
+    """The chosen signals and *limit* additional strongest neighbours.
+    Consider coupling between neighbours even when neither of them is
+    alongside the primary signal."""
     from fysa.coupling import ScanSettings, _scan_pairs, segments_of, stretches_between
     from fysa.solver2d.coupling_xsec import load_curves
-    if limit <= 0:
+    if limit <= 0 and not include:
         return [], []
     s = ScanSettings.from_dict(project.viewer_settings.get("coupling_scan")) \
         if project is not None else ScanSettings()
@@ -318,12 +366,15 @@ def coupled_aggressors(board, project, xnets, victim: str, limit: int) -> tuple[
         cache = None
     curves = load_curves(board.stackup, cache)
     others = [x.name for x in xnets.xnets if x.name != victim
-              and any(board.net_role(n) == "signal" for n in x.nets)]
+              and (x.name in include or (limit and any(
+                  board.net_role(n) == "signal" for n in x.nets)))]
     pairs = _scan_pairs(board, segments_of(board, xnets, others),
                         segments_of(board, xnets, [victim]), curves, s, lambda _m: None)
-    ranked = sorted((p for (_a, v), p in pairs.items() if v == victim and p.stretches),
-                    key=lambda p: -p.score)[:limit]
-    aggs = [p.aggressor for p in ranked]
+    ranked = [pairs[a, victim] for a in include if (a, victim) in pairs]
+    ranked += sorted((p for (a, v), p in pairs.items()
+                      if a not in include and v == victim and p.stretches),
+                     key=lambda p: (-p.score, p.aggressor))[:limit]
+    aggs = list(dict.fromkeys([*include, *(p.aggressor for p in ranked)]))
     between = stretches_between(board, xnets, aggs, settings=s, curves=curves) \
         if len(aggs) > 1 else []
     return ranked, between
@@ -331,95 +382,217 @@ def coupled_aggressors(board, project, xnets, victim: str, limit: int) -> tuple[
 
 def topology_from_net(board, project, net: str, *, settings: SimSettings | None = None,
                       models: ModelSet | None = None, aggressors: int = 0) -> Topology:
-    """The extended net containing *net* as a What-if topology, with its
-    *aggressors* strongest coupled neighbours (see the module docstring)."""
+    """The extended net containing *net* and its strongest neighbours."""
     return net_topology(board, project, net, settings=settings, models=models,
                         aggressors=aggressors)[0]
-
-
-def net_topology(board, project, net: str, *, settings: SimSettings | None = None,
-                 models: ModelSet | None = None, aggressors: int = 0, xnets=None,
-                 driver: tuple[str, str] | None = None, supplies: bool = False
-                 ) -> tuple[Topology, dict[tuple[str, str], str]]:
-    """:func:`topology_from_net`, with the block of each pin of the signal
-    itself. *driver* fixes the driving pin, *supplies* takes resistors to a
-    supply to its voltage (:meth:`_Builder.add_parts`)."""
-    s = settings or SimSettings.from_dict(project.sim_settings if project else None)
-    mset = models or ModelSet.from_dict(project.models if project else None)
-    res = xnets or build_extended_nets(board)
-    x = next((y for y in res.xnets if y.name == net), None) or res.of(net)
-    from fysa.sim.crosstalk import choose_driver
-    drv = driver or choose_driver(board, x, project, mset, {})
-    if drv is None:
-        raise ValueError(f"{x.name} has no active pin to drive it")
-    pairs, between = coupled_aggressors(board, project, res, x.name, aggressors)
-    signals = [(x, drv, "main")]
-    for p in pairs:
-        ax = next((y for y in res.xnets if y.name == p.aggressor), None) \
-            or res.of(p.aggressor)
-        adrv = choose_driver(board, ax, project, mset, {})
-        if adrv is not None:
-            signals.append((ax, adrv, "other"))
-    nets = [n for sx, _d, _k in signals for n in sx.nets]
-    stretches = [st for p in pairs for st in p.stretches]
-    g = build_graph(board, nets, stretches, agg_stretches=between, bundle=len(pairs) > 1)
-    bld = _Builder(board, project, s, mset)
-    bld.topo.name = f"{x.name} from {board.path.name}"
-    bld.topo.notes = (f"Sent from board mode: {board.path.name}, signal {x.name} "
-                      f"({', '.join(x.nets)})"
-                      + (f" with aggressors {', '.join(p.aggressor for p in pairs)}"
-                         if pairs else "") + ".")
-    if pairs:
-        bld.topo.settings["stimulus"].update(kind="prbs", bit_rate_mbps=2 * s.clock_hz / 1e6,
-                                             n_bits=127)
-    else:
-        bld.topo.settings["stimulus"].update(kind="step", window_ns=0.0)
-    _build_pieces(bld, g)
-
-    def pin_node(d: str, p: str) -> str | None:
-        return g.pins.get((d, p))
-    blocks: dict[tuple[str, str], str] = {}
-    for sx, sdrv, data in signals:
-        drive = mset.pin_model(*sdrv, DRIVER, s).drive
-        for d, p in [(d, p) for n in sx.nets for d, p in active_pins(board, n)]:
-            node = pin_node(d, p)
-            if node is None:
-                bld.notes.append(f"{d}.{p}: no routed copper reaches it; left out")
-                continue
-            role = DRIVER if (d, p) == sdrv else RECEIVER
-            btype = "driver" if role == DRIVER else "receiver"
-            params = bld.buffer_params(d, p, role)
-            if drive is not None and role == RECEIVER and params["source"] == "ideal":
-                # Thresholds at 30 and 70 % of the levels the setup drives.
-                params.update(vinh_v=round(drive.v_low + 0.7 * drive.swing, 3),
-                              vinl_v=round(drive.v_low + 0.3 * drive.swing, 3))
-            if role == DRIVER and data != "main":
-                params["data"] = data
-            b = bld.topo.add_block(btype, params=params, block_id=bld.unique(f"{d}_{p}"))
-            bld.attach(node, f"{b.id}.{'out' if btype == 'driver' else 'in'}")
-            if data == "main":
-                blocks[(d, p)] = b.id
-    bld.add_parts(set(nets), pin_node, supplies)
-    return _finish(bld, g), blocks
 
 
 def topology_from_pair(board, project, positive: str, negative: str, *,
                        settings: SimSettings | None = None,
                        models: ModelSet | None = None) -> Topology:
-    """A differential pair as a What-if topology: each leg's routing, the
-    coupled stretches as coupled lines, a differential driver and receiver."""
-    s = settings or SimSettings.from_dict(project.sim_settings if project else None)
-    mset = models or ModelSet.from_dict(project.models if project else None)
-    from fysa.sim.channel import _ends, pair_stretches
-    tx, rx = _ends(board, project, [positive, negative], mset)
-    if len(tx) != 2 or len(rx) != 2:
-        raise ValueError(f"{positive} / {negative}: no driver and receiver on both legs")
-    g = build_graph(board, [positive, negative], pair_stretches(board, positive, negative))
-    bld = _Builder(board, project, s, mset)
-    bld.topo.name = f"{positive}/{negative} from {board.path.name}"
-    bld.topo.notes = f"Sent from board mode: {board.path.name}, pair {positive} / {negative}."
-    bld.topo.settings["stimulus"].update(kind="prbs", bit_rate_mbps=s.data_rate_bps / 1e6)
+    """A differential link, including series parts on either leg."""
+    return topology_from_selection(board, project, [positive, negative],
+                                   pairs=[(positive, negative)], settings=settings, models=models)
+
+
+def net_topology(board, project, net: str, *, settings: SimSettings | None = None,
+                 models: ModelSet | None = None, aggressors: int = 0, xnets=None,
+                 driver: Pin | None = None, supplies: bool = True
+                 ) -> tuple[Topology, dict[Pin, str]]:
+    """As topology_from_net, also returning the main signal's buffer IDs.
+
+    Board Accurate SI passes an explicit driver so its pin selection agrees
+    with the preceding linear run.
+    """
+    bld = _builder(board, project, settings, models)
+    return _whole(bld, [net], xnets, (), aggressors, driver, supplies)
+
+
+def _builder(board, project, settings, models) -> _Builder:
+    return _Builder(board, project,
+                    settings or SimSettings.from_dict(project.sim_settings if project else None),
+                    models or ModelSet.from_dict(project.models if project else None))
+
+
+def topology_from_selection(board, project, nets: Sequence[str], *,
+                            segments: Sequence[SegRef] = (), scope: str = "whole",
+                            pins: Sequence[Pin] = (), pairs: Sequence[tuple[str, str]] = (),
+                            aggressors: int = 0, split_all: bool = False,
+                            source_ohm: float = 50.0, load_ohm: float = 50.0,
+                            settings: SimSettings | None = None, models: ModelSet | None = None,
+                            xnets=None) -> Topology:
+    """Convert Board selections into an independent editable circuit.
+
+    Whole channels include their extended nets, loads and the coupling
+    among them. Picked tracks and arcs keep their own boundaries even
+    where adjacent sections have the same width. The two cut modes
+    operate on one signal and omit branches outside the chosen path.
+    """
+    if not nets:
+        raise ValueError("Select at least one signal.")
+    if aggressors < 0:
+        raise ValueError("The number of additional aggressors cannot be negative.")
+    bld = _builder(board, project, settings, models)
+    bld.selected = frozenset((r.net, r.layer_id, r.run, r.index) for r in segments)
+    bld.split_all = split_all
+    if scope == "whole":
+        return _whole(bld, nets, xnets, pairs, aggressors)[0]
+    if scope not in ("path", "segments"):
+        raise ValueError(f"Unknown extraction scope {scope!r}.")
+    if len(nets) != 1 or pairs or aggressors:
+        raise ValueError("For a cut, choose a single signal without coupled neighbours.")
+    return _cut(bld, nets[0], xnets, scope, pins, segments, source_ohm, load_ohm)
+
+
+def _extensions(bld: _Builder, xnets):
+    if xnets is not None:
+        return xnets
+    rules = bld.project.xnet_rules if bld.project else {}
+    return build_extended_nets(bld.board, XnetRules(
+        rules.get("max_series_ohm", 1000.0), rules.get("min_series_farad", 10e-9)))
+
+
+def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str, str]],
+           aggressors: int, driver: Pin | None = None, supplies: bool = True
+           ) -> tuple[Topology, dict[Pin, str]]:
+    from fysa.sim.crosstalk import choose_driver
+    board, project, s, mset = bld.board, bld.project, bld.s, bld.m
+    res = _extensions(bld, xnets)
+    chosen = {x.name: x for x in map(res.of, names)}
+    paired: dict[str, tuple[str, str]] = {}
+    for pos, neg in pairs:
+        legs = res.of(pos).name, res.of(neg).name
+        if legs[0] == legs[1] or any(n not in chosen or n in paired for n in legs):
+            raise ValueError(f"Select two distinct signals for {pos}/{neg}, each in one pair.")
+        for n in legs:
+            paired[n] = legs
+    main = next(iter(chosen))
+    # Keep P as the first conductor in a pair's coupled-line blocks.
+    victim = paired[main][1] if main in paired else main
+    extras = [n for n in chosen if n != victim]
+    coupled, between = coupled_aggressors(board, project, res, victim, aggressors,
+                                         include=extras)
+    signals = dict(chosen)
+    for pr in coupled:
+        if pr.aggressor not in signals:
+            signals[pr.aggressor] = res.of(pr.aggressor)
+    drivers: dict[str, Pin] = {}
+    for name, signal in list(signals.items()):
+        drv = driver if name == main and driver else choose_driver(board, signal, project, mset, {})
+        if drv is None:
+            if name in chosen:
+                raise ValueError(f"{name} has no active pin to drive it. "
+                                 "Pick a run of segments and send just that section.")
+            bld.notes.append(f"{name}: no active driver pin, omitted as an aggressor")
+            del signals[name]
+        else:
+            drivers[name] = drv
+
+    nets = [n for sx in signals.values() for n in sx.nets]
+    stretches = [st for pr in coupled for st in pr.stretches]
+    g = build_graph(board, nets, stretches, agg_stretches=between, bundle=len(signals) > 2,
+                    track_origin=True, split_segments=bld.selected, split_all=bld.split_all)
+    title = "/".join(paired[main]) if main in paired else main
+    if len(chosen) > (2 if main in paired else 1):
+        title = ", ".join(chosen)
+    bld.topo.name = f"{title} from {board.path.name}"
+    bld.topo.notes = (f"Sent from board mode: {board.path.name}, {title} "
+                      f"({', '.join(n for x in chosen.values() for n in x.nets)})")
+    added = [n for n in signals if n not in chosen]
+    if added:
+        bld.topo.notes += f" with aggressors {', '.join(added)}"
+    bld.topo.notes += "."
+    if len(signals) > 1:
+        rate = s.data_rate_bps if main in paired else 2 * s.clock_hz
+        bld.topo.settings["stimulus"].update(kind="prbs", bit_rate_mbps=rate / 1e6, n_bits=127)
+        if not g.coupled and not g.bundles:
+            bld.notes.append("No coupled stretches found. The selected traces are uncoupled.")
+    else:
+        bld.topo.settings["stimulus"].update(kind="step", window_ns=0.0)
+    _check_selection(g, bld.selected)
     _build_pieces(bld, g)
+
+    blocks: dict[Pin, str] = {}
+    for name, sx in signals.items():
+        if name in paired:
+            pos, neg = paired[name]
+            if name == pos:
+                _add_pair(bld, g, (signals[pos], signals[neg]), (drivers[pos], drivers[neg]),
+                          secondary=main not in (pos, neg))
+            continue
+        drv = drivers[name]
+        pins = _active(board, sx)
+        if len(pins) < 2:
+            bld.notes.append(f"{name}: no separate receiver pin. Check the load.")
+        for pin in pins:
+            role = DRIVER if pin == drv else RECEIVER
+            bid = _add_pin(bld, g, pin, role, drv, secondary=name != main)
+            if name == main:
+                blocks[pin] = bid
+    bld.add_parts(set(nets), lambda d, p: g.pins.get((d, p)), supplies)
+    return _finish(bld, g), blocks
+
+
+def _check_selection(g: NetGraph, picked: frozenset[SegmentKey]) -> None:
+    if picked:
+        found = {k for piece in [*g.lines, *g.coupled, *g.bundles] for k in piece.segments}
+        if not picked <= found:
+            raise ValueError("Some picked segments are outside this signal or have no distinct "
+                             "routed length. Check the selection.")
+
+
+def _active(board, signal: ExtendedNet) -> list[Pin]:
+    return [pin for n in signal.nets for pin in active_pins(board, n)]
+
+
+def _record_buffer(bld: _Builder, g: NetGraph, block: Block, pins: Sequence[Pin]) -> None:
+    block.origin.update(nets=[g.pin_nets[p] for p in pins], pins=[list(p) for p in pins],
+                        part=pins[0][0])
+    identity = " / ".join(".".join(p) for p in pins)
+    if block.type == DRIVER and not any(
+            (bld.project and bld.project.pin_role(*p) == DRIVER) or bld.m.driver_setup(*p)
+            for p in pins):
+        bld.notes.append(f"{identity}: inferred driver. Check the direction.")
+    if block.p("source") == "ideal":
+        bld.notes.append(f"{identity}: ideal {block.type} model")
+
+
+def _add_pin(bld: _Builder, g: NetGraph, pin: Pin, role: str, drv: Pin | None = None,
+             *, secondary: bool = False) -> str:
+    d, p = pin
+    params = bld.buffer_params(d, p, role)
+    if role == DRIVER and secondary:
+        params["data"] = "other"
+    if role == RECEIVER and drv and params["source"] == "ideal":
+        drive = bld.m.pin_model(*drv, DRIVER, bld.s).drive
+        if drive is not None:
+            params.update(vinh_v=round(drive.v_low + 0.7 * drive.swing, 3),
+                          vinl_v=round(drive.v_low + 0.3 * drive.swing, 3))
+    block = bld.topo.add_block(role, params=params, block_id=bld.unique(f"{d}_{p}"))
+    _record_buffer(bld, g, block, [pin])
+    bld.attach(g.pins[pin], f"{block.id}.{'out' if role == DRIVER else 'in'}")
+    return block.id
+
+
+def _add_pair(bld: _Builder, g: NetGraph, legs: tuple[ExtendedNet, ExtendedNet],
+              tx: tuple[Pin, Pin], *, secondary: bool) -> None:
+    # Include every physical net on each side of series capacitors.
+    remaining = [[p for p in _active(bld.board, leg) if p != source]
+                 for leg, source in zip(legs, tx, strict=True)]
+    if not all(remaining):
+        raise ValueError(f"{legs[0].name}/{legs[1].name}: need a driver and receiver on each leg.")
+    common = {d for d, _ in remaining[0]} & {d for d, _ in remaining[1]}
+    rx = []
+    for choices in remaining:
+        tagged = [p for p in choices if bld.project and bld.project.pin_role(*p) == RECEIVER]
+        receiver = sorted(tagged or [p for p in choices if p[0] in common] or choices)[-1]
+        rx.append(receiver)
+        for pin in choices:
+            if pin != receiver:
+                _add_pin(bld, g, pin, RECEIVER)
+    if tx[0][0] != tx[1][0] or rx[0][0] != rx[1][0]:
+        bld.notes.append("Differential pins span different parts. Check both endpoint models.")
+    mset, s = bld.m, bld.s
     for role, ends in ((DRIVER, tx), (RECEIVER, rx)):
         d, p = ends[0]
         params = bld.buffer_params(d, p, role)
@@ -448,18 +621,92 @@ def topology_from_pair(board, project, positive: str, negative: str, *,
         btype = "driver" if role == DRIVER else "receiver"
         pin = "out" if role == DRIVER else "in"
         b = bld.topo.add_block(btype, params=params, block_id=bld.unique(f"{d}_{'TX' if role == DRIVER else 'RX'}"))
+        if role == DRIVER and secondary:
+            b.params["data"] = "other"
+        _record_buffer(bld, g, b, ends)
         for leg, (dd, pp) in zip(("p", "n"), ends, strict=True):
             node = g.pins.get((dd, pp))
             if node is None:
                 bld.notes.append(f"{dd}.{pp}: no routed copper reaches it; left out")
                 continue
             bld.attach(node, f"{b.id}.{pin}.{leg}")
-    bld.add_parts({positive, negative}, lambda d, p: g.pins.get((d, p)))
+
+
+def _cut(bld: _Builder, name: str, xnets, scope: str, pins: Sequence[Pin],
+         segments: Sequence[SegRef], source_ohm: float, load_ohm: float) -> Topology:
+    """Extract a single route. Every cut end receives an explicit buffer."""
+    from fysa.prelayout.board_cut import isolate_segments, pin_path
+    if not all(np.isfinite(r) and r >= 0 for r in (source_ohm, load_ohm)):
+        raise ValueError("Source and load resistances must be finite and non-negative.")
+    board = bld.board
+    cut = scope == "segments"
+    if cut and not segments:
+        raise ValueError("Pick a connected run of segments first.")
+    if cut and board.net_role(name) in ("ground", "power"):
+        signal = ExtendedNet(name, (name,), (), ())
+        bld.notes.append("Isolated rail section. Plane and supply connections are omitted.")
+    else:
+        signal = _extensions(bld, xnets).of(name)
+    if cut:
+        net = segments[0].net
+        if net not in signal.nets or any(s.net != net for s in segments):
+            raise ValueError("Pick a connected run of segments of one net.")
+        g = build_graph(board, [net], track_origin=True, split_segments=bld.selected,
+                        isolated=True)
+        _check_selection(g, bld.selected)
+        first = segments[0]
+        start, end = isolate_segments(g, bld.selected,
+                                      (first.net, first.layer_id, first.run, first.index))
+        pins = ()
+        parts: set[str] = set()
+        desc = f"{net} selected segments"
+        bld.notes.append("Only the selected copper and connecting vias are included. "
+                         "Original drivers, loads and neighbouring signals are omitted.")
+    else:
+        if len(pins) != 2 or pins[0] == pins[1]:
+            raise ValueError("Choose two different pins of the signal.")
+        g = build_graph(board, signal.nets, track_origin=True, split_all=bld.split_all,
+                        split_segments=bld.selected, join_unrouted=False)
+        start, end, parts = pin_path(board, g, signal, pins[0], pins[1])
+        desc = f"{name} {'.'.join(pins[0])} to {'.'.join(pins[1])}"
+        bld.notes.append("Shortest routed path only. Branches, shunts, stubs and neighbours "
+                         "outside the path are omitted.")
+    bld.topo.name = f"{desc} from {board.path.name}"
+    bld.topo.notes = f"Sent from board mode: {board.path.name}, {desc}."
+    bld.topo.settings["stimulus"].update(kind="step", window_ns=0.0)
+    _build_pieces(bld, g)
+    if parts:
+        bld.add_parts(set(signal.nets), lambda d, p: g.pins.get((d, p)), only=parts)
+    active = set(_active(board, signal)) if pins else set()
+    for i, node in enumerate((start, end)):
+        role = RECEIVER if i else DRIVER
+        if pins and pins[i] in active:
+            _add_pin(bld, g, pins[i], role, pins[0] if pins[0] in active else None)
+            continue
+        if role == DRIVER:
+            params = {"source": "ideal", "v_low_v": 0.0, "v_high_v": bld.s.v_io,
+                      "r_out_ohm": source_ohm, "rise_ps": bld.s.rise_s * 1e12,
+                      "fall_ps": bld.s.rise_s * 1e12}
+            bid, port = "CUT_SOURCE", "out"
+            bld.notes.append(f"Cut source: {source_ohm:g} ohm ideal driver.")
+        else:
+            params = {"source": "ideal", "r_in_ohm": load_ohm, "c_in_pf": 0.0,
+                      "vinl_v": 0.3 * bld.s.v_io, "vinh_v": 0.7 * bld.s.v_io}
+            bid, port = "CUT_LOAD", "in"
+            load = f"{load_ohm:g} ohm" if load_ohm else "high impedance"
+            bld.notes.append(f"Cut load: {load}, no input capacitance.")
+        b = bld.topo.add_block(role, params=params, block_id=bld.unique(bid))
+        if pins:
+            b.origin.update(pins=[list(pins[i])], nets=[g.pin_nets[pins[i]]])
+        else:
+            b.origin.update(nets=[segments[0].net])
+        b.origin.update(cut=True)
+        bld.attach(node, f"{b.id}.{port}")
     return _finish(bld, g)
 
 
 def _build_pieces(bld: _Builder, g) -> None:
-    for p in _merged_lines(g):
+    for p in (g.lines if bld.split_all else _merged_lines(g, bld.selected)):
         bld.add_line(p)
     for p in g.barrels:
         bld.add_barrel(p)
@@ -478,7 +725,7 @@ def _finish(bld: _Builder, g) -> Topology:
     return bld.topo
 
 
-def _merged_lines(g) -> list[LinePiece]:
+def _merged_lines(g, selected: frozenset[SegmentKey] = frozenset()) -> list[LinePiece]:
     """Line pieces with runs of the same net, layer and width joined where
     nothing else attaches between them."""
     ends: dict[str, list[int]] = defaultdict(list)
@@ -486,6 +733,9 @@ def _merged_lines(g) -> list[LinePiece]:
         ends[p.a].append(i)
         ends[p.b].append(i)
     busy = set(g.pins.values())
+    for line in g.lines:
+        if not selected.isdisjoint(line.segments):
+            busy.update((line.a, line.b))
     for p in [*g.barrels, *g.coupled, *g.bundles]:
         for nd in (getattr(p, "a", None), getattr(p, "b", None),
                    *getattr(p, "near", ()), *getattr(p, "far", ())):
@@ -508,7 +758,9 @@ def _merged_lines(g) -> list[LinePiece]:
             a = p.b if p.a == node else p.a
             b = q.b if q.a == node else q.a
             pieces[i] = LinePiece(a, b, p.net, p.layer_id, p.width_mm,
-                                  p.length_mm + q.length_mm)
+                                  p.length_mm + q.length_mm,
+                                  segments=tuple(dict.fromkeys((*p.segments, *q.segments))),
+                                  spans=p.spans + q.spans)
             alive[j] = False
             ends[node] = []
             ends[b] = [i if k == j else k for k in ends[b]]
