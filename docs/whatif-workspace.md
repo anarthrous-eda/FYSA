@@ -23,7 +23,7 @@ selection or switch modes. Double-clicking a symbol opens its **Properties**.
 ## Draft
 
 Choose **Draft** to expand the drawing. Open **Blocks** to add components.
-Drop a resistor, capacitor, inductor or transmission line onto a highlighted
+Drop a resistor, capacitor, inductor, transmission line or via onto a highlighted
 single-ended wire to split that connection. When the target is ambiguous,
 on a differential pair or on one leg of a pair, the new block is placed
 without making connections. **Ctrl+Z** undoes an insertion and any movement
@@ -171,6 +171,24 @@ TX and RX too. To tap just one leg of a pair, reconnect the wire and choose
 the positive or negative leg. **Messages** lists the connections to fix.
 
 ![TX and T1 are single-ended while RX is still differential](whatif-workspace/single-ended.png)
+
+### Change layer through a via
+
+Drop a **Via** where the signal changes layer. **Length** is the barrel
+between the two layers. **Hole**, **Antipad** and **Dk** set its impedance,
+or set **Defined by** to **impedance** and type one. **Stub beyond a** and
+**Stub beyond b** are the barrel left over past each layer. For a trace that
+goes from layer 1 to layer 3 of a 1.6 mm board, the length is the depth of
+layer 3 and stub b is the rest of the 1.6 mm. A back-drilled via has a stub
+of 0, or whatever the drill leaves.
+
+After a run the Inspector shows the barrel's impedance, the frequency at which
+the longer stub resonates (a quarter wave) and the delay. Sweep a stub with
+the ⇄ button to compare lengths.
+
+The barrel is a lossless coaxial line, as in board mode. Its pads, the
+return current's path between planes and, for a pair, the coupling between
+the two barrels are not modelled.
 
 ### Read a stackup line
 

@@ -57,6 +57,11 @@ def block_summary(b: Block, res: RunResult | None = None) -> str:
         if d == "touchstone":
             return Path(str(b.p("sparam_file"))).name or "(choose a file)"
         return f"{d}, {b.p('length_mm'):g} mm"
+    if t == "via":
+        size = f"Z0 {b.p('z0_ohm'):g} Ω" if b.p("definition") == "impedance" \
+            else f"{b.p('drill_mm'):g} mm hole"
+        stub = max(float(b.p("stub_a_mm")), float(b.p("stub_b_mm")))
+        return f"{size}, {b.p('length_mm'):g} mm" + (f", {stub:g} mm stub" if stub > 0 else "")
     if t == "coupled":
         if b.p("definition") == "simple":
             return (f"{int(b.p('n_lines'))} x {b.p('z0_ohm'):g} Ω, Kb {b.p('next_pct'):g} %, "

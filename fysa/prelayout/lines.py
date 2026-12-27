@@ -13,6 +13,8 @@ user typed, a cross-section, RLGC values or a Touchstone file.
   loss tangent: the W-element form.
 * **touchstone** - an S-parameter file, with its ports mapped to the
   line's ends.
+
+A **via** block is a line too: its barrel (:func:`via_line`).
 """
 from __future__ import annotations
 
@@ -26,6 +28,7 @@ import numpy as np
 from fysa.sim import loss as lossmod
 from fysa.sim import netparams
 from fysa.sim.circuit import FreqFn
+from fysa.sim.netgraph import barrel_z0
 from fysa.sim.touchstone import Network, read_touchstone
 from fysa.solver2d.fem import CrossSection, Slab, Strip
 from fysa.solver2d.lines import LineParams, solve_lines
@@ -301,6 +304,30 @@ def line_model(b: Block, resolve) -> LineModel:
     if path is None or not path.exists():
         raise ValueError(f"{b.id}: Touchstone file not found")
     return touchstone_line(b, path)
+
+
+# --- vias ---------------------------------------------------------------------------------
+
+def via_line(b: Block) -> LineModel:
+    """A via block's barrel between its two layers: the coaxial line board
+    mode uses (:func:`fysa.sim.netgraph.barrel_z0`), lossless; a pair is two
+    of them, uncoupled. Its stubs are more of the same line."""
+    er = max(float(b.p("er")), 1.0)
+    if b.p("definition") == "geometry":
+        z0 = barrel_z0(float(b.p("drill_mm")), float(b.p("antipad_mm")), er)
+    else:
+        z0 = max(float(b.p("z0_ohm")), 1e-3)
+    n = 2 if b.is_diff else 1
+    v = C_LIGHT / math.sqrt(er)
+    length = b.si("length_mm")
+    delay = length / v
+    summary = f"Z0 {z0:.1f} ohm" + (" per leg" if n == 2 else "")
+    stub = max(b.si("stub_a_mm"), b.si("stub_b_mm"))
+    if stub > 0:
+        summary += f", stub resonance {v / (4 * stub) / 1e9:.3g} GHz"
+    summary += f", {delay * 1e12:.3g} ps"
+    return LineModel(n, length, np.eye(n) * z0 / v, np.eye(n) / (z0 * v), summary=summary,
+                     delay_s=delay, impedance=z0)
 
 
 # --- coupled lines (crosstalk) ------------------------------------------------------------

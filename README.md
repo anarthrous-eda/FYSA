@@ -66,7 +66,7 @@ and whether your fast signals arrive cleanly and on time.
 
 **What-if mode: before there is a board**
 
-- Draw a link on a schematic: drivers, transmission lines, receivers,
+- Draw a link on a schematic: drivers, transmission lines, vias, receivers,
   terminations, R / L / C and S-parameter blocks; point to point or
   multi-drop, single-ended or differential.
 - Buffers are ideal or **IBIS**. Large FPGA files (hundreds of MB, a thousand
@@ -229,6 +229,11 @@ More to try:
   *other* (an uncorrelated pattern: an aggressor) or *quiet* (a victim held
   low or high). A quiet receiver is judged on its noise against the
   threshold on its side. See the *Crosstalk* template.
+- **Vias.** A *Via* block is a change of layer: the barrel between the two
+  layers, from its hole, antipad and Dk (or a typed impedance), and a stub
+  past either layer. Sweep a stub to see what back-drilling would buy. It is
+  the model board mode uses: the via's pads, its return path and the coupling
+  between a pair's two barrels are not in it.
 - **Skew.** A differential driver's *Skew of N after P*; an IBIS pair's
   `[Diff Pin]` tdelay is added at each corner.
 - **IBIS-AMI.** A driver or receiver whose model has an `[Algorithmic
@@ -246,7 +251,7 @@ More to try:
   you trust.
 - **From a board.** In board mode select a signal and choose *Signals > Send
   to What-if* (Ctrl+Shift+W): its routing becomes RLGC lines from the field
-  solver (vias as barrels, stubs left open), its series and shunt parts come
+  solver, its vias *Via* blocks with their stubs, its series and shunt parts come
   along, and its driver and receivers use the IBIS models assigned in the
   project. It can bring the signal's three strongest aggressors too (found
   by the coupling scan), each driving its own pattern, with the stretches

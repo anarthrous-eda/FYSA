@@ -10,8 +10,9 @@ and each piece becomes a block:
   the dielectric around it - the same numbers board mode uses. Consecutive
   sections of one layer and width with nothing attached between them are
   merged;
-* a via is its barrel (a simple line of its impedance and Dk); a stub past
-  the last used layer is left open at its far end;
+* a via is a **via** block with its hole, antipad, Dk and stubs (one block
+  per section where it joins more than two layers); a via used on one layer
+  only is a line left open at its far end;
 * a coupled stretch (of a differential pair, or of an aggressor beside the
   signal) is a **coupled-lines** block with the stretch's L and C matrices;
   where several aggressors run beside it together, the **bundle** of three
@@ -107,13 +108,33 @@ class _Builder:
         self.attach(p.a, f"{b.id}.a")
         self.attach(p.b, f"{b.id}.b")
 
-    def add_barrel(self, p: BarrelPiece) -> None:
-        b = self.topo.add_block("tline", params={
-            "definition": "simple", "z0_ohm": round(p.z0, 3), "eps_eff": round(p.dk, 3),
-            "length_mm": round(p.length_mm, 4)}, block_id=self.unique("VIA_STUB" if p.stub
-                                                                     else "VIA"))
-        self.attach(p.a, f"{b.id}.a")
-        self.attach(p.b, f"{b.id}.b")
+    def add_barrels(self, barrels: list[BarrelPiece]) -> None:
+        """Each section of a via between two used layers as a via block, with
+        the via's stubs on the sections they hang from."""
+        stubs = [p for p in barrels if p.stub]
+        for p in barrels:
+            if p.stub:
+                continue
+            params = {"length_mm": round(p.length_mm, 4), "er": round(p.dk, 3),
+                      "drill_mm": round(p.drill_mm, 4), "antipad_mm": round(p.antipad_mm, 4)}
+            if p.antipad_mm <= p.drill_mm or p.drill_mm <= 0:
+                params = {"definition": "impedance", "z0_ohm": round(p.z0, 3),
+                          "length_mm": params["length_mm"], "er": params["er"]}
+            for end, node in (("a", p.a), ("b", p.b)):
+                stub = next((q for q in stubs if q.via == p.via and node in (q.a, q.b)), None)
+                if stub is not None:
+                    stubs.remove(stub)
+                    params[f"stub_{end}_mm"] = round(stub.length_mm, 4)
+            b = self.topo.add_block("via", params=params, block_id=self.unique("VIA"))
+            self.attach(p.a, f"{b.id}.a")
+            self.attach(p.b, f"{b.id}.b")
+        # A via used on one layer only is all stub.
+        for p in stubs:
+            b = self.topo.add_block("tline", params={
+                "definition": "simple", "z0_ohm": round(p.z0, 3), "eps_eff": round(p.dk, 3),
+                "length_mm": round(p.length_mm, 4)}, block_id=self.unique("VIA_STUB"))
+            self.attach(p.a, f"{b.id}.a")
+            self.attach(p.b, f"{b.id}.b")
 
     def add_coupled(self, p: CoupledPiece) -> None:
         st = self.board.stackup
@@ -461,8 +482,7 @@ def topology_from_pair(board, project, positive: str, negative: str, *,
 def _build_pieces(bld: _Builder, g) -> None:
     for p in _merged_lines(g):
         bld.add_line(p)
-    for p in g.barrels:
-        bld.add_barrel(p)
+    bld.add_barrels(g.barrels)
     for p in g.coupled:
         bld.add_coupled(p)
     for p in g.bundles:

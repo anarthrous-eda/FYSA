@@ -215,6 +215,7 @@ class _Value(QLineEdit):
 # accessible through the first field's menu and the Properties tab.
 _PRIMARY = {
     "tline": ("length_mm", "z0_ohm", "zdiff_ohm", "eps_eff", "width_mm", "er"),
+    "via": ("length_mm", "stub_b_mm", "antipad_mm", "z0_ohm", "drill_mm", "er"),
     "coupled": ("length_mm", "z0_ohm", "eps_eff", "width_mm", "er"),
     "driver": ("v_high_v", "vod_v", "r_out_ohm", "rise_ps", "fall_ps"),
     "receiver": ("c_in_pf", "vinh_v", "vinl_v", "vth_diff_v", "r_diff_ohm"),
@@ -223,6 +224,7 @@ _SHORT = {
     "z0_ohm": "Z0", "zdiff_ohm": "Zdiff", "eps_eff": "Eff. Dk", "v_high_v": "High",
     "r_out_ohm": "Rout", "rise_ps": "Rise", "fall_ps": "Fall",
     "vinh_v": "Vinh", "vinl_v": "Vinl", "c_in_pf": "Cin", "vod_v": "Swing",
+    "stub_a_mm": "Stub a", "stub_b_mm": "Stub b", "drill_mm": "Hole", "antipad_mm": "Antipad",
     "length_mm": "Length", "vth_diff_v": "Vth", "r_diff_ohm": "Rdiff",
 }
 
@@ -363,7 +365,9 @@ class QuickEdit(QWidget):
         offer(self.delay, bool(self.delay.text()))
         for box, _, field, _ in self.extras:
             offer(box, field.param is not None)
-        offer(self.length, self.param.currentData() == "length_mm" and 0 < self.value.number <= 1e6)
+        # Whole millimetres to 300 suit a trace, not a via.
+        offer(self.length, self.block is not None and self.block.type != "via"
+              and self.param.currentData() == "length_mm" and 0 < self.value.number <= 1e6)
         offer(self.kind, bool(self.kind.text()))
 
     def resizeEvent(self, event) -> None:  # noqa: N802
