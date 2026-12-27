@@ -10,8 +10,19 @@ A current-mode differential driver (``lvds_out``: 3.5 mA steering with a
 1.2 V common mode, as an LVDS transmitter), an input with clamps, a pair in
 [Diff Pin] with a 100 ohm [Series Pin Mapping] model, and a
 [Model Selector] are included.
+
+Two power-aware copies of the driver have known answers too. ``drv_cc`` adds
+a [Composite Current] table under every V-t table: the current through the
+pull-up (and power clamp) into the fixture, which the model gives exactly,
+plus a known extra current :func:`extra_current` - a ``sin^2`` crowbar
+pulse of ``IX_PEAK`` over the edge, of charge ``IX_PEAK * T_EDGE / 2``.
+``drv_pa`` also has [ISSO PU] / [ISSO PD] tables that fall linearly with
+the rail shift, ``Ksso(Vt) = 1 - ISSO_SLOPE * Vt / VCC``, and the component
+a [Pin Mapping] with its POWER and GND pins.
 """
 from __future__ import annotations
+
+import functools
 
 import numpy as np
 
@@ -20,6 +31,30 @@ R_ON = 40.0
 C_COMP = 1e-12
 T_DELAY = 0.2e-9
 T_EDGE = 0.5e-9
+IX_PEAK = 4e-3
+ISSO_SLOPE = 0.5
+
+
+def extra_current(t: np.ndarray) -> np.ndarray:
+    """The crowbar current (A) of the power-aware models at *t* after an
+    edge's trigger, flowing from the power rail to the ground rail."""
+    x = (np.asarray(t, float) - T_DELAY) / T_EDGE
+    return np.where((x > 0) & (x < 1), IX_PEAK * np.sin(np.pi * x) ** 2, 0.0)
+
+
+def ksso(vt: float) -> float:
+    """The power-aware model's gate modulation at rail shift *vt* (V)."""
+    return 1.0 - ISSO_SLOPE * vt / VCC
+
+
+def composite_current(rising: bool, r_fix: float, v_fix: float
+                      ) -> tuple[np.ndarray, np.ndarray]:
+    """``(t, I)``: the current from the power rail into the synthetic
+    driver while it switches into its fixture."""
+    t, v = waveform(rising, r_fix, v_fix)
+    ku, _ = _k(t, rising)
+    i_pc = np.maximum(0.0, (v - VCC) - 0.3) / 5.0
+    return t, ku * (VCC - v) / R_ON - i_pc + extra_current(t)
 
 
 def _k(t: np.ndarray, rising: bool) -> tuple[np.ndarray, np.ndarray]:
@@ -37,6 +72,7 @@ def _i_dev(v: float, ku: float, kd: float) -> float:
     return ku * i_pu + kd * i_pd + i_gc + i_pc
 
 
+@functools.lru_cache(maxsize=None)
 def waveform(rising: bool, r_fix: float, v_fix: float, t_end: float = 2e-9,
              n: int = 201) -> tuple[np.ndarray, np.ndarray]:
     """Die voltage of the synthetic driver into its fixture (RK4 on
@@ -88,6 +124,36 @@ def _wave_block(rising: bool, r_fix: float, v_fix: float) -> str:
             f"V_fixture_min = {v_fix:g}\nV_fixture_max = {v_fix:g}\n{rows}\n")
 
 
+def _wave_block_cc(rising: bool, r_fix: float, v_fix: float) -> str:
+    """A V-t table with its [Composite Current] table."""
+    t, i = composite_current(rising, r_fix, v_fix)
+    rows = "\n".join(f"{ti:.6e}  {ii:.6e}  {ii:.6e}  {ii:.6e}" for ti, ii in zip(t, i, strict=True))
+    return _wave_block(rising, r_fix, v_fix) + f"[Composite Current]\n{rows}\n"
+
+
+def _power_aware_model(name: str, tables: str, isso: bool) -> str:
+    waves = "".join(_wave_block_cc(r, rf, vf) for r in (True, False)
+                    for rf, vf in ((50.0, 0.0), (50.0, VCC)))
+    vt = np.linspace(-VCC, VCC, 37)
+    isso_text = ""
+    if isso:
+        isso_text = ("[ISSO PD]\n" + _table(vt, lambda v: VCC / R_ON * ksso(v)) + "\n"
+                     "[ISSO PU]\n" + _table(vt, lambda v: -VCC / R_ON * ksso(v)) + "\n")
+    return f"""[Model]  {name}
+Model_type  Output
+Polarity  Non-Inverting
+C_comp  1pF  1pF  1pF
+[Voltage Range]  {VCC}  {VCC * 0.95}  {VCC * 1.05}
+{tables}
+{isso_text}[Ramp]
+dV/dt_r  0.6/0.3n  0.6/0.4n  0.6/0.2n
+dV/dt_f  0.6/0.3n  0.6/0.4n  0.6/0.2n
+R_load = 50
+{waves}
+|
+"""
+
+
 def text() -> str:
     vs = np.linspace(-VCC, 2 * VCC, 55)
     pd = _table(vs, lambda v: v / R_ON)
@@ -101,6 +167,9 @@ def text() -> str:
     lv_pu = _table(vs, lambda vt: -3.5e-3 + ((VCC - vt) - 1.2) / 1000.0)
     waves = "".join(_wave_block(r, rf, vf) for r in (True, False)
                     for rf, vf in ((50.0, 0.0), (50.0, VCC)))
+    iv = f"[Pulldown]\n{pd}\n[Pullup]\n{pu}\n[GND Clamp]\n{gc}\n[POWER Clamp]\n{pc}"
+    power_aware = (_power_aware_model("drv_cc", iv, False)
+                   + _power_aware_model("drv_pa", iv, True))
     return f"""[IBIS Ver]  6.1
 [File Name]  synth.ibs
 [File Rev]  1.0
@@ -119,6 +188,15 @@ C_pkg  0.3pF  0.2pF  0.4pF
 5  RXP  lvds_in
 6  RXN  lvds_in
 7  SEL  drv_sel
+8  OUTPA  drv_pa
+9  OUTCC  drv_cc
+10  VDD  POWER
+11  VSS  GND
+[Pin Mapping]  pulldown_ref  pullup_ref  gnd_clamp_ref  power_clamp_ref
+8  GNDBUS  PWRBUS  GNDBUS  PWRBUS
+9  GNDBUS  PWRBUS
+10  NC  PWRBUS
+11  GNDBUS  NC
 [Diff Pin]  inv_pin  vdiff  tdelay_typ  tdelay_min  tdelay_max
 3  4  0.1  20p  30p  10p
 5  6  0.1  NA  NA  NA
@@ -204,7 +282,7 @@ C_comp  0  0  0
 [Voltage Range]  {VCC}  {VCC}  {VCC}
 [R Series]  100  110  90
 |
-[End]
+{power_aware}[End]
 """
 
 
