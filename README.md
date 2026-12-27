@@ -78,6 +78,11 @@ and whether your fast signals arrive cleanly and on time.
   crosstalk from an aggressor onto a quiet victim.
 - **Live** engine (IBIS linearised) re-runs as you edit; **Accurate** runs
   the full nonlinear IBIS curves and switching waveforms in time.
+- **Supply noise** (Accurate engine): a *Supply rail* block gives IBIS
+  drivers a real power and ground path, so simultaneous switching shows as
+  supply droop, ground bounce, noise on quiet outputs and later edges.
+  Power-aware models' `[Composite Current]` and `[ISSO PU]` / `[ISSO PD]`
+  tables are used where the file has them.
 - Typical, slow-weak and fast-strong corners, and sweeps of any number:
   waveforms, eyes, and a pass / fail table of margins, overshoot and timing;
   a **PDF or HTML report** of it all.
@@ -236,6 +241,21 @@ More to try:
   between a pair's two barrels are not in it.
 - **Skew.** A differential driver's *Skew of N after P*; an IBIS pair's
   `[Diff Pin]` tdelay is added at each corner.
+- **Supply noise (SSN).** Add a *Supply rail* block and type its id (e.g.
+  `VR1`) into the *Supply rail* property of each IBIS driver that shares
+  it. Give the block the package / board inductance and resistance of the
+  power and ground paths, any decoupling between its two nodes, and
+  optionally a PDN Touchstone file (FYPA's `export-z`); its pins `vdd` and
+  `vss` can also be wired to capacitors or S-parameter blocks. Run
+  **Accurate**: the rail's row in the table gives supply droop and ground
+  bounce in mV (pass / fail against its *Rail noise limit*), the noise on
+  each quiet output that shares the rail, and how much later the switching
+  outputs cross than with ideal rails; `VR1.vdd` and `VR1.vss` are probes.
+  A model with `[Composite Current]` draws its pre-driver and crowbar
+  current too; one without draws only its pad current, which under-states
+  the noise, and the run says so. The Live engine keeps ideal rails. What
+  this model assumes and leaves out is in
+  [docs/validation.md](docs/validation.md#power-aware-ibis-and-supply-noise-fysaprelayoutsupplypy).
 - **IBIS-AMI.** A driver or receiver whose model has an `[Algorithmic
   Model]` runs its library for this platform (Windows 64-bit `.dll`, Linux
   `.so`), as IBIS-AMI simulators do: `AMI_Init` of each on the impulse
@@ -276,7 +296,8 @@ python FYSA.py whatif from-board Board.PrjPcb lnk.whatif --pair LNK_P LNK_N
 python FYSA.py gui link.whatif                             # the schematic editor
 ```
 
-`whatif run` exits with status 1 when a receiver fails a margin. See
+`whatif run` exits with status 1 when a receiver fails a margin or a supply
+rail its noise limit. See
 [Validation](docs/validation.md#what-if-mode-fysaprelayout) for how the
 engines are checked and what they leave out.
 
