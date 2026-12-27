@@ -46,7 +46,7 @@ log = logging.getLogger(__name__)
 
 #: Below this a file is parsed whole rather than indexed.
 SMALL_FILE_BYTES = 4_000_000
-_INDEX_VERSION = 2
+_INDEX_VERSION = 3
 
 #: Keywords that end a [Model]'s scope (file-level keywords).
 _TOP_LEVEL = frozenset({
@@ -75,6 +75,8 @@ class ModelSummary:
     n_falling: int = 0
     has_ramp: bool = False
     ami: str | None = None
+    #: it has [Composite Current] or [ISSO PU] / [ISSO PD] tables
+    power_aware: bool = False
     #: signal names of the pins that use it (directly or through a selector)
     signals: tuple[str, ...] = ()
 
@@ -226,7 +228,8 @@ def _summaries_from(ibis: IbisFile) -> dict[str, ModelSummary]:
         out[name] = ModelSummary(
             name=name, model_type=m.model_type, c_comp_f=m.c_comp.get("typ"),
             v_range=m.voltage_range.get("typ"), n_rising=len(m.rising),
-            n_falling=len(m.falling), has_ramp=m.ramp is not None, ami=m.algorithmic)
+            n_falling=len(m.falling), has_ramp=m.ramp is not None, ami=m.algorithmic,
+            power_aware=m.power_aware)
     return out
 
 
@@ -376,6 +379,7 @@ def _summary(mm, name: str, kws: list[tuple[int, int, str]], end: int) -> dict:
     ami = None
     n_r = n_f = 0
     ramp = False
+    power_aware = any(k in ("composite current", "isso pu", "isso pd") for _, _, k in kws)
     for i, (a, b, k) in enumerate(kws):
         if k == "voltage range":
             tok = _line(mm, a).split("]", 1)[1].split("|", 1)[0].split()
@@ -397,7 +401,8 @@ def _summary(mm, name: str, kws: list[tuple[int, int, str]], end: int) -> dict:
                     break
             ami = ami or "yes"
     return {"name": name, "model_type": model_type, "c_comp_f": c_comp, "v_range": v_range,
-            "n_rising": n_r, "n_falling": n_f, "has_ramp": ramp, "ami": ami}
+            "n_rising": n_r, "n_falling": n_f, "has_ramp": ramp, "ami": ami,
+            "power_aware": power_aware}
 
 
 def _num(token: str) -> float | None:
