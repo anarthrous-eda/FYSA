@@ -461,7 +461,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = design_cmd("gaps", "Checklist: what the design still needs before its results "
                             "mean much")
     sp.add_argument("--for", dest="only", choices=("impedance", "coupling", "noise", "si",
-                                                   "channels"),
+                                                   "channels", "ddr"),
                     help="Only the gaps that affect this analysis")
     machine_opts(sp, "a high or medium priority gap is open")
     sp = design_cmd("path", "Impedance along a net's routed path, and its TDR")
@@ -491,6 +491,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Include reflections, bus timing and via stubs")
     sp.add_argument("--channels", action="store_true",
                     help="Include differential pairs and channels")
+    sp.add_argument("--ddr", action="store_true",
+                    help="Include the DDR memory interface timing")
     sp.add_argument("--fail-exit", action="store_true",
                     help="Exit with status 1 when the report has a failure")
     sp = design_cmd("tags", "Aggressor / victim tags, and aggressor suggestions")
@@ -585,7 +587,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                            ("author", args.author), ("revision", args.revision),
                            ("include_noise", args.noise or None),
                            ("include_si", args.si or None),
-                           ("include_channels", args.channels or None)):
+                           ("include_channels", args.channels or None),
+                           ("include_ddr", args.ddr or None)):
             if value is not None:
                 setattr(settings, key, value)
         report = build_report(board, project, settings)

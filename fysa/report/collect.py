@@ -324,6 +324,14 @@ def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply,
         sec, f = ss.channel_section(channels)
         sections.append(sec)
         findings += f
+    if s.include_ddr:
+        from fysa.report.ddr_section import ddr_sections
+        from fysa.sim.ddr import run_ddr
+        ddr = run_ddr(board, project, xnets, progress=say)
+        if ddr.interfaces:
+            secs, f = ddr_sections(ddr)
+            sections += secs
+            findings += f
     assumptions = (ss.settings_assumptions(SimSettings.from_dict(project.sim_settings))
                    if sections else [])
     return sections, assumptions

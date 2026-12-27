@@ -131,10 +131,10 @@ _DQ = re.compile(r"S?DQ_?(\d{1,3})")
 _DATA = re.compile(r"D(?:ATA)?_?(\d{1,3})")
 _CKE = re.compile(r"(?:SD)?CKE_?\d?")
 _CK = re.compile(r"(?:SD)?(?:CLK|CK|CLOCK)(.*)")
-_ADDR = re.compile(r"M?A(?:DDR)?_?(\d{1,2})(?:_(?:AP|BC|WE|CAS|RAS|N|B|#)+)*")
+_ADDR = re.compile(r"M?A(?:DDR|DR)?_?(\d{1,2})(?:_(?:AP|BC|WE|CAS|RAS|N|B|#)+)*")
 _BANK = re.compile(r"(?:SD)?B[AG]_?(\d)")
 _CMD = re.compile(r"(?:SD)?N?(?:RAS|CAS|WE|ACT|PAR|PARITY)" + _LOW)
-_CTRL = re.compile(r"(?:SD)?N?(?:CS|ODT)_?\d?" + _LOW)
+_CTRL = re.compile(r"(?:SD)?N?(?:CS|ODT)(?:_?[NB#])?_?\d?" + _LOW)
 _OTHER = re.compile(r"(?:RESET|RST|ALERT|TEN)" + _LOW)
 
 
@@ -185,6 +185,10 @@ def parse_net_name(name: str) -> NetRole | None:
     its separators into a prefix and a signal; the signal must be a whole
     DDR signal name, and the prefix, where it holds a memory word (DDR3,
     DRAM, MEM ...), makes the evidence strong."""
+    if "/" in name.strip().lstrip("/"):
+        # /DDR/DQ0 is a sheet path; A10/AP is one name.
+        last = parse_net_name(name.rsplit("/", 1)[-1])
+        return last if last is not None else parse_net_name(name.strip("/").replace("/", "_"))
     tokens = _normalise(name).split("_")
     if not tokens or not tokens[0]:
         return None

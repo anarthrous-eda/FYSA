@@ -848,8 +848,12 @@ def simulate_lane(board, xnets, iface: Interface, lane: Lane, lt: LaneTiming,
     ctrl = iface.controller
     driving, receiving = (ctrl, lane.memory) if direction == WRITE else (lane.memory, ctrl)
     roles, drv = _lane_pins(board, xnets, lane, driving)
-    rx = {n: next(((d, p) for m in _xnet(xnets, n).nets for d, p in active_pins(board, m)
-                   if d == receiving), None) for n in lane.nets}
+    rx: dict[str, tuple[str, str]] = {}
+    for n in lane.nets:
+        pin = next(((d, p) for m in _xnet(xnets, n).nets for d, p in active_pins(board, m)
+                    if d == receiving), None)
+        if pin is not None:
+            rx[n] = pin
     odt = iface.setup.odt_ohm.get("memory" if direction == WRITE else "controller")
     rx_pins = [k for k, r in roles.items() if r == RECEIVER and k[0] == receiving]
     mset = _with_odt(models, s, rx_pins, odt)
@@ -868,7 +872,7 @@ def simulate_lane(board, xnets, iface: Interface, lane: Lane, lt: LaneTiming,
     # The strobe: each leg through its own net.
     strobe: list[tuple[np.ndarray, float]] = []
     for leg in (lane.dqs_p, lane.dqs_n):
-        if leg is None or leg not in drv or rx.get(leg) is None:
+        if leg is None or leg not in drv or leg not in rx:
             continue
         nc = build_net_circuit(board, _xnet(xnets, leg).nets, roles=roles,
                                drivers={drv[leg]: "drv"}, settings=s, models=mset, depth=1)
@@ -893,7 +897,7 @@ def simulate_lane(board, xnets, iface: Interface, lane: Lane, lt: LaneTiming,
     eyes: list[BitEye] = []
     offsets: dict[str, float] = {}
     for n in lane.dq:
-        if n not in drv or rx.get(n) is None:
+        if n not in drv or n not in rx:
             notes.append(f"{n}: no pin on {driving} or {receiving}; not simulated.")
             continue
         mine = sorted(((a, pr) for (a, v), pr in pairs.items() if v == n and a != n
