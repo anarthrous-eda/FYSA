@@ -1,7 +1,7 @@
 # FYSA - FEM Y-parameter Signal Analyser
 
 **Free, open-source signal-integrity (SI) analysis for PCBs.** FYSA reads an
-Altium, KiCad or Cadence Allegro design directly and tells you how much noise reaches your
+Altium, KiCad or Cadence Allegro design, or an ODB++ job, directly and tells you how much noise reaches your
 sensitive signals, by which path (crosstalk, the supply, the return path),
 and whether your fast signals arrive cleanly and on time.
 
@@ -132,7 +132,8 @@ On Linux or macOS, or to work on the code, see
 ## Quick start
 
 1. **Open your design.** *File > Open Design* (`Ctrl+O`): an Altium
-   `.PrjPcb` or `.PcbDoc`, a KiCad `.kicad_pcb` or an Allegro `.brd`.
+   `.PrjPcb` or `.PcbDoc`, a KiCad `.kicad_pcb`, an Allegro `.brd` or an
+   ODB++ job (its `.tgz` or `.zip`, or the `matrix/matrix` file in its folder).
 2. **Read the Checklist tab.** It lists what the design does not say (a Dk,
    which signals matter, target impedances, driver models) with a button to
    the tab that sets each. An analysis is ready when nothing of high or
@@ -381,6 +382,22 @@ tab before you trust an impedance; the Checklist keeps the item open until you
 do. There is no schematic. Newer (18.0+) and older (pre-16.0) files are refused
 by name. Not affiliated with or endorsed by Cadence. Allegro is a trademark of
 Cadence Design Systems.
+
+## ODB++ jobs
+
+FYSA opens an ODB++ job as it was sent (`.tgz`, `.tar.gz`, `.tar`, `.zip`) or
+unpacked: in *Open Design* pick the archive, or the file `matrix/matrix`
+inside the job's folder; on the command line give the archive or the folder.
+An archive is read in memory and never unpacked to disk. FYSA reads the
+copper, drills (with blind, buried and back-drilled spans), nets, parts,
+outline and whatever stack-up the job carries; layers the job gives no
+thickness for get a default and the Checklist lists them until you type the
+real ones. There is no schematic. Written from the ODB++ 8.1 specification
+and tested on hand-written jobs and two real 8.1 jobs saved by Valor NPI; no
+job written by KiCad, Altium or Allegro has been tested.
+[`docs/odbpp-import.md`](docs/odbpp-import.md) lists what is read and what
+is left out. ODB++ is a trademark of Siemens; FYSA is not affiliated with or
+endorsed by Siemens.
 
 ## Running from source
 
