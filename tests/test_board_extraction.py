@@ -148,12 +148,14 @@ def test_pin_path_crosses_series_resistor_and_omits_branch():
                                 pins=[("U1", "1"), ("U2", "1")])
 
 
-def test_pull_up_goes_to_the_named_voltage():
+@pytest.mark.parametrize(("net", "expected"), [("+1V8", 1.8), ("VCC", 2.5)])
+def test_pull_up_uses_named_voltage_or_explicitly_assumes_signal_swing(net, expected):
     b = routed()
-    b.part("R1", "1k", {"1": "CLK", "2": "+1V8"}, at=(10, 0))
-    t = topology_from_net(b.board(), ProjectFile(), "CLK")
+    b.part("R1", "1k", {"1": "CLK", "2": net}, at=(10, 0))
+    t = topology_from_net(b.board(), ProjectFile(sim_settings={"v_io": 2.5}), "CLK")
     rail = next(b for b in t.blocks if b.type == "driver" and b.p("data") == "quiet high")
-    assert rail.p("v_high_v") == pytest.approx(1.8)
+    assert rail.p("v_high_v") == pytest.approx(expected)
+    assert ("Pull-up supply assumed" in t.notes) == (net == "VCC")
     assert any("R1.b" in n and f"{rail.id}.out" in n for n in t.nets())
 
 

@@ -102,6 +102,25 @@ def test_sck_coupled_bundle_series_resistors_and_shunt(app, demo):
     assert pos["C1"][1] != pos["R1"][1] == pos["U2_1"][1]
 
 
+@pytest.mark.parametrize("net", ["SPI_SCK", "SPI_CS"])
+def test_open_pad_stubs_do_not_reverse_or_obscure_through_paths(app, demo, net):
+    topo = topology_from_selection(*demo, [net], aggressors=3, pads=True)
+    stubs = {b.id for b in topo.blocks if b.origin.get("pad") and b.origin.get("stub")}
+    assert stubs
+    connections = topo.wires.copy()
+    scene = SchematicScene()
+    scene.sync(topo)
+    _check_routes(scene)
+    # An open pad sometimes appears in the middle of a chain of wires
+    # sharing a node. Routing can never change which pin it is attached to.
+    if net == "SPI_SCK":
+        assert any(sum(f"{k}.a" in w for w in connections) == 2 for k in stubs)
+    auto_layout(topo)
+    scene.sync(topo)
+    assert topo.wires == connections
+    _check_routes(scene)
+
+
 def test_differential_legs_do_not_look_like_a_junction(app, demo):
     topo = topology_from_pair(*demo, "LINK_P", "LINK_N")
     scene = SchematicScene()

@@ -18,7 +18,8 @@ and each piece becomes a block:
   where several aggressors run beside it together, the **bundle** of three
   or more lines is one block of that many lines;
 * series parts and shunts are resistors, capacitors and inductors. Pull-ups
-  go to the voltage in the supply name when it can be read;
+  use the voltage in the supply name or, with a warning, the configured
+  signal swing when the rail has no voltage in its name;
 * the driver and receivers are the pins board mode picks (tagged roles,
   else IBIS outputs, else by designator): IBIS where the project assigns a
   file to the part (the pin's own model and package), else ideal from the
@@ -76,7 +77,7 @@ class _Builder:
         self.topo = Topology()
         self.node_pins: dict[str, list[str]] = defaultdict(list)
         self.notes: list[str] = []
-        self._supplies: dict[str, str | None] = {}
+        self._supplies: dict[str, str] = {}
         self.selected: frozenset[SegmentKey] = frozenset()
         self.split_all = False
         self.pads = False
@@ -286,23 +287,23 @@ class _Builder:
 
     # --- parts -------------------------------------------------------------------
 
-    def supply(self, net: str) -> str | None:
-        """A block holding supply *net* at the voltage in its name (an ideal
-        driver that never switches), or ``None`` where the name has none."""
+    def supply(self, net: str) -> str:
+        """Represent a supply by an editable, non-switching voltage source."""
         from fysa.netclass import rail_voltage
         if net not in self._supplies:
             volts = rail_voltage(net)
             if volts is None:
-                self.notes.append(f"{net}: no voltage in its name; parts to it go to ground")
-                self._supplies[net] = None
+                volts = self.s.v_io
+                self.notes.append(f"{net} has no voltage in its name. Pull-up supply assumed "
+                                  f"to match the signal swing ({volts:g} V). Check the high level.")
             else:
-                rail = self.topo.add_block("driver", params={
-                    "source": "ideal", "v_low_v": 0.0, "v_high_v": volts, "r_out_ohm": 0.001,
-                    "rise_ps": 1e6, "fall_ps": 1e6, "data": "quiet high"},
-                    block_id=self.unique(f"V_{net}"))
-                rail.origin.update(nets=[net])
-                self._supplies[net] = rail.id
                 self.notes.append(f"{net}: pull-up supply inferred as {volts:g} V")
+            rail = self.topo.add_block("driver", params={
+                "source": "ideal", "v_low_v": 0.0, "v_high_v": volts, "r_out_ohm": 0.001,
+                "rise_ps": 1e6, "fall_ps": 1e6, "data": "quiet high"},
+                block_id=self.unique(f"V_{net}"))
+            rail.origin.update(nets=[net])
+            self._supplies[net] = rail.id
         return self._supplies[net]
 
     def add_parts(self, nets: set[str], pin_node, supplies: bool = True, *,

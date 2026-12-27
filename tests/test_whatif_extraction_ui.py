@@ -146,6 +146,12 @@ def test_picked_copper_survives_edit_and_reopen(demo, tmp_path):
         assert len(win.result.cases) == 2
         for point in win.result.cases:
             assert matching_case(win.baseline, point) is win.baseline.cases[0]
+        win.corner_combo.setCurrentIndex(win.corner_combo.findData("min"))
+        win.run()
+        assert win.wait_idle()
+        assert win.baseline.cases[0].case.corner == "min"
+        assert win.topo.board_reference.setting("corner") == "typ"
+        assert all(matching_case(win.baseline, cr) for cr in win.result.cases)
         assert show_on_board(win.topo, [bid])
         other = win.topo.copy()
         other.board_key = "different board"

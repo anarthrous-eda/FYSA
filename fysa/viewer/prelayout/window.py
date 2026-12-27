@@ -1118,7 +1118,7 @@ class PrelayoutWindow(TitledWindow):
 
     def set_mode(self, mode: str) -> None:
         """Switch the presentation only. Returning to Draft keeps any pinned run."""
-        if mode == "Compare" and self.baseline is None:
+        if mode == "Compare" and (self.baseline is None or self._board_run_outdated()):
             if self.topo.board_reference is not None:
                 self.compare_board()
                 return
@@ -1145,6 +1145,13 @@ class PrelayoutWindow(TitledWindow):
 
     def _can_pin(self) -> bool:
         return self.result is not None and any(not cr.error for cr in self.result.cases)
+
+    def _board_run_outdated(self) -> bool:
+        """Manual pins stay fixed. Compare the board at B's engine and corner."""
+        return (self.baseline is not None and self.baseline.original_board
+                and self._baseline_topo is not None and self.topo.board_reference is not None
+                and any(self._baseline_topo.setting(k) != self.topo.setting(k)
+                        for k in ("engine", "corner")))
 
     def compare_board(self) -> None:
         """Recompute A from the saved circuit, even after editing or reopening B."""
@@ -1623,6 +1630,8 @@ class PrelayoutWindow(TitledWindow):
         self._running_gen = gen
         topo = self.topo.copy()
         self._thread = QThread(self)
+        if self.mode == "Compare" and self._board_run_outdated():
+            compare_board = True
         self._worker = _RunWorker(topo, gen, compare_board=compare_board)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)

@@ -50,7 +50,10 @@ appear together on the schematic. Other drivers use independent patterns.
 
 Choose **Review circuit** to see exactly which endpoints and passive parts came
 through. Read the assumptions and fix any wrong pin roles or missing models in
-Board before extraction. **Open in What-if** opens a separate copy. The PCB
+Board before extraction. Pull-ups use the voltage in the rail name. For rails
+such as VCC, FYSA flags the assumed signal swing. Check the supply driver's
+high level in What-if before relying on the results.
+**Open in What-if** opens a separate copy. The PCB
 stays unchanged. **Messages** keeps the extraction notes.
 
 1. Click an extracted block to highlight its original copper on an open board.
