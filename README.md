@@ -56,6 +56,11 @@ and whether your fast signals arrive cleanly and on time.
   eyes, TDR and exported S-parameters, and the return-path issue names the
   value. Above a slot's resonance, and for a split, it is an estimate: see
   [what it leaves out](docs/validation.md#plane-gaps-fysasimplanegappy).
+- **Solve in 3D**: a via, a pair's vias, a plane crossing or a footprint cut
+  out of the board and solved with openEMS (a separate program, downloaded on
+  request). Via and plane-crossing results replace the fast models in every
+  simulation until the board changes there: see
+  [how far to trust it](docs/solver-3d.md).
 - Bus skew and SPI round-trip timing, via-stub resonance, eye diagrams. Via
   impedance uses each via's real antipad, measured from the copper.
 - **Back-drilled vias**: a KiCad 10 via's back-drill is read from the board
@@ -206,6 +211,7 @@ tested on. The **Help** tab (`F1`) has every shortcut and what each tab does.
 | [Validation](docs/validation.md) | Every solver against exact results and published formulas, and a [measured microstrip](docs/validation.md#measured-microstrip-01---14-ghz-exampledesignsvalidation_fr4_microstrip); what each model leaves out |
 | [Similarity score](docs/validation.md#s-parameter-comparisons-fysavalidationsimilaritypy) | One number for how alike two sets of S-parameters are: `python -m fysa.validation.similarity a.s2p b.s2p` |
 | [Cross-check](docs/validation-crosscheck.md) | FYSA against independent free solvers: two 2D field solvers and openEMS in 3D, with every gap found |
+| [Solve in 3D](docs/solver-3d.md) | Vias, plane crossings and footprints with a 3D field solver: use, accuracy, run times and what it leaves out |
 | [openEMS trial](docs/3d-solver-trial.md) | What a 3D solver took to install, set up and run: effort, run times, licences |
 | [Open measured data](docs/open-measured-data.md) | The public measurements FYSA is compared with, the ones that were not usable, and what no open data covers |
 | Help tab (`F1`) | Shortcuts, mouse controls and every tab, in the app |

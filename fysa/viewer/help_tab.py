@@ -492,6 +492,22 @@ and up, HDMI 2.0) the eye is listed and not judged. Edit them in
 common mode through the pair: skew and asymmetry raise it. It is plotted and listed at
 Nyquist as information, and is not judged.</p>
 """),
+    ("Solve in 3D", """
+<p><b>Simulate &gt; Solve in 3D</b> cuts a via, a pair's two vias, a plane crossing or a
+part's footprint out of the board and solves it with openEMS, a separate field solver that
+FYSA downloads when you ask for it (64-bit Windows, 65 MB). Select a signal first.</p>
+<ul>
+<li>The preview shows the copper to be solved and the numbered ports, and the line below it
+a rough time.</li>
+<li>The solve runs in the background and can be stopped.</li>
+<li>The result is drawn beside FYSA's fast model, with a verdict on how alike they are.</li>
+<li>Results for vias and plane crossings then replace the fast model in every simulation,
+until the board changes there. <i>Use 3D results</i> on the Simulation tab turns them off.
+Footprint results are for viewing and Touchstone export only.</li>
+</ul>
+<p class='muted'>Checked against finer openEMS runs, not against measurements. A via-in-pad
+cannot be solved yet. <kbd>docs/solver-3d.md</kbd> lists what is left out.</p>
+"""),
     ("Result tiles and colours", """
 <p>Each results tab starts with a row of tiles: how many nets, pairs or channels were
 checked and how many passed, were flagged or failed. Green with &#10003; is a pass,
@@ -560,6 +576,8 @@ the stackup and widths of the loaded board.</p>
   channels</td></tr>
   <tr><td><kbd>FYSA.py sparams &lt;design&gt; out.s2p --net ... --port ...</kbd></td>
   <td>Touchstone export</td></tr>
+  <tr><td><kbd>FYSA.py solve3d &lt;design&gt; --net N [--solve 1]</kbd></td>
+  <td>List, or solve in 3D, a net's vias and plane crossings</td></tr>
   <tr><td><kbd>FYSA.py report &lt;design&gt; out.pdf --noise --si --channels</kbd></td>
   <td>The report</td></tr>
   <tr><td><kbd>FYSA.py whatif new|check|run|ibis ...</kbd></td><td>What-if mode: no

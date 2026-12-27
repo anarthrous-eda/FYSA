@@ -1348,6 +1348,15 @@ was the only model before.
   cavity model's job, for an aggressor's layer change).
 - A non-round antipad is read as the nearest edge on each layer.
 
+## 3D solves (`fysa/solver3d`)
+
+A via or plane crossing solved with *Simulate > Solve in 3D* replaces the
+models of this page's via and plane-gap sections. Against stored fine-mesh
+openEMS runs the error to 20 GHz is 0.01 to 0.03 (RMS, complex) at the Normal
+mesh, where the fast models give 0.07 to 0.34. The solver is the same on both
+sides and nothing has been measured: the table, the limits and what is left out
+are in [Solve in 3D](solver-3d.md).
+
 ## Via pads (`fysa/sim/viapad.py`, `fysa/solver2d/axisym.py`)
 
 A setting, *Via pad capacitance*, **off by default** (the reason is under
