@@ -14,7 +14,8 @@ the net clicked, without Qt:
   :mod:`fysa.sim.netgraph`: a reduced model, good to about 25 %.
 * **The path** from one end to the other, section by section
   (:func:`fysa.sim.tdr.path_sections`): the transmitter to the receiver
-  where the net has both, else the two pins furthest apart.
+  where the net has both, else out to the furthest pin
+  (:func:`fysa.sim.tdr.path_pins`, which the Impedance tab uses too).
 * **Reference copper**: the solver takes the neighbouring copper layers as
   solid planes. Here the board's real copper is laid under the trace, and the
   share of it with ground or supply copper on each of those layers is given,
@@ -38,7 +39,7 @@ from fysa.impedance import FAIL, PASS, UNCHECKED, WIDTH_ROUND
 from fysa.sim.loss import NP_TO_DB, dc_resistance
 from fysa.sim.models import ModelSet
 from fysa.sim.settings import SimSettings
-from fysa.sim.tdr import VIA, PathProfile, PathSection, path_sections
+from fysa.sim.tdr import VIA, PathProfile, PathSection, path_pins, path_sections, reach
 from fysa.solver2d.board_xsec import TraceImpedance, trace_impedance
 from fysa.targets import Target, net_targets
 from fysa.traces import Segment
@@ -265,49 +266,17 @@ class TraceProps:
 
 # --- the path ---------------------------------------------------------------------------
 
-def _far(adj: dict, start: str) -> dict[str, float]:
-    """Delay from *start* to every node its copper reaches."""
-    dist = {start: 0.0}
-    q = [(0.0, start)]
-    while q:
-        d, u = heapq.heappop(q)
-        if d > dist[u]:
-            continue
-        for v, w, _info in adj.get(u, ()):
-            if d + w < dist.get(v, math.inf):
-                dist[v] = d + w
-                heapq.heappush(q, (d + w, v))
-    return dist
-
-
-def _ends_of(board: Board, project, net: str, models: ModelSet, pins: dict, adj: dict
-             ) -> tuple[str, str] | None:
-    """The nodes the net's path runs between."""
-    from fysa.sim.channel import _ends
-    tx, rx = _ends(board, project, [net], models)
-    if tx and tx[0] != rx[0] and tx[0] in pins and rx[0] in pins:
-        a, b = pins[tx[0]], pins[rx[0]]
-        if a != b and b in _far(adj, a):
-            return a, b
-    first = [pins[tx[0]]] if tx and tx[0] in pins else []
-    nodes = list(dict.fromkeys([*first, *pins.values()]))
-    best: tuple[float, str, str] | None = None
-    for a in nodes[:60]:
-        dist = _far(adj, a)
-        for b in nodes:
-            if b != a and b in dist and (best is None or dist[b] > best[0]):
-                best = (dist[b], a, b)
-    if best is not None:
-        return best[1], best[2]
+def _open_ends(pins: dict, adj: dict) -> tuple[str, str] | None:
+    """The nodes a trace that joins no two pins runs between: from its pin,
+    if it has one, out to the furthest open end."""
     if not adj:
         return None
-    # One pin or none: out to the furthest open end.
-    if nodes:
-        start = nodes[0]
+    if pins:
+        start = next(iter(pins.values()))
     else:
-        dist = _far(adj, next(iter(adj)))
+        dist = reach(adj, next(iter(adj)))
         start = max(dist, key=lambda n: dist[n])
-    dist = _far(adj, start)
+    dist = reach(adj, start)
     end = max(dist, key=lambda n: dist[n])
     return (start, end) if end != start else None
 
@@ -320,10 +289,13 @@ def net_path(board: Board, project, net: str, models: ModelSet | None = None
     g = build_graph(board, [net])
     adj = _edges(board, g, net)
     pins = {k: n for k, n in g.pins.items() if n in adj}
-    ends = _ends_of(board, project, net, models or ModelSet(), pins, adj)
+    found = path_pins(board, project, net, models or ModelSet(), pins, adj)
+    ends = (pins[found[0]], pins[found[1]]) if found is not None else _open_ends(pins, adj)
     path = None
     if ends is not None:
         name_of = {n: f"{d}.{p}" for (d, p), n in reversed(list(pins.items()))}
+        if found is not None:
+            name_of |= {pins[k]: ".".join(k) for k in found}
         secs = path_sections(board, g, net, *ends)
         if secs:
             path = PathProfile(name=net, nets=(net,), is_pair=False,

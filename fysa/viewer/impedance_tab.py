@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtCore import QItemSelectionModel, QObject, Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -367,6 +367,9 @@ class ImpedanceTab(QWidget):
         self.views.addTab(pw, "Along the path")
         self.path_runner = BackgroundRun(_PathOwner(self))
         self._path_pending: tuple[str, ...] | None = None
+        #: The net a link from elsewhere asked for: its rows are picked once
+        #: the table has them.
+        self._wanted: str | None = None
 
         g = QGroupBox("Cross-section calculator")
         f = QFormLayout(g)
@@ -424,7 +427,7 @@ class ImpedanceTab(QWidget):
         if project is not None:
             self.project = project
         self.rows, self.checks, self.nets, self.zdiff = [], [], {}, {}
-        self.profile, self._profile_for = None, ()
+        self.profile, self._profile_for, self._wanted = None, (), None
         self.table.setRowCount(0)
         self.kpi.clear()
         self.path_plot.clear("Pick a row to see its net's impedance along the path.")
@@ -526,6 +529,8 @@ class ImpedanceTab(QWidget):
         t.resizeColumnsToContents()
         self._apply_filter()
         self.computed.emit()
+        if self._wanted is not None:
+            self._pick_rows(self._wanted)
         log.info("Impedance: %d rows from %d distinct cross-sections", len(rows),
                  len({(r.layer_id, r.width_mm) for r in rows}))
 
@@ -652,6 +657,7 @@ class ImpedanceTab(QWidget):
     def _on_pick(self) -> None:
         rows = self.table.selectionModel().selectedRows()
         if rows:
+            self._wanted = None
             it = self.table.item(rows[0].row(), 0)
             if it is not None:
                 self.netPicked.emit(it.text())
@@ -682,9 +688,35 @@ class ImpedanceTab(QWidget):
         self._start_path(nets)
 
     def open_path(self, net: str) -> None:
-        """*net*'s path in front, for a link from elsewhere."""
+        """*net*'s path in front and its rows picked, for a link from
+        elsewhere. The table is worked out first when it is empty."""
         self.views.setCurrentIndex(0)
         self.show_path(net)
+        self._wanted = net
+        if self.rows:
+            self._pick_rows(net)
+        else:
+            self.compute()
+
+    def _pick_rows(self, net: str) -> None:
+        """Select *net*'s rows and scroll to them, clearing the filters if
+        they hide them. The board's selection stays as it is."""
+        self._wanted = None
+        t = self.table
+        rows = [r for r in range(t.rowCount())
+                if (it := t.item(r, 0)) is not None and it.text() == net]
+        if any(t.isRowHidden(r) for r in rows):
+            self.filter_edit.clear()
+            self.col_filter.clear_all()
+        t.blockSignals(True)
+        t.clearSelection()
+        model, sel = t.model(), t.selectionModel()
+        for r in rows:
+            sel.select(model.index(r, 0), QItemSelectionModel.SelectionFlag.Select
+                       | QItemSelectionModel.SelectionFlag.Rows)
+        t.blockSignals(False)
+        if rows:
+            t.scrollTo(model.index(rows[0], 0), QTableWidget.ScrollHint.PositionAtCenter)
 
     def _start_path(self, nets: tuple[str, ...]) -> None:
         self._profile_for = nets
@@ -704,7 +736,7 @@ class ImpedanceTab(QWidget):
 
         self.profile = p
         if p is None:
-            self.path_plot.clear("This net has no active pin or connector to start from.")
+            self.path_plot.clear("This net has no routed pin to start from.")
             self.path_note.setText("")
             return
         if not p.sections:

@@ -13,7 +13,7 @@ from fysa import readiness as rd
 from fysa.accuracy import ESTIMATE, FIELD_SOLVER, impedance_accuracy
 from fysa.impedance import FAIL, PASS, UNCHECKED, evaluate, impedance_rows, net_checks, pair_zdiff
 from fysa.importers.netclasses import DesignClasses, pairs_by_name
-from fysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, ProjectFile
+from fysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, PinRole, ProjectFile
 from fysa.sim.channel import run_channels, simulate_channel
 from fysa.sim.netgraph import (
     ANTIPAD_ASSUMED,
@@ -341,6 +341,41 @@ def test_tdr_without_losses_reads_the_field_solved_impedance():
     p = net_path_profile(board, ProjectFile(), ["SIG"], settings=SimSettings(losses=False))
     z = trace_impedance(board.stackup, 1, 0.15).z0
     assert float(p.tdr_z[np.searchsorted(p.tdr_d, 25.0)]) == pytest.approx(z, rel=0.005)
+
+
+def test_path_of_a_net_that_ends_at_a_series_part():
+    d = DesignBuilder(stackup=four_layer_stackup())
+    d.part("U1", "IC", {"1": "A", "2": "A"}, at=(0, 0))
+    d.part("R1", "33R", {"1": "A", "2": "B"}, at=(20, 0))
+    d.part("R2", "33R", {"1": "B", "2": "C"}, at=(50, 0))
+    d.part("U2", "IC", {"1": "C"}, at=(80, 0))
+    d.track("A", (0, 0), (20, 0), width=0.15)
+    d.track("B", (21, 0), (50, 0), width=0.15)
+    d.track("C", (51, 0), (80, 0), width=0.15)
+    board = d.board()
+    receiver = ProjectFile(pin_roles=[PinRole("U2", "1", "receiver")])
+
+    def ends(net, project):
+        p = net_path_profile(board, project, [net])
+        assert p.sections and p.tdr_z.size
+        return p.tx, p.rx
+    # Out to the resistor, not to the driver's own second pin.
+    assert ends("A", ProjectFile())[1] == "R1.1"
+    assert set(ends("B", ProjectFile())) == {"R1.2", "R2.1"}      # no active part at all
+    assert ends("C", ProjectFile()) == ("U2.1", "R2.2")
+    assert ends("C", receiver) == ("R2.2", "U2.1")                # the signal arrives at U2
+
+
+def test_path_says_when_the_trace_stops_short_of_the_receiver():
+    d = DesignBuilder(stackup=four_layer_stackup())
+    d.part("U1", "IC", {"1": "SIG"}, at=(0, 0))
+    d.part("R1", "10k", {"1": "SIG", "2": "GND"}, at=(20, 0))
+    d.part("U2", "IC", {"1": "SIG"}, at=(80, 0))
+    d.track("SIG", (0, 0), (20, 0), width=0.15)
+    d.track("SIG", (60, 0), (80, 0), width=0.15)
+    p = net_path_profile(d.board(), ProjectFile(), ["SIG"], with_tdr=False)
+    assert (p.tx, p.rx) == ("U1.1", "R1.1") and p.length_mm == pytest.approx(20.0)
+    assert any("U2.1" in n for n in p.notes)
 
 
 def test_pair_profile_is_differential():
