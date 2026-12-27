@@ -12,6 +12,8 @@ measurements.
 * U3, an amplifier, feeds the converter's input through a filter (R1, C1). That
   trace, AIN, runs close beside SPI_SCK: the victim.
 * LINK_P / LINK_N is an LVDS pair from U1 to the connector J2.
+* STEPPED runs on its own from J4 to J5 on the top layer and changes width three
+  times, ending as wide as it started: 50, 70, 60 and 50 ohm.
 * U4 makes +3V3 from +5V, with decoupling capacitors, for the supply path.
 
 The net classes in the .kicad_pro carry the target impedances. The setup is
@@ -42,12 +44,15 @@ X0, Y0 = 100.0, 100.0                  # the board's top left corner on the shee
 BW, BH = 80.0, 50.0
 CU, PREPREG, CORE, MASK = 0.035, 0.12, 1.2, 0.01
 W50 = 0.2                              # 50 ohm over the 0.12 mm prepreg
+# STEPPED's widths, for 50, 70, 60 and 50 ohm, and the length of each. Longer than
+# the TDR's 35 ps edge blurs, so each shows as a level of its own.
+STEPS, STEP_MM = (0.19, 0.08, 0.125, 0.19), 12.0
 W_PAIR, GAP_PAIR = 0.15, 0.17          # 100 ohm differential
 W_POWER = 0.5
 VIA, DRILL, ANTIPAD = 0.6, 0.3, 0.25
 VICTIM_GAP = 0.2                       # AIN beside SPI_SCK
 NETS = ("GND", "+5V", "+3V3", "SPI_SCK_R", "SPI_SCK", "SPI_MOSI", "SPI_MISO", "SPI_CS",
-        "SENSE", "AMP_OUT", "AIN", "LINK_P", "LINK_N")
+        "SENSE", "AMP_OUT", "AIN", "LINK_P", "LINK_N", "STEPPED")
 NET_NO = {n: i for i, n in enumerate(NETS, 1)}
 CLASSES = {"SPI_50Z": ["SPI_*"], "LVDS_100Z_DIFF": ["LINK_*"], "ANALOG": ["SENSE", "AMP_OUT", "AIN"]}
 
@@ -131,6 +136,9 @@ def design() -> Board:
         Part("J2", "LVDS link", 76.0, 40.0, (3.0, 7.0, 4.0),
              [("1", "LINK_N", -1, -0.4, 1.4, 0.35), ("2", "LINK_P", -1, 0.4, 1.4, 0.35),
               ("3", "GND", -1, 2.4, 1.4, 0.8), ("4", "GND", -1, -2.4, 1.4, 0.8)]),
+        Part("J4", "Test pad", 10.0, 45.5, (2.0, 2.0, 1.0), [("1", "STEPPED", 0, 0, 1.4, 0.6)]),
+        Part("J5", "Test pad", 10.0 + len(STEPS) * STEP_MM, 45.5, (2.0, 2.0, 1.0),
+             [("1", "STEPPED", 0, 0, 1.4, 0.6)]),
         chip("R2", "33", 34.0, 21.0, "SPI_SCK_R", "SPI_SCK", upright=False),
         chip("R1", "1k", 38.0, 12.0, "AMP_OUT", "AIN", upright=True),
         chip("C1", "1nF", 58.0, 16.25, "GND", "AIN", upright=True),
@@ -181,6 +189,10 @@ def design() -> Board:
                        (73.4, 40 + h), (73.8, 40.4), (75, 40.4)], W_PAIR)
     b.track("LINK_N", [(26.4, 30), (26.4, 31), (x + h, 31.4), (x + h, 39 - h * 0.83), (x + 1 + h, 40 - h),
                        (73.4, 40 - h), (73.8, 39.6), (75, 39.6)], W_PAIR)
+
+    # Straight and on one layer: only the width changes.
+    for i, w in enumerate(STEPS):
+        b.track("STEPPED", [(10 + i * STEP_MM, 45.5), (10 + (i + 1) * STEP_MM, 45.5)], w)
     return b
 
 

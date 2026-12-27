@@ -41,7 +41,7 @@ and whether your fast signals arrive cleanly and on time.
   from the design's net classes (`50Z`, `90Z_Diff`) or set per class; each
   value with its typical accuracy; and a calculator that draws the
   cross-section's field (odd or even mode for a pair).
-- Impedance **along a net's path** with its **TDR**; the plot's cursor marks
+- Impedance **along a net's path**, surface pads included, with its **TDR**; the plot's cursor marks
   the position on the board.
 - **Trace properties** on the board: click a trace, or pick segments of it, for
   its impedance, capacitance, inductance, delay, resistance and loss, per unit

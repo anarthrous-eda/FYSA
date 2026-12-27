@@ -995,7 +995,9 @@ class ChannelTab(_SimTab):
         stretches = pair_stretches(w.board, c.nets[0], c.nets[1]) if c.kind == "pair" else []
         f = np.linspace(10e6, max(4 * c.data_rate, 10e9), 1000)
         try:
-            export_sparams(w.board, c.nets, ports, path, freqs=f, stretches=stretches)
+            export_sparams(w.board, c.nets, ports, path, freqs=f, stretches=stretches,
+                           settings=SimSettings.from_dict(
+                               w.project.sim_settings if w.project else None))
         except Exception as e:  # noqa: BLE001 - shown to the user
             self.notify(f"Export failed: {e}")
             return

@@ -337,10 +337,11 @@ def cmd_channel(board, project: ProjectFile, args) -> tuple[str, bool]:
     return "\n".join(lines), failed
 
 
-def cmd_sparams(board, args) -> str:
+def cmd_sparams(board, project: ProjectFile, args) -> str:
     import numpy as np
 
     from fysa.sim.channel import export_sparams, pair_stretches
+    from fysa.sim.settings import SimSettings
     ports = []
     for p in args.port:
         d, _, pin = p.rpartition(".")
@@ -350,7 +351,8 @@ def cmd_sparams(board, args) -> str:
     _attach_copper(board)
     stretches = pair_stretches(board, args.net[0], args.net[1]) if len(args.net) == 2 else []
     f = np.linspace(args.fmax / args.points, args.fmax, args.points)
-    net = export_sparams(board, args.net, ports, args.output, freqs=f, stretches=stretches)
+    net = export_sparams(board, args.net, ports, args.output, freqs=f, stretches=stretches,
+                         settings=SimSettings.from_dict(project.sim_settings))
     return f"Wrote {args.output} ({net.n_ports} ports, {len(f)} points to {eng(args.fmax, 'Hz')})"
 
 
@@ -369,7 +371,7 @@ def run(command: str, board, project: ProjectFile, args) -> tuple[str, bool, boo
         out, failed = cmd_channel(board, project, args)
         return out, args.save, failed
     if command == "sparams":
-        return cmd_sparams(board, args), False, False
+        return cmd_sparams(board, project, args), False, False
     raise ValueError(command)
 
 

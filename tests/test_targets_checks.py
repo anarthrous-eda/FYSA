@@ -13,7 +13,7 @@ from fysa import readiness as rd
 from fysa.accuracy import ESTIMATE, FIELD_SOLVER, impedance_accuracy
 from fysa.impedance import FAIL, PASS, UNCHECKED, evaluate, impedance_rows, net_checks, pair_zdiff
 from fysa.importers.netclasses import DesignClasses, pairs_by_name
-from fysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, ProjectFile
+from fysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, PinRole, ProjectFile
 from fysa.sim.channel import run_channels, simulate_channel
 from fysa.sim.netgraph import (
     ANTIPAD_ASSUMED,
@@ -316,10 +316,12 @@ def test_path_profile_and_tdr_of_a_width_step():
     board = step_board().board()
     p = net_path_profile(board, ProjectFile(), ["SIG"])
     assert p is not None and (p.tx, p.rx) == ("U1.1", "U2.1") and not p.is_pair
-    assert [round(s.length_mm) for s in p.sections] == [50, 30]
+    assert [s.kind for s in p.sections] == ["pad", "trace", "trace", "pad"]
+    assert [round(s.length_mm) for s in p.sections[1:3]] == [50, 30]
     z_narrow = trace_impedance(board.stackup, 1, 0.15).z0
     z_wide = trace_impedance(board.stackup, 1, 0.4).z0
-    assert [s.z for s in p.sections] == pytest.approx([z_narrow, z_wide])
+    assert [s.z for s in p.sections[1:3]] == pytest.approx([z_narrow, z_wide])
+    assert p.z_range == pytest.approx((z_wide, z_narrow))
     assert p.length_mm == pytest.approx(80.0)
 
     def tdr_at(d: float) -> float:
@@ -343,6 +345,41 @@ def test_tdr_without_losses_reads_the_field_solved_impedance():
     assert float(p.tdr_z[np.searchsorted(p.tdr_d, 25.0)]) == pytest.approx(z, rel=0.005)
 
 
+def test_path_of_a_net_that_ends_at_a_series_part():
+    d = DesignBuilder(stackup=four_layer_stackup())
+    d.part("U1", "IC", {"1": "A", "2": "A"}, at=(0, 0))
+    d.part("R1", "33R", {"1": "A", "2": "B"}, at=(20, 0))
+    d.part("R2", "33R", {"1": "B", "2": "C"}, at=(50, 0))
+    d.part("U2", "IC", {"1": "C"}, at=(80, 0))
+    d.track("A", (0, 0), (20, 0), width=0.15)
+    d.track("B", (21, 0), (50, 0), width=0.15)
+    d.track("C", (51, 0), (80, 0), width=0.15)
+    board = d.board()
+    receiver = ProjectFile(pin_roles=[PinRole("U2", "1", "receiver")])
+
+    def ends(net, project):
+        p = net_path_profile(board, project, [net])
+        assert p.sections and p.tdr_z.size
+        return p.tx, p.rx
+    # Out to the resistor, not to the driver's own second pin.
+    assert ends("A", ProjectFile())[1] == "R1.1"
+    assert set(ends("B", ProjectFile())) == {"R1.2", "R2.1"}      # no active part at all
+    assert ends("C", ProjectFile()) == ("U2.1", "R2.2")
+    assert ends("C", receiver) == ("R2.2", "U2.1")                # the signal arrives at U2
+
+
+def test_path_says_when_the_trace_stops_short_of_the_receiver():
+    d = DesignBuilder(stackup=four_layer_stackup())
+    d.part("U1", "IC", {"1": "SIG"}, at=(0, 0))
+    d.part("R1", "10k", {"1": "SIG", "2": "GND"}, at=(20, 0))
+    d.part("U2", "IC", {"1": "SIG"}, at=(80, 0))
+    d.track("SIG", (0, 0), (20, 0), width=0.15)
+    d.track("SIG", (60, 0), (80, 0), width=0.15)
+    p = net_path_profile(d.board(), ProjectFile(), ["SIG"], with_tdr=False)
+    assert (p.tx, p.rx) == ("U1.1", "R1.1") and p.length_mm == pytest.approx(20.0)
+    assert any("U2.1" in n for n in p.notes)
+
+
 def test_pair_profile_is_differential():
     board = pair_board().board()
     p = net_path_profile(board, ProjectFile(), ["LNK_P", "LNK_N"])
@@ -364,7 +401,8 @@ def test_path_follows_corners_and_vias():
     d.track("SIG", (10, 10), (20, 10), width=0.15, layer=32)
     d.pads[-1] = d.pads[-1].__class__(**{**{k: getattr(d.pads[-1], k) for k in
                                            d.pads[-1].__dataclass_fields__}, "layer_id": 32})
-    p = net_path_profile(d.board(), ProjectFile(), ["SIG"], with_tdr=False)
+    p = net_path_profile(d.board(), ProjectFile(), ["SIG"], with_tdr=False,
+                         settings=SimSettings(pads=False))
     assert p is not None and [s.kind for s in p.sections] == ["trace", "via", "trace"]
     # 15 mm along the first trace is 5 mm up the second leg of the corner.
     assert p.point_at(15.0)[:2] == pytest.approx((10.0, 5.0))
