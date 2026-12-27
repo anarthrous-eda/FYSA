@@ -336,6 +336,32 @@ def test_pads_are_capacitors_in_the_what_if_topology(reference_via):
     assert len([b for b in on.blocks if b.id.startswith("VIA")]) == 3
 
 
+def test_a_stub_with_a_pad_on_it_stays_a_line_in_the_what_if_topology():
+    """A stub is a length on its via block, which has nowhere to hang a pad:
+    with pads on, a stub that carries one is a line of its own, with the pad's
+    capacitor on its open end."""
+    from fysa.prelayout.from_board import net_topology
+    board = via_board(GAPS, PLANES, exit_layer=3)
+    proj = ProjectFile()
+    proj.set_pin_role("U1", "1", "driver")
+    proj.set_pin_role("U2", "1", "receiver")
+    off, _ = net_topology(board, proj, "SIG")
+    assert not [b for b in off.blocks if b.id.startswith("VIA_STUB")]
+    assert sum(float(b.p("stub_a_mm")) + float(b.p("stub_b_mm"))
+               for b in off.blocks if b.type == "via") > 0
+    proj.sim_settings = {"via_pads": True}
+    on, _ = net_topology(board, proj, "SIG")
+    stubs = [b for b in on.blocks if b.id.startswith("VIA_STUB")]
+    assert len(stubs) == 1
+    assert all(float(b.p("stub_a_mm")) == 0 and float(b.p("stub_b_mm")) == 0
+               for b in on.blocks if b.type == "via")
+    ends = {x for w in on.wires for x in w}
+    assert {f"{stubs[0].id}.a", f"{stubs[0].id}.b"} <= ends
+    caps = {b.id for b in on.blocks if b.id.startswith("C_VIA_PAD")}
+    assert any(f"{stubs[0].id}.b" in w and any(x.split(".")[0] in caps for x in w)
+               for w in on.wires)
+
+
 def test_like_pads_share_one_solve():
     viapad._solve.cache_clear()
     build_graph(via_board(GAPS, PLANES), ["SIG"], via_options=ViaOptions(pads=True))

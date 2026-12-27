@@ -220,7 +220,12 @@ def test_the_what_if_topology_gets_the_shortened_stub():
     proj.set_pin_role("U2", "1", "receiver")
 
     def stub_mm(topo) -> float:
-        return sum(float(b.p("length_mm")) for b in topo.blocks if b.id.startswith("VIA_STUB"))
+        # A stub is a length on its via block; one that is a line of its own
+        # (a via used on one layer only) is a VIA_STUB line.
+        return sum(float(b.p("length_mm")) for b in topo.blocks
+                   if b.id.startswith("VIA_STUB")) + sum(
+            float(b.p("stub_a_mm")) + float(b.p("stub_b_mm"))
+            for b in topo.blocks if b.type == "via")
 
     assert stub_mm(net_topology(board, proj, "SIG")[0]) == pytest.approx(3 * PITCH)
     proj.sim_settings = {"backdrill_nets": "SIG", "backdrill_stub_mm": 0.25}
