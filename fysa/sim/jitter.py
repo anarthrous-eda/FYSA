@@ -10,10 +10,12 @@ Sources
   the multipliers (14.069 at a BER of 1e-12).
 
 Neither document could be opened while this module was written (Keysight
-serves the paper behind a download form, the T11 report is sold), so the
-formulas below are *derived here* from the model those documents define, and
-``tests/test_jitter.py`` checks the derivation against direct numerical
-integration. Only the model and the convention are taken from them.
+serves only the paper's abstract without a download form: "The dual-Dirac
+model is a tool for quickly estimating total jitter defined at a low bit
+error ratio, TJ(BER)"; the T11 report is sold), so the formulas below are
+*derived here* from the model, and ``tests/test_jitter.py`` checks the
+derivation against direct numerical integration. Only the model's name and
+the convention are taken from the documents, from memory of them.
 
 The model
 ---------

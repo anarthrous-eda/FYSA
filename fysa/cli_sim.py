@@ -344,10 +344,12 @@ def cmd_channel(board, project: ProjectFile, args) -> tuple[str, bool]:
         lines.append(f"BER eye: random data ({jit}); no crosstalk, no clock recovery, no DFE "
                      "error propagation.")
         for c in stat:
-            j = c.jitter
+            j, se = c.jitter, c.stat_eye
+            if se is None:
+                continue
             lines.append(
-                f"  {c.name:<22} at BER {c.stat_eye.target_ber:g}: height "
-                f"{eng(c.stat_eye.height_v, 'V')}, width {c.stat_eye.width_ui:.3f} UI"
+                f"  {c.name:<22} at BER {se.target_ber:g}: height "
+                f"{eng(se.height_v, 'V')}, width {se.width_ui:.3f} UI"
                 + ("" if j is None else
                    f"; jitter RJ {j.rj_rms_ui:.4f} UI rms, DJ {j.dj_pp_ui:.3f} UI, "
                    f"TJ {j.tj_ui:.3f} UI" + ("" if j.fitted else " (no Gaussian tail to fit)"))

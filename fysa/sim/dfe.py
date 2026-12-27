@@ -17,15 +17,13 @@ the DFE; :func:`dfe_waveform` applies it bit by bit with its own decisions.
 Sources: the structure and "the DFE cancels the post-cursors, so its
 coefficients are set equal to them" are in Sanders, Resso and D'Ambrosia,
 "Channel compliance testing utilizing novel statistical eye methodology",
-DesignCon 2004 (read while this was written). Taps taken from the pulse
-response at the sampling instant, each held to a limit that is a share of
-the main cursor, is how IEEE 802.3 Annex 93A (channel operating margin)
-sets its reference DFE (``b(n)`` limited to ``b_max(n)``); the annex was
-not opened, the statement rests on the public COM reference code's
-description and is a description of method, not a number taken from it.
-Floating taps (a few taps placed on the largest cursors within a span
-rather than next to the main one) follow the same rule; where FYSA puts
-them (the largest remaining ``|p(t_s + k T)|``) is FYSA's own choice.
+DesignCon 2004 (read while this was written). A DFE whose coefficients
+have a limited range (``b_max``) is how the channel operating margin of
+IEEE 802.3 Annex 93A applies its reference DFE, per A. Ran, "Suggested
+changes to COM", IEEE P802.3bj, May 2013 (slides 2 and 8, read); the annex
+itself was not opened, and no number is taken from either. Giving the limit
+as a share of the main cursor, and placing floating taps on the largest
+remaining ``|p(t_s + k T)|`` within a span, are FYSA's own choices of form.
 
 What this leaves out: taps are set from the pulse response, not adapted
 on data (no LMS, no adaptation noise); the feedback is ideal (instant, a
@@ -137,7 +135,7 @@ def dfe_taps(pulse: np.ndarray, samples_per_ui: int, spec: DfeSpec, sample_index
 
 
 def dfe_pulse(pulse: np.ndarray, samples_per_ui: int, positions: Sequence[int],
-              taps: Sequence[float], sample_index: int) -> np.ndarray:
+              taps: Sequence[float] | np.ndarray, sample_index: int) -> np.ndarray:
     """The equalised pulse: each tap taken off for the UI centred on its
     cursor (module text). The box runs from ``samples_per_ui // 2`` samples
     before the cursor for ``samples_per_ui`` samples."""
@@ -222,26 +220,30 @@ def dfe_waveform(wave: np.ndarray, dfe: DfeResult, *, v_high: float = 1.0, v_low
     at the mid-level to decide ``a'_n``. A wrong decision is fed back like
     any other, so errors propagate as in a real DFE. With *bits* the true
     symbols are fed back instead (an ideal, error-free DFE): the result is
-    then exactly the superposition of the equalised pulse.
+    then exactly the superposition of the equalised pulse, and the decisions
+    are what slicing it gives.
 
     Decisions are 0 / 1 (int8), one per symbol the waveform has a sample for.
     """
     x = np.asarray(wave, dtype=float)
     spu = dfe.samples_per_ui
+    start = dfe.sample_index - spu // 2          # where symbol 0's feedback begins
     n_sym = max(0, (len(x) - dfe.sample_index - 1) // spu + 1) if len(x) > dfe.sample_index else 0
     mid = 0.5 * (v_high + v_low)
     taps = [float(d) for d in dfe.taps]
     pos = list(dfe.positions)
     if bits is not None:
-        dec = (np.asarray(bits)[:n_sym] != 0).astype(np.int8)
-        n_sym = len(dec)
-        levels = np.where(dec != 0, v_high, v_low)
-        fb = np.zeros(n_sym)
+        # Every symbol whose feedback reaches the waveform, sampled or not.
+        n_fb = min(len(bits), max(0, -(-(len(x) - start) // spu)))
+        levels = np.where(np.asarray(bits)[:n_fb] != 0, v_high, v_low)
+        fb = np.zeros(n_fb)
         for k, d in zip(pos, taps, strict=True):
-            if k < n_sym:
-                fb[k:] += d * levels[: n_sym - k]
+            if k < n_fb:
+                fb[k:] += d * levels[: n_fb - k]
+        n_sym = min(n_sym, n_fb)
+        dec = (x[dfe.sample_index::spu][:n_sym] - fb[:n_sym] > mid).astype(np.int8)
     else:
-        samples = x[dfe.sample_index::spu][:n_sym].tolist()
+        samples = [float(v) for v in x[dfe.sample_index::spu][:n_sym]]
         levels_l = [0.0] * n_sym
         dec_l = [0] * n_sym
         fb_l = [0.0] * n_sym
@@ -257,7 +259,6 @@ def dfe_waveform(wave: np.ndarray, dfe: DfeResult, *, v_high: float = 1.0, v_low
         dec = np.asarray(dec_l, dtype=np.int8)
         fb = np.asarray(fb_l)
     out = x.copy()
-    start = dfe.sample_index - spu // 2
     held = np.repeat(fb, spu)
     a, b = max(start, 0), min(start + len(held), len(out))
     if b > a:

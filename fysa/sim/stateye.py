@@ -43,10 +43,14 @@ Sources
   statistical treatment of the cursors. Not opened (IEEE paywall); cited for
   the method, no number is taken from it.
 * IBIS (I/O Buffer Information Specification) version 7, section 10
-  (algorithmic modelling interface), "statistical" simulation: the eye from
-  the impulse response by superposition, with jitter and noise applied to
-  it afterwards. Not opened while this was written; cited as the industry's
-  statement of the same flow, no number is taken from it.
+  (algorithmic modelling interface), "statistical" simulation. The
+  specification was not opened while this was written. MathWorks'
+  "Understanding IBIS-AMI simulations" and "Model jitter and noise" pages
+  (read) describe its flow: the statistical eye "is constructed based
+  solely on the impulse response of the channel and the principle of
+  superposition", and jitter and receiver noise are added in
+  post-processing. Cited as the industry's statement of the same flow; no
+  number is taken from it.
 
 What it leaves out
 ------------------
@@ -148,7 +152,8 @@ class StatEye:
     intervals from the eye's centre, about -1 to +1) and sliced at ``v[j]``
     (volts). ``contour`` is the eye at ``target_ber``; :meth:`contour_at`
     gives it at any other BER on the same time axis. ``sample_index`` is the
-    sample of the pulse response nearest the eye's centre.
+    sample of the pulse response nearest the eye's centre and
+    ``sample_indices`` the sample each row of ``ber`` was worked out at.
     """
     t_ui: np.ndarray
     v: np.ndarray
@@ -164,6 +169,7 @@ class StatEye:
     #: Pulse cursors that were convolved in, and aggressors.
     n_cursors: int = 0
     n_aggressors: int = 0
+    sample_indices: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0, int))
 
     @property
     def height_v(self) -> float:
@@ -516,7 +522,7 @@ def statistical_eye(pulse: np.ndarray, samples_per_ui: int, *, level: float = 0.
                    threshold_v=float(v[j_thr]), samples_per_ui=spu,
                    sample_index=int(round(rows[0] + centre * stride)), level=level,
                    noise_rms_v=noise_rms_v, jitter=spec, contour=contour,
-                   n_cursors=n_cursors, n_aggressors=len(agg))
+                   n_cursors=n_cursors, n_aggressors=len(agg), sample_indices=rows)
 
 
 def ber_contour(channel_result, ber: float | None = None) -> BerContour | None:
