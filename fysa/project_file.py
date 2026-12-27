@@ -114,6 +114,9 @@ class ProjectFile:
     targets: dict[str, Any] = field(default_factory=dict)
     # Checklist items the user dismissed (fysa.readiness gap ids); additive.
     dismissed_gaps: list[str] = field(default_factory=list)
+    # Memory interfaces (fysa.ddr_roles.DdrSetup.to_dict): controller, memories,
+    # standard and speed, net roles, device timing, pin delays; additive.
+    ddr: dict[str, Any] = field(default_factory=dict)
 
     # --- tags ----------------------------------------------------------------
 
@@ -162,6 +165,7 @@ class ProjectFile:
             "models": _models_rel(self.models, base),
             "targets": dict(self.targets),
             "dismissed_gaps": sorted(self.dismissed_gaps),
+            "ddr": dict(self.ddr),
         }
 
     def save(self, path: str | Path) -> None:
@@ -206,6 +210,7 @@ class ProjectFile:
             else {},
             dismissed_gaps=[str(g) for g in doc.get("dismissed_gaps") or ()
                             if isinstance(g, str)],
+            ddr=dict(doc.get("ddr") or {}) if isinstance(doc.get("ddr"), dict) else {},
         )
 
 

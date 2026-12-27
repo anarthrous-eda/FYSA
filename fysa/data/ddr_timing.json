@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "about": "Device timing parameters and layout rules for FYSA's DDR interface timing check (fysa/sim/ddr.py). Three tiers, kept apart: 'standards' holds device parameters QUOTED FROM A NAMED DATASHEET TABLE that was read (tier 1); 'layout_rules' holds vendor layout-guide rules, each for that vendor's controller (tier 2); 'fysa_guides' holds FYSA's own guide values (tier 3). A parameter that could not be read in a primary source is NOT here: it is listed under the standard's 'required_inputs' and must be typed in the project (ddr.interfaces.<controller>.params), and the Checklist says so. The JEDEC standards themselves (JESD79-3, JESD79-4, JESD209-4, JESD79-5) need a registration to download and were not read; the datasheets below reproduce their AC timing tables. Checked 27 Dec 2026 by web search. Verdicts made from these numbers are guidance, not compliance. Units: ps, V, bit/s, tCK (clock periods), UI (bit times).",
+  "standards": {
+    "ddr3": {
+      "label": "DDR3 SDRAM",
+      "tier": "datasheet",
+      "vddq_v": 1.5,
+      "base_slew_v_per_ns": 1.0,
+      "data_setup_level": "AC150",
+      "data_hold_level": "DC100",
+      "ca_setup_level": "AC175",
+      "ca_hold_level": "DC100",
+      "levels_mv": {"AC175": 175, "AC150": 150, "DC100": 100},
+      "speed_bins": {
+        "800": {
+          "data_rate_bps": 800e6, "tck_ps": 2500,
+          "tDQSQ_ps": 200, "tQH_tck": 0.38,
+          "tDS_base_ps": {"AC175": 75, "AC150": 125}, "tDH_base_ps": {"DC100": 150},
+          "tDQSS_tck": 0.25, "tDSS_tck": 0.2, "tDSH_tck": 0.2, "tDQSCK_ps": 400,
+          "tIS_base_ps": {"AC175": 200, "AC150": 350}, "tIH_base_ps": {"DC100": 275},
+          "tWLS_ps": 325, "tWLH_ps": 325, "tDIPW_ps": 600, "tIPW_ps": 900
+        },
+        "1066": {
+          "data_rate_bps": 1066.67e6, "tck_ps": 1875,
+          "tDQSQ_ps": 150, "tQH_tck": 0.38,
+          "tDS_base_ps": {"AC175": 25, "AC150": 75}, "tDH_base_ps": {"DC100": 100},
+          "tDQSS_tck": 0.25, "tDSS_tck": 0.2, "tDSH_tck": 0.2, "tDQSCK_ps": 300,
+          "tIS_base_ps": {"AC175": 125, "AC150": 275}, "tIH_base_ps": {"DC100": 200},
+          "tWLS_ps": 245, "tWLH_ps": 245, "tDIPW_ps": 490, "tIPW_ps": 780
+        },
+        "1333": {
+          "data_rate_bps": 1333.33e6, "tck_ps": 1500,
+          "tDQSQ_ps": 125, "tQH_tck": 0.38,
+          "tDS_base_ps": {"AC150": 30}, "tDH_base_ps": {"DC100": 65},
+          "tDQSS_tck": 0.25, "tDSS_tck": 0.2, "tDSH_tck": 0.2, "tDQSCK_ps": 255,
+          "tIS_base_ps": {"AC175": 65, "AC150": 190}, "tIH_base_ps": {"DC100": 140},
+          "tWLS_ps": 195, "tWLH_ps": 195, "tDIPW_ps": 400, "tIPW_ps": 620
+        },
+        "1600": {
+          "data_rate_bps": 1600e6, "tck_ps": 1250,
+          "tDQSQ_ps": 100, "tQH_tck": 0.38,
+          "tDS_base_ps": {"AC150": 10}, "tDH_base_ps": {"DC100": 45},
+          "tDQSS_tck": 0.27, "tDSS_tck": 0.18, "tDSH_tck": 0.18, "tDQSCK_ps": 225,
+          "tIS_base_ps": {"AC175": 45, "AC150": 170}, "tIH_base_ps": {"DC100": 120},
+          "tWLS_ps": 165, "tWLH_ps": 165, "tDIPW_ps": 360, "tIPW_ps": 560
+        }
+      },
+      "default_speed": "1600",
+      "required_inputs": [],
+      "basis": "Checked 27 Dec 2026. Every speed-bin number is quoted from Samsung's datasheet 'DDR3 SDRAM 240pin Unbuffered DIMM based on 4Gb A-die' (M378B1G73AH0 / M391B1G73AH0), Rev. 1.01, Dec. 2010, section 18 'Timing Parameters by Speed Grade', Table 19 'Timing Parameters by Speed Bin' (pages 28 to 30), which reproduces the JESD79-3 table: tDQSQ (max), tQH (min), tDS(base) AC175 and AC150, tDH(base) DC100, tDIPW, tDQSS (min/max, here as its magnitude), tDSS, tDSH, tDQSCK (magnitude), tIS(base) AC175, tIS(base) AC150 (printed as the AC175 value plus 150, 150, 125 and 125 ps), tIH(base) DC100, tIPW, tWLS, tWLH. The tIS / tIH rows agree with Micron's '2Gb: x4, x8, x16 DDR3 SDRAM' datasheet (Rev. G 2/09), Table 57 'Command and Address Setup and Hold Values Referenced at 1 V/ns - AC/DC-Based' (200/350/275, 125/275/200, 65/190/140, 45/170/120 ps), which also gives the 1 V/ns reference slew. Clock periods (2.5, 1.875, 1.5, 1.25 ns): Micron '1Gb: x4, x8, x16 DDR3 SDRAM' (Rev. L 03/13), Table 9. The AC175 / AC150 / DC100 levels in mV are the numbers in the row names. Not read and not here: the slew-rate derating tables (FYSA refers the base values to the Vref crossing instead, see docs/validation.md), DDR3-1866 and 2133, DDR3L's AC135 / DC90 levels. vddq_v 1.5 is the DDR3 supply (the existing ddr3_dq profile's swing)."
+    },
+    "ddr4": {
+      "label": "DDR4 SDRAM",
+      "tier": "user input",
+      "vddq_v": 1.2,
+      "speed_bins": {
+        "1600": {"data_rate_bps": 1600e6, "tck_ps": 1250},
+        "1866": {"data_rate_bps": 1866.67e6, "tck_ps": 1071},
+        "2133": {"data_rate_bps": 2133.33e6, "tck_ps": 937},
+        "2400": {"data_rate_bps": 2400e6, "tck_ps": 833},
+        "2666": {"data_rate_bps": 2666.67e6, "tck_ps": 750},
+        "2933": {"data_rate_bps": 2933.33e6, "tck_ps": 682},
+        "3200": {"data_rate_bps": 3200e6, "tck_ps": 625}
+      },
+      "default_speed": "2400",
+      "required_inputs": ["TdIVW_ui", "VdIVW_v", "tDQSQ_ui", "tQH_ui", "tDQSS_tck", "tIS_vref_ps", "tIH_vref_ps"],
+      "basis": "Checked 27 Dec 2026. Clock periods only: Micron '8Gb: x4, x8, x16 DDR4 SDRAM' (MT40A2G4 / MT40A1G8 / MT40A512M16, Rev. L 9/17), options list (1.071 ns DDR4-1866, 0.937 ns 2133, 0.833 ns 2400, 0.750 ns 2666, 0.682 ns 2933, 0.625 ns 3200; 1.25 ns for 1600 is 2 / 1600 Mb/s). NO DDR4 device timing parameter is built in: the receiver mask (TdIVW, VdIVW), tDQSQ, tQH, tDQSS and the address setup and hold could not be read in a primary source (the Micron and Samsung datasheets that hold them are longer than the reader used could open, and SK hynix's datasheets refer to JEDEC). They are required inputs; without them FYSA reports skews, eyes and strobe positions for DDR4 and no margin."
+    },
+    "lpddr4": {
+      "label": "LPDDR4 SDRAM",
+      "tier": "user input",
+      "vddq_v": 1.1,
+      "speed_bins": {},
+      "default_speed": "",
+      "required_inputs": ["data_rate_bps", "TdIVW_ui", "VdIVW_v", "tDQSQ_ui", "tQH_ui", "tDQSS_tck", "tIS_vref_ps", "tIH_vref_ps"],
+      "basis": "Checked 27 Dec 2026. Nothing from JESD209-4 was read, so nothing is built in: the data rate and every device parameter are required inputs. vddq_v 1.1 is the LPDDR4 supply name only and sets nothing but the default swing; FYSA's net-name patterns are for DDR3 and DDR4 names, so LPDDR4 roles usually need setting by hand."
+    },
+    "ddr5": {
+      "label": "DDR5 SDRAM",
+      "tier": "user input",
+      "vddq_v": 1.1,
+      "speed_bins": {},
+      "default_speed": "",
+      "required_inputs": ["data_rate_bps", "TdIVW_ui", "VdIVW_v", "tDQSQ_ui", "tQH_ui", "tDQSS_tck", "tIS_vref_ps", "tIH_vref_ps"],
+      "basis": "Checked 27 Dec 2026. Nothing from JESD79-5 was read, so nothing is built in. DDR5 receivers equalise (DFE), which FYSA's linear eye does not model: treat its DDR5 eyes as information only."
+    }
+  },
+  "layout_rules": {
+    "intel_agilex7m_ddr4_discrete": {
+      "label": "Intel Agilex 7 M-Series, DDR4 discrete",
+      "standards": ["ddr4"],
+      "includes_package": true,
+      "dq_minus_dqs_ps": [-3.5, 3.5],
+      "ck_minus_dqs_ps": [-85, 935],
+      "ck_minus_aca_ps": [-20, 20],
+      "aca_spread_ps": 20,
+      "dqs_pair_ps": 1,
+      "ck_pair_ps": 1,
+      "basis": "Read 27 Dec 2026: Intel 'External Memory Interfaces Agilex 7 M-Series FPGA IP User Guide' (document 772538, dated 4/01/2024), section 6.3.5.4 'Skew Matching Guidelines for DDR4 Discrete Configurations'. DQS to CLK: -85 ps < CLK - DQS < 935 ps; DQ to DQS within a byte: -3.5 ps < DQ - DQS < 3.5 ps; DQS to DQS# and CLK to CLK#: under 1 ps; CMD/ADDR/CTRL to CLK: -20 ps < CLK - CMD/ADDR/CTRL < 20 ps, and under 20 ps among each other. The guide asks for matching in picoseconds, package per-pin skew included."
+    },
+    "amd_ug863_ddr4": {
+      "label": "AMD Versal (UG863), DDR4",
+      "standards": ["ddr4"],
+      "includes_package": true,
+      "dq_minus_dqs_ps": [-100, 100],
+      "ck_minus_dqs_ps": [-149, 1796],
+      "basis": "Read 27 Dec 2026: AMD UG863 'Versal Adaptive SoC PCB Design User Guide' (revision 1.12, 2026-06-16), 'Required Memory Routing Guidelines for All Interfaces', item 11: each DDR4 DQ between -100 ps and +100 ps of its DQS; CK to DQS from -149 ps to +1796 ps per memory device. Item 1: include package delay in length matching (the midpoint of the minimum and maximum where both are given)."
+    },
+    "ti_am62_lpddr4": {
+      "label": "TI AM62x (SPRAD06C), LPDDR4",
+      "standards": ["lpddr4"],
+      "includes_package": true,
+      "dq_minus_dqs_ps": [-49, 150],
+      "dqs_pair_ps": 1.5,
+      "ck_minus_dqs_tck": [0, 3],
+      "basis": "Read 27 Dec 2026: TI SPRAD06C 'AM62x, AM62Lx DDR Board Design and Layout Guidelines' (revision C, March 2025), section 3.15 'Data Group Routing Specification', Table 3-7: LP4_DRS4 skew within a DQS pair 1.5 ps maximum; LP4_DRS5 skew between the DQS and its byte 150 ps maximum; LP4_DRS6 shortest DQ / DM against its DQS -49 ps minimum; LP4_DRS3 CK against each DQS between 0 and 3 tCK. The budgets run from the SoC die pad to the DRAM pin: SoC package delay included, DRAM package excluded. TI's companion guide SPRAD66 says this PHY has a per-bit deskew, on by default, which is why the byte rule is this loose."
+    },
+    "ti_keystone1_ddr3": {
+      "label": "TI KeyStone I (SPRABI1D), DDR3 write levelling",
+      "standards": ["ddr3"],
+      "includes_package": false,
+      "ck_minus_dqs_ps_by_speed": {"1333": [365, 2135], "1600": [325, 2175]},
+      "basis": "Read 27 Dec 2026: TI SPRABI1D 'DDR3 Design Requirements for KeyStone Devices' (revision D), section 6.3.1.9 'Write Leveling Limit Impact on Routing - KeyStone I': command (clock) delay less data (strobe) delay, with invert clock off, from about 365 to 2135 ps at DDR3-1333 and 325 to 2175 ps at DDR3-1600 (preliminary, 100 ps margin included; with invert clock on the windows are -385 to 1385 ps and -300 to 1610 ps). That controller's write levelling cannot bring the strobe to the clock outside the window."
+    },
+    "micron_tn4113": {
+      "label": "Micron TN-41-13 / TN-40-40 (point-to-point)",
+      "standards": ["ddr3", "ddr4"],
+      "includes_package": false,
+      "dq_minus_dqs_ps": [-10, 10],
+      "basis": "Read 27 Dec 2026: Micron TN-41-13 'DDR3 Point-to-Point Design Support' (Rev. B 08/13) and TN-40-40 'DDR4 Point-to-Point Design Guide' (Rev. H 08/2020), both in 'Propagation Delay': 'To match all traces within 10ps, traces must be held within a range of 1.5mm, 60 mils'; inner-layer delay about 6.5 ps/mm; 'A maximum value for delay through a via to consider is 20ps'. The notes call their 1 mm matching figure arbitrary, and say +/-0.5 mm is 1 % of a 625 ps bit. The +/-10 ps here is FYSA's reading of the 10 ps range as a rule; the notes give no DQS to CK figure."
+    }
+  },
+  "fysa_guides": {
+    "dq_dqs_skew_ps": {"ddr3": 15, "ddr4": 10},
+    "pair_skew_ps": 5,
+    "tx_rise_ps": {"ddr3": 120, "ddr4": 80},
+    "flyby_stub_share": 0.5,
+    "basis": "FYSA's own, not from a standard. dq_dqs_skew_ps and pair_skew_ps are the skew guides the ddr3_dq, ddr4_dq and ddr_clk profiles already carry (fysa/data/profiles.json); tx_rise_ps is those profiles' transmitter edge, used where a driving pin has no model. flyby_stub_share: a net to several memories is called fly-by when each memory's branch off the main route is shorter than this share of the distance along the route to the next memory's branch, and a tree otherwise."
+  }
+}

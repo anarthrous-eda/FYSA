@@ -14,7 +14,7 @@ A gap has a priority:
   matters;
 * ``low``: a refinement.
 
-Each analysis (impedance, coupling, noise, si, channels) is **ready** when
+Each analysis (impedance, coupling, noise, si, channels, ddr) is **ready** when
 it has no open high or medium gap. A gap the user has looked at and
 accepts can be dismissed (kept in the project file); it then stops counting.
 """
@@ -33,9 +33,10 @@ COUPLING = "coupling"
 NOISE = "noise"
 SI = "si"
 CHANNELS = "channels"
-ANALYSES = (IMPEDANCE, COUPLING, NOISE, SI, CHANNELS)
+DDR = "ddr"
+ANALYSES = (IMPEDANCE, COUPLING, NOISE, SI, CHANNELS, DDR)
 ANALYSIS_LABEL = {IMPEDANCE: "Impedance", COUPLING: "Coupling", NOISE: "Noise", SI: "SI",
-                  CHANNELS: "Channels"}
+                  CHANNELS: "Channels", DDR: "DDR"}
 
 #: Where to fix a gap: a tab of the main window.
 TAB_BOARD = "Board"
@@ -255,6 +256,10 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
             "plane-pair estimate.", (NOISE,), TAB_SIMULATION,
             "Attach a PDN Touchstone file on Simulation > Models if you have one from "
             "FYPA."))
+
+    # --- memory interfaces (none on a board without strobes) -------------------------
+    from fysa.ddr_roles import ddr_gaps
+    gaps += ddr_gaps(board, project, xnets)
 
     # --- variant ---------------------------------------------------------------------
     try:
