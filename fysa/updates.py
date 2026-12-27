@@ -20,6 +20,7 @@ update may be applied is :mod:`fysa.update_guard`.
 from __future__ import annotations
 
 import os
+import re
 import signal
 import sys
 from collections.abc import Sequence
@@ -161,6 +162,14 @@ def check(channel_key: str) -> Update | None:
     when that is up to date. Blocks on the network."""
     found = _find(_manager(channel_key))
     return found[1] if found else None
+
+
+def http_status(error: BaseException) -> int | None:
+    """The status GitHub answered with when that is why a check failed, or
+    ``None`` when it never answered. Velopack only says it in the message:
+    "Network error: Http error: http status: 404"."""
+    match = re.search(r"http status: (\d{3})\b", str(error))
+    return int(match[1]) if match else None
 
 
 class Progress(NamedTuple):

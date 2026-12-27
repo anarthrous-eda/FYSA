@@ -15,9 +15,10 @@ import logging
 from collections.abc import Callable
 
 import numpy as np
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QItemSelectionModel, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -105,12 +106,26 @@ class _Table:
         t.resizeColumnsToContents()
         self.apply_filter()
 
+    def selected_keys(self) -> list[str]:
+        """The keys of the selected rows that the filter shows."""
+        rows = sorted(i.row() for i in self.table.selectionModel().selectedRows())
+        items = [self.table.item(r, 0) for r in rows if not self.table.isRowHidden(r)]
+        return [it.data(Qt.ItemDataRole.UserRole + 1) for it in items if it is not None]
+
     def selected_key(self) -> str | None:
         rows = self.table.selectionModel().selectedRows()
         if not rows:
             return None
         it = self.table.item(rows[0].row(), 0)
         return None if it is None else it.data(Qt.ItemDataRole.UserRole + 1)
+
+    def select_keys(self, keys: list[str]) -> None:
+        flags = (QItemSelectionModel.SelectionFlag.Select
+                 | QItemSelectionModel.SelectionFlag.Rows)
+        self.table.clearSelection()
+        for r in range(self.table.rowCount()):
+            if self.table.item(r, 0).data(Qt.ItemDataRole.UserRole + 1) in keys:
+                self.table.selectionModel().select(self.table.model().index(r, 0), flags)
 
 
 class _SimTab(QWidget):
@@ -473,9 +488,16 @@ def _si_job(*, board, project, xnets, settings, models, names, progress):
                   progress=progress)
 
 
+def _accurate_job(*, board, project, xnets, settings, models, base, nets, corner, progress):
+    from fysa.sim.si_accurate import run_accurate_nets
+    return base, run_accurate_nets(board, project, xnets, nets, settings=settings,
+                                   models=models, corner=corner, progress=progress)
+
+
 SI_COLUMNS = ["Net", "Driver", "Z0 (Ω)", "Length (mm)", "Delay (ps)", "Overshoot (%)",
-              "Monotonic", "Series R (Ω)", "Overshoot with R (%)", "Eye height (V)"]
-SI_NUMERIC = (2, 3, 4, 5, 7, 8, 9)
+              "Monotonic", "Accurate overshoot (%)", "Accurate monotonic", "Series R (Ω)",
+              "Overshoot with R (%)", "Eye height (V)", "Accurate eye height (V)"]
+SI_NUMERIC = (2, 3, 4, 5, 7, 9, 10, 11, 12)
 BUS_COLUMNS = ["Bus", "Nets", "Skew (ps)", "Round-trip margin (ns)", "Detail"]
 STUB_COLUMNS = ["Net", "X (mm)", "Y (mm)", "Stub (mm)", "Resonance (GHz)"]
 
@@ -503,6 +525,9 @@ class SITab(_SimTab):
             wl.addLayout(tbl.bar(title))
             wl.addWidget(tbl.table)
             tables.addTab(w, title.split(",")[0])
+            if tbl is self.nets:
+                wl.addLayout(self._accurate_bar())
+        self.nets.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.nets.table.itemSelectionChanged.connect(self._on_pick)
         split.addWidget(tables)
         plots = QSplitter(Qt.Orientation.Horizontal)
@@ -513,6 +538,86 @@ class SITab(_SimTab):
         split.addWidget(plots)
         split.setSizes([300, 400])
         self.body.addWidget(split)
+
+    def _accurate_bar(self) -> QHBoxLayout:
+        from fysa.sim.si_accurate import CORNER_NAMES
+        hb = QHBoxLayout()
+        self.accurate_btn = QPushButton("Run Accurate")
+        self.accurate_btn.setToolTip(
+            "Run these nets again with their full IBIS tables, as What-if's Accurate engine "
+            "does. The linear result stays beside it; the Accurate one decides the verdict.")
+        self.accurate_btn.clicked.connect(self.run_accurate)
+        self.accurate_btn.setEnabled(False)
+        self.accurate_nets = QComboBox()
+        self.accurate_nets.addItem("Selected nets", "selected")
+        self.accurate_nets.addItem("Flagged nets", "flagged")
+        self.accurate_corner = QComboBox()
+        for key, name in CORNER_NAMES.items():
+            self.accurate_corner.addItem(name.capitalize(), key)
+        hb.addWidget(QLabel("Full IBIS tables:"))
+        hb.addWidget(self.accurate_nets)
+        hb.addWidget(QLabel("IBIS corner:"))
+        hb.addWidget(self.accurate_corner)
+        hb.addWidget(self.accurate_btn)
+        hb.addStretch(1)
+        return hb
+
+    def _refresh_accurate(self) -> None:
+        self.accurate_btn.setEnabled(not self.runner.busy and not self.stale
+                                     and self.result is not None and bool(self.result.nets))
+
+    def _start(self, fn, **kwargs) -> None:
+        super()._start(fn, **kwargs)
+        self._refresh_accurate()
+
+    def _on_finished(self) -> None:
+        super()._on_finished()
+        self._refresh_accurate()
+
+    def clear(self) -> None:
+        super().clear()
+        self._refresh_accurate()
+
+    def set_stale(self, stale: bool) -> None:
+        super().set_stale(stale)
+        self._refresh_accurate()
+
+    def run_accurate(self) -> None:
+        """The chosen nets of the last run, again with their full IBIS tables."""
+        w = self.main
+        if not self.ready() or w.xnets is None or self.result is None or self.stale:
+            self.notify("Run Check signal integrity first.")
+            return
+        if self.accurate_nets.currentData() == "flagged":
+            nets = [r for r in self.result.nets if r.flagged]
+            none = "No net is flagged."
+        else:
+            keys = self.nets.selected_keys()
+            nets = [r for r in self.result.nets if r.net in keys]
+            none = "Select one or more nets in the table first."
+        if not nets:
+            self.notify(none)
+            return
+        self._start(_accurate_job, board=w.board, project=w.project, xnets=w.xnets,
+                    settings=self.settings(), models=self.models(), base=self.result,
+                    nets=nets, corner=self.accurate_corner.currentData())
+
+    def _on_accurate(self, base, run) -> None:
+        if base is not self.result or self.stale:
+            self.status.setText("The setup changed during the Accurate run: run it again.")
+            return
+        for r in self.result.nets:
+            if r.net in run.nets:
+                r.accurate = run.nets[r.net]
+        keys = self.nets.selected_keys()
+        self._show_result()
+        self.nets.select_keys(keys)
+        text = f"Accurate: {len(run.nets)} net{'' if len(run.nets) == 1 else 's'} run."
+        if run.skipped:
+            text += f" {len(run.skipped)} not run: {'; '.join(run.skipped[:3])}" + (
+                f"; and {len(run.skipped) - 3} more" if len(run.skipped) > 3 else "") + "."
+        self.status.setText(plain(text))
+        self.computed.emit()
 
     def run(self) -> None:
         w = self.main
@@ -530,25 +635,39 @@ class SITab(_SimTab):
                     settings=self.settings(), models=self.models(), names=names)
 
     def _on_done(self, res) -> None:
+        if isinstance(res, tuple):
+            self._on_accurate(*res)
+            return
         self.result = res
+        self._show_result()
+        if self.nets.table.rowCount():
+            self.nets.table.selectRow(0)
+        self.computed.emit()
+
+    def _show_result(self) -> None:
+        """The tables, status line and tiles of the result held."""
+        res = self.result
         rows, keys = [], []
         if not res.nets:
             self.wave_plot.clear("No nets in this run.")
             self.eye_plot.clear("No nets in this run.")
         for r in res.nets:
             mono = all(q.monotonic for q in r.receivers)
+            acc_over, acc_mono, acc_eye = _accurate_items(r.accurate)
             rows.append([
-                _item(r.net, flag=r.flagged), _item(r.driver), _item(f"{r.z0:.1f}", r.z0),
+                _item(r.net, flag=r.needs_attention), _item(r.driver), _item(f"{r.z0:.1f}", r.z0),
                 _item(f"{r.length_mm:.1f}", r.length_mm),
                 _item(f"{r.delay_s * 1e12:.0f}", r.delay_s * 1e12),
                 _item(f"{r.worst_overshoot * 100:.1f}", r.worst_overshoot * 100),
                 _item("yes" if mono else "NO", flag=not mono),
+                acc_over, acc_mono,
                 _item(f"{r.suggested_r:g}" if r.suggested_r else "-", r.suggested_r or 0.0),
                 _item("-" if r.overshoot_terminated is None
                       else f"{r.overshoot_terminated * 100:.1f}",
                       (r.overshoot_terminated or 0.0) * 100),
                 _item("-" if r.eye is None else f"{r.eye.height_v:.3g}",
-                      r.eye.height_v if r.eye else 0.0)])
+                      r.eye.height_v if r.eye else 0.0),
+                acc_eye])
             keys.append(r.net)
         self.nets.fill(rows, keys)
         rows, keys = [], []
@@ -568,13 +687,11 @@ class SITab(_SimTab):
                          _item(f"{v.f_res_hz / 1e9:.1f}", v.f_res_hz / 1e9)])
             keys.append(str(i))
         self.stubs.fill(rows, keys)
-        flagged = sum(r.flagged for r in res.nets)
+        flagged = sum(r.needs_attention for r in res.nets)
         self.status.setText(
             plain(f"{len(res.nets)} nets ({flagged} flagged), {len(res.buses)} buses, "
             f"{len(res.stubs)} via stubs ({sum(v.flagged for v in res.stubs)} flagged)."
             + (f" {len(res.skipped)} skipped." if res.skipped else "")))
-        if self.nets.table.rowCount():
-            self.nets.table.selectRow(0)
         bus_flag = sum(b.flagged for b in res.buses)
         stub_flag = sum(v.flagged for v in res.stubs)
         self.kpi.set_tiles([
@@ -585,12 +702,11 @@ class SITab(_SimTab):
              bad_tone(bus_flag, len(res.buses))),
             (f"{stub_flag} / {len(res.stubs)}", "via stubs resonating in band",
              bad_tone(stub_flag, len(res.stubs)))])
-        self.computed.emit()
 
     def statuses(self) -> dict[str, str]:
         if self.result is None:
             return {}
-        return {r.net: ("WARN" if r.flagged else "PASS") for r in self.result.nets}
+        return {r.net: ("WARN" if r.needs_attention else "PASS") for r in self.result.nets}
 
     def _on_pick(self) -> None:
         key = self.nets.selected_key()
@@ -600,6 +716,7 @@ class SITab(_SimTab):
         if r is None:
             return
         self.netPicked.emit(r.nets[0])
+        from fysa.sim.si_accurate import CORNER_NAMES
         n = len(r.t) // 2
         t = r.t[:n] * 1e9
         waves = []
@@ -608,7 +725,13 @@ class SITab(_SimTab):
             if pin in r.waves_terminated:
                 waves.append(Trace(f"{pin} · {r.suggested_r:g} Ω series", t,
                                    r.waves_terminated[pin][:n], i, "--"))
-        metrics = [f"Overshoot {r.worst_overshoot * 100:.2f}%",
+        acc = r.accurate
+        if acc is not None:
+            corner = f"Accurate, {CORNER_NAMES[acc.corner]}"
+            for i, (pin, v) in enumerate(acc.waves.items(), start=len(r.waves)):
+                waves.append(Trace(f"{pin} · {corner}", acc.t * 1e9, v, i))
+        metrics = [f"Overshoot {r.worst_overshoot * 100:.2f}%"
+                   + ("" if acc is None else f" linear, {acc.worst_overshoot * 100:.2f}% Accurate"),
                    f"Flight time {eng(r.delay_s, 's')}"]
         if r.overshoot_terminated is not None:
             metrics.append(f"Terminated {r.overshoot_terminated * 100:.3g}%")
@@ -616,10 +739,29 @@ class SITab(_SimTab):
             metrics.append("Receiver clamp estimate enabled")
         self.wave_plot.set_traces(f"{r.net} · Rising edge from {r.driver}", waves,
                                   y_label="Receiver", unit="V", metrics=metrics)
-        if r.eye_wave.size:
+        if acc is not None and acc.eye_wave.size:
+            _draw_eye(self.eye_plot, acc.eye_wave, acc.eye_spu,
+                      f"{r.net} at the clock rate · {corner}", acc.eye)
+        elif r.eye_wave.size:
             _draw_eye(self.eye_plot, r.eye_wave, r.eye_spu, f"{r.net} at the clock rate", r.eye)
         else:
             self.eye_plot.clear("Eyes are drawn for the 20 nets with the most overshoot.")
+
+
+def _accurate_items(acc) -> list[QTableWidgetItem]:
+    """An Accurate run's cells in the nets table (dashes before one)."""
+    if acc is None:
+        return [_item("-", 0.0), _item("-"), _item("-", 0.0)]
+    from fysa.sim.si_accurate import CORNER_NAMES
+    over = acc.worst_overshoot * 100
+    cells = [_item(f"{over:.1f}", over, flag=acc.flagged),
+             _item("yes" if acc.monotonic else "NO", flag=not acc.monotonic),
+             _item("-" if acc.eye is None else f"{acc.eye.height_v:.3g}",
+                   acc.eye.height_v if acc.eye else 0.0)]
+    tip = "\n".join([f"Full IBIS tables, {CORNER_NAMES[acc.corner]} corner", *acc.notes])
+    for c in cells:
+        c.setToolTip(plain(tip))
+    return cells
 
 
 def _draw_eye(plot: PlotCanvas, wave: np.ndarray, spu: int, title: str, measured,

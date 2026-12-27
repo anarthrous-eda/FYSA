@@ -146,6 +146,11 @@ An installed copy updates itself through Velopack:
 `current` folder beside its `Update.exe`. Everything else, such as a source
 checkout or the zip, never contacts anything.
 
+The check isn't signed in, so it works only while the repository is public.
+GitHub answers 404 for a private one, and FYSA then says its releases aren't
+publicly available. Never put a GitHub token in the program to get round that:
+anyone with a copy could read it.
+
 Velopack force-closes **every** process running from the install folder when it
 applies an update. So FYSA hands over only when it is the only process of its
 install, nothing is running in it and its windows are saved and closed. It
