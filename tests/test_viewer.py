@@ -116,12 +116,16 @@ def test_click_tag_and_save(window, tmp_path):
     x0, y0, x1, y1 = window.copper.shapes[(1, "P1V_TRACE")].bounds
     window._on_canvas_click((x0 + x1) / 2, (y0 + y1) / 2)
     assert window.selected == "P1V_TRACE"
+    assert not window.canvas.highlights and not window.canvas.dim_others
+    assert window.canvas.selected_nets == {"P1V_TRACE"}
     window.tag_selected(TAG_AGGRESSOR)
     saved = ProjectFile.load(tmp_path / "Sandbox.fysa")
     assert saved.net_tags == {"P1V_TRACE": TAG_AGGRESSOR}
-    assert any("P1V_TRACE" in nets for nets, _ in window.canvas.highlights)
+    tags = window.canvas.highlights.copy()
+    assert any("P1V_TRACE" in nets for nets, _ in tags)
     window.clear_selection()
-    assert window.selected is None
+    assert window.selected is None and not window.canvas.selected_nets
+    assert window.canvas.highlights == tags
 
 
 def test_pin_role_marker(window, tmp_path):

@@ -116,7 +116,6 @@ from fysa.viewer.fypa_copies.theme import (
 from fysa.viewer.live_theme import add_theme_controls, switch_theme, sync_theme_controls, themed_style
 from fysa.viewer.plain_text import plain
 from fysa.viewer.prefs import (
-    DEFAULT_SELECTION_COLOUR,
     add_recent_design,
     load_tag_colour,
     save_tag_colour,
@@ -777,7 +776,7 @@ class FysaWindow(TitledWindow):
             "what you picked. Impedance deviation: every net against its target (run "
             "Impedance first). Crosstalk: each victim's worst coupled pair (run Coupling "
             "first). Verdict: the worst status any analysis gave each net. The legend on "
-            "the board names every colour; the selection stays highlighted on top.",
+            "the board names every colour. A dashed yellow outline marks selected copper.",
             self.colour_combo)
 
         side.addSpacing(8)
@@ -1527,6 +1526,7 @@ class FysaWindow(TitledWindow):
         self.copper = copper
         self.features = features
         self.selected = self.selected_net = None
+        self.selected_many = []
         self.selected_pin = None
         self.canvas.find_point = None
         self._refresh_title()
@@ -1976,15 +1976,12 @@ class FysaWindow(TitledWindow):
                 x = self._xnet(name)
                 if x is not None:
                     add_tag(frozenset(x.nets), tag)
-        sel = self._xnet(self.selected)
-        if self.selected_many:
-            nets = frozenset(n for name in self.selected_many
+        selected = frozenset(n for name in self.selection_names()
                              if (x := self._xnet(name)) is not None for n in x.nets)
-            hl.append((nets, DEFAULT_SELECTION_COLOUR))
-        elif sel is not None:
-            hl.append((frozenset(sel.nets), DEFAULT_SELECTION_COLOUR))
-        elif self.selected_net:
-            hl.append((frozenset({self.selected_net}), DEFAULT_SELECTION_COLOUR))
+        if not selected and self.selected_net:
+            # Power and ground planes have no extended signal.
+            selected = frozenset({self.selected_net})
+        self.canvas.set_selected_nets(selected)
         self.canvas.highlights = hl
         self.canvas.dim_others = bool(hl)
         self.canvas.base_colour = bc.NO_RESULT[0] if result is not None and result[0] else None
@@ -1993,21 +1990,13 @@ class FysaWindow(TitledWindow):
         self.canvas.tag_rows = [bk.KeyRow(key, label, "line", self._tag_colour(tag))
                                 for tag, (key, label) in _TAG_KEYS.items() if tag in tagged]
         self.canvas_controls.place()        # beside the key, whose width this can change
-        self._apply_features(hl)
+        self._apply_features()
         self.scene.update()
         self.canvas.update()
 
-    def _signal_nets(self, hl: list[tuple[frozenset[str], str]] | None = None) -> frozenset[str]:
-        """Nets of the selected and tagged signals (the Board Features
-        "signals" eye)."""
-        hl = self.canvas.highlights if hl is None else hl
-        out: set[str] = set()
-        for nets, _c in hl:
-            out |= nets
-        return frozenset(out)
-
-    def _apply_features(self, hl=None) -> None:
-        nets = self._signal_nets(hl)
+    def _apply_features(self) -> None:
+        # The Board Features "signals" eye follows both outlines and filled nets.
+        nets = self.canvas.selected_nets.union(*(group for group, _ in self.canvas.highlights))
         self.canvas.feature_draws = self.features_panel.draws(nets)
         self.canvas.text_draws = self.features_panel.text_draws(nets)
 

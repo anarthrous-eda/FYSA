@@ -12,7 +12,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QObject, Qt, QTimer  # noqa: E402
+from PySide6.QtCore import QObject, QPointF, Qt, QTimer  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -123,6 +123,25 @@ def test_run_gives_every_tab_results(demo):
     assert not w.run_btn.up_to_date
     QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton)
     assert [s.name for s in asked[1]] == ["SI"]
+
+
+def test_ground_plane_selection_preserves_tag_colours(demo):
+    c = demo.canvas
+    tags = c.highlights.copy()
+    assert tags and c.dim_others
+    # A clear patch of the board with only the two inner planes under the cursor.
+    pos = QPointF(*c.world_to_screen(110.0, -140.0)).toPoint()
+    QTest.mouseClick(c, Qt.MouseButton.LeftButton, pos=pos)
+    assert demo.selected_net == "GND" and demo.selected is None
+    assert c.highlights == tags and c.dim_others
+    assert c.selected_nets == {"GND"}
+    demo.clear_selection()
+    assert not c.selected_nets and c.highlights == tags
+
+    # Selecting two tagged signals outlines both sides of the series resistor too.
+    demo.select_many(["SPI_SCK", "SPI_MOSI"])
+    assert c.selected_nets == {"SPI_SCK", "SPI_SCK_R", "SPI_MOSI"}
+    assert c.highlights == tags
 
 
 def test_key_names_what_is_on_the_board_and_hides_it(demo):

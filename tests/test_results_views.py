@@ -200,13 +200,16 @@ def test_board_colour_modes(window):
     # The rest is one grey: a red layer would read as a failure.
     assert window.canvas.base_colour == bc.NO_RESULT[0]
     assert window.canvas.legend[-1] == bc.NO_RESULT
-    # The selection still shows on top of the result.
+    # Selection outlines leave the result colours intact.
+    colours = window.canvas.highlights.copy()
     window.select("P1V_TRACE")
-    assert window.canvas.highlights[-1][0] == frozenset({"P1V_TRACE"})
+    assert window.canvas.highlights == colours
+    assert window.canvas.selected_nets == {"P1V_TRACE"}
     window.set_colour_mode(bc.MODE_VERDICT)
-    fails = {n for nets, c in window.canvas.highlights[:-1]
+    fails = {n for nets, c in window.canvas.highlights
              if c == bc.STATUS_COLOUR["FAIL"] for n in nets}
-    assert "P1V_ARC" in fails and window.net_verdicts()["P1V_ARC"] == "FAIL"
+    assert {"P1V_TRACE", "P1V_ARC"} <= fails
+    assert window.net_verdicts()["P1V_ARC"] == "FAIL"
     window.set_colour_mode(bc.MODE_CROSSTALK)
     assert "Run coupling scan" in window.canvas.legend[0][1]
     window.set_colour_mode(bc.MODE_TAGS)

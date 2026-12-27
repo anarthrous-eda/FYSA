@@ -34,8 +34,11 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+import shapely
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPolygonF
+from PySide6.QtGui import (
+    QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF, QTransform,
+)
 
 from fysa.viewer.backdrop import Backdrop, link_program
 from fysa.viewer import board_key as bk
@@ -202,6 +205,8 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         self.visible_layers: set[int] = set()
         self.active_layer: int | None = None
         self.highlights: list[tuple[frozenset[str], str]] = []   # (nets, colour)
+        self.selected_nets: frozenset[str] = frozenset()
+        self._selection_paths: dict[int, QPainterPath] = {}
         #: Layers drawn faint (plane layers: a full sheet would hide the rest).
         self.faint_layers: set[int] = set()
         #: Per-layer opacity from the Physical layers transparency buttons
@@ -310,9 +315,32 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
 
     def set_copper(self, copper: BoardCopper | None, outline: list[tuple[float, float]]) -> None:
         self._copper = copper
+        self.set_selected_nets(frozenset())
         self._outline = (np.asarray(outline, dtype=np.float32).reshape(-1, 2)
                          if outline else np.zeros((0, 2), np.float32))
         self._pending_upload = True
+        self.update()
+
+    def set_selected_nets(self, nets: frozenset[str]) -> None:
+        """Keep the selected copper's boundaries in board mm across pans and zooms."""
+        if self.selected_nets == nets:
+            return
+        self.selected_nets = nets
+        self._selection_paths.clear()
+        if nets and self._copper is not None:
+            for lid in self._copper.layers:
+                shapes = [self._copper.shapes.get((lid, n)) for n in nets]
+                path = QPainterPath()
+                # Both the outer edges and the cutouts of each island, with no
+                # lines connecting separate rings or crossing the triangulation.
+                for ring in shapely.get_rings(shapely.get_parts(shapes)):
+                    points = shapely.get_coordinates(ring).tolist()
+                    path.moveTo(*points[0])
+                    for x, y in points[1:-1]:
+                        path.lineTo(x, y)
+                    path.closeSubpath()
+                if not path.isEmpty():
+                    self._selection_paths[lid] = path
         self.update()
 
     def has_board(self) -> bool:
@@ -610,16 +638,19 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         self.lit.flush()
         near, far = ("bottom", "top") if self.from_bottom else ("top", "bottom")
         if self.surface_draws:
-            self.lit.draw(self, self.mvp(), [*self.surface_draws, *self.body_draws[far],
-                                             *self.body_draws[near]])
+            self.lit.draw(self, self.mvp(), [*self.surface_draws, *self.body_draws[far]])
             self._begin_flat(GL)
             self._draw_realistic_highlights(GL)
         else:
             self.lit.draw(self, self.mvp(), self.body_draws[far])
             self._begin_flat(GL)
             self._paint_layers(GL)
-            self.lit.draw(self, self.mvp(), self.body_draws[near])
-            self._begin_flat(GL)
+        if self._selection_paths and not self.message:
+            GL.glBindVertexArray(0)
+            GL.glUseProgram(0)
+            self._paint_selection()
+        self.lit.draw(self, self.mvp(), self.body_draws[near])
+        self._begin_flat(GL)
         self._draw_segments(GL)
         self._draw_overlay(GL)
         self._draw_markers(GL)
@@ -643,8 +674,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         return self.layer_order[0 if self.from_bottom else -1]
 
     def _draw_realistic_highlights(self, GL) -> None:
-        """The selected and tagged copper of the face looked at, over the
-        realistic board but behind the parts standing on it."""
+        """The tags or results on the face of the realistic board in view."""
         lid = self.near_layer()
         if lid is None:
             return
@@ -745,6 +775,33 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
                 GL.glUniform1f(self._uni["z"], z)
                 for f, n in ranges:
                     GL.glDrawArrays(prim, f, n)
+
+    def _paint_selection(self) -> None:
+        """FYPA's dashed yellow selection, below bodies, picked segments and markers."""
+        # Project each layer's plane through the same camera as its copper.
+        # Map to pixels before stroking so dashes stay the same size at any zoom.
+        mvp = self.mvp()
+        w, h = self.width() / 2, self.height() / 2
+        viewport = QTransform(w, 0, 0, -h, w, h)
+        pen = QPen(QColor("#ffff00"), 2.0, Qt.PenStyle.DashLine)
+        pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+        pen.setCosmetic(True)
+        with QPainter(self.paint_device()) as p:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for lid, path in self._selection_paths.items():
+                if self.surface_draws:
+                    if lid != self.near_layer():
+                        continue
+                elif lid not in self.visible_layers or self.layer_opacity.get(lid, 1.0) <= 0:
+                    continue
+                z = self.layer_z.get(lid, 0.0) if self.mode == "3d" else 0.0
+                # Restrict (x, y, z, 1) -> (clip x, y, w) to the layer's fixed z.
+                plane = mvp[[0, 1, 3], :]
+                plane[:, 3] += z * plane[:, 2]
+                transform = QTransform(*plane[:, [0, 1, 3]].T.ravel().tolist()) * viewport
+                p.drawPath(transform.map(path))
 
     def _paint_texts(self) -> None:
         """Designators and silkscreen strings, drawn as text (2D only)."""

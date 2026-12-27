@@ -278,7 +278,6 @@ def save_recent_panel_expanded(expanded: bool) -> None:
 # colour blindness. The net lists also mark the tag in text, not colour only.
 DEFAULT_AGGRESSOR_COLOUR = "#ff8c1a"
 DEFAULT_VICTIM_COLOUR = "#4da6ff"
-DEFAULT_SELECTION_COLOUR = "#ffffff"
 _COLOUR_QS_KEYS = {"aggressor": "colours/aggressor", "victim": "colours/victim"}
 _COLOUR_DEFAULTS = {"aggressor": DEFAULT_AGGRESSOR_COLOUR, "victim": DEFAULT_VICTIM_COLOUR}
 
