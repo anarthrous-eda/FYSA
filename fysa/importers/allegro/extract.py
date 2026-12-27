@@ -30,9 +30,13 @@ What maps where:
   relief gaps are not drawn). The layer then reads as ordinary copper;
 * **parts** → :class:`RawPcbComponent` with ``Value``, ``DeviceType`` and
   ``PartNumber`` parameters where the board has them;
-* **stack-up**: the file's thicknesses and materials are not decoded yet, so
-  FYSA's default stack-up is used and the user edits
-  it on the Stackup tab;
+* **stack-up**: each layer's thickness and each dielectric's Dk and Df are
+  read from the file by :mod:`fysa.importers.allegro.stackup` (the decoder
+  package does not read them). A dielectric outside the outer copper layers
+  is taken as solder mask. When the records are missing, do not fit the
+  layout or are not plausible, FYSA's default stack-up is used instead and a
+  load note says so. Material names go in a load note; copper conductivity
+  is not used;
 * **board outline** and cut-outs.
 """
 from __future__ import annotations
@@ -46,6 +50,7 @@ from fysa.importers.altium.extract import (
     NO_POLYGON,
     STACK_PLY_COPPER,
     STACK_PLY_DIELECTRIC,
+    STACK_PLY_SOLDERMASK,
     ExtractedProject,
     Pt2D,
     RawArc,
@@ -82,9 +87,27 @@ ARC_ERROR_MM: float = 0.005
 DEFAULT_COPPER_MM: float = 0.035
 DEFAULT_BOARD_THICKNESS_MM: float = 1.6
 
-STACKUP_NOTE = ("Allegro board: the file's stack-up thicknesses and materials are not "
-                "read yet, so FYSA's default stack-up is used (1 oz copper, 1.6 mm "
-                "board). Check it on the Stackup tab.")
+#: Start of the load note of a board whose stack-up is FYSA's default, not the
+#: file's. :mod:`fysa.readiness` asks for the thicknesses when it sees it.
+STACKUP_DEFAULT_PREFIX = "Allegro board: FYSA's default stack-up is used"
+#: Start of a load note giving a reason to check a stack-up read from the file.
+STACKUP_CHECK_PREFIX = "Allegro stack-up to check: "
+
+
+def default_stackup_note(reason: str) -> str:
+    return (f"{STACKUP_DEFAULT_PREFIX} (1 oz copper, 1.6 mm board) because {reason}. "
+            "Check it on the Stackup tab.")
+
+
+def uses_default_stackup(load_notes) -> bool:
+    """True when the notes say the stack-up is FYSA's default."""
+    return any(n.startswith(STACKUP_DEFAULT_PREFIX) for n in load_notes)
+
+
+def stackup_cautions(load_notes) -> tuple[str, ...]:
+    """The reasons, if any, to check a stack-up that was read from the file."""
+    return tuple(n[len(STACKUP_CHECK_PREFIX):] for n in load_notes
+                 if n.startswith(STACKUP_CHECK_PREFIX))
 
 
 class AllegroImportError(ValueError):
@@ -199,6 +222,73 @@ def _stack_plies(stackup) -> tuple[RawStackPly, ...]:
     return tuple(out)
 
 
+def _weighted(plies, attr: str) -> float | None:
+    """Thickness-weighted mean of *attr* over the plies that store it (as the
+    KiCad importer folds a multi-ply gap)."""
+    known = [(getattr(p, attr), p.thickness_mm) for p in plies if getattr(p, attr) is not None]
+    total = sum(t for _, t in known)
+    return sum(v * t for v, t in known) / total if total > 0.0 else None
+
+
+def _file_stackup(board, stack) -> tuple[tuple[RawStackupLayer, ...], tuple[RawStackPly, ...]]:
+    """The per-copper-layer rows and the ply list of a stack-up read from the
+    file (:class:`fysa.importers.allegro.stackup.AllegroStackup`).
+
+    Dielectric plies are named ``Dielectric N`` by the gap they sit in, the
+    names the default stack-up uses, so thicknesses typed for a board before
+    FYSA read its stack-up still apply. A zero-thickness ply is left out."""
+    n = len(board.layers)
+    ids = [layer_id_of(i, n) for i in range(n)]
+    layers = [la for la in stack.layers if la.is_copper or la.thickness_mm > 0.0]
+    cu = [i for i, la in enumerate(layers) if la.is_copper]
+    plies: list[RawStackPly] = []
+    gaps: list[list[RawStackPly]] = [[] for _ in cu]
+
+    def mask(group, label: str) -> None:
+        for k, la in enumerate(group):
+            name = label if len(group) == 1 else f"{label} ({k + 1})"
+            plies.append(RawStackPly(name=name, kind=STACK_PLY_SOLDERMASK,
+                                     thickness_mm=la.thickness_mm, dk=la.dk, df=la.df))
+
+    mask(layers[:cu[0]], "Top Solder Mask")
+    for g, i in enumerate(cu):
+        la = layers[i]
+        plies.append(RawStackPly(
+            name=board.layers[g].name or f"ETCH{g + 1}", kind=STACK_PLY_COPPER,
+            thickness_mm=la.thickness_mm, layer_id=ids[g]))
+        if g + 1 == len(cu):
+            break
+        group = layers[i + 1:cu[g + 1]]
+        for k, d in enumerate(group):
+            name = f"Dielectric {g + 1}" if len(group) == 1 else f"Dielectric {g + 1} ({k + 1})"
+            ply = RawStackPly(name=name, kind=STACK_PLY_DIELECTRIC,
+                              thickness_mm=d.thickness_mm, dk=d.dk, df=d.df)
+            plies.append(ply)
+            gaps[g].append(ply)
+    mask(layers[cu[-1] + 1:], "Bottom Solder Mask")
+
+    rows = []
+    for g, i in enumerate(cu):
+        nxt = ids[g + 1] if g + 1 < n else 0
+        rows.append(RawStackupLayer(
+            layer_id=ids[g], name=board.layers[g].name or f"ETCH{g + 1}",
+            copper_thickness_mm=layers[i].thickness_mm,
+            dielectric_thickness_mm=sum(p.thickness_mm for p in gaps[g]) if nxt else 0.0,
+            next_layer_id=nxt, is_plane=False, plane_net_name=None, mech_enabled=True,
+            dielectric_dk=_weighted(gaps[g], "dk") if nxt else None,
+            dielectric_df=_weighted(gaps[g], "df") if nxt else None))
+    return tuple(rows), tuple(plies)
+
+
+def _file_stackup_notes(stack) -> list[str]:
+    materials = ", ".join(stack.dielectric_materials) or "none named"
+    notes = [f"Allegro board: stack-up read from the file ({len(stack.copper)} copper "
+             f"layers, {stack.total_thickness_mm:.3f} mm in all; dielectric materials: "
+             f"{materials})."]
+    notes.extend(f"{STACKUP_CHECK_PREFIX}{c}" for c in stack.cautions)
+    return notes
+
+
 class _PlaneRegions:
     """Which plane shapes a pad or via sits in. On a plane layer (split
     planes included) a pad joins the plane only inside a shape of its own
@@ -296,18 +386,33 @@ def extract_allegro_project(brd_path: str | Path) -> ExtractedProject:
     """Read an Allegro ``.brd`` into an :class:`ExtractedProject`."""
     import allegro_brd
 
+    from fysa.importers.allegro.stackup import StackupNotDecoded, read_stackup
+
     path = Path(brd_path)
     if not path.is_file():
         raise FileNotFoundError(f"Allegro board not found: {path}")
+    data = path.read_bytes()
     try:
-        board = allegro_brd.read_board(path)
+        brd = allegro_brd.read_brd(data)
+        board = allegro_brd.build_board(brd)
     except allegro_brd.AllegroError as e:
         raise AllegroImportError(str(e)) from e
-    return project_from_board(board, path)
+    stack: object
+    try:
+        stack = read_stackup(brd, data, len(board.layers))
+    except StackupNotDecoded as e:
+        log.info("Allegro stack-up not read: %s", e)
+        stack = str(e)
+    return project_from_board(board, path, stack)
 
 
-def project_from_board(board, path: Path) -> ExtractedProject:
-    """Adapt a decoded ``allegro_brd.model.Board`` (read from *path*)."""
+def project_from_board(board, path: Path, stack=None) -> ExtractedProject:
+    """Adapt a decoded ``allegro_brd.model.Board`` (read from *path*).
+
+    *stack* is the file's stack-up
+    (:class:`fysa.importers.allegro.stackup.AllegroStackup`), or the reason it
+    could not be read, or ``None`` when no read was tried; without a stack-up
+    FYSA's default is used."""
     n = len(board.layers)
     if n == 0:
         raise AllegroImportError("The Allegro board has no copper layers.")
@@ -318,7 +423,15 @@ def project_from_board(board, path: Path) -> ExtractedProject:
     lid = [layer_id_of(i, n) for i in range(n)]
     planes = {la.index for la in board.layers if la.is_plane}
     on_plane = _PlaneRegions(board, planes)
-    load_notes: list[str] = [STACKUP_NOTE]
+    if stack is None or isinstance(stack, str):
+        stackup = _default_stackup(board)
+        plies = _stack_plies(stackup)
+        load_notes: list[str] = [default_stackup_note(
+            f"the file's stack-up could not be read: {stack}" if stack
+            else "the file's stack-up was not read")]
+    else:
+        stackup, plies = _file_stackup(board, stack)
+        load_notes = _file_stackup_notes(stack)
     load_notes.extend(f"Allegro: {w}" for w in board.warnings)
 
     nets = tuple(RawNet(nt.name or f"Net_{nt.index + 1}") for nt in board.nets)
@@ -439,7 +552,6 @@ def project_from_board(board, path: Path) -> ExtractedProject:
     if not outline:
         load_notes.append("Allegro: the board has no closed outline.")
 
-    stackup = _default_stackup(board)
     log.info("Allegro extract: %d tracks, %d arcs, %d vias, %d regions, %d pads, "
              "%d parts, %d nets, %d copper layers (%d planes)",
              len(tracks), len(arcs), len(vias), len(regions), len(pads),
@@ -464,7 +576,7 @@ def project_from_board(board, path: Path) -> ExtractedProject:
         texts=(),
         npth_holes=tuple(npth),
         load_notes=tuple(load_notes),
-        stack_plies=_stack_plies(stackup),
+        stack_plies=plies,
     )
 
 

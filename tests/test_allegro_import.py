@@ -166,7 +166,7 @@ def test_public_board_with_planes():
     # Plane layers GND02 and GND05 (ids 2 and 5) carry copper regions.
     plane_ids = {r.layer_id for r in x.shape_based_regions}
     assert {2, 5} <= plane_ids
-    assert any("default stack-up" in n for n in x.load_notes)
+    assert any("stack-up read from the file" in n for n in x.load_notes)
 
 
 def test_public_newer_board_is_refused():

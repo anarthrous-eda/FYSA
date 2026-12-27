@@ -448,10 +448,16 @@ for a minimal example.
 
 FYSA opens a Cadence Allegro `.brd` (16.0 to 17.5) with no Allegro install,
 through [allegro-brd-decoder](https://github.com/anarthrous-eda/allegro-brd-decoder).
-The board's layer thicknesses and materials are not read yet: it opens with a
-default stackup (1 oz copper, 1.6 mm), so type the real one on the *Stackup*
-tab before you trust an impedance; the Checklist keeps the item open until you
-do. There is no schematic. Newer (18.0+) and older (pre-16.0) files are refused
+The layer thicknesses and each dielectric's Dk and Df are read from the file
+(thickness and Dk checked against Cadence's own report for one 16.6 and one
+17.2 board; Df has no such reference, and other versions are read the same way
+with the Checklist asking you to confirm them). The values
+are whatever the designer typed into Allegro's cross-section, which is often
+left at its defaults, so compare the *Stackup* tab with the fabricator's
+drawing. If the stackup cannot be read the board opens with a default one
+(1 oz copper, 1.6 mm) and the Checklist keeps the item open until you type the
+real one. See [docs/allegro-stackup-notes.md](docs/allegro-stackup-notes.md).
+There is no schematic. Newer (18.0+) and older (pre-16.0) files are refused
 by name. Not affiliated with or endorsed by Cadence. Allegro is a trademark of
 Cadence Design Systems.
 

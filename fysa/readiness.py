@@ -92,17 +92,27 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
 
     # --- stackup -------------------------------------------------------------------
     from fysa.importers.altium.extract import STACK_PLY_COPPER
+    from fysa.importers.allegro.extract import stackup_cautions, uses_default_stackup
     from fysa.importers.design_source import ALLEGRO
     typed = {name for name, o in board.stackup_overrides.items() if "thickness_mm" in o}
     default_h = [p.name for p in st.plies if p.kind != STACK_PLY_COPPER and p.name not in typed]
-    if board.kind == ALLEGRO and default_h:
+    notes = board.extract.load_notes if board.kind == ALLEGRO else ()
+    if board.kind == ALLEGRO and default_h and uses_default_stackup(notes):
         gaps.append(Gap(
             "stackup-thickness", HIGH, "Layer thicknesses not read from the Allegro board",
-            "FYSA does not read an Allegro file's stackup, so these layers have a default "
+            "FYSA could not read this Allegro file's stackup, so these layers have a default "
             "thickness (a 1.6 mm board, evenly divided, with 1 oz copper). Impedance and "
             "coupling depend directly on the height over the reference plane.",
             ANALYSES, TAB_STACKUP, "Type each layer's thickness from the fabricator's "
             "stackup.", _few(default_h)))
+    cautions = stackup_cautions(notes)
+    if cautions:
+        gaps.append(Gap(
+            "stackup-check", MEDIUM, "Check the stackup read from the Allegro board",
+            "FYSA read the layer thicknesses, Dk and Df from the Allegro file, but: "
+            + " Also: ".join(cautions),
+            ANALYSES, TAB_STACKUP, "Compare the Stackup tab with the fabricator's stackup "
+            "drawing and correct what differs."))
     from fysa.importers.design_source import IPC2581
     from fysa.importers.ipc2581.extract import STACKUP_DEFAULT_NOTE
     if board.kind == IPC2581 and default_h and any(
