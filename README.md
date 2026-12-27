@@ -74,6 +74,15 @@ and whether your fast signals arrive cleanly and on time.
   a pass / warning / fail
   **verdict** against an interface profile (USB, PCIe, DDR, HDMI, LVDS, MIPI
   and others, as guide values); Touchstone S-parameter export.
+- **DDR memory interfaces** (a first version, from the command line): the
+  clock, address and byte-lane nets grouped from their names; flight times
+  and skews from the field-solved delays (data to strobe, strobe to clock,
+  address to clock, fly-by stubs) in picoseconds and as a share of the bit
+  time; each data eye at the memory and at the controller; where the strobe
+  sits against it; and setup and hold margins as routed, with the strobe
+  centred, and per bit. DDR3 device timing is quoted from a datasheet table;
+  DDR4's is typed in. Guidance, not compliance
+  ([what it rests on](docs/validation.md#ddr-memory-interface-timing-fysasimddrpy-fysaddr_rolespy)).
 - A design report (HTML or PDF), usable in CI.
 
 **Finding your way**
@@ -521,11 +530,12 @@ python FYSA.py coupling  YourBoard.PrjPcb            # coupling scan and return 
 python FYSA.py noise     YourBoard.PrjPcb            # crosstalk + supply noise per victim; --pdn FILE
 python FYSA.py si        YourBoard.PrjPcb            # reflections, termination, timing, via stubs
 python FYSA.py channel   YourBoard.PrjPcb            # differential pairs and channel eyes
+python FYSA.py ddr       YourBoard.PrjPcb            # DDR interface timing: skews, eyes, strobe position, margins
 python FYSA.py sparams   YourBoard.PrjPcb out.s2p --net N --port U1.1 --port U2.1
-python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels
+python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels --ddr
 ```
 
-`impedance`, `coupling`, `noise`, `si`, `channel`, `gaps` and `path` take
+`impedance`, `coupling`, `noise`, `si`, `channel`, `ddr`, `gaps` and `path` take
 `--json`: the whole result as one JSON document on standard output, with the
 settings and assumptions it rests on (progress goes to standard error). With
 `--fail-exit` they exit with status 1 when something fails or is flagged, as
@@ -536,6 +546,23 @@ report's numbers and writes no report:
 python FYSA.py gaps    YourBoard.PrjPcb --for channels --fail-exit   # is the setup complete?
 python FYSA.py channel YourBoard.PrjPcb --json --fail-exit > channels.json
 ```
+
+`ddr` finds a memory interface from its net names; check what it found and
+correct it, then keep the setup in the project:
+
+```sh
+python FYSA.py ddr YourBoard.PrjPcb --roles                  # the grouping it found
+python FYSA.py ddr YourBoard.PrjPcb --controller U1 --standard ddr3 --speed 1600 \
+    --odt memory=60 --odt controller=60 --role TP_CLK=none --confirm --save
+python FYSA.py ddr YourBoard.PrjPcb --pin-delays U1=u1_pins.csv --save   # package delays: pin, ps
+python FYSA.py ddr YourBoard.PrjPcb --json | jq '.interfaces[0].lanes[0].write.strobe'
+```
+
+DDR4 device timing is not built in (it could not be read in a primary
+source): type the memory datasheet's values with `--param TdIVW_ui=...`, as
+the Checklist asks. `--training write_levelling=yes` and its siblings say what
+your controller's training does; FYSA simulates none of it and reports each
+margin as routed, with the strobe centred, and per bit.
 
 `--set name=value` changes a simulation setting for one run (for example
 `--set clock_hz=25e6`); `--save` keeps it in the project. A lone Altium
@@ -549,7 +576,7 @@ because Windows would sign in to that computer with your account. Add
 ## Project file and cache
 
 Everything you set up - tags, rules, settings, models, stackup overrides,
-class targets and profiles, dismissed checklist items, scenarios - is saved on every change in a small `<design>.fysa` JSON file
+class targets and profiles, dismissed checklist items, scenarios, the memory interface setup - is saved on every change in a small `<design>.fysa` JSON file
 beside the design. It never modifies the design's own files.
 
 *File > Save Project As…* writes the setup to a `.fysa` of your choosing and

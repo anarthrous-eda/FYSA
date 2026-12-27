@@ -1019,6 +1019,248 @@ not judged), and every return-loss figure, none of which is a standard's.
   (fail beyond a limit, warning within 10 % of it or with the impedance
   outside its window, and with no profile a failure only on a closed eye).
 
+## DDR memory interface timing (`fysa/sim/ddr.py`, `fysa/ddr_roles.py`)
+
+`FYSA.py ddr` groups a memory interface's nets into roles, times each group
+from the board, simulates the data eyes and says where each lane's strobe
+sits against them. It is a **first version and a guide, not a compliance
+tool**: it has no model of the controller or the memory beyond IBIS, and it
+does not simulate training.
+
+**What is computed, and from what**
+
+- **Roles** (`fysa/ddr_roles.py`): clock pair, address / command / control,
+  and per byte lane the data, mask and strobe pair, from net names and net
+  classes, between a controller and its memories. The names that must and
+  must not match are in `tests/test_ddr.py` (53 DDR3 and DDR4 names in
+  Xilinx, NXP, TI, Intel, ST and JEDEC ball-name styles; 24 other names such
+  as `SD_D0`, `HDMI_D0_P`, `DQS_EN`, `CLKOUT`). A bare name (`A3`, `CK#`,
+  `WE`) counts only when the net joins the controller to a memory that the
+  strobes identified. Everything recognised is listed on the Checklist as an
+  assumption until it is confirmed; `--role`, `--controller`, `--memory`
+  correct it.
+  The Checklist shows a DDR tile only while some DDR item (open or
+  dismissed) is listed; a board with no memory interface has none.
+- **Flight times** are the shortest path from the controller's pin to each
+  memory's pin, with the field-solved delay of each section and the via
+  barrels: the same `path_delays` the SI tab's bus skew uses. On the
+  synthetic board (`tests/ddr_board.py`, straight traces of known length)
+  every skew equals the constructed length difference times the solved delay
+  to 0.1 % (`test_skews_are_the_length_differences_times_the_solved_delay`).
+- **Fly-by or tree.** On a net to several memories, each memory's branch off
+  the route to the farthest one is (d(c, m) + d(m, far) - d(c, far)) / 2, the
+  identity for distances in a tree. The net is called fly-by when each branch
+  is shorter than half the distance along the route to the next memory's
+  branch, a tree otherwise. That threshold is **FYSA's own**. The test board's
+  0.8 mm stub is found to 0.01 mm, and a tee with two equal 10 mm branches
+  is a tree (`test_a_tee_is_a_tree_not_fly_by`).
+- **Package delay** is added per pin when the project has a pin delay table
+  (`--pin-delays U1=file.csv`: pin, picoseconds; the mean where a minimum and
+  a maximum are given, as AMD's UG863 asks), or the part's IBIS file gives
+  the pin its own `L_pin` and `C_pin`: sqrt(L C), the delay of a lossless
+  line with that total inductance and capacitance (Pozar, *Microwave
+  Engineering*, 4th ed., section 2.1, v = 1 / sqrt(LC)). 2 nH and 0.5 pF
+  give 31.6 ps (`test_package_delay_from_an_ibis_pin`). The file's
+  `[Package]` default is the same for every pin and is not used. Why it
+  matters: Intel, AMD and TI all write their skew rules from the die and ask
+  for the package delay to be included (sources below), and TI's SPRAD66
+  tabulates DQ package delays of about 25 to 46 ps for its SoCs, several
+  times Intel's ±3.5 ps byte rule. Without package delays every skew here is
+  pad to pad, and the Checklist says so.
+- **Eyes** reuse the simulation engine: each data net from its driver (IBIS
+  where the part has a file, else the default output resistance with FYSA's
+  guide edge) to its receiver, with on-die termination as a resistance at the
+  receiving pin when one is set, and the lane's other nets coupled to it as
+  the noise simulation couples aggressors. A PRBS7 at the data rate gives the
+  eye's height and width. Crosstalk is the peak distortion of the other
+  nets' bits (the sum of the magnitudes of their cursors, Casper et al. as in
+  `fysa/sim/eye.py`) at the sampling instant, and at the crossing, where it
+  is turned into time through the data edge's own slope (a first-order
+  conversion, **FYSA's own estimate**).
+- **The strobe's position** is the strobe pair's crossing, each leg through
+  its own net with a clock pattern, half a unit interval on, less the centre
+  of the data eye (midway between its crossings, as the eye drawing centres
+  it). Positive: the strobe is late. It assumes ideal launches: on a write
+  the controller puts the strobe's edge in the middle of the bit; on a read
+  the memory launches strobe and data together and the controller delays the
+  strobe by half a unit interval. Checked against known answers: on a lane of
+  equal nets with driver and termination equal to the line's impedance the
+  strobe is within 0.3 ps of the eye's centre, the eye is half the swing high
+  within 3 % and more than 0.995 UI wide, and with the lane's other nets
+  beside it the strobe stays within 1 ps
+  (`test_a_matched_lane_puts_the_strobe_in_the_middle_of_the_eye`). A data
+  net 2 mm longer than its neighbours (11.4 ps of flight) moves the strobe
+  12.9 ps against its eye on the unterminated board, within the 3 ps the
+  test allows (`test_eyes_and_strobe_position`). On that unterminated board
+  the strobe sits 10.8 ps late on a lane of equal lengths, because a clock
+  pattern's reflections repeat every bit and a data pattern's do not; with
+  50 Ω termination it is 2.3 ps
+  (`test_odt_terminates_and_closer_traces_couple_more`, which also has the
+  crosstalk grow from 13 mV at 1 mm pitch to 227 mV at 0.35 mm).
+
+**Margins**
+
+For each lane and direction FYSA finds the range of strobe positions in which
+every data net is valid (`composite_window`): bit *i* is valid while the
+strobe is at least a setup requirement after its eye opens and a hold
+requirement before it closes. The margin is then given three ways, because
+what the controller's training does differs:
+
+| Figure | Meaning | Training it assumes |
+|---|---|---|
+| Setup, hold *as routed* | With the strobe where the board puts it | None |
+| *Centred* | Each side, with the strobe moved to the middle of the range | The controller centres the strobe on the lane (write or read centring) |
+| *Per bit* | Each side, were every bit centred on its own | The controller deskews each bit |
+
+A lane-wide error (strobe early or late against all its data) is in the
+first figure only. **The spread between the data nets of one lane stays in
+the second**: moving the strobe cannot take it out. A check fails when the
+centred figure is negative (the per-bit one, if the project says the
+controller deskews), and warns when only the as-routed figure is.
+
+Strobe to clock at each memory is compared with tDQSS. Outside it the check
+warns that write levelling is needed (it fails if the project says the
+controller does not level).
+
+What training removes is the controller's business, and no document read
+here specifies it for a given controller, so it is an input
+(`--training write_levelling=yes` ...), never assumed. What the sources do
+say: write levelling exists for the fly-by clock and has a limited range
+(TI SPRABI1D 6.3.1.9: outside its window "the DDR3 interface may fail the
+write leveling process"; Micron TN-41-13: with four devices the clock is 150
+to 200 ps later at each); a PHY with per-bit deskew allows looser length
+matching (TI SPRAD66, of its own PHY); and in DDR4 "training/calibration has gone from
+being a luxury in DDR to being an absolute necessity", with VrefDQ calibrated
+too (Micron TN-40-40). FYSA simulates none of it.
+
+The hand-worked case (`test_margins_without_simulation_by_hand`), DDR3-1600
+with eyes taken as fully open (625 ps) and no skew: write setup
+312.5 - 160 = 152.5 ps, hold 312.5 - 145 = 167.5 ps; read setup
+312.5 - 100 = 212.5 ps, hold 312.5 - (625 - 475) = 162.5 ps; address setup
+and hold 625 - 220 = 405 ps. With the test board's skews each moves by the
+constructed length times the solved delay.
+
+**Where each number comes from: three tiers**
+
+The numbers are in [`fysa/data/ddr_timing.json`](../fysa/data/ddr_timing.json),
+each with its `basis`, as the profiles are. Checked on 27 Dec 2026 by web
+search. The JEDEC standards (JESD79-3, JESD79-4, JESD209-4, JESD79-5) need a
+registration and were not read; the datasheets below reproduce their tables.
+
+*Tier 1: quoted from a datasheet table that was read.* DDR3 only.
+
+| Parameter | DDR3-800 | 1066 | 1333 | 1600 | Source |
+|---|---|---|---|---|---|
+| tDQSQ, max | 200 ps | 150 | 125 | 100 | Samsung M378B1G73AH0 UDIMM datasheet Rev. 1.01 (Dec. 2010), Table 19 |
+| tQH, min | 0.38 tCK | 0.38 | 0.38 | 0.38 | same |
+| tDS(base) AC175 / AC150 | 75 / 125 ps | 25 / 75 | - / 30 | - / 10 | same |
+| tDH(base) DC100 | 150 ps | 100 | 65 | 45 | same |
+| tDQSS | ±0.25 tCK | ±0.25 | ±0.25 | ±0.27 | same |
+| tIS(base) AC175 | 200 ps | 125 | 65 | 45 | same; and Micron 2Gb DDR3 datasheet Rev. G, Table 57 |
+| tIH(base) DC100 | 275 ps | 200 | 140 | 120 | same; and Micron Table 57 |
+| tCK | 2.5 ns | 1.875 | 1.5 | 1.25 | Micron 1Gb DDR3 datasheet Rev. L, Table 9 |
+
+(The file also holds tDSS, tDSH, tDQSCK, tWLS, tWLH, tDIPW and tIPW from
+the same table; this version does not use them.)
+
+The base setup and hold times are defined at AC and DC levels (175 or 150 mV
+and 100 mV from Vref) for a 1 V/ns input, with derating tables for other
+slew rates. The derating tables were **not read**. FYSA instead refers each
+base value to the Vref crossing, where it measures the eye: base + level /
+(1 V/ns), so tDS 10 + 150 = 160 ps, tDH 45 + 100 = 145 ps, tIS 45 + 175 =
+220 ps and tIH 120 + 100 = 220 ps at DDR3-1600. This is **FYSA's own
+reading of the definition**, exact for a straight edge at the reference slew
+and an approximation otherwise. It is consistent with the one worked example
+read: Micron TN-41-13's Table 6 adds 88 ps and 50 ps of derating to the 45 ps
+and 120 ps base values, which is 175 mV × (1 - 1/2) and 100 mV × (1 - 1/2)
+(the 2 V/ns column, if that is the one it used). `--param tDS_vref_ps=...`
+and its three siblings replace it with your own figure.
+
+For **DDR4, LPDDR4 and DDR5 nothing is built in** but DDR4's clock periods
+(Micron 8Gb DDR4 datasheet Rev. L). The receiver mask (TdIVW, VdIVW), tDQSQ,
+tQH, tDQSS and the address setup and hold could not be read in a primary
+source: the Micron and Samsung datasheets that hold them are longer than the
+reader used could open, and SK hynix's datasheets refer to JEDEC. They are
+**required inputs** (`--param TdIVW_ui=... VdIVW_v=... tDQSQ_ui=...
+tQH_ui=... tDQSS_tck=... tIS_vref_ps=... tIH_vref_ps=...`), a high-priority
+Checklist item until set, and without them FYSA reports skews, eyes and
+strobe positions and no margin (`test_ddr4_has_no_built_in_device_timing`).
+
+*Tier 2: vendor layout rules.* Each was written for that vendor's
+controller, so they are listed beside the skews for information; `--rule-set`
+makes one of them a warning limit.
+
+| Rule set | DQ - DQS in a byte | CK - DQS | CK - address | Pairs | Source |
+|---|---|---|---|---|---|
+| Intel Agilex 7 M, DDR4 discrete | ±3.5 ps | -85 to 935 ps | ±20 ps (20 ps among each other) | under 1 ps | EMIF IP User Guide 772538, 6.3.5.4 |
+| AMD Versal, DDR4 | ±100 ps | -149 to 1796 ps | - | - | UG863 rev. 1.12, item 11 |
+| TI AM62x, LPDDR4 | -49 to 150 ps | 0 to 3 tCK | - | DQS 1.5 ps | SPRAD06C Table 3-7 |
+| TI KeyStone I, DDR3 | - | 325 to 2175 ps at 1600, 365 to 2135 ps at 1333 | - | - | SPRABI1D 6.3.1.9 (write levelling range) |
+| Micron point-to-point notes | 10 ps range (1.5 mm) | - | - | - | TN-41-13, TN-40-40, "Propagation Delay" |
+
+The spread from ±3.5 ps to ±100 ps for the same quantity is the existing
+profiles' point: there is no one skew limit, and JEDEC sets none for the
+board.
+
+*Tier 3: FYSA's own guide values.* The 15 ps (DDR3) and 10 ps (DDR4) data to
+strobe guide and the 5 ps pair guide are the ones the `ddr3_dq`, `ddr4_dq`
+and `ddr_clk` profiles already carry; the 120 ps and 80 ps default edges are
+those profiles' too; the fly-by threshold is above. None is from a standard.
+
+*Inputs.* Anything typed with `--param` is reported with the tier "user
+input". The controller's own timing has no built-in value at all:
+`ctrl_tx_skew_ps` (its data to strobe output skew, taken off both sides of
+a write), `ctrl_rx_setup_ps` and `ctrl_rx_hold_ps` (its receiver), and
+`ctrl_ca_offset_ps`, `ca_eye_closure_ps`, `ca_bit_tck` for the address
+group. Until they are set a write margin is for an ideal controller and a
+read figure is the window left for the controller, marked as such and not
+judged.
+
+### What it leaves out
+
+- **Training is not simulated.** No write levelling, no read or write
+  centring, no Vref training, no per-bit deskew: only the three margin
+  figures above, and the user's word on which the controller reaches.
+- **No timing model of the controller or the memory** beyond the IBIS
+  buffer: no clock jitter, no duty-cycle error, no tDQSCK, no DLL or PLL
+  error, no controller output skew unless typed in. The read window uses the
+  memory's tDQSQ and tQH and nothing of the controller's.
+- **Setup and hold are referred to the Vref crossing** by FYSA's own rule
+  above; the JEDEC slew-rate derating tables and the AC-level ringback rules
+  are not applied, and Vref noise is not included.
+- **DDR3 only has built-in device timing**, for DDR3-800 to 1600 at 1.5 V.
+  DDR3L levels, DDR3-1866 and 2133, DDR4, LPDDR4 and DDR5 need their numbers
+  typed in. DDR5's receiver equalises, which the eye here does not model.
+- **Net names for LPDDR4 and DDR5** (CA buses, per-channel suffixes) are not
+  recognised; set their roles by hand. One clock pair per interface; x4
+  nibbles, multi-rank chip selects and DIMM topologies are not treated.
+- **ODT and drive strength are not chosen or optimised**: the termination is
+  what the project says (none by default, which rings more than a real
+  interface), as a resistance to AC ground, so the eye's height is right and
+  its DC level is not (centre-tap or pseudo-open-drain).
+- **The address, command and control eyes are not simulated**: their margin
+  is the clock period less the skew and the setup and hold, with the eye
+  taken as fully open (or less `ca_eye_closure_ps`), for a controller that
+  puts the clock edge mid-bit. Fly-by loading, VTT termination and the stubs'
+  reflections are in no figure; the stub lengths are only listed.
+- **No power-aware simulation**: no simultaneous switching noise, no supply
+  or Vref ripple in the eye.
+- **Crosstalk is from the lane's own nets only** (the strongest eight), with
+  the strobe's legs each simulated alone: no coupling onto the strobe, none
+  between its legs (a pair's odd-mode delay differs a little from a single
+  line's), none from other lanes or the address bus. The data eye is a
+  PRBS7's, with the rising edge's rate both ways.
+- **Flight times are of single lines**: coupling between neighbours does not
+  change them, and pad and via models are the SI tab's.
+- **Package delay only where supplied.** An IBIS pin's L is also in the
+  simulated circuit as a lumped inductor, so its package delay is added to
+  the flight times but not to the simulated strobe position (a pin delay
+  table's is added to both).
+- **The mask team's eye masks** are not here: `StrobePosition` is what this
+  module gives them.
+- **No results tab in the viewer**: the command line and the report
+  (`report --ddr`) only.
+
 ## Impedance along the path and TDR (`fysa/sim/tdr.py`)
 
 - **Profile.** Each section on the shortest-delay path from transmitter to

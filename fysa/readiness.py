@@ -14,7 +14,7 @@ A gap has a priority:
   matters;
 * ``low``: a refinement.
 
-Each analysis (impedance, coupling, noise, si, channels) is **ready** when
+Each analysis (impedance, coupling, noise, si, channels, ddr) is **ready** when
 it has no open high or medium gap. A gap the user has looked at and
 accepts can be dismissed (kept in the project file); it then stops counting.
 """
@@ -33,9 +33,10 @@ COUPLING = "coupling"
 NOISE = "noise"
 SI = "si"
 CHANNELS = "channels"
-ANALYSES = (IMPEDANCE, COUPLING, NOISE, SI, CHANNELS)
+DDR = "ddr"
+ANALYSES = (IMPEDANCE, COUPLING, NOISE, SI, CHANNELS, DDR)
 ANALYSIS_LABEL = {IMPEDANCE: "Impedance", COUPLING: "Coupling", NOISE: "Noise", SI: "SI",
-                  CHANNELS: "Channels"}
+                  CHANNELS: "Channels", DDR: "DDR"}
 
 #: Where to fix a gap: a tab of the main window.
 TAB_BOARD = "Board"
@@ -256,6 +257,10 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
             "Attach a PDN Touchstone file on Simulation > Models if you have one from "
             "FYPA."))
 
+    # --- memory interfaces (none on a board without strobes) -------------------------
+    from fysa.ddr_roles import ddr_gaps
+    gaps += ddr_gaps(board, project, xnets)
+
     # --- variant ---------------------------------------------------------------------
     try:
         from fysa.importers.altium.variants import read_variants
@@ -284,10 +289,16 @@ def open_gaps(gaps: Iterable[Gap]) -> list[Gap]:
 
 def readiness(gaps: Iterable[Gap]) -> dict[str, tuple[bool, int]]:
     """Per analysis: ``(ready, open gap count)``. Ready means no open high
-    or medium gap affects it."""
+    or medium gap affects it. DDR is listed only when the design has a
+    memory interface, which is when some gap (open or dismissed) names it: a
+    board without one has nothing to be ready for."""
+    gaps = list(gaps)
+    has_ddr = any(DDR in g.affects for g in gaps)
     gaps = open_gaps(gaps)
     out = {}
     for a in ANALYSES:
+        if a == DDR and not has_ddr:
+            continue
         mine = [g for g in gaps if a in g.affects]
         out[a] = (not any(g.priority in (HIGH, MEDIUM) for g in mine), len(mine))
     return out

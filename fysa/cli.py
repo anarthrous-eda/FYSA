@@ -9,6 +9,8 @@
     python FYSA.py impedance DESIGN --layer L --width W [--gap G]   calculator
     python FYSA.py gaps     DESIGN [--for ANALYSIS] [--json]   what the design still needs
     python FYSA.py path     DESIGN --net N [--net N2]   impedance along a net, and its TDR
+    python FYSA.py ddr      DESIGN [--roles] [--json]   memory interface timing
+                            (:mod:`fysa.cli_ddr`)
     python FYSA.py gui      [DESIGN]          the board viewer (or a .whatif file)
     python FYSA.py whatif   new|check|run|ibis ...   What-if mode, no board
                             (:mod:`fysa.prelayout.cli`)
@@ -17,7 +19,7 @@ The project file beside the design (``<design>.fysa``) supplies the variant,
 stackup overrides, extended-net rules and tags; options override it. Only
 ``tags --accept`` / ``--set`` write it.
 
-``impedance``, ``coupling``, ``noise``, ``si``, ``channel``, ``gaps`` and
+``impedance``, ``coupling``, ``noise``, ``si``, ``channel``, ``ddr``, ``gaps`` and
 ``path`` take ``--json``: the full result on stdout as one JSON document
 (:mod:`fysa.cli_json`), with progress on stderr. With ``--fail-exit`` they
 exit with status 1 when something fails or is flagged; a missing design or
@@ -459,7 +461,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = design_cmd("gaps", "Checklist: what the design still needs before its results "
                             "mean much")
     sp.add_argument("--for", dest="only", choices=("impedance", "coupling", "noise", "si",
-                                                   "channels"),
+                                                   "channels", "ddr"),
                     help="Only the gaps that affect this analysis")
     machine_opts(sp, "a high or medium priority gap is open")
     sp = design_cmd("path", "Impedance along a net's routed path, and its TDR")
@@ -489,6 +491,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Include reflections, bus timing and via stubs")
     sp.add_argument("--channels", action="store_true",
                     help="Include differential pairs and channels")
+    sp.add_argument("--ddr", action="store_true",
+                    help="Include the DDR memory interface timing")
     sp.add_argument("--fail-exit", action="store_true",
                     help="Exit with status 1 when the report has a failure")
     sp = design_cmd("tags", "Aggressor / victim tags, and aggressor suggestions")
@@ -502,6 +506,8 @@ def build_parser() -> argparse.ArgumentParser:
                          "victim or none, and save (repeatable)")
     from fysa.cli_sim import add_parsers
     add_parsers(sub, design_cmd)
+    from fysa.cli_ddr import add_parser as add_ddr
+    add_ddr(design_cmd)
     from fysa.prelayout.cli import add_parser as add_whatif
     add_whatif(sub)
     return p
@@ -581,7 +587,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                            ("author", args.author), ("revision", args.revision),
                            ("include_noise", args.noise or None),
                            ("include_si", args.si or None),
-                           ("include_channels", args.channels or None)):
+                           ("include_channels", args.channels or None),
+                           ("include_ddr", args.ddr or None)):
             if value is not None:
                 setattr(settings, key, value)
         report = build_report(board, project, settings)
@@ -601,6 +608,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if changed:
             where = save_beside(project, args.design)
             if getattr(args, "json", False):
+                print(f"Saved {where}", file=sys.stderr)
+            else:
+                out += f"\nSaved {where}"
+    elif args.command == "ddr":
+        from fysa.cli_ddr import cmd_ddr
+        out, changed, failed = cmd_ddr(board, project, args)
+        if changed:
+            where = save_beside(project, args.design)
+            if args.json:
                 print(f"Saved {where}", file=sys.stderr)
             else:
                 out += f"\nSaved {where}"

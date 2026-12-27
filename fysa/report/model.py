@@ -28,6 +28,7 @@ class ReportSettings:
     include_noise: bool = False
     include_si: bool = False
     include_channels: bool = False
+    include_ddr: bool = False
     xtalk_limit_pct: float = 5.0           # pair estimate above this: a warning
     author: str = ""
     revision: str = ""
