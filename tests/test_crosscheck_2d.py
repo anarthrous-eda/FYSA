@@ -107,6 +107,14 @@ def test_dielectric_conductance_gap_is_as_documented(fysa):
 
 
 @pytest.mark.parametrize("name", SINGLE)
+def test_the_field_solvers_own_conductance_matches(fysa, name):
+    """The gap above is in how the simulations take G, not in the solver:
+    the solver's own field-weighted G is within 0.3 % of the reference."""
+    ref = JS2D["cases"][name]["quasistatic"]["freqs"]["1e+09"]
+    assert rel(fysa[name]["g_solver_1ghz"], ref["g"]) < 0.003
+
+
+@pytest.mark.parametrize("name", SINGLE)
 def test_total_loss_is_within_15_percent_and_never_low(fysa, name):
     for fk in ("1e+09", "5e+09", "1e+10"):
         if name == "ms_wide" and fk != "1e+09":

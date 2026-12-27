@@ -51,7 +51,12 @@ from fysa.importers.altium.extract import (  # noqa: E402
 )
 from fysa.sim.netcircuit import _loss_fns  # noqa: E402
 from fysa.sim.settings import SimSettings  # noqa: E402
-from fysa.solver2d.board_xsec import pair_impedance, trace_impedance  # noqa: E402
+from fysa.solver2d.board_xsec import (  # noqa: E402
+    build_trace_section,
+    pair_impedance,
+    trace_impedance,
+)
+from fysa.solver2d.lines import solve_lines  # noqa: E402
 from fysa.stackup import Stackup, build_stackup  # noqa: E402
 
 DATA = ROOT / "tests" / "data" / "crosscheck"
@@ -140,6 +145,11 @@ def fysa_case(case: dict, freqs=FREQS_HZ) -> dict:
     c = ti.c_pf_per_mm * 1e-9
     l = ti.z0 * ti.z0 * c
     out: dict = {"z0": ti.z0, "eps_eff": ti.eps_eff, "c": c, "l": l, "freqs": {}}
+    # The field solver's own dielectric conductance at 1 GHz (each slab's Df
+    # weighted by the field in it). The simulations do not use it: they take
+    # the layer's Df times the whole capacitance (netcircuit._loss_fns).
+    lp = solve_lines(build_trace_section(st, lid, (round(case["w"], 5),)).section)
+    out["g_solver_1ghz"] = float(lp.G_per_omega[0, 0]) * 2.0 * math.pi * 1e9
     rf, gf = _loss_fns(st, lid, case["w"], c, ti.eps_eff, SimSettings(roughness_um=0.0))
     for f in freqs:
         w = 2.0 * math.pi * f
@@ -384,7 +394,7 @@ def load(tool: str) -> dict | None:
     return json.loads(p.read_text()) if p.exists() else None
 
 
-def report() -> str:
+def report(full: bool = False) -> str:
     js = load("js2d")
     mm = load("mmtl")
     fy = {n: fysa_case(c) for n, c in CASES.items()}
@@ -430,7 +440,35 @@ def report() -> str:
                         f"{fmt.format(fv[key] * scale)} | {fmt.format(q[key] * scale)} | "
                         f"{fmt.format(w[key] * scale)} | {_pct(fv[key], q[key])} | "
                         f"{_pct(fv[key], w[key])} |")
-        out += ["### Frequency-dependent values (smooth copper)", "", *rows, ""]
+        if full:
+            out += ["### Frequency-dependent values (smooth copper), every quantity", "",
+                    *rows, ""]
+        rows = ["| Case | f (GHz) | R FYSA (ohm/m) | R full-wave | R diff | loss FYSA (dB/m) "
+                "| loss full-wave | loss diff | loss QS | loss diff to QS |",
+                "|---|---|---|---|---|---|---|---|---|---|"]
+        for name, f in fy.items():
+            if "z_even" in f:
+                continue
+            for fk, fv in f["freqs"].items():
+                q = js["cases"][name]["quasistatic"]["freqs"][fk]
+                w = js["cases"][name]["fullwave"]["freqs"][fk]
+                rows.append(
+                    f"| {name} | {float(fk) / 1e9:g} | {fv['r']:.2f} | {w['r']:.2f} | "
+                    f"{_pct(fv['r'], w['r'])} | {fv['alpha_db_m']:.2f} | {w['alpha_db_m']:.2f} | "
+                    f"{_pct(fv['alpha_db_m'], w['alpha_db_m'])} | {q['alpha_db_m']:.2f} | "
+                    f"{_pct(fv['alpha_db_m'], q['alpha_db_m'])} |")
+        out += ["### Resistance and loss (smooth copper)", "", *rows, ""]
+        rows = ["| Case | G used by FYSA's simulations (mS/m) | G from FYSA's field solver "
+                "| js-2d-fields QS | simulations vs QS | field solver vs QS |",
+                "|---|---|---|---|---|---|"]
+        for name, f in fy.items():
+            if "z_even" in f:
+                continue
+            q = js["cases"][name]["quasistatic"]["freqs"]["1e+09"]["g"]
+            used = f["freqs"]["1e+09"]["g"]
+            rows.append(f"| {name} | {used * 1e3:.3f} | {f['g_solver_1ghz'] * 1e3:.3f} | "
+                        f"{q * 1e3:.3f} | {_pct(used, q)} | {_pct(f['g_solver_1ghz'], q)} |")
+        out += ["### Dielectric conductance at 1 GHz, two ways", "", *rows, ""]
         rows = ["| Pair | f (GHz) | FYSA R per line (ohm/m) | full-wave R11 | R odd | R even "
                 "| FYSA vs R odd | FYSA vs R even |", "|---|---|---|---|---|---|---|---|"]
         for name, f in fy.items():
@@ -449,6 +487,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--js2d", type=Path, help="installed js-2d-fields package directory")
     ap.add_argument("--mmtl", type=Path, help="directory holding MMTL's built bem program")
+    ap.add_argument("--full", action="store_true",
+                    help="also print R, L, G and C at every frequency")
     args = ap.parse_args()
     DATA.mkdir(parents=True, exist_ok=True)
     if args.js2d:
@@ -457,7 +497,7 @@ def main() -> None:
     if args.mmtl:
         (DATA / "2d_mmtl.json").write_text(
             json.dumps(run_mmtl(args.mmtl, CASES), indent=1) + "\n")
-    print(report())
+    print(report(args.full))
 
 
 if __name__ == "__main__":
