@@ -107,6 +107,8 @@ class Rail:
     v_ground: float = 0.0
     limit_v: float = 0.0
     compare_ideal: bool = True
+    #: the block's decoupling capacitance between its two nodes (F)
+    c_decap_f: float = 0.0
     #: the driver blocks on it
     drivers: list[str] = field(default_factory=list)
 
@@ -519,7 +521,7 @@ def _rail(topo: Topology, b: Block, corner: str, pin_nodes, c: Circuit, net: Net
     if users:
         net.rails.append(Rail(b.id, vdd, _rail_node(vss), v_supply, v_ground,
                               b.si("limit_mv"), bool(b.p("compare_ideal")),
-                              [d.id for d in users]))
+                              b.si("c_decap_nf"), [d.id for d in users]))
 
 
 def _ideal_driver(b: Block, pins: list[str], c: Circuit, net: Netlist,

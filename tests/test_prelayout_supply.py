@@ -211,7 +211,7 @@ def test_supply_droop_is_n_l_didt_of_the_composite_current(synth, l_nh):
         cr = _run(_topo(synth, n, "drv_cc", l_vdd_nh=l_nh))
         t, dt = cr.t, float(cr.t[1])
         vdd = cr.probes["VR1.vdd"].v
-        # The rail probe is the average over each step: a backward difference.
+        # The engine steps a rail inductance by backward Euler: a backward difference.
         i = np.interp(t - T_RISE, tt, icc)
         expect = n * l_nh * 1e-9 * np.diff(i, prepend=i[0]) / dt
         sel = _window(t, T_RISE)
@@ -407,6 +407,55 @@ def test_decoupling_reduces_the_noise(synth):
     assert decap.droop_v < 0.5 * bare.droop_v and decap.bounce_v < bare.bounce_v
 
 
+def _board(synth: Path, window_ns: float) -> Topology:
+    """A fuller circuit on one rail: three switching and one quiet driver
+    through their packages into lines and receivers, a current-mode
+    differential driver, a disabled driver, and a small decoupling
+    capacitor that resonates with the supply inductance."""
+    def drv(model: str, **kw) -> dict:
+        return {"source": "ibis", "ibis_file": str(synth), "ibis_model": model,
+                "package": "ibis", "rail": "VR1", **kw}
+    blocks = [{"id": "VR1", "type": "rail", "params": {
+        "l_vdd_nh": 1.0, "l_vss_nh": 1.0, "r_vdd_mohm": 20, "r_vss_mohm": 20,
+        "c_decap_nf": 0.2, "compare_ideal": False}}]
+    wires = []
+    for i in range(4):
+        blocks += [
+            {"id": f"U{i}", "type": "driver",
+             "params": drv("drv_pa", data="main" if i < 3 else "quiet low")},
+            {"id": f"T{i}", "type": "tline",
+             "params": {"z0_ohm": 50, "length_mm": 80, "loss_db_per_mm": 0.005}},
+            {"id": f"R{i}", "type": "receiver", "params": {
+                "source": "ibis", "ibis_file": str(synth), "ibis_model": "rcv",
+                "package": "none"}}]
+        wires += [[f"U{i}.out", f"T{i}.a"], [f"T{i}.b", f"R{i}.in"]]
+    blocks += [{"id": "UD", "type": "driver", "params": drv("lvds_out", diff=True, ami="off")},
+               {"id": "TD", "type": "tline", "params": {"diff": True, "length_mm": 50}},
+               {"id": "RD", "type": "receiver", "params": {"diff": True}},
+               {"id": "UX", "type": "driver", "params": drv("drv_pa", enabled=False)},
+               {"id": "RX", "type": "termination", "params": {}}]
+    wires += [["UD.out", "TD.a"], ["TD.b", "RD.in"], ["UX.out", "RX.a"]]
+    return Topology.from_dict({
+        "name": "board", "settings": {"engine": "accurate",
+                                      "stimulus": {"kind": "step", "window_ns": window_ns}},
+        "blocks": blocks, "wires": wires})
+
+
+@pytest.mark.parametrize("corner", ["typ", "max"])
+def test_many_buffers_with_lines_and_decoupling_step_stably(synth, corner):
+    """High-impedance buffers (a current-mode pair, a disabled driver) on
+    the rail, packages, lines and a ringing decoupling capacitor: the rail
+    noise stays that of the circuit (this once grew without bound at the
+    time step's rate), and does not depend on the simulated time."""
+    short = run_case(_board(synth, 20), Case(corner), "accurate")
+    long = run_case(_board(synth, 60), Case(corner), "accurate")
+    assert short.error is None and long.error is None
+    a, b = short.rails[0], long.rails[0]
+    assert 0.05 < a.droop_v < 0.2 and 0.05 < a.bounce_v < 0.2
+    assert a.droop_v == pytest.approx(b.droop_v, rel=0.05)
+    assert a.bounce_v == pytest.approx(b.bounce_v, rel=0.05)
+
+
 def test_pdn_touchstone_is_the_same_series_impedance(synth, tmp_path):
     """A Touchstone PDN whose port is R + jwL gives the rail an R-L path."""
     r, l_h = 0.02, 0.5e-9
@@ -460,6 +509,12 @@ def test_rail_block_in_the_editor(synth, tmp_path_factory):
         assert w.wait_idle(60000)
         assert w.topo.block("VR1").type == "rail"
         assert "VR1" in w.scene.blocks
+        # Its properties show in the inspector like any block's.
+        w.scene.select_block("VR1")
+        assert w.inspector.block_id == "VR1"
+        assert {"l_vdd_nh", "l_vss_nh", "c_decap_nf", "limit_mv"} <= set(w.inspector._edits)
+        w.scene.select_block("U1")
+        assert "rail" in w.inspector._edits
         # Editable through the generic property path, with undo.
         w._on_param("VR1", "l_vdd_nh", 2.5)
         assert w.wait_idle(60000)

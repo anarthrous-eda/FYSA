@@ -39,7 +39,7 @@ import numpy as np
 from fysa.sim.circuit import GROUND, Circuit
 from fysa.prelayout.dc import operating_point
 from fysa.prelayout.netlist import Netlist
-from fysa.prelayout.supply import SupplyTables, exact_dc, rail_kernels, reference_conductance
+from fysa.prelayout.supply import SupplyTables, exact_dc, rail_kernels
 from fysa.prelayout.stimulus import (
     Pattern,
     bits_for,
@@ -131,16 +131,17 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     for i, d in enumerate(devs):
         _, g = d.buffer.current(op0[d.node], ku0[i], kd0[i])
         g_ref[i] = min(max(float(g), 1 / 200.0), 1 / 20.0)
-    if sup is not None:
-        g_ref[len(devs):] = reference_conductance(net.circuit, sup.rail_nodes, dt)
     c = Circuit(list(net.circuit.branches), list(net.circuit.blocks),
                 list(net.circuit.sources), dict(net.circuit.nodes))
+    if sup is not None:
+        g_ref = sup.set_reference(net.circuit, dt, g_ref)
+        sup.add_reference(c)
     for i, nd in enumerate(port_nodes):
         c.add_g(nd, GROUND, float(g_ref[i]))
         c.add_isource(f"port{i}", nd, GROUND)
     # DC with the reference conductances in (same solution).
     op = operating_point(net, True, circuit=c, values=vals0, k=(ku0, kd0), g_ref=g_ref,
-                         supply=True)
+                         supply=sup if sup is not None else True)
     # Source waveforms and device switching.
     src_waves: dict[str, np.ndarray] = {}
     for s in net.sources:
@@ -256,9 +257,9 @@ def _solve(c: Circuit, freqs: np.ndarray, targets: list[str], names: list[str],
 
 
 def _rail_ringing(sup: SupplyTables, Wp: np.ndarray) -> list[str]:
-    """A note when a supply rail network has not rung down by the end of the
-    simulated time: its response then wraps round and the rail waveforms
-    are not to be trusted. The 1 % threshold is FYSA's own choice."""
+    """A note when a supply rail network's own response has not died away
+    by the end of the simulated time: it then wraps round and the rail
+    waveforms are less exact. The 1 % threshold is FYSA's own choice."""
     q = len(sup.rail_nodes)
     if not q:
         return []
@@ -267,9 +268,11 @@ def _rail_ringing(sup: SupplyTables, Wp: np.ndarray) -> list[str]:
     peak = float(np.max(w[:, :, 1:])) if n > 1 else 0.0
     tail = float(np.max(w[:, :, n - max(1, n // 20):]))
     if peak > 0 and tail > 0.01 * peak:
-        return ["a supply rail network is still ringing at the end of the simulated "
-                "time (a large decoupling capacitor with little damping); lengthen the "
-                "pattern or the step window for trustworthy rail waveforms"]
+        return ["a supply rail network's response has not died away within the simulated "
+                "time (little damping: a decoupling capacitor ringing with the supply "
+                "inductance, or loss-free lines on the drivers); the rail waveforms are "
+                "less exact - lengthen the pattern or the step window, or give the lines "
+                "their loss"]
     return []
 
 

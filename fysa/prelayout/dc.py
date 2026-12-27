@@ -15,10 +15,15 @@ it.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 
 from fysa.sim.circuit import F_FLOOR_HZ, GROUND, Circuit
 from fysa.prelayout.netlist import Netlist
+
+if TYPE_CHECKING:
+    from fysa.prelayout.supply import SupplyTables
 
 
 class ConvergenceError(RuntimeError):
@@ -63,7 +68,7 @@ def operating_point(net: Netlist, high: bool, *, circuit: Circuit | None = None,
                     k: tuple[np.ndarray, np.ndarray] | None = None,
                     g_ref: np.ndarray | None = None,
                     tol: float = 1e-7, max_iter: int = 200,
-                    supply: bool = False) -> dict[str, float]:
+                    supply: bool | SupplyTables = False) -> dict[str, float]:
     """Node voltages at DC with the pattern in state *high* (or the source
     *values* and device *k* given). ``g_ref`` is a conductance at each
     device node that *circuit* already holds; the same current is taken
@@ -85,7 +90,8 @@ def operating_point(net: Netlist, high: bool, *, circuit: Circuit | None = None,
             J[nodes[s.b]] -= inj
     ku, kd = k if k is not None else device_k(net, high)
     if supply and net.rails and net.devices:
-        return _with_rails(net, nodes, Y, J, ku, kd, g_ref, tol, max_iter)
+        return _with_rails(net, nodes, Y, J, ku, kd, g_ref, tol, max_iter,
+                           None if supply is True else supply)
     idx = np.array([nodes[d.node] for d in net.devices], dtype=int)
     gr = np.zeros(len(net.devices)) if g_ref is None else g_ref
     V = np.zeros(n)
@@ -125,13 +131,15 @@ def operating_point(net: Netlist, high: bool, *, circuit: Circuit | None = None,
 
 def _with_rails(net: Netlist, nodes: dict[str, int], Y: np.ndarray, J: np.ndarray,
                 ku: np.ndarray, kd: np.ndarray, g_ref: np.ndarray | None, tol: float,
-                max_iter: int) -> dict[str, float]:
+                max_iter: int, tables: SupplyTables | None = None) -> dict[str, float]:
     """The same Newton iteration with the buffers' rail nodes as unknowns
     beside their pads (:class:`fysa.prelayout.supply.SupplyTables`). *ku*,
     *kd* are per pad, or per port with the rail rows of *ku* holding the
-    extra supply current."""
+    extra supply current. *tables*: the engine's own, which take back the
+    reference conductances it put between rail nodes."""
     from fysa.prelayout.supply import SupplyTables
-    tables = SupplyTables(net)
+    if tables is None:
+        tables = SupplyTables(net)
     M = tables.M
     if len(ku) < M:
         ku = tables.pad_k(ku, tables.static_extra(net, ku, kd))

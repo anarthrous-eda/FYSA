@@ -17,9 +17,10 @@ so ``I_pad + I_vdd + I_vss = 0``. The parts, and where each comes from:
 * **Table lookup at the node voltages.** The I-V tables are indexed by the
   voltage between the pad and the *node* (``Vu - V``, ``V - Vd``), not the
   nominal rail. IBIS defines the tables against their reference terminals
-  ([Pullup Reference] etc., IBIS 5.0 section 6); using the instantaneous
-  terminal voltage is FYSA's reading of that, and is what makes a quiet
-  low output follow its ground node.
+  ([Pullup Reference] etc.); using the instantaneous terminal voltage is
+  FYSA's reading of that (BIRD98.3's reference algorithm writes the nominal
+  rail in the table argument), and is what makes a quiet low output follow
+  its ground node.
 * **Gate modulation (BIRD98).** ``Ksu = Ksso_pu(Vt_pu)`` and ``Ksd =
   Ksso_pd(Vt_pd)`` with ``Ksso(Vt) = Isso(Vt) / Isso(0)`` from [ISSO PU] /
   [ISSO PD], ``Vt_pu = Vpu,nominal - Vu`` (a 5.0 V rail at 4.7 V gives 0.3)
@@ -53,7 +54,8 @@ so ``I_pad + I_vdd + I_vss = 0``. The parts, and where each comes from:
 The Accurate engine treats the rail nodes as further ports beside the pads
 (:mod:`fysa.prelayout.engine_nonlinear`): this module gives it the device
 currents and their Jacobian over pads and rail nodes together, the extra
-current of each rail node over the pattern, and afterwards the rail
+current of each rail node over the pattern, the rail nodes' kernels in a
+form that steps stably (:func:`rail_kernels`), and afterwards the rail
 measurements.
 """
 from __future__ import annotations
@@ -70,34 +72,10 @@ from fysa.prelayout.stimulus import Pattern, bits_for, edge_train
 _V_POINTS = 4001
 _K_POINTS = 2001
 
-#: A capacitive rail node gets a reference conductance that lets it settle
-#: over about this many time steps (see :func:`reference_conductance`).
-#: FYSA's own numerical choice.
+#: A capacitive rail node (or pair of nodes) gets a reference conductance
+#: that lets it settle over about this many time steps (see
+#: :meth:`SupplyTables.set_reference`). FYSA's own numerical choice.
 _REF_STEPS = 100.0
-
-
-def reference_conductance(circuit: Circuit, rail_nodes: list[str], dt: float) -> np.ndarray:
-    """The reference conductance (S) the Accurate engine puts at each rail
-    node (and takes back out of the device current, as it does at the pads).
-
-    A rail node that is inductive (a supply path and no decoupling) needs
-    none: its response is immediate (see :func:`rail_kernels`). One with
-    decoupling capacitance holds its charge, so its response to a current
-    step would not settle within the simulated time; ``g = 1 / |Z(f*)|``,
-    with ``Z`` the node's own impedance at ``f* = 1 / (2 pi 100 dt)``, lets
-    it settle with a time constant ``C / g`` of about 100 time steps. It
-    does not change the circuit being solved, except that the rail nodes
-    are stepped on their voltage averaged over the step, which makes this
-    conductance act as a capacitance error of ``-g dt / 2``, about 0.5 % of
-    the node's own. The rule and the 100 are FYSA's own, not from a
-    standard."""
-    f = np.array([1.0 / (2.0 * np.pi * _REF_STEPS * dt)])
-    out = np.zeros(len(rail_nodes))
-    for i, nd in enumerate(rail_nodes):
-        z = complex(circuit.port_impedance(f, [(nd, GROUND)])[0, 0, 0])
-        if z.imag < 0 and abs(z.imag) > abs(z.real):
-            out[i] = min(1.0 / max(abs(z), 1e-12), 1e5)
-    return out
 
 
 def rail_kernels(Hp: np.ndarray, H: np.ndarray, pads_on_rail: np.ndarray, n_ports: int,
@@ -107,58 +85,45 @@ def rail_kernels(Hp: np.ndarray, H: np.ndarray, pads_on_rail: np.ndarray, n_port
     made fit to step.
 
     A rail node is not like a pad. A pad has ``C_comp``, so its impedance
-    falls with frequency and its sampled voltage is well defined. A rail
-    node can be a bare inductance: its voltage ``L dI/dt`` jumps at every
-    sample of a piecewise-linear current, and stepping on the point values
-    is the trapezoidal rule, which rings at the Nyquist frequency when a
-    buffer cuts its current off. So for the rail nodes the engine steps on
-    the voltage *averaged over the time step just ended*,
-
-        v_k = (1 / dt) integral of v(t) over (t_k - dt, t_k),
-
-    which for an inductor is the backward-Euler ``L (I_k - I_k-1) / dt``:
-    damped, first-order accurate, and what the rail probes then show. In
-    the spectrum that is a factor ``sinc(f dt) exp(-j pi f dt)`` on the
-    rail rows.
-
-    Nor does a rail node's impedance fall away by the Nyquist frequency,
-    where the transform is cut off. Its high-frequency form there, a
-    resistance and an inductance ``Z = R + j w L`` (the real part at
-    Nyquist, and the imaginary part over ``w`` when it is positive), is
-    therefore taken out of the transform and put back exactly: the averaged
-    response to a current linear between samples is ``R (I_k + I_k-1) / 2 +
-    L (I_k - I_k-1) / dt``. What is left (decoupling resonances, a
-    Touchstone PDN's detail) goes through the transform as before.
+    falls with frequency and the transform, cut off at the Nyquist
+    frequency, loses nothing. A rail node can be a bare inductance, whose
+    impedance rises with frequency; then its voltage ``L dI/dt`` jumps at
+    every sample of a piecewise-linear current, and stepping on the sampled
+    kernel is the trapezoidal rule, which rings at Nyquist when a buffer
+    cuts its current off. So the impedance's form at the Nyquist frequency,
+    a resistance and an inductance ``Z = R + j w L`` (the real part there,
+    and the imaginary part over ``w`` when it is positive), is taken out of
+    the transform and put back in discrete form: the resistance as the
+    instantaneous ``R I_k`` (exact), the inductance as the backward-Euler
+    ``L (I_k - I_k-1) / dt`` (damped, first-order accurate in the time
+    step). What is left (decoupling resonances, a Touchstone PDN's detail)
+    goes through the transform as before.
 
     A pad whose ``C_comp`` ends on a rail node (*pads_on_rail*) rather
-    than on ground is no longer shorted by it at high frequency, so its row
-    is treated likewise: the real part of its impedance at Nyquist is taken
-    out and put back as the instantaneous ``R I_k``. Other pads' rows are
-    left exactly as they are without a rail block.
+    than on ground is no longer shorted to ground by it at high frequency:
+    it rides on the rail node, so its impedance at Nyquist, and its
+    coupling to the rail nodes and to the other such pads, are treated
+    likewise (without this, high-impedance buffers on a rail ring at the
+    time step's rate). Other pads' rows are left exactly as they are
+    without a rail block.
 
     These are FYSA's own numerical choices; ``docs/validation.md`` checks
     them against an independent time-stepper."""
     x = freqs * dt
     w = 2.0 * np.pi * freqs
     tri = (np.sinc(x) ** 2)[:, None, None]
-    box = (np.sinc(x) * np.exp(-1j * np.pi * x))[:, None, None]
     delay = np.exp(-1j * w * dt)[:, None, None]
     n_pads = len(pads_on_rail)
     ports = slice(0, n_ports)
-    rails = slice(n_pads, n_ports)
+    rows = np.ones(n_ports)
+    rows[:n_pads] = pads_on_rail
     out = Hp.copy()
-    # Pads on a rail node: the resistive part at Nyquist is instantaneous.
-    r_pad = H[-1, :n_pads, ports].real[None, :, :] * pads_on_rail[None, :, None]
-    out[:, :n_pads, :] += r_pad * (1.0 - tri)
-    # Rail nodes: averaged over the step; R and L at Nyquist put back exactly.
-    out[:, rails, :] *= box
-    r_inf = np.zeros((n_ports - n_pads, n_ports))
-    l_inf = np.zeros_like(r_inf)
-    r_inf[:, :] = H[-1, rails, ports].real
-    l_inf[:, n_pads:] = np.maximum(H[-1, rails, rails].imag, 0.0) / max(w[-1], 1e-30)
-    asym = r_inf[None, :, :] + 1j * w[:, None, None] * l_inf[None, :, :]
-    exact = 0.5 * r_inf[None, :, :] * (1.0 + delay) + l_inf[None, :, :] / dt * (1.0 - delay)
-    out[:, rails, :] += exact - asym * tri * box
+    r_inf = H[-1, ports, ports].real * rows[:, None]
+    out[:, ports, :] += r_inf[None, :, :] * (1.0 - tri)
+    l_inf = np.maximum(H[-1, ports, ports].imag, 0.0) / max(w[-1], 1e-30)
+    l_inf = l_inf * rows[:, None] * rows[None, :]
+    out[:, ports, :] += l_inf[None, :, :] * ((1.0 - delay) / dt
+                                             - 1j * w[:, None, None] * tri)
     return out
 
 
@@ -195,6 +160,7 @@ class SupplyTables:
                 if nd is not None and nd not in rail_nodes:
                     rail_nodes.append(nd)
         self.rail_nodes = rail_nodes
+        self.rails = list(net.rails)
         self.nodes = [d.node for d in devs] + rail_nodes
         self.n_pads = P
         M = len(self.nodes)
@@ -268,11 +234,92 @@ class SupplyTables:
         self.inc = self.pad_sel - self.ref_sel
         self.rail_of = [(port.get(d.vdd, -1) if d.vdd is not None else -1,
                          port.get(d.vss, -1) if d.vss is not None else -1) for d in devs]
+        #: reference conductances between two ports (see set_reference)
+        self.cross_pairs: list[tuple[str, str, float]] = []
+        self.g_cross: np.ndarray | None = None
         #: pads whose C_comp ends on a rail node rather than on ground
         self.pads_on_rail = np.array([
             (d.vdd is not None and d.buffer.c_comp_up > 0)
             or (d.vss is not None and d.buffer.c_comp - d.buffer.c_comp_up > 0)
             for d in devs], dtype=bool)
+
+    def set_reference(self, circuit: Circuit, dt: float, g_pad: np.ndarray) -> np.ndarray:
+        """Choose the reference conductances for a run at time step *dt*,
+        given the pads' own (*g_pad*, S); returns the conductance to ground
+        at every port (S). The others, between two ports, are kept here.
+
+        A pad with a ground rail node has its reference conductance to that
+        node, not to ideal ground - as its ``C_comp`` is. To ground it
+        would tie the die's rail nodes to ground at high frequency through
+        every pad at once, and the kernels of that mixture of resistance
+        and supply inductance do not step stably with many pads on a rail.
+
+        The engine works with the response of the linear circuit alone,
+        which must die away within the simulated time. A pad's does, given
+        a reference conductance to ground that is taken back out of the
+        device current. A rail's decoupling capacitance with the supply
+        path's inductance rings on, damped only by milliohms - in the real
+        circuit it is the buffers that damp it. So where a rail node is
+        capacitive to ground, or a block's power and ground nodes are
+        capacitive to each other, a conductance ``g = 1 / |Z(f*)|`` goes
+        there (``Z`` that impedance at ``f* = 1 / (2 pi 100 dt)``), which
+        discharges the capacitance in about 100 time steps yet is far
+        smaller than the capacitor's own admittance at the time step's
+        scale. A block's own decoupling capacitance ``C`` gets at least
+        ``g = C / (100 dt)`` across it: the same rule, which then also
+        holds when the supply path's inductance hides the capacitor at
+        ``f*`` (a small capacitor that resonates above it).
+        :meth:`current` takes the same current back out, so the circuit
+        solved is unchanged. A node that is only inductive gets none. The
+        rule and the 100 are FYSA's own, not from a standard."""
+        f = np.array([1.0 / (2.0 * np.pi * _REF_STEPS * dt)])
+
+        def conductance(a: str, b: str) -> float:
+            z = complex(circuit.port_impedance(f, [(a, b)])[0, 0, 0])
+            if z.imag < 0 and abs(z.imag) > abs(z.real):
+                return min(1.0 / max(abs(z), 1e-12), 1e5)
+            return 0.0
+        P = self.n_pads
+        to_ground = np.array([conductance(nd, GROUND) for nd in self.rail_nodes])
+        decap: dict[tuple[str, str], float] = {}
+        for r in self.rails:
+            g = min(r.c_decap_f / (_REF_STEPS * dt), 1e5)
+            if g <= 0 or r.vdd is None:
+                continue
+            if r.vss is None:
+                k = self.rail_nodes.index(r.vdd)
+                to_ground[k] = max(to_ground[k], g)
+            else:
+                decap[(r.vdd, r.vss)] = decap[(r.vss, r.vdd)] = g
+        cross = np.zeros((self.M, self.M))
+        self.cross_pairs = []
+        g_pad = np.array(g_pad[:P], dtype=float)
+        for i, (_up, dn) in enumerate(self.rail_of):
+            if dn >= 0 and g_pad[i] > 0:
+                g = float(g_pad[i])
+                self.cross_pairs.append((self.nodes[i], self.nodes[dn], g))
+                cross[i, i] += g
+                cross[dn, dn] += g
+                cross[i, dn] -= g
+                cross[dn, i] -= g
+                g_pad[i] = 0.0
+        for i, a in enumerate(self.rail_nodes):
+            for j in range(i + 1, len(self.rail_nodes)):
+                g = max(conductance(a, self.rail_nodes[j]),
+                        decap.get((a, self.rail_nodes[j]), 0.0))
+                if g > 0:
+                    self.cross_pairs.append((a, self.rail_nodes[j], g))
+                    cross[P + i, P + i] += g
+                    cross[P + j, P + j] += g
+                    cross[P + i, P + j] -= g
+                    cross[P + j, P + i] -= g
+        self.g_cross = cross if self.cross_pairs else None
+        return np.concatenate([g_pad, to_ground])
+
+    def add_reference(self, circuit: Circuit) -> None:
+        """Add the conductances between ports to the engine's circuit."""
+        for a, b, g in self.cross_pairs:
+            circuit.add_g(a, b, g)
 
     def pad_k(self, k: np.ndarray, extra: np.ndarray | None = None) -> np.ndarray:
         """Pad coefficients (P,) as a port vector (M,), the rail rows holding
@@ -375,6 +422,10 @@ class SupplyTables:
         i[P:] += ku[P:]
         G = self.inc @ (d_pad.ravel()[:, None] * self.pad_sel.T
                         + d_ref.ravel()[:, None] * self.ref_sel.T)
+        if self.g_cross is not None:
+            # Take back the reference conductances between ports.
+            i -= self.g_cross @ v
+            G -= self.g_cross
         return i, G
 
 
