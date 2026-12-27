@@ -24,8 +24,8 @@ exit with status 1 when something fails or is flagged; a missing design or
 bad arguments exit with 2. ``report --json`` without an output file prints the
 report's numbers the same way and writes no report.
 
-DESIGN is an Altium .PrjPcb / .PcbDoc, a KiCad .kicad_pcb / .kicad_pro or an
-Allegro .brd.
+DESIGN is an Altium .PrjPcb / .PcbDoc, a KiCad .kicad_pcb / .kicad_pro, an
+Allegro .brd or an IPC-2581 .xml.
 """
 from __future__ import annotations
 
@@ -49,7 +49,8 @@ from fysa.xnets import (
     build_extended_nets,
 )
 
-_DESIGN_HELP = "Altium .PrjPcb / .PcbDoc, KiCad .kicad_pcb / .kicad_pro, or Allegro .brd"
+_DESIGN_HELP = ("Altium .PrjPcb / .PcbDoc, KiCad .kicad_pcb / .kicad_pro, Allegro .brd, "
+                "or IPC-2581 .xml")
 
 
 def _layer_name(board: Board, layer_id: int) -> str:

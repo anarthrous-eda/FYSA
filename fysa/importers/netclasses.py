@@ -164,6 +164,9 @@ def design_classes(board) -> DesignClasses:
     try:
         if board.kind == "kicad":
             dc = read_kicad_classes(board.path, board.nets)
+        elif board.kind == "ipc2581":
+            # No net classes are read from an IPC-2581 file; pairs go by name.
+            dc = DesignClasses({}, tuple(pairs_by_name(board.nets)))
         else:
             dc = read_altium_classes(stamp)
             if not dc.diff_pairs:

@@ -16,14 +16,18 @@ from __future__ import annotations
 from pathlib import Path
 
 from fysa.importers.allegro import is_allegro_path
+from fysa.importers.ipc2581 import is_ipc2581_path
 from fysa.importers.kicad import is_kicad_path
 
 ALTIUM = "altium"
 KICAD = "kicad"
 #: FYSA: a Cadence Allegro board (``.brd``), fysa.importers.allegro.
 ALLEGRO = "allegro"
+#: FYSA: an IPC-2581 (IPC-DPMX) XML file, fysa.importers.ipc2581.
+IPC2581 = "ipc2581"
 #: The tools' names as they are written in the report and the window.
 TOOL_NAMES = {ALTIUM: "Altium", KICAD: "KiCad", ALLEGRO: "Allegro"}
+TOOL_NAMES[IPC2581] = "IPC-2581"
 
 BOARD_ONLY_SUFFIX = ".pcbdoc"
 ALTIUM_PROJECT_SUFFIX = ".prjpcb"
@@ -36,6 +40,8 @@ def kind_of_path(path: str | Path | None) -> str:
         return KICAD
     if is_allegro_path(path):
         return ALLEGRO
+    if is_ipc2581_path(path):
+        return IPC2581
     return ALTIUM
 
 
@@ -53,7 +59,8 @@ def is_design_path(path: str | Path | None) -> bool:
     if not path:
         return False
     return (Path(path).suffix.lower() == ALTIUM_PROJECT_SUFFIX
-            or is_board_only_path(path) or is_kicad_path(path) or is_allegro_path(path))
+            or is_board_only_path(path) or is_kicad_path(path) or is_allegro_path(path)
+            or is_ipc2581_path(path))
 
 
 def kicad_schematic_path(board: str | Path) -> Path:

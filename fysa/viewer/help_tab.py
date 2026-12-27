@@ -263,6 +263,24 @@ pads of the plane's own net to it solidly.</p>
 <p>There is no schematic. Not affiliated with or endorsed by Cadence. Allegro is a
 trademark of Cadence Design Systems.</p>
 """),
+    ("IPC-2581 files", """
+<p><b>File &gt; Open Design…</b> also opens an IPC-2581 (IPC-DPMX) file: one <i>.xml</i>
+that KiCad 8 and later, Allegro, Altium and other tools can export, holding the whole
+board. FYSA tells it from other XML by its first lines. Export it with the copper layers,
+the drill layers and the stack-up included.</p>
+<p><b>What is read.</b> The stack-up with each layer's thickness, Dk and Df where the file
+has them; tracks and arcs; filled copper with its cut-outs; pads; vias with their layer
+span (a back-drilled via ends at the layer its back-drill must not cut); parts with their
+pins, values and fitted mark; nets; the board outline.</p>
+<p><b>What is not.</b> Negative plane layers, solder mask openings, text, silkscreen and
+drawings, 3D bodies, net classes and the other boards of a panel. A file exported without
+its stack-up opens with a default one (1 oz copper, 1.6 mm board), and the Checklist asks
+for the real thicknesses. A file with no Dk or Df gets the same Checklist items as any
+other design.</p>
+<p>FYSA was tested with one real file (revision C, written by Allegro) and with
+hand-written revision B and C files. Revision A was not tested. Compare a board you
+depend on with its source.</p>
+"""),
     ("Simulation", """
 <p>The setup every simulation uses, on three pages:</p>
 <ul>

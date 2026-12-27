@@ -40,10 +40,11 @@ from fysa.viewer.viewer_icons import tab_icon
 from fysa.viewer.plain_text import plain
 from fysa.viewer.recent_panel import RecentDialog, RecentPanel
 
-DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.fysa);;"
+DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.xml *.cvg *.fysa);;"
                  "Altium project or board (*.PrjPcb *.PcbDoc);;"
                  "KiCad board or project (*.kicad_pcb *.kicad_pro);;"
                  "Allegro board (*.brd);;"
+                 "IPC-2581 file (*.xml *.cvg);;"
                  "FYSA project (*.fysa *.tysa)")
 
 
@@ -230,7 +231,8 @@ class LauncherWindow(TitledWindow):
             "Analyse an Altium, KiCad or Allegro design: crosstalk, supply noise, reflections, "
             "timing and channels.",
             [("Open Design…", "Ctrl+O: an Altium .PrjPcb / .PcbDoc, a KiCad .kicad_pcb / "
-              ".kicad_pro or an Allegro .brd", lambda _b: self.pick_design(clean=False)),
+              ".kicad_pro, an Allegro .brd or an IPC-2581 .xml",
+              lambda _b: self.pick_design(clean=False)),
              ("Open (Clean)…", "Ctrl+Shift+L: read the design again, without the caches",
               lambda _b: self.pick_design(clean=True))],
             more=("Try an example board…", "Open one of the small boards that ship with "
