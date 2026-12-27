@@ -23,7 +23,6 @@ from fysa.sim.ddr import (
     net_flights,
     package_delay,
     read_pin_delays,
-    resolve_timing,
     result_doc,
     run_ddr,
     strobe_positions,
@@ -264,6 +263,23 @@ def test_a_tee_is_a_tree_not_fly_by():
     assert fl[1].length_mm - fl[0].length_mm == pytest.approx(20.0, abs=0.01)
 
 
+def test_flight_runs_through_a_series_resistor():
+    b = DesignBuilder(stackup=four_layer_stackup())
+    b.part("U1", "SOC", {"1": "DDR_CK_P_R"}, at=(0, 0))
+    b.part("R1", "22R", {"1": "DDR_CK_P_R", "2": "DDR_CK_P"}, at=(0, 5))
+    b.part("U2", "MT41K", {"1": "DDR_CK_P"}, at=(1, 25))
+    b.track("DDR_CK_P_R", (0, 0), (0, 5), width=WIDTH_MM)
+    b.track("DDR_CK_P", (1, 5), (1, 25), width=WIDTH_MM)
+    board = b.board()
+    x = build_extended_nets(board)
+    net = x.of("DDR_CK_P")
+    assert set(net.nets) == {"DDR_CK_P", "DDR_CK_P_R"}
+    (f,), top = net_flights(board, net, "ck_p", "U1", ["U2"], SimSettings(), ModelSet(),
+                            DdrSetup())
+    assert top.kind == P2P and f.length_mm == pytest.approx(25.0, abs=0.01)
+    assert f.board_s == pytest.approx(25.0 * delay_per_mm(board), rel=0.02)
+
+
 def test_package_delays_from_a_pin_table(flyby, static, tmp_path):
     board, x = flyby
     f = tmp_path / "u1.csv"
@@ -390,7 +406,7 @@ def test_strobe_to_clock_needs_levelling_when_outside_tdqss():
     # 30 mm more clock beyond U2: the clock is still about 5 ps behind the
     # strobe at U2 but 60 mm of trace, about 343 ps, behind it at U3: past
     # DDR3-1600's 0.27 tCK = 337.5 ps.
-    extra = {n: 30.0 for n in ("DDR3_CK_P", "DDR3_CK_N")}
+    extra = dict.fromkeys(("DDR3_CK_P", "DDR3_CK_N"), 30.0)
     board = ddr_design(extra).board()
     x = build_extended_nets(board)
 

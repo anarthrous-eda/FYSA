@@ -147,7 +147,7 @@ class ProjectFile:
     # --- serialisation ---------------------------------------------------------
 
     def to_dict(self, base: Path) -> dict[str, Any]:
-        return {
+        doc = {
             "schema_version": SCHEMA_VERSION,
             "design_path": _rel(self.design_path, base),
             "source_kind": self.source_kind,
@@ -165,8 +165,10 @@ class ProjectFile:
             "models": _models_rel(self.models, base),
             "targets": dict(self.targets),
             "dismissed_gaps": sorted(self.dismissed_gaps),
-            "ddr": dict(self.ddr),
         }
+        if self.ddr:                      # written only when a memory interface is set up
+            doc["ddr"] = dict(self.ddr)
+        return doc
 
     def save(self, path: str | Path) -> None:
         path = Path(path)

@@ -1212,6 +1212,10 @@ def analyse_interface(board, project, xnets, iface: Interface, *,
     can_sim = simulate and t.ui_s > 0
     s = settings
     if can_sim:
+        if not t.rise_s:
+            notes.append("No edge time is known for this standard: the simulation used the "
+                         f"simulation settings' {settings.rise_s * 1e12:.0f} ps edge on "
+                         "pins without an IBIS model.")
         s = replace(settings, clock_hz=1.0 / t.ui_s,
                     rise_s=t.rise_s or settings.rise_s, v_io=t.swing_v or settings.v_io)
     curves = None

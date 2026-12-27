@@ -458,6 +458,8 @@ does not simulate training.
   strobes identified. Everything recognised is listed on the Checklist as an
   assumption until it is confirmed; `--role`, `--controller`, `--memory`
   correct it.
+  The Checklist shows a DDR tile only while some DDR item (open or
+  dismissed) is listed; a board with no memory interface has none.
 - **Flight times** are the shortest path from the controller's pin to each
   memory's pin, with the field-solved delay of each section and the via
   barrels: the same `path_delays` the SI tab's bus skew uses. On the

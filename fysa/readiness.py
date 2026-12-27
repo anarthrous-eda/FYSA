@@ -289,10 +289,16 @@ def open_gaps(gaps: Iterable[Gap]) -> list[Gap]:
 
 def readiness(gaps: Iterable[Gap]) -> dict[str, tuple[bool, int]]:
     """Per analysis: ``(ready, open gap count)``. Ready means no open high
-    or medium gap affects it."""
+    or medium gap affects it. DDR is listed only when the design has a
+    memory interface, which is when some gap (open or dismissed) names it: a
+    board without one has nothing to be ready for."""
+    gaps = list(gaps)
+    has_ddr = any(DDR in g.affects for g in gaps)
     gaps = open_gaps(gaps)
     out = {}
     for a in ANALYSES:
+        if a == DDR and not has_ddr:
+            continue
         mine = [g for g in gaps if a in g.affects]
         out[a] = (not any(g.priority in (HIGH, MEDIUM) for g in mine), len(mine))
     return out
