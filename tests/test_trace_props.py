@@ -5,6 +5,7 @@ import math
 import shutil
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from fysa.board import load_board
@@ -279,6 +280,52 @@ def test_profile_shows_with_a_layer_change_and_links_to_impedance(window):
     panel._on_open_impedance()
     assert w.tabs.currentWidget() is w.imp_tab
     assert w.imp_tab.wait_path() and w.imp_tab.profile.nets == ("SPI_CS",)
+
+
+def test_impedance_button_picks_the_net_in_the_table(window):
+    w, panel, tab = window, window.trace_panel, window.imp_tab
+
+    def picked():
+        return {tab.table.item(i.row(), 0).text()
+                for i in tab.table.selectionModel().selectedRows()}
+
+    _click(w, net_segments(w.board, "AIN")[0])
+    assert panel.wait() and w.selected == "AIN"
+    tab.filter_edit.setText("SPI")                # hides the row asked for
+    panel._on_open_impedance()
+    assert tab.wait() and tab.wait_path()
+    assert picked() == {"AIN"} and tab.filter_edit.text() == ""
+    # AIN ends at a series resistor: the path is the panel's own.
+    p, q = tab.profile, panel.props.base.path
+    assert (p.tx, p.rx) == (q.tx, q.rx) == ("R1.2", "U2.1")
+    assert p.length_mm == pytest.approx(q.length_mm) and p.length_mm > 30
+    assert any(n.startswith("C1 joins the net to GND") for n in p.notes)
+
+    # With the table there already, and a net that has several rows.
+    w.tabs.setCurrentWidget(w.board_page)
+    _click(w, net_segments(w.board, "STEPPED")[0])
+    assert panel.wait()
+    panel._on_open_impedance()
+    assert picked() == {"STEPPED"} and tab.wait_path()
+    assert len(tab.table.selectionModel().selectedRows()) == 3
+    assert w.selected == "STEPPED"
+
+
+def test_stepped_trace_shows_its_widths(window):
+    w, panel, tab = window, window.trace_panel, window.imp_tab
+    _click(w, net_segments(w.board, "STEPPED")[0])
+    assert panel.wait() and not panel.plot.isHidden()
+    p = panel.props
+    assert [s.z for s in p.base.path.sections] == pytest.approx([50, 70, 60, 50], abs=0.5)
+    assert len({s.layer_id for s in p.base.path.sections}) == 1 and p.base.vias is None
+    panel._on_open_impedance()
+    assert tab.wait() and tab.wait_path()
+    q = tab.profile
+    assert (q.tx, q.rx) == ("J4.1", "J5.1")
+    # The TDR settles on each level, a little high from series loss.
+    for s in q.sections:
+        at = float(q.tdr_z[np.searchsorted(q.tdr_d, (s.start_mm + s.end_mm) / 2)])
+        assert at == pytest.approx(s.z, rel=0.05)
 
 
 def test_folded_by_hand_it_stays_folded(window):

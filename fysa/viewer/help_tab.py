@@ -164,7 +164,8 @@ length meets it, and the largest step on the way. A differential pair's coupled
 Z<sub>diff</sub> follows a few seconds later.</li>
 <li>A <b>graph</b> of Z&#8320; from one end to the other appears when the width or the layer
 changes; its cursor marks the place on the board. <b>Impedance Tab</b> opens the same path
-there, with its TDR.</li>
+there, with its TDR, and picks the net in the table. On the demo board, <b>STEPPED</b>
+changes width three times.</li>
 <li><b>Per unit length</b>: capacitance, inductance, delay and effective Dk, for each layer
 and width.</li>
 <li><b>Totals</b>: capacitance of all the net's trace; inductance, delay, DC resistance and
