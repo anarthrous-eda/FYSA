@@ -601,8 +601,11 @@ opening. The 1 mm x 8 mm slot and the split are the stored runs of the 3D
 cross-check at three meshes (67, 50 and 33 um cells), which agree with each
 other to 0.01 nH, 0.05 ps and 0.02 dB at 10 GHz. The 1 mm x 4 mm and
 0.5 mm x 12 mm slots were solved afterwards (`scripts/plane_gap_openems.py`,
-medium mesh only) to see that the model is not right for one case only; the
-model was not changed after them.
+medium mesh only) to see that the model is not right for one case only.
+Nothing in the model was fitted to any of the four; the one change made
+after the first extra result was in was a finer patch grid across the
+opening, which is a matter of convergence (the 4 mm slot read 0.79 nH before
+it, as noted at the time, not reproduced by a script now).
 
 "Series L" is the mean of the inductance read from S11 and from the phase of
 S21 up to 2 GHz. The two differ because the trace also loses a little
