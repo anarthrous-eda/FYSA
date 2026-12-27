@@ -286,7 +286,9 @@ def cmd_si(board, project: ProjectFile, args) -> tuple[str, bool]:
     lines.append(f"Via stubs: {len(res.stubs)}, {len(flagged)} resonating below "
                  f"{s.via_stub_factor:g}x the knee frequency")
     for v in (flagged or res.stubs)[: min(args.top, 10)]:
-        lines.append(f"  {v.net:<20} ({v.x:.2f}, {v.y:.2f}) stub {v.stub_mm:.2f} mm, "
+        drilled = (f" (back-drilled, {v.backdrill}; {v.full_stub_mm:.2f} mm before)"
+                   if v.backdrill else "")
+        lines.append(f"  {v.net:<20} ({v.x:.2f}, {v.y:.2f}) stub {v.stub_mm:.2f} mm{drilled}, "
                      f"resonance {eng(v.f_res_hz, 'Hz')}")
     for sk in res.skipped:
         lines.append(f"Skipped: {sk}")

@@ -711,12 +711,180 @@ was the only model before.
 
 ### What it leaves out
 
-- The capacitance of the via's pads and of non-functional pads, the
-  barrel's fringing at each plane, and coupling to neighbouring signal vias.
+- The barrel's fringing at each plane, and coupling to neighbouring signal
+  vias. The coaxial form puts a solid wall at the antipad's diameter where
+  the board has a plane only here and there: on the reference via of the
+  next section it gives the bare barrel 25 % more capacitance than a static
+  solve of the barrel through its two planes.
+- The capacitance of the via's pads, unless *Via pad capacitance* is on
+  (next section).
 - The return current's actual path between planes (that is the return-path
   cavity model's job, for an aggressor's layer change).
-- Back-drilling: a stub is the barrel past the last layer the net uses.
 - A non-round antipad is read as the nearest edge on each layer.
+
+## Via pads (`fysa/sim/viapad.py`, `fysa/solver2d/axisym.py`)
+
+A setting, *Via pad capacitance*, **off by default** (the reason is under
+"What the checks show"). With it on, each pad of a via is a capacitor to
+ground on the barrel at that pad's layer: in the circuit (reflections, eyes,
+channels, TDR, exported S-parameters), as a capacitor block in *Send to
+What-if*, and in the path's impedance and delay, where each piece of barrel
+is shown as one short line carrying its pads, sqrt(L / (C + C pads)) and
+sqrt(L (C + C pads)).
+
+**Which pads.** One on every copper layer of the via's span, of the via's
+pad diameter, except layers the importer marks as cleared (KiCad's *remove
+unused layers*, an Allegro plane the via does not join) and layers a
+back-drill removes. The Altium reader takes the via's one diameter on every
+layer: per-layer sizes and Altium's removal of unused pads are not read.
+*Unused via pads are present* off keeps only the pads on layers the net
+uses and at the via's two ends, for a fabricator who removes the rest.
+
+**The model.** No closed form was found that covers a pad smaller than the
+hole in the plane beside it, which is the usual case and is all fringing
+field. Johnson and Graham's formula (*High-Speed Digital Design*, Prentice
+Hall 1993, eq. 7.6: C = 1.41 eps_r T D1 / (D2 - D1) pF, inches) is a
+coaxial line with the pad as its inner conductor over the whole board
+thickness, with ln(D2 / D1) taken as (D2 - D1) / D1; its author describes it
+as "within an order of magnitude of the correct answer, but not a lot
+closer" (H. Johnson, "Via Capacitance", High-Speed Digital Design Online
+Newsletter vol. 5 issue 9). The equation number and that quotation were read
+from the newsletter on sigcon.com, not from the book. The analytical
+via-plate capacitance of Zhang, Fan, Selli, Cocchini and de Paulis (IEEE
+Trans. Microwave Theory Tech. 56(9), 2118-2128, 2008) is for a barrel in a
+plane's hole with no pad, and its equations could not be read from here
+(only its abstract and text), so it is not used.
+
+So the pad is **solved**: Laplace's equation on the pad's own axisymmetric
+geometry, with first-order triangles, using the planar solver's assembly
+routine with each triangle weighted by the radius of its centroid (exact
+for first-order elements; derived in `fysa/solver2d/axisym.py`). The
+geometry is the barrel, the pad at its layer's copper thickness, the nearest
+reference plane above and below within 2 mm with the round hole measured
+from the copper, any reference copper on the pad's own layer, the board's
+dielectric (one Dk) and air beyond its faces. It is solved with the pad and
+without, and the pad's capacitance is the difference. Like pads share one
+solve (geometry rounded to 5 µm).
+
+### What the checks show (`tests/test_via_pads.py`)
+
+- **The solver against closed forms.** A coaxial line, 2 pi eps L / ln(b/a):
+  within 0.1 %, also with two dielectrics side by side. Parallel plates,
+  eps A / d: a disc exactly; a ring within 2 % above (its inner edge
+  fringes). A thin disc alone in space, 8 eps0 a (W. R. Smythe, *Static and
+  Dynamic Electricity*, 3rd ed. 1968, sect. 5.03; the section number is from
+  memory, the book was not opened): within 3 % above, in a grounded can 60
+  radii away and 1 % of its radius thick, both of which add.
+- **A wide pad close over a solid plane** is its parallel plate plus up to
+  10 % of fringe.
+- **The pad model against a solve of the whole via.** The reference via:
+  a 1.67 mm four-layer board, 0.2 mm to each plane, Dk 4.3, 0.3 mm drill,
+  0.6 mm pads on all four layers, 0.9 mm round holes in the two planes. The
+  pads come out at 0.025 pF on each outer layer and 0.045 pF on each plane
+  layer, 0.140 pF together. A static solve of the whole via (barrel, both
+  planes, air above and below) with one pad added gives the outer pad within
+  5 % and the plane-layer pad within 8 % of that; with all four added the
+  model's sum is 8 % over, because each pad is solved without its
+  neighbours.
+- **In the circuit.** The exported S-parameters' low-frequency delay rises
+  by the pads' capacitance times R / 2 (the delay of a short lossless path
+  between two resistors R is (L / R + C R) / 2): 0.140 pF x 25 Ω = 3.5 ps,
+  within 1 %. The via as a whole goes from 31.8 Ω to 26.9 Ω (sqrt(L / C)
+  over its pieces), and its delay in the path profile from 11.3 ps to
+  13.3 ps.
+- **The order of magnitude.** For the reference via FYSA's barrel is
+  0.36 pF and barrel plus pads 0.50 pF; Johnson and Graham's formula gives
+  0.80 pF. An earlier internal review quoted about 0.4 pF and 9 ps for one
+  through via from E. Bogatin, *Signal and Power Integrity - Simplified*,
+  3rd ed., ch. 8; the book was not opened for this work and its geometry is
+  not known here, so this agrees in order of magnitude and proves nothing
+  more.
+- **Why it is off by default.** The pads are right to a few percent; the
+  total is not shown to be better. Against the static solve of the whole
+  reference via (0.284 pF bare, 0.414 pF with its pads), the coaxial barrel
+  alone is 0.356 pF: 25 % over the bare barrel, which happens to make up
+  for most of the missing pads (14 % under the whole). Adding the pads to
+  it gives 0.496 pF, 20 % over. On a board with more planes the coaxial
+  barrel overstates less and the pads would bring the total closer, but
+  that case is not in the tests. Until the barrel's own capacitance is
+  solved the same way, or the via is compared with a 3D solver, turning the
+  pads on moves the error rather than removing it; both stay inside the
+  ±25 % a via's impedance is quoted at, which is unchanged.
+
+### What it leaves out
+
+- **Not checked against a 3D solver or a measurement.** The reference is
+  FYSA's own static solve of an axisymmetric via.
+- The trace leaving the pad: its last pad-radius of length is still counted
+  as line, so that strip's capacitance is counted twice.
+- A plane's thermal spokes, slots and non-round holes (the hole is taken as
+  round, at the nearest edge), neighbouring vias and pads, and planes beyond
+  the nearest one each way.
+- The solder mask over an outer pad, and the layers' different Dk (one
+  value, the via's).
+- Frequency: the capacitance is static.
+- Pads of through-hole pins (a pin is one node) and component pads.
+- Without the board's copper attached, or with no reference copper within
+  2 mm of the via, a pad adds nothing.
+
+## Back-drilled via stubs (`fysa/sim/netgraph.py`)
+
+A via's stub is the barrel past the last layer the net uses; its first
+resonance, c / (4 L sqrt(Dk)), is flagged against the signal's knee
+frequency. Back-drilling shortens it:
+
+- **From the design file, KiCad 10.** A via's `(backdrill (size ..) (layers
+  "START" "END"))` and `(tertiary_drill ..)` (board file version 20251101,
+  "Backdrill and tertiary drill support") are read. END is KiCad's
+  "must-cut" layer: copper is removed from START to END inclusive (KiCad
+  source, `pcb_io_kicad_sexpr.cpp` and `PADSTACK::MachiningKnockout`, read
+  from the GitHub mirror). The barrel is taken to end at the must-cut layer,
+  with no pad there. The drill really stops somewhere between that layer and
+  the next, so this is the longest stub it can leave.
+- **Altium and Allegro: not read.** Altium keeps back-drilling as drill
+  pairs marked as back-drill in the layer stack and a Max Via Stub Length
+  (Back Drilling) design rule whose scope picks the nets; which vias are
+  drilled is worked out when outputs are made, not stored on the via, and
+  FYSA does not evaluate rule scopes. (That is from the fields the Altium
+  reader library exposes, not from Altium's documentation.) Nothing about
+  back-drilling is known to FYSA's Allegro reader.
+- **From a setting**, for those designs: *Back-drilled nets* (names with
+  `*` and `?`, comma-separated) and *Stub left by back-drilling* (0.25 mm by
+  default, a placeholder of FYSA's, not from a standard: use the
+  fabricator's figure). Vias of those nets are cut from both ends to that
+  much barrel past the last used layer. Saved in the `.fysa` project;
+  `--set backdrill_nets=DDR_* --set backdrill_stub_mm=0.2` on the command
+  line.
+
+The shortened stub is what the stub check, the circuit (eyes, channels,
+TDR, S-parameters) and *Send to What-if* get. With *Via pad capacitance*
+on, the pads left on a stub load it and its resonance is found from the
+line equations section by section instead (a capacitance on the open end:
+cot(2 pi f delay) = 2 pi f C Z0).
+
+- **Checked** (`tests/test_via_backdrill.py`): the resonance is the
+  quarter-wave formula for one or several sections, and satisfies the
+  cotangent equation with a capacitance on the end. On a six-layer
+  synthetic board (0.235 mm layer pitch, Dk 4.3, in on the top, out on
+  layer 3) the 0.705 mm stub resonates at 51.3 GHz; drilled through layer 5
+  or 4 it is 0.47 mm and 0.235 mm, with the resonance in proportion; the
+  setting leaves the length asked for. The notch in the exported S21 sits
+  at the formula's frequency within 0.2 % for the full stub, a file
+  back-drill and the setting. A KiCad 10 board file with a back-drilled via
+  reads as drilled, beside one that is not. A back-drill through a layer
+  the net uses is ignored with a note.
+- **Not checked** against a board made by KiCad 10 itself (the test file
+  is written by hand to the format in KiCad's source), nor against a
+  measurement.
+
+### What it leaves out
+
+- The drill's real depth and its tolerance (see above), and the wider hole
+  it leaves in the dielectric.
+- Back-drills of through-hole pads (KiCad writes them on pads too; a pin is
+  one node in FYSA).
+- Trace properties on the board use the design file's back-drills but not
+  the two settings.
 
 ## Scenarios (`fysa/whatif.py`)
 

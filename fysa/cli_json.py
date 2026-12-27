@@ -165,6 +165,7 @@ def si_doc(board, res) -> dict:
         "status": WARN if b.flagged else PASS} for b in res.buses]
     out["via_stubs"] = [{
         "net": v.net, "x_mm": v.x, "y_mm": v.y, "stub_mm": v.stub_mm, "resonance_hz": v.f_res_hz,
+        "backdrill": v.backdrill, "full_stub_mm": v.full_stub_mm,
         "status": WARN if v.flagged else PASS} for v in res.stubs]
     out["skipped"] = list(res.skipped)
     out["summary"] = {

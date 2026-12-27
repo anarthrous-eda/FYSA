@@ -33,7 +33,7 @@ import numpy as np
 from fysa.sim import loss as lossmod
 from fysa.sim.circuit import GROUND, Circuit, coupled_lc, coupled_lc_n
 from fysa.sim.models import DRIVER, PASSIVE, ModelSet, PinModel, part_kind
-from fysa.sim.netgraph import NetGraph, build_graph
+from fysa.sim.netgraph import NetGraph, ViaOptions, build_graph
 from fysa.sim.settings import SimSettings
 from fysa.solver2d.board_xsec import trace_impedance
 from fysa.xnets import part_value, two_terminal_elements
@@ -145,7 +145,7 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
     nets = list(dict.fromkeys(nets))
     st = board.stackup
     g = build_graph(board, nets, stretches, agg_stretches=agg_stretches, bundle=bundle,
-                    measure_vias=s.via_measured, pads=s.pads)
+                    pads=s.pads, via_options=ViaOptions.from_settings(s))
     c = Circuit()
     notes = list(g.notes)
 
@@ -214,6 +214,8 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
     for p in g.barrels:
         c.add_tline(p.a, p.b, p.z0, p.length_mm * 1e-3 * math.sqrt(p.dk) / C0,
                     label=f"{p.net} via")
+    for pc in g.pad_caps:                      # each via pad, at its layer of the barrel
+        c.add_c(pc.node, GROUND, pc.c_pf * 1e-12)
 
     # --- parts --------------------------------------------------------------------
     pin_nodes: dict[tuple[str, str], str] = dict(g.pins)

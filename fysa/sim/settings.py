@@ -176,6 +176,28 @@ class SimSettings:
                     "The trace inside a surface pad takes the pad's width, and pad copper "
                     "past the trace's end hangs there as a short open line: a pad is a brief "
                     "dip in impedance. Off: a pad is only the point where a part connects.")
+    via_pads: bool = _f(False, "Via pad capacitance", "", CHAN,
+                        "Adds the capacitance of each via pad to the reference planes "
+                        "round it (a field solve of the pad, its barrel and the planes' "
+                        "holes as measured from the copper) as a load on the barrel at "
+                        "that layer. Off by default: see docs/validation.md, Via pads.")
+    via_unused_pads: bool = _f(True, "Unused via pads are present", "", CHAN,
+                               "With via pad capacitance on: count the pads on layers "
+                               "where the net has no track (non-functional pads) as the "
+                               "design file has them. Off: only the pads the net uses and "
+                               "the via's two end pads, for a fabricator who removes the "
+                               "rest.")
+    backdrill_nets: str = _f("", "Back-drilled nets", "", CHAN,
+                             "Nets whose via stubs are back-drilled, comma-separated; "
+                             "* and ? match any text and any one character (DDR_*), a "
+                             "lone * every net. For designs whose file does not record "
+                             "back-drilling; a KiCad 10 via's own back-drill is always "
+                             "read.")
+    backdrill_stub_mm: float = _f(0.25, "Stub left by back-drilling", "mm", CHAN,
+                                  "How much barrel a back-drill of the nets above leaves "
+                                  "past the last layer the net uses. Your fabricator's "
+                                  "figure; the default is FYSA's placeholder, not from a "
+                                  "standard.", 1.0, 0.0)
     # --- simulation -------------------------------------------------------------------
     f_max_hz: float = _f(0.0, "Highest frequency", "GHz", SIM,
                          "0 picks it from the fastest edge (5 / rise time).", 1e9, 0.0)
