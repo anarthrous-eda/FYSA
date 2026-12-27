@@ -167,6 +167,8 @@ tested on. The **Help** tab (`F1`) has every shortcut and what each tab does.
 | | |
 |---|---|
 | [Validation](docs/validation.md) | Every solver against exact results and published formulas; what each model leaves out |
+| [Cross-check](docs/validation-crosscheck.md) | FYSA against independent free solvers: two 2D field solvers and openEMS in 3D, with every gap found |
+| [openEMS trial](docs/3d-solver-trial.md) | What a 3D solver took to install, set up and run: effort, run times, licences |
 | Help tab (`F1`) | Shortcuts, mouse controls and every tab, in the app |
 | [Graph workbench](docs/graph-redesign.md#using-the-workbench) | Split traces, compare A/B cursors and jump to a trace's maximum or minimum |
 | [Developer guide](docs/developer-guide.md) | Building the executable, releases |
