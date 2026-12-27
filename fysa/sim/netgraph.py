@@ -52,7 +52,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -174,6 +174,9 @@ class BarrelPiece:
     z0: float
     dk: float
     stub: bool                 # ends open (past the last used layer)
+    via: int = -1              # which via of the graph it is part of
+    drill_mm: float = 0.0
+    antipad_mm: float = 0.0
 
 
 @dataclass
@@ -329,6 +332,15 @@ def _reference_nets(board, nets: set[str]) -> set[str]:
         refs = board.__dict__["_reference_nets"] = {
             n for n in board.nets if board.net_role(n) in ("ground", "power")}
     return refs - nets
+
+
+def barrel_z0(drill_mm: float, antipad_mm: float, dk: float) -> float:
+    """A via barrel's impedance (ohm): a coaxial line of the drilled hole
+    inside the antipad (see the module docstring). Board mode and What-if's
+    via block both use it."""
+    z0 = 60.0 / math.sqrt(dk) * math.log(
+        max(antipad_mm, drill_mm + 0.05) / max(drill_mm, 0.05))
+    return max(z0, 10.0)
 
 
 def via_antipad(board, v, net: str, span: Sequence[int], index: _CopperIndex | None,
@@ -553,14 +565,14 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
             g.node_xy[lab_of[lid]] = (v.center.x, v.center.y, lid)
         used_ids = [lid for lid in span if lid in used]
         antipad, ap_source, ret_mm = via_antipad(board, v, net, span, cu_index, ret_vias)
-        z0 = 60.0 / math.sqrt(dk_default) * math.log(
-            max(antipad, v.hole_diameter_mm + 0.05) / max(v.hole_diameter_mm, 0.05))
+        z0 = barrel_z0(v.hole_diameter_mm, antipad, dk_default)
         for a, b in zip(stops, stops[1:], strict=False):
             ln = abs(z_of[b] - z_of[a])
             stub = (a not in used and z_of[a] < z_of[used_ids[0]]) or (
                 b not in used and z_of[b] > z_of[used_ids[-1]])
-            g.barrels.append(BarrelPiece(lab_of[a], lab_of[b], net, ln, max(z0, 10.0),
-                                         dk_default, stub))
+            g.barrels.append(BarrelPiece(lab_of[a], lab_of[b], net, ln, z0,
+                                         dk_default, stub, vi, v.hole_diameter_mm,
+                                         antipad))
         top_stub = z_of[used_ids[0]] - z_of[span[0]]
         bot_stub = z_of[span[-1]] - z_of[used_ids[-1]]
         g.vias.append({"index": vi, "net": net, "x": v.center.x, "y": v.center.y,
@@ -703,8 +715,7 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
     g.bundles = [BundlePiece(tuple(c(x) for x in p.near), tuple(c(x) for x in p.far), p.nets,
                              p.layers, p.widths_mm, p.length_mm, p.k_l, p.k_c)
                  for p in g.bundles]
-    g.barrels = [BarrelPiece(c(p.a), c(p.b), p.net, p.length_mm, p.z0, p.dk, p.stub)
-                 for p in g.barrels if c(p.a) != c(p.b)]
+    g.barrels = [replace(p, a=c(p.a), b=c(p.b)) for p in g.barrels if c(p.a) != c(p.b)]
     g.pins = {k: c(v) for k, v in g.pins.items()}
     xy: dict[str, tuple[float, float, int]] = {}
     for lab, v in g.node_xy.items():
