@@ -253,10 +253,13 @@ Allegro 16.0 to 17.5) directly, with no Allegro install. Files from Allegro 18.0
 later, and from before 16.0, are refused with a message naming the version; save such a
 board as 17.x in Allegro. Eagle also uses <i>.brd</i>: FYSA tells the two apart from the
 file's first bytes.</p>
-<p><b>Stackup.</b> The file's layer thicknesses and materials are not read yet, so the
-board opens with a default stackup (1 oz copper, 1.6 mm board). Type the real one on the
-<i>Stackup</i> tab before you trust an impedance; the Checklist keeps the item open until
-you do.</p>
+<p><b>Stackup.</b> The layer thicknesses and each dielectric's Dk and Df are read from the
+file. They are whatever was typed into Allegro's cross-section, which is often left at its
+defaults: compare the <i>Stackup</i> tab with the fabricator's drawing before you trust an
+impedance, and see the Checklist, which says when the stackup looks unfilled or comes from
+a version FYSA could not check. If the stackup cannot be read the board opens with a
+default one (1 oz copper, 1.6 mm board) and the Checklist keeps the item open until you
+type the real one.</p>
 <p><b>Plane layers.</b> Allegro stores a negative plane as its outline only; FYSA cuts
 each pad's and via's antipad out of the plane where they are on another net, and joins
 pads of the plane's own net to it solidly.</p>
