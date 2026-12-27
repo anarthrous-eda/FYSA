@@ -355,6 +355,11 @@ on (Live 239 mV, Accurate 163 mV). That run is the optional test
   up to the model's `Max_Init_Aggressors`. On Altera's Agilex 5
   `tds13_in_e0t100` (`rx_hcm_ctle_off_win64.dll`) the flow runs in both
   engines (`test_agilex_ami_dll`).
+- **Vias** are the barrel model below ([Via barrels](#via-barrels-fysasimnetgraphpy)),
+  with everything that model leaves out, and lossless. A pair is two barrels
+  with no coupling between them. The block is checked against the same barrel
+  and stubs drawn as lines, and a board's via sent to What-if against board
+  mode's own barrel (`tests/test_whatif_via.py`).
 - **Coupled lines** are uniform along their length; a *simple* block is
   homogeneous (no far-end crosstalk) - use a cross-section or matrices for
   microstrip, whose far-end coupling the field solver gives.

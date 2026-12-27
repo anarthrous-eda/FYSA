@@ -488,7 +488,7 @@ are cleared, because they were for the old board.</p>
 """),
     ("What-if mode (no board)", """
 <p>From the launcher's <b>What-if</b> card (or <b>File &gt; New What-if</b> there):
-a schematic of drivers, transmission lines and receivers to try a link before
+a schematic of drivers, transmission lines, vias and receivers to try a link before
 there is a board. Buffers are ideal or IBIS (large FPGA files are indexed once and
 searched); lines are typed in, field-solved from a cross-section, RLGC or Touchstone.
 <b>Live</b> re-runs as you edit (IBIS linearised); <b>Accurate</b> runs the full

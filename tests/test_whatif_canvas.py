@@ -197,7 +197,7 @@ def test_refit_on_resize_until_manual_navigation(canvas, app):
 
 
 @pytest.mark.parametrize(("template", "kind", "insert"), [
-    (cmos, "resistor", True), (cmos, "tline", True),
+    (cmos, "resistor", True), (cmos, "tline", True), (cmos, "via", True),
     (lvds, "capacitor", False), (cmos, "receiver", False),
 ])
 def test_palette_drop_previews_only_safe_insertions(canvas, app, template, kind, insert):
