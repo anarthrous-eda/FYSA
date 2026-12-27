@@ -1,8 +1,8 @@
-"""Auto-layout of What-if buses, including schematic files without positions."""
+"""Auto-layout of What-if buses and pairs, including files without positions."""
 
 import pytest
 
-from fysa.prelayout.templates import crosstalk, multidrop
+from fysa.prelayout.templates import crosstalk, multidrop, split
 from fysa.prelayout.topology import GRID, Topology, auto_layout
 
 
@@ -14,6 +14,73 @@ def _positions(t: Topology) -> dict[str, tuple[float, float]]:
         out[b.id] = b.pos
     assert len(set(out.values())) == len(t.blocks)
     return out
+
+
+def test_breakouts_stay_above_and_below_the_pair_without_saved_positions(tmp_path):
+    t = split()
+    pos = _positions(t)
+    assert pos["TX"][1] == pos["T1"][1] == pos["RX"][1]
+    for end in ("TX", "RX"):
+        x, y = pos[end]
+        px, py = pos[end + "_P"]
+        nx, ny = pos[end + "_N"]
+        assert px == nx and min(x, pos["T1"][0]) < px < max(x, pos["T1"][0])
+        assert y - py == ny - y >= 80
+    t.blocks.reverse()
+    t.wires = [(b, a) for a, b in reversed(t.wires)]
+    for b in t.blocks:
+        b.pos = None
+    assert _positions(Topology.load(t.save(tmp_path / "pair.whatif"))) == pos
+
+
+def test_unequal_legs_rejoin_after_the_longer_run():
+    t = split()
+    t.remove_block("TX_P")
+    t.connect("TX.out.p", "T1.a.p")
+    t.remove_block("RX_N")
+    t.add_block("coupled", block_id="X")
+    t.disconnect("RX_P.b", "RX.in.p")
+    t.connect("RX_P.b", "X.a1")
+    t.connect("T1.b.n", "X.a2")
+    t.connect("X.b1", "RX.in.p")
+    t.connect("X.b2", "RX.in.n")
+    auto_layout(t)
+    pos = _positions(t)
+    assert pos["TX"][1] == pos["T1"][1] == pos["X"][1] == pos["RX"][1]
+    assert pos["TX_N"][1] > pos["T1"][1] > pos["RX_P"][1]
+    xs = [pos[k][0] for k in ("TX", "TX_N", "T1", "RX_P", "X", "RX")]
+    assert xs == sorted(set(xs))
+
+
+@pytest.mark.parametrize("n", [2, 5, 8])
+def test_coupled_line_centres_between_single_ended_channels(n):
+    t = Topology()
+    t.add_block("coupled", params={"n_lines": n}, block_id="X")
+    for i in reversed(range(1, n + 1)):
+        t.add_block("driver", block_id=f"D{i}")
+        t.add_block("receiver", block_id=f"R{i}")
+        t.connect(f"D{i}.out", f"X.a{i}")
+        t.connect(f"X.b{i}", f"R{i}.in")
+    auto_layout(t)
+    pos = _positions(t)
+    rows = [pos[f"D{i}"][1] for i in range(1, n + 1)]
+    assert rows == sorted(set(rows)) == [pos[f"R{i}"][1] for i in range(1, n + 1)]
+    assert (rows[0] + rows[-1]) / 2 == pos["X"][1] + (n - 2) * GRID
+
+
+def test_multidrop_pair_wires_and_individual_legs_give_the_same_layout():
+    t = multidrop()
+    for b in t.blocks:
+        if b.type == "termination":
+            b.params["mode"] = "diff"
+        else:
+            b.params["diff"] = True
+    auto_layout(t)
+    expected = _positions(t)
+    assert expected["S1"][1] == expected["U4"][1] > expected["RT1"][1]
+    t.wires = t.physical_wires()
+    auto_layout(t)
+    assert _positions(t) == expected
 
 
 def test_multidrop_keeps_termination_on_trunk_and_all_drops_below():

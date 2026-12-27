@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 
 import numpy as np
 
@@ -82,6 +82,46 @@ class _Builder:
         self.node_pins[node].append(ref)
 
     # --- lines -------------------------------------------------------------------
+
+    def orient_pair_lines(self, sources: list[str]) -> None:
+        """Face generated lines away from the driver regardless of PCB drawing order.
+
+        A uniform coupled section can only be reversed as a whole. Leave it
+        alone if the conductors disagree or their direction is ambiguous.
+        """
+        nodes = {pin: node for node, pins in self.node_pins.items() for pin in pins}
+        neighbours: dict[str, list[str]] = defaultdict(list)
+        sections: dict[str, list[tuple[str, str]]] = defaultdict(list)
+        for pin, a in nodes.items():
+            bid, _, name = pin.partition(".")
+            if name.startswith("a"):
+                other = f"{bid}.b{name[1:]}"
+                b = nodes[other]
+                sections[bid].append((pin, other))
+                neighbours[a].append(b)
+                neighbours[b].append(a)
+        depth = dict.fromkeys(sources, 0)
+        queue = deque(sources)
+        while queue:
+            node = queue.popleft()
+            for nxt in neighbours[node]:
+                if nxt not in depth:
+                    depth[nxt] = depth[node] + 1
+                    queue.append(nxt)
+        swap = {}
+        for ends in sections.values():
+            if all(depth.get(nodes[a], -1) > depth.get(nodes[b], -1) >= 0 for a, b in ends):
+                for a, b in ends:
+                    swap[a], swap[b] = b, a
+        for pins in self.node_pins.values():
+            pins[:] = [swap.get(pin, pin) for pin in pins]
+        # An open via stub must stay on the same physical layer after
+        # reversing the pin names on its barrel.
+        for block in self.topo.blocks:
+            if block.type == "via" and f"{block.id}.a" in swap:
+                pa, pb = block.p("stub_a_mm"), block.p("stub_b_mm")
+                if pa != pb:
+                    block.params.update(stub_a_mm=pb, stub_b_mm=pa)
 
     def rlgc_params(self, layer: int, width: float) -> dict:
         from fysa.sim import loss as lossmod
@@ -441,6 +481,7 @@ def topology_from_pair(board, project, positive: str, negative: str, *,
     bld.topo.notes = f"Sent from board mode: {board.path.name}, pair {positive} / {negative}."
     bld.topo.settings["stimulus"].update(kind="prbs", bit_rate_mbps=s.data_rate_bps / 1e6)
     _build_pieces(bld, g)
+    bld.orient_pair_lines([g.pins[pin] for pin in tx if pin in g.pins])
     for role, ends in ((DRIVER, tx), (RECEIVER, rx)):
         d, p = ends[0]
         params = bld.buffer_params(d, p, role)

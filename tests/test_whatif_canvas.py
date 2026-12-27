@@ -85,13 +85,25 @@ def test_emphasis_follows_stub_and_stops_at_junction(canvas):
     assert render_png(topo).startswith(b"\x89PNG")
 
 
-def test_lvds_leads_are_solid_but_wires_have_a_centre_gap(canvas):
+def test_lvds_has_separate_solid_leads_and_independent_wires(canvas):
     scene, _ = canvas
-    scene.sync(lvds())
-    # Render only the narrow band containing the four leads and two wires.
-    start = scene.blocks["TX"].pin_scene_pos("out")
-    end = scene.blocks["RX"].pin_scene_pos("in")
-    band = QRectF(start.x() - 20, start.y() - 4, end.x() - start.x() + 40, 8)
+    topo = lvds()
+    before = topo.to_dict()
+    scene.sync(topo)
+    assert topo.to_dict() == before
+    assert [(w.a, w.b) for w in scene.wires] == [
+        ("TX.out.p", "T1.a.p"), ("TX.out.n", "T1.a.n"),
+        ("T1.b.p", "RX.in.p"), ("T1.b.n", "RX.in.n")]
+    for bid, port in (("TX", "out"), ("T1", "a"), ("T1", "b"), ("RX", "in")):
+        block = scene.blocks[bid]
+        p, n = [block.pin_scene_pos(port + suffix) for suffix in (".p", ".n")]
+        assert n - p == QPointF(0, 40)
+        assert scene.pin_near(p) == (bid, port + ".p")
+        assert scene.pin_near(n) == (bid, port + ".n")
+        assert scene.pin_near((p + n) * 0.5) is None
+    start = scene.blocks["TX"].pin_scene_pos("out.p")
+    end = scene.blocks["RX"].pin_scene_pos("in.n")
+    band = QRectF(start.x() - 40, start.y() - 4, end.x() - start.x() + 60, 48)
     image = QImage(band.size().toSize() * 4, QImage.Format.Format_ARGB32)
     with QPainter(image) as painter:
         scene.render(painter, QRectF(image.rect()), band)
@@ -104,8 +116,11 @@ def test_lvds_leads_are_solid_but_wires_have_a_centre_gap(canvas):
             assert pixel(block.mapToScene((pin + base) / 2)) == _T()["fg"]
     for wire in scene.wires:
         middle = wire.path().pointAtPercent(0.5)
-        assert pixel(middle) == _T()["bg"]
-        assert pixel(middle + QPointF(0, 1.5)) == _T()["accent"]
+        assert pixel(middle) == _T()["accent"]
+    scene.set_layer("directions", True)
+    assert all(w.direction == 1 for w in scene.wires)
+    scene.wires[1].setSelected(True)
+    assert [w.a for w in scene.wires if w.emphasised] == ["TX.out.n", "T1.b.n"]
 
 
 def test_canvas_modes_stay_centred_and_clear_of_fitted_drawing(canvas, app):
@@ -135,7 +150,7 @@ def test_wire_preview_snaps_and_escape_cancels(canvas):
     view.fit()
     requested = []
     scene.wire_requested.connect(lambda a, b: requested.append((a, b)))
-    start = scene.blocks["T1"].pin_scene_pos("b")
+    start = scene.blocks["T1"].pin_scene_pos("b.n")
     end = scene.blocks["R1"].pin_scene_pos("a")
     vp = view.viewport()
     near = view.mapFromScene(end + QPointF(4, 3))
@@ -148,11 +163,11 @@ def test_wire_preview_snaps_and_escape_cancels(canvas):
     QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=near)
     assert not requested
 
-    # Pair to single-ended still goes through the window's P/N chooser.
+    # The chosen pin specifies the leg without a popup.
     QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=view.mapFromScene(start))
     QTest.mouseMove(vp, near)
     QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=near)
-    assert requested == [("T1.b", "R1.a")]
+    assert requested == [("T1.b.n", "R1.a")]
     assert scene._rubber is None and scene._target is None
 
 
@@ -198,7 +213,9 @@ def test_refit_on_resize_until_manual_navigation(canvas, app):
 
 @pytest.mark.parametrize(("template", "kind", "insert"), [
     (cmos, "resistor", True), (cmos, "tline", True), (cmos, "via", True),
-    (lvds, "capacitor", False), (cmos, "receiver", False),
+    (lvds, "via", True), (lvds, "diff_via", True),
+    (lvds, "capacitor", True), (cmos, "receiver", False),
+    (lvds, "diff_tline", True), (lvds, "coupled", True), (cmos, "diff_tline", False),
 ])
 def test_palette_drop_previews_only_safe_insertions(canvas, app, template, kind, insert):
     scene, view = canvas
@@ -225,15 +242,16 @@ def test_palette_drop_previews_only_safe_insertions(canvas, app, template, kind,
         assert added[0][0] == kind and not split
 
 
-def test_do_not_split_a_pair_leg_or_an_ambiguous_wire(canvas):
+def test_insert_on_one_leg_but_do_not_split_an_ambiguous_wire(canvas):
     scene, _ = canvas
     topo = lvds()
     topo.add_block("resistor", (400, 160), block_id="R1")
     topo.connect("T1.b.p", "R1.a")
     scene.sync(topo)
     leg = scene.wires[-1]
-    assert leg.width_ == 1 and leg.ok
-    assert scene._insertion("resistor", leg.path().pointAtPercent(0.5)) is None
+    assert leg.ok and scene._dots == {("T1", "b.p")}
+    assert scene._insertion("resistor", leg.path().pointAtPercent(0.5))[0] is leg
+    assert scene._insertion("diff_tline", leg.path().pointAtPercent(0.5)) is None
     topo = cmos()
     topo.wires.append(topo.wires[0])
     scene.sync(topo)

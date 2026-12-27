@@ -116,6 +116,31 @@ def test_legs_of_a_pair():
     net = build(t)
     a, b = net.probes["T1.b"]
     assert net.probes["R1.a"][0] == a and net.probes["R2.a"][0] == b
+    assert net.probes["T1.b.p"] == (a, None) and net.probes["T1.b.n"] == (b, None)
+
+
+@pytest.mark.parametrize("engine", ["live", "accurate"])
+def test_pair_probes_across_independent_and_coupled_sections(engine):
+    t = _link({"diff": True}, {"diff": True}, {"diff": True})
+    t.add_block("tline", block_id="P", params={"length_mm": 20})
+    t.add_block("tline", block_id="N", params={"length_mm": 75})
+    t.add_block("coupled", block_id="X")
+    t.wires = [("U1.out.p", "P.a"), ("U1.out.n", "N.a"),
+               ("P.b", "X.a1"), ("N.b", "X.a2"),
+               ("X.b1", "T1.a.p"), ("X.b2", "T1.a.n"), ("T1.b", "U2.in")]
+    case = simulate(t, engine=engine).cases[0]
+    assert not case.error and case.metrics[0].probe == "U2.in"
+    probes = case.probes
+    for name in ("U1.out", "T1.a", "T1.b", "U2.in"):
+        p, n = probes[f"{name}.p"], probes[f"{name}.n"]
+        assert not p.diff and not n.diff
+        assert p.v is probes[name].vp and n.v is probes[name].vn
+        np.testing.assert_array_equal(probes[name].v, p.v - n.v)
+    for a, b in t.physical_wires():
+        np.testing.assert_array_equal(probes[a].v, probes[b].v)
+    assert np.ptp(probes["U2.in"].v) > 0.5
+    # Unequal lengths turn some differential swing into common mode.
+    assert np.ptp(probes["U2.in"].vcm) > 0.05
 
 
 # --- IBIS additions and the index --------------------------------------------------------

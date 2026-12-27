@@ -10,8 +10,8 @@ from collections.abc import Callable
 from fysa.prelayout.topology import Topology, auto_layout
 
 
-def lvds() -> Topology:
-    t = Topology(name="LVDS point to point")
+def _lvds_link(name: str) -> Topology:
+    t = Topology(name=name)
     t.settings["stimulus"].update(kind="prbs", bit_rate_mbps=800.0, prbs_order=7, n_bits=127)
     t.add_block("driver", params={"diff": True, "vod_v": 0.7, "vcm_v": 1.2,
                                   "r_out_ohm": 40.0, "rise_ps": 250.0, "fall_ps": 250.0},
@@ -21,8 +21,26 @@ def lvds() -> Topology:
                                  "loss_db_per_mm": 0.008, "loss_at_ghz": 1.0}, block_id="T1")
     t.add_block("receiver", params={"diff": True, "r_diff_ohm": 100.0, "c_in_pf": 1.5,
                                     "vth_diff_v": 0.1}, block_id="RX")
+    return t
+
+
+def lvds() -> Topology:
+    t = _lvds_link("LVDS point to point")
     t.connect("TX.out", "T1.a")
     t.connect("T1.b", "RX.in")
+    auto_layout(t)
+    return t
+
+
+def split() -> Topology:
+    """An LVDS link with independently editable breakouts at both ends."""
+    t = _lvds_link("LVDS with breakouts")
+    for leg in ("p", "n"):
+        for left, right, prefix in (("TX.out", "T1.a", "TX"), ("T1.b", "RX.in", "RX")):
+            line = t.add_block("tline", params={"z0_ohm": 50.0, "length_mm": 8.0},
+                               block_id=f"{prefix}_{leg.upper()}")
+            t.connect(f"{left}.{leg}", f"{line.id}.a")
+            t.connect(f"{line.id}.b", f"{right}.{leg}")
     auto_layout(t)
     return t
 
@@ -97,6 +115,8 @@ def blank() -> Topology:
 TEMPLATES: dict[str, tuple[str, str, Callable[[], Topology]]] = {
     "lvds": ("LVDS point to point",
              "Differential driver, 100 ohm pair, terminated receiver; PRBS eye", lvds),
+    "split": ("LVDS with breakouts",
+              "Separate 50 ohm lines on P and N at each end of a 100 ohm differential pair", split),
     "cmos": ("Single-ended point to point",
              "CMOS driver, series resistor, 50 ohm line, receiver; step response", cmos),
     "multidrop": ("Multi-drop bus",

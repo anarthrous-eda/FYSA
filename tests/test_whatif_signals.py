@@ -65,6 +65,59 @@ def test_probe_identity_and_visible_colours(panel):
     assert colours[-1] == {}
 
 
+def test_physical_pin_and_expanded_pair_share_a_trace(panel):
+    from fysa.prelayout.run import simulate
+    from fysa.prelayout.templates import lvds
+
+    topo = lvds()
+    topo.block("RX").params["vin_max_v"] = 1.25
+    result = simulate(topo)
+    panel.clear()
+    panel.set_result(result, {"RX.in": (0.1, -0.1, True)}, ["RX.in"])
+    plot = panel.wave_plot
+    assert panel._checked() == ["RX.in"] and len(plot.traces) == 1
+    assert plot.traces[0].name == "RX.in (Vdiff)" and not plot.traces[0].voltage_limits
+    panel.set_hovered_probe("RX.in.n")
+    assert plot._highlighted == {0}
+    panel.pair_mode.setCurrentIndex(1)
+    assert [t.name for t in plot.traces] == ["RX.in P", "RX.in N", "RX.in Vcm"]
+    panel.set_hovered_probe("RX.in.n")
+    assert plot._highlighted == {1}
+    seen = []
+    panel.probe_hovered.connect(seen.append)
+    plot.trace_hovered.emit(0)
+    plot.trace_hovered.emit(1)
+    assert seen == ["RX.in.p", "RX.in.n"]
+    colour = plot.trace_colour(1)
+    assert panel.probe_colours["RX.in.n"] == colour
+    panel.set_focus(["RX.in", "RX.in.n"])
+    assert len(plot.traces) == 3
+    panel.set_focus(["RX.in.n"])
+    panel.pair_mode.setCurrentIndex(0)
+    assert len(plot.traces) == 1 and plot.trace_colour(0) == colour and not plot.levels
+    assert plot.traces[0].voltage_limits == (("RX VIN max", 1.25),)
+    np.testing.assert_array_equal(plot.traces[0].y, result.cases[0].probes["RX.in"].vn)
+
+
+@pytest.mark.parametrize(("first", "other"), [(".p", ".n"), ("1", "2")])
+def test_delay_matches_ends_of_the_same_conductor(first, other):
+    from fysa.viewer.prelayout.measurements import MeasurementsPanel
+
+    app = QApplication.instance() or QApplication([])
+    samples = np.arange(400)
+    case = CaseResult(Case("typ"), t=samples * 1e-12, ui_s=150e-12, line_delays_s={"T": 30e-12})
+    for ref, step in [(f"T.a{first}", 100), (f"T.b{first}", 130), (f"T.b{other}", 140)]:
+        case.probes[ref] = Probe(ref, np.clip((samples - step) / 10, 0, 1))
+    measurements = MeasurementsPanel()
+    measurements.show_pins(case, list(case.probes), "T", False, {})
+    delay = measurements.delay.text()
+    assert f"a{first} → b{first}    30 ps" in delay and f"b{other}" not in delay
+    measurements.show_pins(case, [f"T.a{first}", f"T.b{other}"], "T", False, {})
+    assert "crossing" not in measurements.delay.text()
+    measurements.deleteLater()
+    app.processEvents()
+
+
 def test_fixed_colours_survive_checks_focus_and_reordered_runs(panel):
     plot = panel.wave_plot
 

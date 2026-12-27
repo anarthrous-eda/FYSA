@@ -60,14 +60,15 @@ from fysa.prelayout.run import Cancelled, Case, CaseResult, RunResult, apply_cas
 from fysa.prelayout.templates import TEMPLATES
 from fysa.prelayout.templates import make as make_template
 from fysa.prelayout.topology import (
-    BLOCK_LABELS,
     CORNER_LABELS,
     ENGINE_LABELS,
     EXTENSION,
+    ROW_STEP,
     Sweep,
     Topology,
     auto_layout,
     param_specs,
+    port_ref,
     sweep_values,
 )
 from fysa.viewer.assets import apply_window_icon
@@ -87,6 +88,9 @@ from fysa.viewer.prelayout.workspace import (
 )
 from fysa.viewer.prelayout.schematic import (
     BLOCK_MIME,
+    PALETTE,
+    PAIR_INSERTS,
+    SINGLE_INSERTS,
     SchematicScene,
     SchematicView,
     snap,
@@ -175,12 +179,11 @@ class _Palette(QListWidget):
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
         self.setIconSize(symbol_pixmap("driver", 34).size())
         self.setSpacing(2)
-        for t in ("driver", "receiver", "tline", "via", "coupled", "termination", "resistor",
-                  "capacitor", "inductor", "nport", "ground"):
-            it = QListWidgetItem(QIcon(symbol_pixmap(t, 34)), BLOCK_LABELS[t])
+        for t, label in PALETTE.items():
+            pixmap = symbol_pixmap(t.removeprefix("diff_"), 34, diff=t.startswith("diff_"))
+            it = QListWidgetItem(QIcon(pixmap), label)
             it.setData(Qt.ItemDataRole.UserRole, t)
-            it.setToolTip(plain(f"Drag onto the schematic, or double-click to add a "
-                          f"{BLOCK_LABELS[t].lower()}"))
+            it.setToolTip(plain(f"Drag onto the schematic, or double-click to add a {label.lower()}"))
             self.addItem(it)
 
     def mimeData(self, items):  # noqa: N802 - Qt override
@@ -347,12 +350,17 @@ you close or replace this topology. Reports and CSV use the current run only.</p
 <h3>Drawing</h3>
 <ul>
 <li>Drag blocks from the <b>palette</b> (or right-click the schematic).</li>
-<li>Drop a resistor, capacitor, inductor or transmission line onto a highlighted
+<li>Drop a resistor, capacitor, inductor, via or transmission line onto a highlighted
 single-ended wire to insert it in series. Ctrl+Z reverses the insertion and placement.</li>
 <li>Wire pins by dragging from one pin to another. A pin takes any number of
 wires: three or more pins on a node is a multi-drop junction.</li>
-<li>A <b>differential</b> block (tick <i>Differential</i>) has pair pins; one
-thick wire carries both legs.</li>
+<li>Choose a <b>differential</b> block or enable <i>Differential</i> in Properties.
+Drag from the upper P (+) or lower N (−) pin to route one leg. Shift-drag from
+P to P or N to N to connect both. Use two transmission lines to set different
+lengths or impedances, or one differential line to model the pair together.
+Drop a differential line, differential via or coupled lines on a straight-through pair to
+insert both channels when both wires highlight. Click a pin for its voltage
+or select the block for the differential voltage.</li>
 <li>Drag a box on bare canvas to select. Drag it <b>upward</b> (start below where
 you finish) and only blocks and wires wholly inside are taken; drag it <b>downward</b>
 (start above where you finish) and everything the box touches is taken.</li>
@@ -372,8 +380,8 @@ solved), <i>RLGC</i>, or a <i>Touchstone</i> file with its ports mapped.</li>
 <li><b>Termination</b> - to ground, to Vtt, Thevenin, RC, across a pair, or
 split with a centre-tap capacitor. <b>S-parameter block</b> - any N-port.</li>
 <li><b>Coupled lines</b> - 2 to 8 lines side by side, for crosstalk: Z0 and a
-near-end coefficient, a cross-section, or L and C matrices. Wire one leg of a
-pair to a single-ended pin by dragging onto it (you choose P or N).</li>
+near-end coefficient, a cross-section, or L and C matrices. Route P and N
+through separate channels, for example a1 to b1 and a2 to b2.</li>
 <li>A driver's <b>Data</b>: <i>main</i> (the stimulus), <i>other</i> (an
 uncorrelated pattern, for an aggressor) or <i>quiet</i> (a victim held low or
 high; its receiver is judged on noise). A differential driver has a
@@ -967,8 +975,6 @@ class PrelayoutWindow(TitledWindow):
                 a = f"{a}.{leg}"
             else:
                 c = f"{c}.{leg}"
-        if (a, c) in self.topo.wires or (c, a) in self.topo.wires:
-            return
         self.commit("Connect", lambda t: t.connect(a, c))
 
     def _on_moved(self) -> None:
@@ -985,7 +991,7 @@ class PrelayoutWindow(TitledWindow):
             for bid in ids:
                 t.remove_block(bid)
             for a, c in wires:
-                t.wires = [w for w in t.wires if w not in ((a, c), (c, a))]
+                t.disconnect(a, c)
         self.commit("Delete", fn)
 
     def _delete_selection(self) -> None:
@@ -995,24 +1001,32 @@ class PrelayoutWindow(TitledWindow):
             self._on_delete(ids, wires)
 
     def _on_insert(self, block_type: str, a: str, b: str, x: float, y: float) -> None:
-        """Insert in the selected edge only. Make room in short horizontal spans."""
-        if (block_type not in {"resistor", "capacitor", "inductor", "tline", "via"}
-                or (a, b) not in self.topo.wires
-                or any(pin.count(".") != 1 or self._pin_width(pin) != 1 for pin in (a, b))):
+        """Split the highlighted conductor(s) in one undoable edit."""
+        paired = block_type in PAIR_INSERTS
+        if not paired and block_type not in SINGLE_INSERTS:
             return
+        if not any(w.ok and (w.a, w.b) == (a, b) for w in self.scene.wires):
+            return
+        mate = self.scene.pair_mate(a, b) if paired else None
+        if paired and not mate:
+            return
+        kind = block_type.removeprefix("diff_")
 
         def pin_position(ref: str):
-            bid, pin = ref.split(".")
+            bid, pin = ref.split(".", 1)
             return self.scene.blocks[bid].pin_scene_pos(pin)
 
         left, right = sorted((a, b), key=lambda ref: pin_position(ref).x())
+        if paired:
+            left, right = port_ref(left), port_ref(right)
         start, end = pin_position(left), pin_position(right)
-        width = 100 if block_type == "tline" else 60
-        nid = self.topo.new_id(block_type)
+        leg = next((ref for ref in (left, right) if ref != port_ref(ref)), None)
+        width = 100 if kind in ("tline", "coupled") else 60
+        nid = self.topo.new_id(kind)
 
         def insert(t: Topology) -> None:
             px, py = x, y
-            if start.y() == end.y() and start.x() < end.x():
+            if start.x() < end.x() and (start.y() == end.y() or leg or paired):
                 # Keep 80 units on each side for pins, wire and parameter labels.
                 shift = max(0, snap(width + 160 - (end.x() - start.x())))
                 if shift:
@@ -1020,18 +1034,35 @@ class PrelayoutWindow(TitledWindow):
                         if block.pos and block.pos[0] >= end.x():
                             block.pos = (block.pos[0] + shift, block.pos[1])
                 px = snap(min(max(x, start.x() + 80), end.x() + shift - width - 80))
-                py = snap(start.y() - 30)
+                if start.y() == end.y():
+                    py = snap(start.y() - 30)
+                if leg:
+                    # Stay on the breakout row, even on a bent wire between
+                    # the paired port and an existing single-ended element.
+                    upper = leg.endswith(".p")
+                    axis = pin_position(port_ref(leg)).y()
+                    outside = min if upper else max
+                    row = outside(start.y(), end.y(), axis + (-1 if upper else 1) * ROW_STEP / 2)
+                    py = snap(row - 30)
             else:
                 # A vertical run often falls directly below another symbol.
                 for _ in range(len(t.blocks) + 1):
                     if not any(k.pos and abs(k.pos[0] - px) < 160 and abs(k.pos[1] - py) < 140
                                for k in t.blocks):
                         break
-                    py += 160
-            t.add_block(block_type, (px, py), block_id=nid)
-            t.wires.remove((a, b))
-            t.connect(left, f"{nid}.a")
-            t.connect(f"{nid}.b", right)
+                    py += ROW_STEP
+            params = {"diff": True} if block_type.startswith("diff_") else {}
+            t.add_block(kind, (px, py), params, nid)
+            t.disconnect(a, b)
+            if mate:
+                t.disconnect(mate.a, mate.b)
+            if kind == "coupled":
+                for i, polarity in enumerate(("p", "n"), 1):
+                    t.connect(f"{left}.{polarity}", f"{nid}.a{i}")
+                    t.connect(f"{nid}.b{i}", f"{right}.{polarity}")
+            else:
+                t.connect(left, f"{nid}.a")
+                t.connect(f"{nid}.b", right)
 
         if self.commit(f"Insert {nid}", insert):
             self.scene.select_block(nid)
@@ -1039,11 +1070,14 @@ class PrelayoutWindow(TitledWindow):
             self.view.ensureVisible(self.scene.blocks[nid])
 
     def _on_add(self, block_type: str, x: float, y: float) -> None:
+        if block_type not in PALETTE:
+            return
         holder: dict[str, str] = {}
 
         def fn(t: Topology) -> None:
-            holder["id"] = t.add_block(block_type, (x, y)).id
-        if self.commit(f"Add {BLOCK_LABELS[block_type].lower()}", fn):
+            params = {"diff": True} if block_type.startswith("diff_") else {}
+            holder["id"] = t.add_block(block_type.removeprefix("diff_"), (x, y), params).id
+        if self.commit(f"Add {PALETTE[block_type].lower()}", fn):
             self.scene.select_block(holder.get("id"))
 
     def _add_from_palette(self, item: QListWidgetItem) -> None:
@@ -1266,23 +1300,23 @@ class PrelayoutWindow(TitledWindow):
                 probes = [k for k in self._pins if k in case.probes]
             else:
                 selected = set(ids)
-                probes = [k for k in case.probes if k.partition(".")[0] in selected]
+                # Body picks retain the differential measurement. Only pin
+                # and wire picks request individual conductor voltages.
+                probes = [k for k in case.probes if k.partition(".")[0] in selected
+                          and not k.endswith((".p", ".n"))]
             for wire in self.scene.selected_wires():
-                # Either end of an ordinary wire has the same potential. A single
-                # leg tap must probe the single-ended end, not a differential pair.
                 ends = [k for k in (wire.a, wire.b) if k in case.probes]
                 if ends:
                     probes.append(next((k for k in ends if k in self.results.thresholds), ends[0]))
-            if block is not None and block.type == "tline":
+            if block is not None and block.type in ("tline", "coupled", "via"):
                 # Keep the receiver overview in sync without relabelling a
                 # physical pin as a connected receiver's input.
-                output = f"{block.id}.b"
-                for a, b in self.topo.wires:
-                    if output in (a, b):
-                        load = b if a == output else a
-                        if load in self.results.thresholds and output in probes:
+                for wire in self.scene.wires:
+                    for output, load in ((wire.a, wire.b), (wire.b, wire.a)):
+                        if (output.startswith(f"{block.id}.b")
+                                and (output in probes or port_ref(output) in probes)
+                                and port_ref(load) in self.results.thresholds):
                             self.receiver_panel.focus_receiver(load.partition(".")[0])
-                            break
             for name in probes:
                 self.receiver_panel.focus_receiver(name.partition(".")[0])
         self.results.set_focus(probes)

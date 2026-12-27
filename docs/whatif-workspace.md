@@ -24,10 +24,9 @@ selection or switch modes. Double-clicking a symbol opens its **Properties**.
 
 Choose **Draft** to expand the drawing. Open **Blocks** to add components.
 Drop a resistor, capacitor, inductor, transmission line or via onto a highlighted
-single-ended wire to split that connection. When the target is ambiguous,
-on a differential pair or on one leg of a pair, the new block is placed
-without making connections. **Ctrl+Z** undoes an insertion and any movement
-needed to make space.
+wire to insert it in series. Only the highlighted conductor changes. At
+an ambiguous crossing, FYSA places the block without connecting it.
+**Ctrl+Z** undoes the insertion and any movement needed to make space.
 
 Select a component to edit its values above the canvas. For T3 you can
 adjust length, characteristic impedance and effective dielectric constant.
@@ -56,11 +55,37 @@ in the file. **Home** fits the drawing. Zoom or pan to keep a manual view.
 
 ![Draft with the S2 length control selected](whatif-workspace/draft.png)
 
-For a differential pair, the short leads between the component body and
-its pin are solid. The gap between the two blue strokes marks the wire
-between pins.
+### Route a differential link
+
+Choose **Differential driver**, **Differential line** and **Differential
+receiver** in **Blocks**, or enable **Differential** in a block's properties.
+The upper pin is P (+) and the lower pin is N (−). The polarity marks
+remain visible with pin names off.
+
+Drag between individual pins to wire one leg. **Shift-drag** from P to P
+or N to N to connect both legs in one edit. Older files with a single
+pair connection open with two selectable wires. Deleting one leaves
+the other connected.
 
 ![LVDS driver, transmission line and receiver](whatif-workspace/lvds.png)
+
+| Routing choice | How to draw it |
+| --- | --- |
+| Independent lines | Connect each leg to its own **Transmission line**. Set its length, Z0 and loss separately. |
+| One differential section | Use **Differential line**. Connect P and N at both ends. A simple model uses differential and common-mode impedance. |
+| Coupled conductors | Use **Coupled lines**. Connect each leg to a numbered channel and use its matching output, such as a1 to b1. A block supports two to eight channels. |
+
+To insert a differential line, differential via or two-channel coupled section into an
+existing pair, drag the block onto either straight-through connection
+between the same two differential ports. Both wires highlight before
+the drop. The coupled section uses channel 1 for P and channel 2 for N.
+
+Try **LVDS with breakouts** from the template menu or run
+`python FYSA.py gui --whatif split`. Change **TX_N** from 8 mm to 16 mm
+and leave **TX_P** at 8 mm. Select **RX** and choose **P, N and common mode**
+to see how unequal arrival times affect the common-mode voltage.
+
+![Independent breakouts on either side of a differential line](whatif-workspace/split.png)
 
 ## Probe
 
@@ -81,7 +106,10 @@ between pins.
 **Measurements** reports the minimum and maximum of each waveform.
 Rise time (20–80%) and overshoot use receiver levels when available.
 For other pins FYSA estimates the low and high plateaus from the waveform.
-Differential values use Vp minus Vn.
+Select a differential block to see Vp minus Vn. Click a terminal to see
+its voltage to ground, for example `RX.in.p`. Shift-click `RX.in.n` to add
+the other leg. To measure propagation delay, select matching ends of the
+same conductor, such as `T1.a.p` and `T1.b.p`.
 
 **Model delay** is the line model’s one-way propagation time. **50% crossing**
 is the median time between rising midpoint crossings at `a` and `b` near
@@ -167,14 +195,18 @@ While this blocks a new run, the canvas and **Properties** show the configured
 impedance of the simple line. The previous run’s **Zdiff 100 Ω** no longer applies.
 
 To simulate the entire link as single-ended, clear **Differential pair** on
-TX and RX too. To tap just one leg of a pair, reconnect the wire and choose
-the positive or negative leg. **Messages** lists the connections to fix.
+TX and RX too. Independent routes that no longer match the selected
+component stay visible in red. Restore differential mode or delete the
+affected wires and drag from the pins you want. **Messages** lists the
+connections to fix.
 
 ![TX and T1 are single-ended while RX is still differential](whatif-workspace/single-ended.png)
 
 ### Change layer through a via
 
-Drop a **Via** where the signal changes layer. **Length** is the barrel
+Drop a **Via** where the signal changes layer. Use **Differential via** for
+two barrels with identical geometry, or place a separate via on each
+leg to adjust them independently. **Length** is the barrel
 between the two layers. **Hole**, **Antipad** and **Dk** set its impedance,
 or set **Defined by** to **impedance** and type one. **Stub beyond a** and
 **Stub beyond b** are the barrel left over past each layer. For a trace that
