@@ -437,8 +437,10 @@ def _custom_as_rectangle(pad):
     from fysa.geometry.altium_geometry import _pad_polygon
     from fysa.importers.altium.extract import Pt2D
     shape = _pad_polygon(pad)
-    box = None if shape is None else shape.minimum_rotated_rectangle
-    if box is None or box.geom_type != "Polygon" or box.area <= 0:
+    if shape is None:
+        return pad
+    box = shape.minimum_rotated_rectangle
+    if box.geom_type != "Polygon" or box.area <= 0:
         return pad
     a, b, c = box.exterior.coords[:3]
     k = math.sqrt(shape.area / box.area)
