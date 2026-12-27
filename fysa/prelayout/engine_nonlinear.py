@@ -22,6 +22,13 @@ FFT blocks beyond it.
 
 The run starts at the DC operating point of the last bit's state (no
 power-up transient) and steps through the pattern once.
+
+Buffers on a supply rail block (:mod:`fysa.prelayout.supply`) add that
+block's power and ground nodes as further ports after the pads: the device
+currents then depend on the pad and rail voltages together (a full
+Jacobian rather than one conductance per pad), and the rail rows of ``KU``
+carry the buffers' extra supply current instead of a switching
+coefficient. Without a rail block nothing here changes.
 """
 from __future__ import annotations
 
@@ -32,6 +39,7 @@ import numpy as np
 from fysa.sim.circuit import GROUND, Circuit
 from fysa.prelayout.dc import operating_point
 from fysa.prelayout.netlist import Netlist
+from fysa.prelayout.supply import SupplyTables, exact_dc, rail_kernels
 from fysa.prelayout.stimulus import (
     Pattern,
     bits_for,
@@ -95,7 +103,10 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     ui = pattern.ui_s
     n = int(round(pattern.period_s / dt))
     devs = net.devices
-    P = len(devs)
+    # Ports: the pads, then the nodes of any supply rail blocks in use.
+    sup = SupplyTables(net) if net.rails and devs else None
+    port_nodes = sup.nodes if sup is not None else [d.node for d in devs]
+    P = len(port_nodes)
     probe_nodes = sorted({nd for a, b in net.probes.values() for nd in (a, b)
                           if nd is not None and nd != GROUND})
     # The DC state the run starts from: each driver at its own last bit.
@@ -111,20 +122,26 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
         else:
             vals0[s.name] = s.v_high if last_high(pattern, s.data, s.polarity, s.variant) \
                 else s.v_low
+    if sup is not None:
+        ku0[len(devs):] = sup.static_extra(net, ku0, kd0)
     # Reference conductances: each pad's small-signal conductance at DC,
     # kept between 1/200 and 1/20 S.
     g_ref = np.full(P, 1 / 50.0)
-    op0 = operating_point(net, True, values=vals0, k=(ku0, kd0)) if P else {}
+    op0 = operating_point(net, True, values=vals0, k=(ku0, kd0), supply=True) if P else {}
     for i, d in enumerate(devs):
         _, g = d.buffer.current(op0[d.node], ku0[i], kd0[i])
         g_ref[i] = min(max(float(g), 1 / 200.0), 1 / 20.0)
     c = Circuit(list(net.circuit.branches), list(net.circuit.blocks),
                 list(net.circuit.sources), dict(net.circuit.nodes))
-    for i, d in enumerate(devs):
-        c.add_g(d.node, GROUND, float(g_ref[i]))
-        c.add_isource(f"port{i}", d.node, GROUND)
+    if sup is not None:
+        g_ref = sup.set_reference(net.circuit, dt, g_ref)
+        sup.add_reference(c)
+    for i, nd in enumerate(port_nodes):
+        c.add_g(nd, GROUND, float(g_ref[i]))
+        c.add_isource(f"port{i}", nd, GROUND)
     # DC with the reference conductances in (same solution).
-    op = operating_point(net, True, circuit=c, values=vals0, k=(ku0, kd0), g_ref=g_ref)
+    op = operating_point(net, True, circuit=c, values=vals0, k=(ku0, kd0), g_ref=g_ref,
+                         supply=sup if sup is not None else True)
     # Source waveforms and device switching.
     src_waves: dict[str, np.ndarray] = {}
     for s in net.sources:
@@ -154,11 +171,12 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
                         lambda high, buf=buf: np.array(buf.state_k(high)),
                         delay_s=d.delay_s, invert=d.polarity < 0, periodic=False)
         KU[i], KD[i] = kk[0], kk[1]
+    if sup is not None:
+        KU[len(devs):] = sup.extra_current(net, pattern, dt, n)
     # Responses: ports and sources to every probe node and to the ports.
     m = 2 * n
     nf = m // 2 + 1
     freqs = np.arange(nf) / (m * dt)
-    port_nodes = [d.node for d in devs]
     targets = list(dict.fromkeys([*port_nodes, *probe_nodes]))
     src_names = [f"port{i}" for i in range(P)] + list(src_waves)
     H = _solve(c, freqs, targets, src_names, net.delay_total_s)
@@ -170,19 +188,30 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
         v_src += np.fft.irfft(H[:, :, j] * np.fft.rfft(x)[:, None], m, axis=0)[:n].T
     # Current-port kernels (current linear between samples).
     tri = np.sinc(freqs * dt) ** 2
-    W = np.fft.irfft(H[:, :, :P] * tri[:, None, None], m, axis=0)[:n]   # (n, targets, P)
+    Hp = H[:, :, :P] * tri[:, None, None]
+    if sup is not None:
+        Hp = rail_kernels(Hp, H, sup.pads_on_rail, P, freqs, dt)
+    W = np.fft.irfft(Hp, m, axis=0)[:n]                                # (n, targets, P)
+    if sup is not None:
+        W = exact_dc(W, H, sup.pads_on_rail)
     W = np.ascontiguousarray(W.transpose(1, 2, 0))                     # (targets, P, n)
     Wp = W[:P]                                                          # ports only
     v_dc = np.array([op[nd] for nd in targets])
     di = np.zeros((P, n))
     v_port = np.zeros((P, n))
     if P:
-        _step(net, Wp, v_dc[:P], v_src[:P], KU, KD, g_ref, op, di, v_port, progress)
+        _step(net, Wp, v_dc[:P], v_src[:P], KU, KD, g_ref, op, di, v_port, progress, sup)
+        if sup is not None:
+            notes += _rail_ringing(sup, Wp)
     # All probes: DC + sources + port currents (FFT convolution).
     out_v = v_dc[:, None] + v_src
     if P:
         Dn = np.fft.rfft(di, m, axis=1)                                 # (P, nf)
         Wf = np.fft.rfft(W, m, axis=2)                                  # (targets, P, nf)
+        if sup is not None and sup.pads_on_rail.any():
+            # With C_comp on a rail node the other nodes' kernels lose too
+            # much by being cut to t >= 0: use their whole spectra.
+            Wf = np.ascontiguousarray(Hp.transpose(1, 2, 0))
         out_v += np.fft.irfft(np.einsum("tpf,pf->tf", Wf, Dn), m, axis=1)[:, :n]
         # The pads themselves: the stepped values (identical up to rounding).
         out_v[:P] = v_port
@@ -227,12 +256,34 @@ def _solve(c: Circuit, freqs: np.ndarray, targets: list[str], names: list[str],
     return out
 
 
+def _rail_ringing(sup: SupplyTables, Wp: np.ndarray) -> list[str]:
+    """A note when a supply rail network's own response has not died away
+    by the end of the simulated time: it then wraps round and the rail
+    waveforms are less exact. The 1 % threshold is FYSA's own choice."""
+    q = len(sup.rail_nodes)
+    if not q:
+        return []
+    w = np.abs(Wp[-q:, -q:, :])
+    n = w.shape[2]
+    peak = float(np.max(w[:, :, 1:])) if n > 1 else 0.0
+    tail = float(np.max(w[:, :, n - max(1, n // 20):]))
+    if peak > 0 and tail > 0.01 * peak:
+        return ["a supply rail network's response has not died away within the simulated "
+                "time (little damping: a decoupling capacitor ringing with the supply "
+                "inductance, or loss-free lines on the drivers); the rail waveforms are "
+                "less exact - lengthen the pattern or the step window, or give the lines "
+                "their loss"]
+    return []
+
+
 def _step(net: Netlist, Wp: np.ndarray, v_dc: np.ndarray, v_src: np.ndarray,
           KU: np.ndarray, KD: np.ndarray, g_ref: np.ndarray, op: dict[str, float],
-          di: np.ndarray, v_port: np.ndarray, progress) -> None:
-    """Time-step the pads (see the module docstring); fills *di* and *v_port*."""
+          di: np.ndarray, v_port: np.ndarray, progress,
+          sup: SupplyTables | None = None) -> None:
+    """Time-step the ports (see the module docstring); fills *di* and *v_port*."""
     P, n = KU.shape
-    tables = _Tables(net)
+    tables = sup if sup is not None else _Tables(net)
+    g_diag = np.diag(g_ref)
     W0 = Wp[:, :, 0]
     eye = np.eye(P)
     # Head / tail split of the kernel.
@@ -246,7 +297,8 @@ def _step(net: Netlist, Wp: np.ndarray, v_dc: np.ndarray, v_src: np.ndarray,
     tail_f = np.fft.rfft(tail, nfft, axis=2) if tail is not None else None
     acc = np.zeros((P, n + L + nfft))
     # DC injected current (the reference from which di is measured).
-    v0 = np.array([op[d.node] for d in net.devices])
+    v0 = np.array([op[nd] for nd in (sup.nodes if sup is not None
+                                     else [d.node for d in net.devices])])
     i0, _ = tables.current(v0, KU[:, 0], KD[:, 0])
     inj0 = -(i0 - g_ref * v0)
     v = v0.copy()
@@ -263,7 +315,8 @@ def _step(net: Netlist, Wp: np.ndarray, v_dc: np.ndarray, v_src: np.ndarray,
             i, g = tables.current(v, ku, kd)
             d_inj = -(i - g_ref * v) - inj0
             F = v - h - W0 @ d_inj
-            J = eye + W0 * (g - g_ref)[None, :]
+            # One conductance per pad, or the full Jacobian with supply rails.
+            J = eye + (W0 * (g - g_ref)[None, :] if g.ndim == 1 else W0 @ (g - g_diag))
             try:
                 dv = solve(J, -F)
             except np.linalg.LinAlgError:

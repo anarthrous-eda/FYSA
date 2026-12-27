@@ -724,10 +724,13 @@ on (Live 239 mV, Accurate 163 mV). That run is the optional test
 - **Coupled lines** are uniform along their length; a *simple* block is
   homogeneous (no far-end crosstalk) - use a cross-section or matrices for
   microstrip, whose far-end coupling the field solver gives.
-- **Power-aware IBIS**: `[Composite Current]`, ISSO tables and supply noise
-  are not modelled - the rails are ideal. `[Add Submodel]` (dynamic clamps,
-  bus hold) is named in a note and left out; so are `[Driver Schedule]` and
-  `[External Model]`.
+- **Power-aware IBIS** is modelled only by the Accurate engine and only for
+  IBIS drivers that name a *Supply rail* block; what that model is, how it
+  was checked and what it leaves out is in
+  [Power-aware IBIS and supply noise](#power-aware-ibis-and-supply-noise-fysaprelayoutsupplypy)
+  below. Without a rail block, and in the Live engine always, the rails
+  are ideal. `[Add Submodel]` (dynamic clamps, bus hold) is named in a note
+  and left out; so are `[Driver Schedule]` and `[External Model]`.
 - **Switching**: from two V-t tables per edge where given (fixture R, V and
   C included; fixture and DUT inductance not), else one (with Kd = 1 - Ku),
   else the ramp. An edge cut short by the next bit restarts the next
@@ -746,6 +749,190 @@ on (Live 239 mV, Accurate 163 mV). That run is the optional test
   them. Line losses do not change with the corner. Touchstone data is held at
   its last point above its highest frequency (a note says when a run goes
   past it).
+
+### Power-aware IBIS and supply noise (`fysa/prelayout/supply.py`)
+
+A *Supply rail* block is an ideal supply behind a series R and L to a power
+node `vdd`, a series R and L from a ground node `vss` to ground, a
+decoupling capacitor (with ESR and ESL) between the two, and optionally a
+Touchstone PDN (FYPA's `export-z`, or any `.sNp`) whose self impedance at one
+port is put in series with the power path. Both nodes are pins, so further
+capacitors or S-parameter blocks can be wired to them, and both are probes.
+An IBIS driver whose *Supply rail* property names the block takes its
+pull-up and pull-down references from those nodes; several drivers can share
+one. A topology with no rail block, or drivers that name none, is solved
+exactly as before.
+
+In the Accurate engine such a buffer is a three-terminal device (currents
+into the buffer; `Vu`, `Vd` the node voltages):
+
+    I_pad = Ku Ksso_pu Ipu(Vu - V) + Kd Ksso_pd Ipd(V - Vd) + Ipc(Vu - V) + Igc(V - Vd)
+    I_vdd = -Ku Ksso_pu Ipu - Ipc + Ix(t)
+    I_vss = -Kd Ksso_pd Ipd - Igc - Ix(t)
+
+**What the IBIS documents say, and how they were read.** `ibis.org` is not
+reachable from the machine this was written on by direct download. The
+texts were read through a web-fetch tool that returns answers and short
+quotations about a page, not the raw page; the rules below were each asked
+for and quoted back from these documents, but the full specification text
+was not read line by line, and the IBIS 5.0 / 7.2 specification files
+themselves came back cut off before the relevant keywords. Treat the
+section references as "the BIRD that the specification incorporates".
+
+| Rule used | Document it was checked against |
+|---|---|
+| `[Composite Current]` is an I-t table under a `[Rising Waveform]` / `[Falling Waveform]`, "time-correlated with the V-T data above it", for the same fixture; it "includes all of the current through the [Pullup Reference] terminal" (and the power clamp's when that shares the terminal) | BIRD95.6, "Power Integrity Analysis using IBIS" (Huq, Arumugham, Yang, Ross; accepted by the IBIS Open Forum 7 October 2005), keyword text |
+| The table holds pre-driver, crowbar, on-die bypass and termination current besides the output stage's | BIRD95.6 revision history and its "Internal Current Paths" figure (IBIS 7.2 Figure 20) |
+| How a simulator uses the table is not specified ("documents what is in the model, not how the information is processed") | BIRD95.6 |
+| `Ksso_pd(Vt) = Isso_pd(Vt) / Isso_pd(0)`, `Ksso_pu(Vt) = Isso_pu(Vt) / Isso_pu(0)`; currents `Kpd(t) Ipd Ksso_pd`, `Kpu(t) Ipu Ksso_pu`; `Vt_pu` = nominal rail minus the instantaneous one (5.0 V at 4.7 V gives 0.3), `Vt_pd` = the ground node's rise; updated every time step; tables from -Vcc to +Vcc | BIRD98.3, "Gate Modulation Effect (table format)" (Muranyi, Girardi, Bernardi, Izzi, Ross; accepted 2 November 2007) |
+| "The algorithm itself is not officially standardized" | BIRD98.3 |
+| `[Pin Mapping]` columns `pulldown_ref pullup_ref gnd_clamp_ref power_clamp_ref ext_ref`; equal bus labels are shorted | IBIS 7.2, section 5 (the part of the file that was returned) |
+| Simulators have only the pull-up reference current, so "can only assume" the pull-down reference current | "IBIS PDN Feature Studies", L. Wang / R. Wolff, IBIS Summit at DAC, 7 June 2011 (a presentation: secondary) |
+
+One thing could not be settled: the fetch tool reported BIRD98.3 as tying the
+pad to Vcc for both ISSO tables, which is inconsistent with its own
+`Isso_pu(0) = Ipu(Vcc)` (that needs the pad at ground). FYSA only uses the
+ratio `Isso(Vt) / Isso(0)`, so this does not change what it computes.
+
+**FYSA's own choices** (none of these is from the specification):
+
+- The I-V tables are looked up at the voltage between the pad and the rail
+  *node*, then multiplied by `Ksso`. BIRD98.3's reference algorithm writes
+  the table argument with the nominal rail.
+- The extra current of an edge is
+  `Ix(t) = Icc(t) - [-Ku Ipu(V) - Ipc(V) - Cup dV/dt]` in the table's own
+  fixture (`Cup` = `C_comp_pullup + C_comp_power_clamp`), the mean over the
+  two waveforms used for `Ku`, `Kd`. It is replayed at each edge as
+  recorded: not scaled with rail voltage or load. For the fixture's own
+  load the supply current FYSA draws is therefore the table's.
+- `Ix` flows from the power node to the ground node (the table gives no
+  ground-terminal current).
+- The table's sign is taken as positive from the rail into the buffer
+  (BIRD95.6 draws the arrow so and gives no rule in words). A file with the
+  opposite sign would give a negative `Ix`.
+- `C_comp` is a capacitor from the die to the ground node, except the
+  `C_comp_pullup + C_comp_power_clamp` share, which goes to the power node.
+- Clamps sit on the rail nodes when their reference voltages equal the
+  pull-up's / pull-down's and `[Pin Mapping]`, if present, puts them on the
+  same buses; otherwise on ideal rails, with a note.
+- Beyond an ISSO table's ends its end value is held.
+- Numerics: the rail nodes are solved with the pads at every time step.
+  For the rail nodes and the pads whose `C_comp` ends on one, the
+  resistance and inductance of their impedance at the Nyquist frequency
+  are taken out of the transform and put back in discrete form (the
+  resistance exactly, the inductance as backward Euler, which is
+  first-order accurate in the time step), and the kernels' DC sums are
+  made exact. A pad with a ground rail node has its reference conductance
+  to that node, and a capacitive rail node or pair of rail nodes (a
+  block's decoupling capacitor) gets one of `C / (100 dt)`; all are taken
+  back out of the device currents, so the circuit solved is unchanged
+  (`rail_kernels`, `exact_dc`, `SupplyTables.set_reference` in
+  `fysa/prelayout/supply.py`).
+- Live engine: rails stay ideal, and the run says so. Rail noise needs
+  Accurate.
+
+Results: the rail nodes as probes, and per rail block a row with supply
+droop and ground bounce (worst excursion of each node from its supply
+value), a pass / fail against the block's *Rail noise limit*, the
+peak-to-peak noise on each quiet output that shares the rail, and how much
+later the switching outputs cross mid-swing than in a second run with ideal
+rails (`whatif run` prints the row and exits 1 on a failed limit; the PDF /
+HTML report has a *Supply rails* table and plot).
+
+Each check is a test in `tests/test_prelayout_supply.py` on the synthetic
+models `drv_cc` (composite current: a 4 mA `sin^2` crowbar pulse of 1 pC per
+edge) and `drv_pa` (also ISSO tables, `Ksso = 1 - 0.5 Vt / 1.8`) of
+`tests/prelayout_ibis.py`. Regenerate the numbers with
+`uv run python scripts/validate_whatif_supply.py`.
+
+| Check | Expected | Result |
+|---|---|---|
+| Extra current recovered from the `[Composite Current]` tables | the 4 mA crowbar pulse built in, charge 1 pC | within 0.15 mA; charge 1.000 pC |
+| Supply droop, N = 1, 2, 4 drivers through 0.02 nH, each into the fixture's 50 Ω | N L dIcc/dt of the table: 1.95, 3.89, 7.78 mV | 1.94, 3.89, 7.76 mV; volt-seconds / (N L ΔI) = 1.0000 each |
+| The same through 0.1 nH | 9.73, 19.46, 38.92 mV | 9.69, 19.30, 38.27 mV; volt-seconds / (N L ΔI) = 1.0000 each |
+| High level into 50 Ω with the supply 0.3 V low, `[ISSO PU]` present | Ksso = 0.91667: 0.80097 V | 0.80098 V |
+| The same, model without ISSO tables | 0.83333 V | 0.83334 V |
+| Low level sinking through a 5 Ω ground path, `[ISSO PD]` present | the solution of I = Ksso(I R) (V - I R) / R_on | within 0.05 mV |
+| Charge from the supply over a rising edge | load 28.431 + C_comp 1.002 + pull-down 1.806 + crowbar 1.000 = 32.239 pC | 32.285 pC; less the same run with a model without the table: 1.000 pC |
+| Rail block with no impedance, ground node wired to ground | the ideal-rail waveforms | within 1 µV |
+| 4 switching + 1 quiet low driver, 1 nH in each rail path, loads to ground, against an implicit-Euler time-stepper | droop 300.8 mV, bounce 210.7 mV, quiet output 293.7 mV p-p | 300.5, 210.4, 293.3 mV; RMS error 0.23 % of a waveform's swing at worst, largest sample 4.1 %; edges 28.9 ps later than with ideal rails |
+| The same with loads to 1.8 V | droop 197.2 mV, bounce 376.2 mV, quiet output 614.6 mV p-p | 192.8, 374.7, 613.0 mV; RMS 0.38 %, largest sample 3.7 %; edges 26.7 ps later |
+| A Touchstone PDN whose port is 20 mΩ + 0.5 nH | the same droop waveform as that R and L typed in | within 2 % of the droop |
+| 3 switching + 1 quiet driver with packages, lossy lines and receivers, a current-mode pair and a disabled driver on one rail (1 nH paths, 0.2 nF decoupling), typ and max corners | droop and bounce between 50 and 200 mV, the same for a 20 ns and a 60 ns step window | within 5 % of each other (a stability check, not an accuracy figure) |
+
+The N L dI/dt rows hold while the droop is small beside the supply; at 0.1 nH
+and N = 4 the rail's own effect on the current is already 1.7 %. The
+time-stepper in the last rows is independent of FYSA's engine (its own
+circuit equations for the synthetic driver) but takes the buffer's switching
+coefficients and extra current from FYSA's extraction, so it checks the
+engine, not the extraction; the extraction is checked by the first row.
+There is no measurement or SPICE comparison, and no real power-aware model
+has been run: no openly redistributable one was found (vendor models
+carry their own licence terms and none was downloaded). The optional test
+`test_vendor_power_aware_model` runs one when `FYSA_POWER_AWARE_IBIS` is set
+to `FILE.ibs:MODEL`; it only checks that the model parses, gives a finite
+extra current and more noise from four drivers than from one.
+
+One more number from the tests, about the ideal-rail path rather than this
+one: with a rail's ground node as its own node (no impedance), the settled
+levels are the DC values within 0.02 mV, while the ideal-rail run of the
+same driver straight into a resistor settles up to 3 mV off
+(`test_zero_impedance_ground_node_settles_at_the_dc_level`). That offset is
+in the existing engine, not introduced here.
+
+What the power-aware model leaves out:
+
+- **Real-model validation**: synthetic models only (above).
+- **The ground terminal's current**: IBIS records the pull-up reference's
+  current only; sending all the extra current to the ground node is an
+  assumption. Current that in the real buffer returns through another
+  supply (a core supply for the pre-driver, say) is put on this rail.
+- **Scaling of the composite current** with rail voltage, load or
+  temperature: none. A collapsing rail does not reduce the pre-driver or
+  crowbar current. With a load unlike the fixtures the pad's share changes
+  (through the I-V tables) but the extra current does not.
+- **On-die decoupling inside the model**: the table's `I_byp` share is
+  replayed as a current, not modelled as the capacitor it is; the rail
+  block's own decoupling C is a separate, user-entered value. Entering the
+  die's capacitance there as well counts it twice in part.
+- **`C_comp` split**: `C_comp_pullup` / `C_comp_power_clamp` go to the
+  power node and the rest to the ground node; a plain `C_comp` goes wholly
+  to the ground node (a choice; IBIS does not say). `C_comp` of a buffer
+  not on a rail block stays to ideal ground.
+- **Slowly decaying rail networks**: the engine needs the linear network's
+  response to die away within the simulated time. A lightly damped
+  decoupling resonance is helped by the reference conductance above;
+  loss-free lines on the drivers are not, and the run then carries a note
+  that the rail waveforms are less exact; by how much is not measured by
+  any test. Give lines their loss, or lengthen the run.
+- **Accuracy with decoupling**: the independent time-stepper has no
+  decoupling capacitor, lines or packages; with those only stability and
+  independence of the window are tested.
+- **Separate clamp and pre-driver rails**: one power and one ground node
+  per driver. `[Pin Mapping]` is used only to tell whether the clamps share
+  the pull-up / pull-down buses; bus labels are not turned into rail
+  blocks, and `ext_ref` is ignored.
+- **Package model coupling**: no mutual inductance between signal pins and
+  supply pins, or between supply pins; the rail path is one R and L (plus
+  the PDN's self impedance at one port, other ports open). `[Define Package
+  Model]` / EBD / interconnect models are not read.
+- **Receivers and ideal drivers** cannot sit on a rail block; receiver
+  clamps keep ideal rails, and rail noise does not move a receiver's
+  thresholds.
+- **Simultaneous switching of different models** on one rail runs (each
+  with its own tables), but only identical drivers were validated.
+  Differential drivers on a rail run as two legs; `[Composite Current]` of
+  a `[Diff Pin]` pair is an approximation per BIRD95 and was not checked.
+- **`[External Model]`, `[External Circuit]`, `[Driver Schedule]`,
+  `[Add Submodel]`**: not modelled, as elsewhere.
+- **Gate modulation lag**: `Ksso` follows the rail instantly; BIRD98.3
+  itself notes the real effect lags through the pre-driver.
+- **Edges cut short**: the extra current of an edge is cut off when the
+  next edge starts, like `Ku` and `Kd`; `[Composite Current]` tables need
+  dead time to be meaningful at high bit rates.
+- **Time step**: rail voltages are first-order accurate in the step; the
+  sharpest feature (a transistor shutting off into a bare rail inductance)
+  is where the 4 % sample error above sits.
 
 ## Targets, profiles and verdicts (`fysa/targets.py`, `fysa/profiles.py`)
 

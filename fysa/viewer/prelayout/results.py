@@ -650,7 +650,7 @@ class ResultsPanel(QWidget):
         th = _T()
         # The same display label can represent different rounded sweep values.
         self._row_case = [ci for ci, cr in enumerate(res.cases)
-                          for _ in range(1 if cr.error else len(cr.metrics))]
+                          for _ in range(1 if cr.error else len(cr.metrics) + len(cr.rails))]
         for r, row in enumerate(rows):
             for c, k in enumerate(keys):
                 it = QTableWidgetItem(str(row.get(k, "")))

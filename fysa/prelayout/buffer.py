@@ -25,9 +25,28 @@ at that instant. With one waveform ``Kd = 1 - Ku`` is assumed; with none,
 the [Ramp] gives a linear ``Ku`` over its edge (20-80 % time / 0.6). Fixture
 and DUT inductances are not modelled.
 
-Not modelled: [Composite Current] / ISSO (power-aware supply currents),
-[Add Submodel] (dynamic clamps, bus hold), [Driver Schedule], and the
-algorithmic (IBIS-AMI) part of a model.
+Power-aware data (IBIS 5.0; used only by the Accurate engine when the
+driver sits on a supply rail block, see :mod:`fysa.prelayout.supply`):
+
+* ``[ISSO PU]`` / ``[ISSO PD]`` become the BIRD98 coefficients
+  ``Ksso(Vt) = Isso(Vt) / Isso(0)`` (BIRD98.3, "Gate Modulation Effect",
+  accepted 2 November 2007, and IBIS 5.0);
+* each ``[Composite Current]`` table (BIRD95.6: "all of the current through
+  the [Pullup Reference] terminal", time-correlated with its V-t table)
+  gives the *extra* current of the edge: what the table holds beyond the
+  current that reaches the pad through the pull-up, the power clamp and the
+  pull-up share of ``C_comp`` in that same fixture,
+
+      Ix(t) = Icc(t) - [ -Ku(t) Ipu(Vpu - V(t)) - Ipc(Vpc - V(t)) - Cup dV/dt ]
+
+  (with ``Cup`` = C_comp_pullup + C_comp_power_clamp, zero for a plain
+  C_comp). That is the pre-driver, crowbar and on-die bypass current. The
+  specification says what the table holds, not how a simulator uses it;
+  this split is FYSA's choice. With two tables for an edge, the mean of the
+  two ``Ix`` is used.
+
+Not modelled: [Add Submodel] (dynamic clamps, bus hold), [Driver Schedule],
+and the algorithmic (IBIS-AMI) part of a model.
 """
 from __future__ import annotations
 
@@ -89,9 +108,19 @@ class Switching:
     ku: np.ndarray
     kd: np.ndarray
     source: str                    # "2 waveforms", "1 waveform", "ramp"
+    #: extra supply current of the edge (A, from the pull-up reference to the
+    #: pull-down reference) on the same time grid; None without
+    #: [Composite Current]
+    ix: np.ndarray | None = None
 
     def at(self, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         return (np.interp(t, self.t, self.ku), np.interp(t, self.t, self.kd))
+
+    def extra(self, t: np.ndarray) -> np.ndarray:
+        """The extra supply current (A) at *t*; zero without a table."""
+        if self.ix is None:
+            return np.zeros_like(np.asarray(t, dtype=float))
+        return np.interp(t, self.t, self.ix)
 
     @property
     def duration(self) -> float:
@@ -146,6 +175,20 @@ class Buffer:
 
     #: the fastest 10-90 % edge of the V-t tables (s), set by make_buffer
     edge_s: float | None = None
+    #: BIRD98 coefficients ``(Vtable, Ksso)`` of the pull-up / pull-down;
+    #: None without [ISSO PU] / [ISSO PD]
+    ksso_pu: tuple[np.ndarray, np.ndarray] | None = None
+    ksso_pd: tuple[np.ndarray, np.ndarray] | None = None
+    #: the part of ``c_comp`` (F) tied to the pull-up rail (C_comp_pullup +
+    #: C_comp_power_clamp); the rest goes to the pull-down rail
+    c_comp_up: float = 0.0
+    #: whether the power clamp shares the pull-up's rail (same reference voltage)
+    pc_on_pu: bool = True
+    gc_on_pd: bool = True
+
+    @property
+    def has_composite(self) -> bool:
+        return any(sw is not None and sw.ix is not None for sw in (self.rise, self.fall))
 
     def edge_10_90(self) -> float | None:
         """The fastest edge's 10-90 % time (from the V-t tables, else the
@@ -179,6 +222,14 @@ def make_buffer(model: Model, corner: Corner = "typ") -> Buffer:
     notes: list[str] = []
     buf = Buffer(model.name, model.model_type, corner, c_comp, vpu, vpd, pu, pd, pc, gc,
                  None, None, model.threshold("vinh", corner), model.threshold("vinl", corner))
+    buf.pc_on_pu = abs(vpc - vpu) < 1e-9
+    buf.gc_on_pd = abs(vgc - vpd) < 1e-9
+    c_up = sum((tmm.get(corner) or 0.0) for tmm in (model.c_comp_pullup,
+                                                     model.c_comp_power_clamp)
+               if tmm is not None)
+    buf.c_comp_up = min(c_up, c_comp)
+    buf.ksso_pu = _ksso(model.isso_pu, corner, model.name, "[ISSO PU]", notes)
+    buf.ksso_pd = _ksso(model.isso_pd, corner, model.name, "[ISSO PD]", notes)
     if buf.can_drive:
         buf.rise = switching(model, buf, True, notes)
         buf.fall = switching(model, buf, False, notes)
@@ -188,6 +239,26 @@ def make_buffer(model: Model, corner: Corner = "typ") -> Buffer:
                      "not modelled")
     buf.notes = tuple(notes)
     return buf
+
+
+def _ksso(table: IVTable | None, corner: Corner, name: str, keyword: str,
+          notes: list[str]) -> tuple[np.ndarray, np.ndarray] | None:
+    """``(Vtable, Ksso)`` with ``Ksso(Vt) = Isso(Vt) / Isso(0)`` (BIRD98.3;
+    IBIS 5.0 [ISSO PU] / [ISSO PD]). None, with a note, for a table that
+    doesn't span 0 V or has no current there."""
+    if table is None:
+        return None
+    i = table.current(corner)
+    ok = ~np.isnan(i)
+    v, i = table.voltage[ok], i[ok]
+    if v.size < 2 or v[0] > 0.0 or v[-1] < 0.0:
+        notes.append(f"{name}: {keyword} does not span 0 V; not used")
+        return None
+    i0 = float(np.interp(0.0, v, i))
+    if abs(i0) < 1e-12:
+        notes.append(f"{name}: {keyword} has no current at 0 V; not used")
+        return None
+    return v, i / i0
 
 
 def _edge_time(model: Model, corner: Corner) -> float | None:
@@ -307,7 +378,34 @@ def _from_waveforms(buf: Buffer, waves: list[Waveform], rising: bool, corner: Co
     if not np.all(np.isfinite(ku)) or not np.all(np.isfinite(kd)):
         raise ValueError("no finite solution")
     ku[0], kd[0] = start_u, start_d
-    return Switching(t, ku, kd, source)
+    return Switching(t, ku, kd, source, _extra_current(buf, waves, corner, t, ku))
+
+
+def _extra_current(buf: Buffer, waves: list[Waveform], corner: Corner, t: np.ndarray,
+                   ku: np.ndarray) -> np.ndarray | None:
+    """The edge's extra supply current ``Ix(t)`` (see the module docstring):
+    each [Composite Current] table less the current that reaches the pad
+    from the pull-up rail in its fixture; the mean over the tables. The
+    table is taken positive for current flowing from the rail into the
+    buffer (BIRD95.6 draws it so; it gives no sign rule in words)."""
+    found = []
+    for w in waves:
+        if w.composite is None:
+            continue
+        v = np.interp(t, w.time, w.voltage(corner))
+        i_cc = np.interp(t, w.composite.time, w.composite.current(corner))
+        path = np.zeros_like(v)
+        if buf.pu is not None:
+            path = path - ku * buf.pu.current(v)[0]
+        if buf.pc is not None and buf.pc_on_pu:
+            path = path - buf.pc.current(v)[0]
+        if buf.c_comp_up > 0:
+            # The capacitor from the die to the rail charges as the die falls.
+            path = path - buf.c_comp_up * np.gradient(v, t)
+        found.append(i_cc - path)
+    if not found:
+        return None
+    return np.mean(found, axis=0)
 
 
 def _one_wave(row: tuple[np.ndarray, np.ndarray, np.ndarray]) -> tuple[np.ndarray, np.ndarray]:

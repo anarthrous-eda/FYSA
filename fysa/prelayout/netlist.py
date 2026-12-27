@@ -15,7 +15,14 @@ ground) and stamps each block:
 * **lines** are multiconductor transmission lines or Touchstone blocks
   (:mod:`fysa.prelayout.lines`); a **via** is the line of its barrel, with
   an open line for each stub; **R, L, C** and **terminations** are lumped;
-  a termination to Vtt or a Thevenin pair has a DC source.
+  a termination to Vtt or a Thevenin pair has a DC source;
+* a **supply rail** is an ideal supply behind a series R and L (and, when
+  given, a Touchstone PDN's self impedance) to its power node ``vdd``, a
+  series R and L from its ground node ``vss`` to ground, and a decoupling
+  capacitor between the two. An IBIS driver that names the rail takes its
+  pull-up and pull-down references - and ``C_comp`` - from those nodes
+  instead of ideal rails (:mod:`fysa.prelayout.supply`). A topology
+  without a rail block is unchanged.
 
 Every block pin (and every die node) is a *probe*, so any waveform can be
 shown afterwards.
@@ -81,6 +88,29 @@ class Device:
     delay_s: float = 0.0
     data: str = "main"
     variant: int = 0               # which uncorrelated pattern an "other" driver plays
+    #: the power and ground nodes of its supply rail block (None: ideal)
+    vdd: str | None = None
+    vss: str | None = None
+    #: whether its clamps sit on those nodes too
+    clamps_on_rail: bool = True
+
+
+@dataclass
+class Rail:
+    """A supply rail block: its power and ground nodes (None for a pin
+    wired straight to ground), the supply values behind them and the noise
+    limit."""
+    block: str
+    vdd: str | None
+    vss: str | None
+    v_supply: float
+    v_ground: float = 0.0
+    limit_v: float = 0.0
+    compare_ideal: bool = True
+    #: the block's decoupling capacitance between its two nodes (F)
+    c_decap_f: float = 0.0
+    #: the driver blocks on it
+    drivers: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -150,6 +180,8 @@ class Netlist:
     line_sections: dict[str, LineParams] = field(default_factory=dict)
     #: the two ends of every line conductor (joined at DC)
     conductors: list[tuple[str, str]] = field(default_factory=list)
+    #: supply rail blocks that feed at least one IBIS driver
+    rails: list[Rail] = field(default_factory=list)
 
 
 class _Nodes:
@@ -218,9 +250,16 @@ def ibis_buffer(path: Path, model: str, corner: str) -> tuple[Buffer, IbisLibrar
     return buf, lib
 
 
-def build(topo: Topology, corner: str = "typ") -> Netlist:
+def build(topo: Topology, corner: str = "typ", *, ideal_rails: bool = False) -> Netlist:
     """The circuit of *topo* at IBIS *corner* (``typ``, ``min`` or ``max``).
-    Raises ValueError when a block can't be built."""
+    *ideal_rails*: leave every driver on ideal rails whatever supply rail
+    block it names (the rail blocks are still stamped). Raises ValueError
+    when a block can't be built."""
+    if ideal_rails:
+        topo = topo.copy()
+        for b in topo.blocks:
+            if b.type == "driver":
+                b.params["rail"] = ""
     nodes, widths = _conductors(topo)
     c = Circuit()
     net = Netlist(circuit=c)
@@ -296,7 +335,15 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
         if b.p("source") == "ideal":
             _ideal_driver(b, pins, c, net, edges)
         else:
-            _ibis_block(topo, b, corner, pins, c, net, probe, edges, driving=bool(b.p("enabled")))
+            rail = None
+            rail_id = str(b.p("rail")).strip()
+            if rail_id:
+                rb = topo.block(rail_id)
+                rail = (_rail_node(pin_nodes(rb, "vdd")[0]), _rail_node(pin_nodes(rb, "vss")[0]))
+            _ibis_block(topo, b, corner, pins, c, net, probe, edges,
+                        driving=bool(b.p("enabled")), rail=rail)
+    elif t == "rail":
+        _rail(topo, b, corner, pin_nodes, c, net, probe)
     elif t == "receiver":
         pins = pin_nodes(b, "in")
         probe(f"{b.id}.in", pins)
@@ -402,6 +449,81 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
     # ground: its pin's node is ground already
 
 
+def _rail_node(node: str) -> str | None:
+    """A rail pin's node, or None when it is wired straight to ground."""
+    return None if node == GROUND else node
+
+
+def _rail(topo: Topology, b: Block, corner: str, pin_nodes, c: Circuit, net: Netlist,
+          probe) -> None:
+    """Stamp a supply rail block (see the module docstring)."""
+    vdd, vss = pin_nodes(b, "vdd")[0], pin_nodes(b, "vss")[0]
+    probe(f"{b.id}.vdd", [vdd])
+    probe(f"{b.id}.vss", [vss])
+    if vdd == GROUND or vdd == vss:
+        raise ValueError("the power node is wired to ground (or to the ground node)")
+    users = [d for d in topo.blocks if d.type == "driver" and d.p("source") == "ibis"
+             and str(d.p("rail")).strip() == b.id]
+    # The supply values: as set, else the first buffer's own references.
+    refs = []
+    for d in users:
+        path = topo.resolve(d.p("ibis_file"))
+        if path is not None and path.exists():
+            buf, _ = ibis_buffer(path, str(d.p("ibis_model")), corner)
+            refs.append((d.id, buf.vcc, buf.vlo))
+    v_set = float(b.p("voltage_v"))
+    v_supply = v_set if v_set else (refs[0][1] if refs else 0.0)
+    v_ground = refs[0][2] if refs else 0.0
+    if not v_set and len({round(r[1], 6) for r in refs}) > 1:
+        net.notes.append(f"{b.id}: its drivers have different supply voltages ("
+                         + ", ".join(f"{i} {v:g} V" for i, v, _ in refs)
+                         + f"); {v_supply:g} V is used - set the rail voltage to choose")
+    r_up = max(b.si("r_vdd_mohm"), R_SHORT_OHM)
+    l_up = b.si("l_vdd_nh")
+    z_pdn = None
+    if b.p("pdn_file"):
+        from fysa.sim.touchstone import read_touchstone
+        fp = topo.resolve(b.p("pdn_file"))
+        if fp is None or not fp.exists():
+            raise ValueError(f"PDN Touchstone file not found: {b.p('pdn_file')!r}")
+        nw = read_touchstone(fp)
+        port = int(b.p("pdn_port"))
+        if not 1 <= port <= nw.n_ports:
+            raise ValueError(f"{fp.name} has {nw.n_ports} port(s); there is no port {port}")
+        f_pdn = np.asarray(nw.freqs_hz, float)
+        z_self = nw.z()[:, port - 1, port - 1]
+        fmax = float(f_pdn[-1])
+        net.f_data_max = fmax if net.f_data_max is None else min(net.f_data_max, fmax)
+
+        def z_pdn(f: np.ndarray, f_pdn=f_pdn, z_self=z_self) -> np.ndarray:
+            # Held at the first and last points outside the file's range.
+            return np.interp(f, f_pdn, z_self.real) + 1j * np.interp(f, f_pdn, z_self.imag)
+
+    def z_up(f: np.ndarray) -> np.ndarray:
+        z = r_up + 2j * np.pi * np.asarray(f, float) * l_up
+        return z + z_pdn(f) if z_pdn is not None else z
+    name = f"{b.id}.supply"
+    c.add_vsource(name, vdd, GROUND, z=z_up)
+    net.sources.append(Source(name, b.id, "dc", v_supply, v_supply))
+    if vss != GROUND:
+        r_dn = max(b.si("r_vss_mohm"), R_SHORT_OHM)
+        l_dn = b.si("l_vss_nh")
+        if v_ground:
+            name = f"{b.id}.return"
+            c.add_vsource(name, vss, GROUND,
+                          z=lambda f: r_dn + 2j * np.pi * np.asarray(f, float) * l_dn)
+            net.sources.append(Source(name, b.id, "dc", v_ground, v_ground))
+        else:
+            c.add_rlc_series(vss, GROUND, r=r_dn, l=l_dn)
+    if b.si("c_decap_nf") > 0:
+        c.add_rlc_series(vdd, vss, r=max(b.si("esr_mohm"), R_SHORT_OHM), l=b.si("esl_nh"),
+                         c=b.si("c_decap_nf"))
+    if users:
+        net.rails.append(Rail(b.id, vdd, _rail_node(vss), v_supply, v_ground,
+                              b.si("limit_mv"), bool(b.p("compare_ideal")),
+                              b.si("c_decap_nf"), [d.id for d in users]))
+
+
 def _ideal_driver(b: Block, pins: list[str], c: Circuit, net: Netlist,
                   edges: list[float]) -> None:
     r = max(float(b.p("r_out_ohm")), 1e-3)
@@ -465,7 +587,8 @@ def parse_overrides(text: str) -> dict[str, str]:
 
 
 def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circuit,
-                net: Netlist, probe, edges: list[float], *, driving: bool) -> None:
+                net: Netlist, probe, edges: list[float], *, driving: bool,
+                rail: tuple[str | None, str | None] | None = None) -> None:
     path = topo.resolve(b.p("ibis_file"))
     if path is None or not path.exists():
         raise ValueError(f"IBIS file not found: {b.p('ibis_file')!r}")
@@ -548,14 +671,25 @@ def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circu
             net.notes.append(f"{b.id}: [Diff Pin] skew {tdelay * 1e12:g} ps on the N leg")
     pol = -1 if (b.type == "driver" and b.p("invert")) else 1
     data = str(b.p("data")) if b.type == "driver" else "main"
+    vdd, vss = rail if rail is not None else (None, None)
+    clamps_on_rail = True
+    if rail is not None:
+        clamps_on_rail = _rail_notes(b, buf, lib, model.name, net)
     for i, die in enumerate(dies):
         if buf.c_comp > 0:
-            c.add_c(die, GROUND, buf.c_comp)
+            # On a supply rail C_comp goes to the rail nodes: the pull-up's
+            # share to the power node, the rest to the ground node.
+            c_up = buf.c_comp_up if rail is not None else 0.0
+            if c_up > 0:
+                c.add_c(die, vdd or GROUND, c_up)
+            if buf.c_comp - c_up > 0:
+                c.add_c(die, vss or GROUND, buf.c_comp - c_up)
         leg = legs[i]
         net.devices.append(Device(b.id, leg, die, buf, driving,
                                   polarity=pol * (-1 if leg == "n" else 1),
                                   delay_s=delay + (skew if leg == "n" else 0.0), data=data,
-                                  variant=net.variants.get(b.id, 0)))
+                                  variant=net.variants.get(b.id, 0),
+                                  vdd=vdd, vss=vss, clamps_on_rail=clamps_on_rail))
     probe(f"{b.id}.die", dies)
     if driving:
         e = buf.edge_10_90()
@@ -587,3 +721,36 @@ def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circu
     elif ami_exe is not None and str(b.p("data")) == "main":
         net.tx_ami.append(AmiModelRef(b.id, ami_exe[0], ami_exe[1],
                                       parse_overrides(str(b.p("ami_params")))))
+
+
+def _rail_notes(b: Block, buf: Buffer, lib: IbisLibrary, model_name: str,
+                net: Netlist) -> bool:
+    """Say what a driver on a supply rail is missing, and whether its
+    clamps share the rail's nodes: yes unless their reference voltages
+    differ from the pull-up's / pull-down's, or the file's [Pin Mapping]
+    puts them on other buses."""
+    def note(text: str) -> None:
+        if text not in net.notes:
+            net.notes.append(text)
+    if not buf.has_composite:
+        note(f"{model_name} has no [Composite Current]: on a supply rail only its pad "
+             "current is drawn from the rail, without pre-driver and crowbar current, "
+             "so its supply current and rail noise are under-estimated")
+    if buf.ksso_pu is None and buf.ksso_pd is None:
+        note(f"{model_name} has no [ISSO PU] / [ISSO PD]: rail noise changes its drive "
+             "only through the voltage across its I-V tables")
+    on_rail = buf.pc_on_pu and buf.gc_on_pd
+    want = str(b.p("ibis_pin")).strip()
+    for comp, pin in lib.pins_of(model_name):
+        if want and pin != want:
+            continue
+        pm = comp.pin_mapping.get(pin)
+        if pm is not None:
+            if (pm.power_clamp_ref or pm.pullup_ref) != pm.pullup_ref or \
+                    (pm.gnd_clamp_ref or pm.pulldown_ref) != pm.pulldown_ref:
+                on_rail = False
+        break
+    if not on_rail:
+        note(f"{b.id}: the clamps of {model_name} are on other supplies than its pull-up "
+             "/ pull-down; they keep ideal rails")
+    return on_rail

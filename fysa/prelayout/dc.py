@@ -15,10 +15,15 @@ it.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 
 from fysa.sim.circuit import F_FLOOR_HZ, GROUND, Circuit
 from fysa.prelayout.netlist import Netlist
+
+if TYPE_CHECKING:
+    from fysa.prelayout.supply import SupplyTables
 
 
 class ConvergenceError(RuntimeError):
@@ -62,7 +67,8 @@ def operating_point(net: Netlist, high: bool, *, circuit: Circuit | None = None,
                     values: dict[str, float] | None = None,
                     k: tuple[np.ndarray, np.ndarray] | None = None,
                     g_ref: np.ndarray | None = None,
-                    tol: float = 1e-7, max_iter: int = 200) -> dict[str, float]:
+                    tol: float = 1e-7, max_iter: int = 200,
+                    supply: bool | SupplyTables = False) -> dict[str, float]:
     """Node voltages at DC with the pattern in state *high* (or the source
     *values* and device *k* given). ``g_ref`` is a conductance at each
     device node that *circuit* already holds; the same current is taken
@@ -83,6 +89,9 @@ def operating_point(net: Netlist, high: bool, *, circuit: Circuit | None = None,
         if s.b in nodes:
             J[nodes[s.b]] -= inj
     ku, kd = k if k is not None else device_k(net, high)
+    if supply and net.rails and net.devices:
+        return _with_rails(net, nodes, Y, J, ku, kd, g_ref, tol, max_iter,
+                           None if supply is True else supply)
     idx = np.array([nodes[d.node] for d in net.devices], dtype=int)
     gr = np.zeros(len(net.devices)) if g_ref is None else g_ref
     V = np.zeros(n)
@@ -118,3 +127,52 @@ def operating_point(net: Netlist, high: bool, *, circuit: Circuit | None = None,
             return {name: float(V[i]) for name, i in nodes.items()} | {GROUND: 0.0}
     raise ConvergenceError("the DC operating point did not converge (check the IBIS "
                            "tables and the supply levels)")
+
+
+def _with_rails(net: Netlist, nodes: dict[str, int], Y: np.ndarray, J: np.ndarray,
+                ku: np.ndarray, kd: np.ndarray, g_ref: np.ndarray | None, tol: float,
+                max_iter: int, tables: SupplyTables | None = None) -> dict[str, float]:
+    """The same Newton iteration with the buffers' rail nodes as unknowns
+    beside their pads (:class:`fysa.prelayout.supply.SupplyTables`). *ku*,
+    *kd* are per pad, or per port with the rail rows of *ku* holding the
+    extra supply current. *tables*: the engine's own, which take back the
+    reference conductances it put between rail nodes."""
+    from fysa.prelayout.supply import SupplyTables
+    if tables is None:
+        tables = SupplyTables(net)
+    M = tables.M
+    if len(ku) < M:
+        ku = tables.pad_k(ku, tables.static_extra(net, ku, kd))
+        kd = tables.pad_k(kd)
+    idx = np.array([nodes[nd] for nd in tables.nodes], dtype=int)
+    gr = np.zeros(M) if g_ref is None else g_ref
+    V = np.zeros(len(nodes))
+    vcc = max(d.buffer.vcc for d in net.devices)
+    for i, d in enumerate(net.devices):
+        V[idx[i]] = d.buffer.vcc * (ku[i] > kd[i]) if d.driving else 0.5 * d.buffer.vcc
+    for r in net.rails:
+        if r.vdd is not None:
+            V[nodes[r.vdd]] = r.v_supply
+        if r.vss is not None:
+            V[nodes[r.vss]] = r.v_ground
+    step_cap = max(0.25, 0.2 * vcc)
+    sub = np.ix_(idx, idx)
+    for _ in range(max_iter):
+        vd = V[idx]
+        i_dev, g_dev = tables.current(vd, ku, kd)
+        F = Y @ V - J
+        np.add.at(F, idx, i_dev - gr * vd)
+        Jm = Y.copy()
+        Jm[sub] += g_dev - np.diag(gr)
+        try:
+            dV = np.linalg.solve(Jm, -F)
+        except np.linalg.LinAlgError:
+            dV = np.linalg.lstsq(Jm, -F, rcond=None)[0]
+        m = float(np.max(np.abs(dV))) if dV.size else 0.0
+        if m > step_cap:
+            dV *= step_cap / m
+        V += dV
+        if m < tol:
+            return {name: float(V[i]) for name, i in nodes.items()} | {GROUND: 0.0}
+    raise ConvergenceError("the DC operating point did not converge (check the IBIS "
+                           "tables, the supply levels and the supply rail blocks)")

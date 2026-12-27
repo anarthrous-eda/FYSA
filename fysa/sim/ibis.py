@@ -28,12 +28,18 @@ numbers take the spec's scale letters (``T G M k m u n p f``, so ``M`` is
 mega and ``m`` milli) with any trailing unit ignored, e.g. ``1.2nH`` or
 ``50mohm``. ``NA`` reads as ``None`` and a missing min / max falls back to
 typ, as the spec says.
+
+Power-aware keywords (IBIS 5.0 and later) are read as data and left to the
+What-if Accurate engine (:mod:`fysa.prelayout.supply`): the
+``[Composite Current]`` I-t table under a V-t waveform (BIRD95), the
+``[ISSO PU]`` / ``[ISSO PD]`` tables (BIRD98), the ``C_comp_pullup`` ...
+split of ``C_comp`` and the component's ``[Pin Mapping]``.
 """
 from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -121,6 +127,22 @@ class Ramp:
 
 
 @dataclass(frozen=True, eq=False)
+class CurrentTable:
+    """A [Composite Current] I-t table: the current (A) through the buffer's
+    [Pullup Reference] terminal over time (s) per corner, recorded with the
+    V-t table above it (same time axis, same fixture). NaN where the file
+    says NA."""
+    time: np.ndarray
+    typ: np.ndarray
+    min: np.ndarray
+    max: np.ndarray
+
+    def current(self, corner: Corner = "typ") -> np.ndarray:
+        col = getattr(self, corner)
+        return np.where(np.isnan(col), self.typ, col)
+
+
+@dataclass(frozen=True, eq=False)
 class Waveform:
     """A [Rising Waveform] / [Falling Waveform]: the buffer's die voltage
     (V) over time (s) per corner, switching into its fixture: ``r_fixture``
@@ -137,6 +159,8 @@ class Waveform:
     r_dut: float = 0.0
     l_dut: float = 0.0
     c_dut: float = 0.0
+    #: the [Composite Current] table that follows this waveform, if any
+    composite: CurrentTable | None = None
 
     def voltage(self, corner: Corner = "typ") -> np.ndarray:
         col = getattr(self, corner)
@@ -171,6 +195,17 @@ class DiffPin:
 
 
 @dataclass(frozen=True)
+class PinMapping:
+    """One [Pin Mapping] row: the bus label each of a pin's supply
+    references connects to (None for ``NC`` or a column left out)."""
+    pulldown_ref: str | None = None
+    pullup_ref: str | None = None
+    gnd_clamp_ref: str | None = None
+    power_clamp_ref: str | None = None
+    ext_ref: str | None = None
+
+
+@dataclass(frozen=True)
 class Component:
     name: str
     manufacturer: str
@@ -180,6 +215,8 @@ class Component:
     diff_pins: dict[str, DiffPin] = field(default_factory=dict)
     #: (pin, pin_2) -> series model name ([Series Pin Mapping])
     series_pins: dict[tuple[str, str], str] = field(default_factory=dict)
+    #: pin -> its supply buses ([Pin Mapping]); empty when the file has none
+    pin_mapping: dict[str, PinMapping] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -220,6 +257,21 @@ class Model:
     executables: tuple[tuple[str, str, str], ...] = ()
     #: [Add Submodel] names (dynamic clamps, bus hold ...), not modelled
     submodels: tuple[str, ...] = ()
+    #: [ISSO PU] / [ISSO PD]: the pull-up's / pull-down's current against
+    #: the shift of its own reference rail (IBIS 5.0, BIRD98)
+    isso_pu: IVTable | None = None
+    isso_pd: IVTable | None = None
+    #: C_comp split between the rails (IBIS 5.0); None where not given
+    c_comp_pullup: TypMinMax | None = None
+    c_comp_pulldown: TypMinMax | None = None
+    c_comp_power_clamp: TypMinMax | None = None
+    c_comp_gnd_clamp: TypMinMax | None = None
+
+    @property
+    def power_aware(self) -> bool:
+        """Whether the model carries any [Composite Current] or ISSO table."""
+        return (self.isso_pu is not None or self.isso_pd is not None
+                or any(w.composite is not None for w in (*self.rising, *self.falling)))
 
     def threshold(self, name: str, corner: Corner = "typ") -> float | None:
         """Vinh / Vinl / Vmeas ... at *corner*: [Model Spec] when it gives
@@ -399,6 +451,26 @@ def _waveform(lines: list[str]) -> Waveform | None:
         l_dut=fx("l_dut"), c_dut=fx("c_dut"))
 
 
+def _current_table(lines: list[str]) -> CurrentTable | None:
+    """A [Composite Current] section: ``time I(typ) I(min) I(max)`` rows."""
+    rows: list[tuple[float, float, float, float]] = []
+    for line in lines:
+        tok = line.split()
+        try:
+            vals = [parse_number(t) for t in tok[:4]]
+        except ValueError:
+            continue
+        vals += [None] * (4 - len(vals))
+        if vals[0] is None or vals[1] is None:
+            continue
+        f = [math.nan if v is None else v for v in vals]
+        rows.append((f[0], f[1], f[2], f[3]))
+    if len(rows) < 2:
+        return None
+    a = np.array(sorted(rows), dtype=float)
+    return CurrentTable(a[:, 0], a[:, 1], a[:, 2], a[:, 3])
+
+
 def _model(name: str, sections: list[_Section]) -> Model:
     refs: dict[str, TypMinMax] = {}
     tables: dict[str, IVTable | None] = {}
@@ -412,6 +484,7 @@ def _model(name: str, sections: list[_Section]) -> Model:
     algorithmic: str | None = None
     executables: list[tuple[str, str, str]] = []
     submodels: list[str] = []
+    last_wave: list[Waveform] | None = None
     for sec in sections:
         k = sec.keyword
         if k == "model":
@@ -425,14 +498,22 @@ def _model(name: str, sections: list[_Section]) -> Model:
         elif k in ("voltage range", "pullup reference", "pulldown reference",
                    "gnd clamp reference", "power clamp reference"):
             refs[k.replace(" ", "_").replace("reference", "ref")] = _section_triple(sec)
-        elif k in ("pulldown", "pullup", "gnd clamp", "power clamp"):
+        elif k in ("pulldown", "pullup", "gnd clamp", "power clamp", "isso pu", "isso pd"):
             tables[k.replace(" ", "_")] = _iv_table(sec.lines)
         elif k == "ramp":
             ramp = _ramp(sec.lines)
         elif k in ("rising waveform", "falling waveform"):
             wf = _waveform(sec.lines)
+            last_wave = None
             if wf is not None:
-                (rising if k.startswith("rising") else falling).append(wf)
+                last_wave = rising if k.startswith("rising") else falling
+                last_wave.append(wf)
+        elif k == "composite current":
+            # It belongs to the V-t table right above it (IBIS 5.0, BIRD95).
+            table = _current_table(sec.lines)
+            if table is not None and last_wave:
+                last_wave[-1] = replace(last_wave[-1], composite=table)
+            last_wave = None
         elif k == "temperature range":
             temperature = _safe_triple(sec.args.split() or
                                        (sec.lines[0].split() if sec.lines else []))
@@ -465,6 +546,9 @@ def _model(name: str, sections: list[_Section]) -> Model:
             c_comp = TypMinMax(*(
                 sum(p.get(c) or 0.0 for p in parts) for c in ("typ", "min", "max")))
     model_type = params.get("model_type", ["Input"])
+
+    def part(key: str) -> TypMinMax | None:
+        return _safe_triple(params[key]) if key in params else None
     return Model(
         name=name,
         model_type=model_type[0] if model_type else "Input",
@@ -488,6 +572,10 @@ def _model(name: str, sections: list[_Section]) -> Model:
         temperature_range=temperature, r_series=r_series, algorithmic=algorithmic,
         executables=tuple(executables),
         submodels=tuple(submodels),
+        isso_pu=tables.get("isso_pu"), isso_pd=tables.get("isso_pd"),
+        c_comp_pullup=part("c_comp_pullup"), c_comp_pulldown=part("c_comp_pulldown"),
+        c_comp_power_clamp=part("c_comp_power_clamp"),
+        c_comp_gnd_clamp=part("c_comp_gnd_clamp"),
     )
 
 
@@ -497,8 +585,19 @@ def _component(name: str, sections: list[_Section]) -> Component:
     pins: dict[str, Pin] = {}
     diff_pins: dict[str, DiffPin] = {}
     series_pins: dict[tuple[str, str], str] = {}
+    pin_mapping: dict[str, PinMapping] = {}
     for sec in sections:
-        if sec.keyword == "manufacturer":
+        if sec.keyword == "pin mapping":
+            # Columns: pin, pulldown_ref, pullup_ref and optionally
+            # gnd_clamp_ref, power_clamp_ref, ext_ref; NC is no connection.
+            for line in sec.lines:
+                tok = line.split()
+                if len(tok) < 3:
+                    continue
+                refs = [None if t.upper() == "NC" else t for t in tok[1:6]]
+                refs += [None] * (5 - len(refs))
+                pin_mapping[tok[0]] = PinMapping(*refs)
+        elif sec.keyword == "manufacturer":
             manufacturer = sec.args or (sec.lines[0] if sec.lines else "")
         elif sec.keyword == "package":
             vals: dict[str, TypMinMax] = {}
@@ -532,7 +631,7 @@ def _component(name: str, sections: list[_Section]) -> Component:
                 tok = line.split()
                 if len(tok) >= 3 and tok[0].lower() != "pin_2":
                     series_pins[(tok[0], tok[1])] = tok[2]
-    return Component(name, manufacturer, package, pins, diff_pins, series_pins)
+    return Component(name, manufacturer, package, pins, diff_pins, series_pins, pin_mapping)
 
 
 #: Keywords that open a scope whose contents belong to neither a component

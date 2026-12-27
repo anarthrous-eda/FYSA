@@ -5,6 +5,11 @@ three) and its sweeps (every combination) into runs; :func:`simulate` builds
 and solves each and measures every receiver (:mod:`fysa.prelayout.metrics`).
 Each run keeps its waveforms at every probe (each block pin, each IBIS die
 pad), a pair's as ``Vp - Vn`` with its common mode beside it.
+
+A supply rail block that feeds drivers adds its own result to an Accurate
+run (:class:`fysa.prelayout.supply.RailMetrics`): supply droop and ground
+bounce against its limit, the noise on quiet outputs that share it, and -
+from a second run with ideal rails - how much later its outputs switch.
 """
 from __future__ import annotations
 
@@ -24,6 +29,7 @@ from fysa.prelayout.engine_nonlinear import run_accurate
 from fysa.prelayout.metrics import Launch, ReceiverMetrics, check_input_limits, receiver_metrics
 from fysa.prelayout.netlist import build
 from fysa.prelayout.stimulus import bits_for, make_pattern, time_step
+from fysa.prelayout.supply import RailMetrics, edge_delays, rail_metrics
 from fysa.prelayout.topology import CORNER_LABELS, CORNERS, Topology, spec
 from fysa.solver2d.lines import LineParams
 
@@ -81,10 +87,12 @@ class CaseResult:
     lines: dict[str, str] = field(default_factory=dict)
     line_delays_s: dict[str, float] = field(default_factory=dict)
     line_sections: dict[str, LineParams] = field(default_factory=dict)
+    #: supply rail blocks' noise (Accurate engine)
+    rails: list[RailMetrics] = field(default_factory=list)
 
     @property
     def passed(self) -> bool | None:
-        vals = [m.passed for m in self.metrics if m.passed is not None]
+        vals = [m.passed for m in (*self.metrics, *self.rails) if m.passed is not None]
         if self.error:
             return False
         return all(vals) if vals else None
@@ -136,6 +144,7 @@ class RunResult:
                     **limits,
                     "Notes": "; ".join(m.notes),
                 })
+            out += [_rail_row(cr.case.label, r) for r in cr.rails]
         return out
 
     def to_csv(self) -> str:
@@ -149,6 +158,28 @@ class RunResult:
         for r in rows:
             w.writerow(r)
         return buf.getvalue()
+
+
+def _rail_row(case: str, r: RailMetrics) -> dict:
+    """A supply rail's row of the results table."""
+    notes = []
+    if r.overshoot_v > 0.5e-3 or r.undershoot_v > 0.5e-3:
+        notes.append(f"supply rises {r.overshoot_v * 1e3:.1f} mV above its value, ground "
+                     f"dips {r.undershoot_v * 1e3:.1f} mV below")
+    quiet = ", ".join(f"{b} {v * 1e3:.1f}" for b, v in r.quiet_noise_v.items())
+    delay = ", ".join(f"{b} {mean * 1e12:+.1f} (largest {worst * 1e12:+.1f})"
+                      for b, (mean, worst) in r.edge_delay_s.items())
+    return {
+        "Case": case, "Receiver": f"{r.block} (supply rail)",
+        "Result": {True: "pass", False: "FAIL", None: "-"}[r.passed],
+        "Supply droop mV": f"{r.droop_v * 1e3:.1f}",
+        "Ground bounce mV": f"{r.bounce_v * 1e3:.1f}",
+        "Rail noise mV": f"{r.worst_v * 1e3:.1f}",
+        "Rail limit mV": f"{r.limit_v * 1e3:g}" if r.limit_v > 0 else "",
+        "Quiet output noise p-p mV": quiet,
+        "Edge delay vs ideal rails ps": delay,
+        "Notes": "; ".join(notes + r.notes),
+    }
 
 
 def _excursion_ps(seconds: float) -> str:
@@ -349,6 +380,38 @@ def _launch(net, probes: dict[str, Probe], pattern, engine: str) -> Launch | Non
                   periodic=engine != "accurate")
 
 
+def _rail_results(cr: CaseResult, topo: Topology, case: Case, net, pattern, dt: float,
+                  v: dict[str, np.ndarray], engine: str, sub) -> None:
+    """The supply rail blocks' results of one run (see the module
+    docstring); a note instead for the Live engine, whose rails are ideal."""
+    names = ", ".join(r.block for r in net.rails)
+    if engine != "accurate":
+        cr.notes.append(f"Live: the buffers on {names} keep ideal rails, so there is no "
+                        "supply noise - run Accurate for supply droop and ground bounce")
+        return
+    ideal = None
+    if any(r.compare_ideal for r in net.rails):
+        ideal = run_accurate(build(topo, case.corner, ideal_rails=True), pattern, dt,
+                             progress=sub)[1]
+    for rail in net.rails:
+        m = rail_metrics(rail, v)
+        for bid in rail.drivers:
+            b = topo.block(bid)
+            a, n = net.probes[f"{bid}.out"]
+            quiet = not b.p("enabled") or str(b.p("data")).startswith("quiet")
+            w = v[a] - (v[n] if n is not None else 0.0)
+            if quiet:
+                m.quiet_noise_v[bid] = float(np.ptp(w))
+            elif ideal is not None and rail.compare_ideal:
+                d = edge_delays(cr.t, w, ideal[a] - (ideal[n] if n is not None else 0.0))
+                if d is not None:
+                    m.edge_delay_s[bid] = d
+        if m.passed is False:
+            cr.notes.append(f"{rail.block}: {case.label}, rail noise {m.worst_v * 1e3:.1f} mV "
+                            f"exceeds the {m.limit_v * 1e3:g} mV limit")
+        cr.rails.append(m)
+
+
 def run_case(topo: Topology, case: Case, engine: str,
              sub: Callable[[float], None] | None = None) -> CaseResult:
     cr = CaseResult(case)
@@ -377,6 +440,8 @@ def run_case(topo: Topology, case: Case, engine: str,
                 cr.probes[label] = Probe(label, v[a])
             else:
                 cr.probes[label] = Probe(label, v[a] - v[b], True, v[a], v[b])
+        if net.rails:
+            _rail_results(cr, topo, case, net, pattern, dt, v, engine, sub)
         drv = _launch(net, cr.probes, pattern, engine)
         skip = 0 if engine == "live" else int(math.ceil(net.delay_total_s / pattern.ui_s)) + 4
         for r in net.receivers:

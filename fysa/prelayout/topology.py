@@ -136,6 +136,10 @@ _SPECS: dict[str, tuple[Param, ...]] = {
         Param("ibis_file", "IBIS file", "", "file", when=_ibis),
         Param("ibis_model", "IBIS model", "", "text", when=_ibis),
         *_PACKAGE,
+        Param("rail", "Supply rail", "", "text", when=_ibis,
+              help="The id of a Supply rail block (e.g. VR1) that feeds this buffer's "
+              "pull-up and pull-down, so its supply current makes rail noise (Accurate "
+              "engine). Blank: ideal rails"),
         Param("ami", "IBIS-AMI equaliser", "auto", "choice", choices=("auto", "off"),
               when=_ibis, help="auto: run the model's algorithmic part (its transmit "
               "equaliser, FFE) when the file has a library for this platform. It runs inside "
@@ -344,6 +348,36 @@ _SPECS: dict[str, tuple[Param, ...]] = {
         Param("sparam_file", "Touchstone file", "", "file"),
         Param("n_ports", "Ports (when no file)", 2, "int", minimum=1),
     ),
+    "rail": (
+        Param("voltage_v", "Rail voltage", 0.0, unit="V",
+              help="The supply behind the rail. 0: the reference voltage of the first "
+              "buffer on it, at the corner run ([Pullup Reference], else [Voltage Range])"),
+        Param("r_vdd_mohm", "Power path R", 0.0, unit="mohm", scale=1e-3,
+              help="Series resistance from the supply to the buffers' power node "
+              "(package and board)"),
+        Param("l_vdd_nh", "Power path L", 0.0, unit="nH", scale=1e-9,
+              help="Series inductance of that path (bond wires, package pins, vias)"),
+        Param("r_vss_mohm", "Ground path R", 0.0, unit="mohm", scale=1e-3,
+              help="Series resistance from the buffers' ground node to board ground"),
+        Param("l_vss_nh", "Ground path L", 0.0, unit="nH", scale=1e-9),
+        Param("c_decap_nf", "Decoupling C", 0.0, unit="nF", scale=1e-9,
+              help="Capacitance between the buffers' power and ground nodes (on-die or "
+              "in-package decoupling). 0: none"),
+        Param("esr_mohm", "Decoupling ESR", 10.0, unit="mohm", scale=1e-3),
+        Param("esl_nh", "Decoupling ESL", 0.0, unit="nH", scale=1e-9),
+        Param("pdn_file", "PDN Touchstone", "", "file",
+              help="A rail's impedance as a Touchstone file (FYPA's export-z, or any "
+              ".sNp): the self impedance at the port below is put in series with the "
+              "power path. Blank: none"),
+        Param("pdn_port", "PDN port", 1, "int", minimum=1,
+              help="The Touchstone port at the part these buffers are in"),
+        Param("limit_mv", "Rail noise limit", 0.0, unit="mV", scale=1e-3,
+              help="Pass / fail limit on the worst excursion of either node from its "
+              "supply value (droop, bounce). 0: no limit"),
+        Param("compare_ideal", "Compare with ideal rails", True, "bool",
+              help="Also run with ideal rails (Accurate engine) and list how much "
+              "later the outputs on this rail switch"),
+    ),
     "ground": (),
 }
 
@@ -352,11 +386,11 @@ BLOCK_LABELS = {"driver": "Driver", "receiver": "Receiver", "tline": "Transmissi
                 "coupled": "Coupled lines", "via": "Via",
                 "resistor": "Resistor", "capacitor": "Capacitor", "inductor": "Inductor",
                 "termination": "Termination", "nport": "S-parameter block",
-                "ground": "Ground"}
+                "rail": "Supply rail", "ground": "Ground"}
 _ID_PREFIX = {"driver": "U", "receiver": "U", "tline": "T", "coupled": "X", "via": "V",
               "resistor": "R",
               "capacitor": "C", "inductor": "L", "termination": "RT", "nport": "S",
-              "ground": "GND"}
+              "rail": "VR", "ground": "GND"}
 
 
 def param_specs(block_type: str) -> tuple[Param, ...]:
@@ -492,6 +526,8 @@ class Block:
         if t == "nport":
             n = n_ports if n_ports is not None else int(self.p("n_ports"))
             return [(f"p{i + 1}", 1) for i in range(max(1, n))]
+        if t == "rail":
+            return [("vdd", 1), ("vss", 1)]
         return [("g", 1)]
 
 
@@ -683,6 +719,14 @@ class Topology:
                 f = self.resolve(b.p("sparam_file"))
                 if f is None or not f.exists():
                     out.append(f"{b.id}: Touchstone file not found: {b.p('sparam_file')!r}")
+            if b.type == "driver" and b.p("source") == "ibis" and str(b.p("rail")).strip():
+                rail = str(b.p("rail")).strip()
+                if not any(r.id == rail and r.type == "rail" for r in self.blocks):
+                    out.append(f"{b.id}: there is no supply rail block called {rail}.")
+            if b.type == "rail" and b.p("pdn_file"):
+                f = self.resolve(b.p("pdn_file"))
+                if f is None or not f.exists():
+                    out.append(f"{b.id}: PDN Touchstone file not found: {b.p('pdn_file')!r}")
         widths: dict[str, int] = {}
         for b in self.blocks:
             if b.type in _SPECS:
@@ -755,6 +799,10 @@ class Topology:
         self.wires = [(ren(a), ren(c)) for a, c in self.wires]
         for s in self.sweeps:
             s.target = ren(s.target)
+        for b in self.blocks:
+            # Drivers name their supply rail block.
+            if b.type == "driver" and b.params.get("rail") == old:
+                b.params["rail"] = new
 
     def connect(self, a: str, c: str) -> None:
         if a != c and (a, c) not in self.wires and (c, a) not in self.wires:
