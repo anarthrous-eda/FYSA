@@ -17,6 +17,7 @@ from pathlib import Path
 
 from fysa.importers.allegro import is_allegro_path
 from fysa.importers.kicad import is_kicad_path
+from fysa.importers.odbpp import is_odbpp_path
 
 ALTIUM = "altium"
 KICAD = "kicad"
@@ -24,6 +25,9 @@ KICAD = "kicad"
 ALLEGRO = "allegro"
 #: The tools' names as they are written in the report and the window.
 TOOL_NAMES = {ALTIUM: "Altium", KICAD: "KiCad", ALLEGRO: "Allegro"}
+#: FYSA: an ODB++ job (its folder or an archive of it), fysa.importers.odbpp.
+ODBPP = "odbpp"
+TOOL_NAMES[ODBPP] = "ODB++"
 
 BOARD_ONLY_SUFFIX = ".pcbdoc"
 ALTIUM_PROJECT_SUFFIX = ".prjpcb"
@@ -36,6 +40,8 @@ def kind_of_path(path: str | Path | None) -> str:
         return KICAD
     if is_allegro_path(path):
         return ALLEGRO
+    if is_odbpp_path(path):
+        return ODBPP
     return ALTIUM
 
 
@@ -53,7 +59,8 @@ def is_design_path(path: str | Path | None) -> bool:
     if not path:
         return False
     return (Path(path).suffix.lower() == ALTIUM_PROJECT_SUFFIX
-            or is_board_only_path(path) or is_kicad_path(path) or is_allegro_path(path))
+            or is_board_only_path(path) or is_kicad_path(path) or is_allegro_path(path)
+            or is_odbpp_path(path))
 
 
 def kicad_schematic_path(board: str | Path) -> Path:
@@ -67,6 +74,13 @@ def design_source_files(path: str | Path) -> list[Path]:
     document it lists (or a lone board), or a KiCad board with its project
     and schematic sheets beside it."""
     p = Path(path)
+    if is_odbpp_path(p):
+        # FYSA: the archive, or the files read from the job's folder.
+        from fysa.importers.odbpp.job import OdbJob, OdbppError
+        try:
+            return OdbJob.open(p).source_files()
+        except (OdbppError, OSError, ValueError):
+            return [p]
     suffix = p.suffix.lower()
     files = {p}
     if suffix == ".prjpcb":

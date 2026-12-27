@@ -2458,6 +2458,12 @@ def extract_project(prjpcb_path: str | Path,
         # schematic; fast enough not to cache, as KiCad.
         from fysa.importers.allegro.extract import extract_allegro_project
         return extract_allegro_project(prjpcb_path)
+    from fysa.importers.odbpp import is_odbpp_path
+    if is_odbpp_path(prjpcb_path):
+        # FYSA: an ODB++ job (fysa.importers.odbpp). One board, no schematic;
+        # not cached, as KiCad.
+        from fysa.importers.odbpp.extract import extract_odbpp_project
+        return extract_odbpp_project(prjpcb_path)
     prjpcb_path = Path(prjpcb_path)
     board_only = is_board_only_path(prjpcb_path)
     if not prjpcb_path.exists():

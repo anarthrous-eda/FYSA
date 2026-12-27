@@ -102,6 +102,13 @@ a = Analysis(
         'fysa.importers.kicad.extract',
         'fysa.importers.kicad.sexpr',
         'fysa.importers.design_source',
+        # ODB++ import: reached the same way.
+        'fysa.importers.odbpp',
+        'fysa.importers.odbpp.extract',
+        'fysa.importers.odbpp.job',
+        'fysa.importers.odbpp.parse',
+        'fysa.importers.odbpp.stack',
+        'fysa.importers.odbpp.symbols',
         # The Allegro .brd decoder, imported lazily by fysa/importers/allegro.
         *collect_submodules('allegro_brd'),
         # Installer and updater, imported inside functions in fysa/updates.py.

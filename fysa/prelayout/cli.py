@@ -46,7 +46,7 @@ def add_parser(sub) -> None:
                     "waveforms, eyes)")
     sp.add_argument("--html", type=Path, help="Write the same report as one HTML file")
     sp = ws.add_parser("from-board", help="A board signal or differential pair as a topology")
-    sp.add_argument("design", type=Path, help="Altium .PrjPcb / .PcbDoc, KiCad .kicad_pcb or Allegro .brd")
+    sp.add_argument("design", type=Path, help="Altium .PrjPcb / .PcbDoc, KiCad .kicad_pcb, Allegro .brd or ODB++ job")
     sp.add_argument("file", type=Path, help=f"The {EXTENSION} file to write")
     g = sp.add_mutually_exclusive_group(required=True)
     g.add_argument("--net", help="A net of the signal (its extended net is taken)")
