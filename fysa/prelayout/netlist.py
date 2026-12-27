@@ -29,6 +29,7 @@ from typing import cast
 from fysa.sim.circuit import GROUND, Circuit
 from fysa.sim.ibis import Corner, pin_parasitics
 from fysa.sim.ibis_index import IbisLibrary, open_library
+from fysa.solver2d.lines import LineParams
 from fysa.prelayout.buffer import Buffer, make_buffer
 from fysa.prelayout.lines import (
     line_model,
@@ -121,6 +122,7 @@ class Netlist:
     f_data_max: float | None = None
     line_summaries: dict[str, str] = field(default_factory=dict)
     line_delays_s: dict[str, float] = field(default_factory=dict)
+    line_sections: dict[str, LineParams] = field(default_factory=dict)
 
 
 class _Nodes:
@@ -262,6 +264,8 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
         lm = line_model(b, topo.resolve)
         net.line_summaries[b.id] = lm.summary
         net.line_delays_s[b.id] = lm.delay_s
+        if lm.section is not None:
+            net.line_sections[b.id] = lm.section
         net.delay_total_s += lm.delay_s
         if lm.network is not None:
             order = [*a, *bb]

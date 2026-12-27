@@ -289,7 +289,8 @@ def test_report_keys_and_command_line_figure_for_large_sweeps(tmp_path):
     from fysa.prelayout.report import waveform_figures
 
     x = np.arange(5.0)
-    receiver = SimpleNamespace(block="RX", probe="RX.in", vinh=2, vinl=0.8)
+    from fysa.prelayout.metrics import ReceiverMetrics
+    receiver = ReceiverMetrics("RX", False, probe="RX.in", vinh=2, vinl=0.8)
     cases = [SimpleNamespace(t=x * 1e-9, error="", case=SimpleNamespace(label=f"Run {i}"),
                              metrics=[receiver],
                              probes={"RX.in": SimpleNamespace(v=x * i / 16, diff=False)})

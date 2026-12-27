@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
+
+DASH_PATTERNS = {"short": (2.0, 1.5), "long": (8.0, 2.5)}
 
 
 @dataclass(frozen=True)
@@ -24,6 +27,25 @@ class Trace:
     ends: np.ndarray | None = None
     alpha: float = 1.0
     emphasis: bool = False
+    custom_colour: str | None = None
+    width: float | None = None
+    # Physical input limits only apply to the traces measured at that pin.
+    voltage_limits: tuple[tuple[str, float], ...] = ()
+
+    def ink(self, colours: Sequence[str]) -> str:
+        return self.custom_colour or colours[self.colour % len(colours)]
+
+    @property
+    def line_style(self) -> str | tuple[int, tuple[float, float]]:
+        return (0, DASH_PATTERNS[self.style]) if self.style in DASH_PATTERNS else self.style
+
+    @property
+    def default_width(self) -> float:
+        return 2.0 if self.emphasis else 1.45
+
+    @property
+    def line_width(self) -> float:
+        return self.width or self.default_width
 
     def sample(self, x: float) -> float:
         if not len(self.x) or x < self.x[0]:
@@ -135,13 +157,27 @@ class Grid:
         return Point(float(self.x[xs][i]), float(self.y[ys][j]))
 
 
-def number(value: float) -> str:
+def number(value: float, digits: int = 5) -> str:
     if not np.isfinite(value):
         return "—"
     if value == 0:
         return "0"
-    return f"{value:.5g}".replace("-", "−")
+    return f"{value:.{digits}g}".replace("-", "−")
 
 
-def quantity(value: float, unit: str) -> str:
-    return f"{number(value)} {unit}".strip() if np.isfinite(value) else "—"
+VOLTAGE_SCALES = {"V": 1, "mV": 1e3, "µV": 1e6, "nV": 1e9}
+
+
+def quantity(value: float, unit: str, *, digits: int = 5, voltage_unit: str = "V") -> str:
+    """Format a cursor reading without changing the values used for deltas or export."""
+    if not np.isfinite(value):
+        return "—"
+    if unit == "V" and voltage_unit != "V":
+        if voltage_unit == "auto":
+            # Choose the prefix after rounding so 999.99 mV displays as 1 V at four figures.
+            magnitude = abs(float(f"{value:.{digits}g}"))
+            voltage_unit = next((u for u, scale in VOLTAGE_SCALES.items()
+                                 if magnitude * scale >= 1), "nV" if magnitude else "V")
+        unit = voltage_unit
+        value *= VOLTAGE_SCALES[unit]
+    return f"{number(value, digits)} {unit}".strip()

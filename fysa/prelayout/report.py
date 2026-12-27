@@ -52,7 +52,7 @@ def block_summary(b: Block, res: RunResult | None = None) -> str:
     if t == "tline":
         d = b.p("definition")
         if d == "simple":
-            z = f"Zdiff {b.p('zdiff_ohm'):g} Ω" if b.is_diff else f"{b.p('z0_ohm'):g} Ω"
+            z = f"Zdiff {b.p('zdiff_ohm'):g} Ω" if b.is_diff else f"Z0 {b.p('z0_ohm'):g} Ω"
             return f"{z}, {b.p('length_mm'):g} mm"
         if d == "touchstone":
             return Path(str(b.p("sparam_file"))).name or "(choose a file)"
@@ -95,6 +95,8 @@ def _params_text(b: Block) -> str:
     for p in param_specs(b.type):
         if not p.applies(params):
             continue
+        if p.key == "vin_allow_ps" and b.p("vin_min_v") is None and b.p("vin_max_v") is None:
+            continue
         v = b.p(p.key)
         if p.kind == "file" and v:
             v = Path(str(v)).name
@@ -135,6 +137,12 @@ def waveform_figures(res: RunResult) -> list[tuple[str, bytes]]:
             for y in {vinh, vinl}:
                 if np.isfinite(y):
                     ax.axhline(y, color="#c77700", lw=0.8, ls="--")
+            # Absolute ratings belong only on the external single-ended pin plot.
+            limits = {v for cr in group for m in cr.metrics
+                      if not m.diff and f"{m.block}.in" == label
+                      for v in (m.vin_min_v, m.vin_max_v) if v is not None}
+            for y in sorted(limits):
+                ax.axhline(y, color="#bc2031", lw=1, ls="--")
             ax.set_xlabel("Time (ns)")
             ax.set_ylabel("V (Vp - Vn)" if any(cr.probes[label].diff for cr in group) else "V")
             title = f"{block} ({label})"

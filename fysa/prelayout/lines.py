@@ -53,6 +53,7 @@ class LineModel:
     summary: str = ""
     delay_s: float = 0.0
     impedance: float = 0.0          # Z0, or Zdiff for a pair
+    section: LineParams | None = None  # cached field solution for stackup lines
 
 
 def _ds_g(C: np.ndarray, dk: float, df: float, f_ref: float):
@@ -180,7 +181,7 @@ def stackup_line(b: Block) -> LineModel:
     delay = length / v
     summary += f", eps_eff {eps_eff:.2f}, {delay * 1e12:.0f} ps"
     return LineModel(n, length, L, C, r_fn, g_fn, summary=summary, delay_s=delay,
-                     impedance=imp)
+                     impedance=imp, section=lp)
 
 
 def rlgc_line(b: Block) -> LineModel:

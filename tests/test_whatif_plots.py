@@ -84,7 +84,7 @@ def test_comparison_pairs_only_matching_cases_and_preserves_times(panel):
     traces = panel.wave_plot.traces
     assert len(traces) == 5
     assert traces[0].name.startswith("A · RX.in")
-    assert traces[0].style == "--"
+    assert traces[0].style == "-" and traces[0].alpha < traces[1].alpha
     assert all(t.name.startswith("B · RX.in") and t.style == "-" for t in traces[1:])
     np.testing.assert_allclose(traces[0].x, a.t * 1e9)
     np.testing.assert_allclose(traces[1].x, b.t * 1e9)
@@ -102,6 +102,21 @@ def test_comparison_uses_matching_polarity_and_quantity(panel):
     assert [t.name for t in panel.wave_plot.traces] == [
         f"{side} · RX.in {leg}" for leg in ("P", "N", "Vcm") for side in ("A", "B")]
     assert len({t.colour for t in panel.wave_plot.traces}) == 3
+
+
+def test_comparison_identifies_different_and_removed_input_limits(panel):
+    a, b = _case(), _case()
+    a.metrics[0].vin_max_v = 3.6
+    b.metrics[0].vin_max_v = 3.8
+    panel.set_result(_run(b), {}, ["RX.in"])
+    panel.set_baseline(_run(a))
+    traces = panel.wave_plot.traces
+    assert traces[0].voltage_limits == (("A · RX VIN max", 3.6),)
+    assert traces[1].voltage_limits == (("B · RX VIN max", 3.8),)
+    b.metrics[0].vin_max_v = None
+    panel.redraw()
+    assert not panel.wave_plot.traces[1].voltage_limits
+    assert panel.wave_plot.traces[0].voltage_limits[0][0].startswith("A ·")
 
 
 def test_table_and_comparison_do_not_match_by_rounded_case_label(panel):

@@ -16,10 +16,13 @@ For every receiver (single-ended: the pad voltage; a pair: ``Vp - Vn``):
   threshold (median over the edges), and
   the 20-80 % rise time of the first rising edge at the receiver.
 
-A receiver *fails* when a margin is negative.
+A receiver fails when a margin is negative or a pin exceeds a configured
+input limit for longer than allowed. Pin limits are relative to ground,
+including on a pair where each leg is checked independently.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -52,9 +55,23 @@ class ReceiverMetrics:
     #: the line never crossed the threshold (judged as a quiet victim)
     quiet: bool = False
     notes: list[str] = field(default_factory=list)
+    vin_min_v: float | None = None
+    vin_max_v: float | None = None
+    vin_allow_s: float = 0.0
+    #: Longest continuous excursion on any one pin. Infinity means a
+    #: repeating waveform never returns inside the limit.
+    below_min_s: float = 0.0
+    above_max_s: float = 0.0
+
+    @property
+    def vin_failed(self) -> bool:
+        duration = max(self.below_min_s, self.above_max_s)
+        return duration > self.vin_allow_s and not math.isclose(duration, self.vin_allow_s)
 
     @property
     def passed(self) -> bool | None:
+        if self.vin_failed:
+            return False
         m = [x for x in (self.high_margin_v, self.low_margin_v) if np.isfinite(x)]
         if not m:
             return None
@@ -77,6 +94,62 @@ def crossings(t: np.ndarray, v: np.ndarray, level: float) -> tuple[np.ndarray, n
     tc = t[i] + frac * (t[i + 1] - t[i])
     up = sgn[i + 1]
     return tc[up], tc[~up]
+
+
+def _longest_excursion(t: np.ndarray, margin: np.ndarray, periodic: bool) -> float:
+    """Longest interval strictly below zero, interpolating both crossings."""
+    if not np.isfinite(margin).all():
+        raise ValueError("Cannot check VIN limits with non-finite pin voltages.")
+    outside = margin < 0
+    if not outside.any():
+        return 0.0
+    if periodic:
+        if outside.all():
+            return math.inf
+        # Live returns one uniformly sampled period without the repeated endpoint.
+        period = len(t) * (t[1] - t[0])
+        t = np.append(t, t[0] + period)
+        margin = np.append(margin, margin[0])
+    ends, starts = crossings(t, margin, 0.0)
+    if periodic:
+        if outside[0]:
+            # The last excursion continues through the start of the next cycle.
+            ends = np.append(ends[1:], ends[0] + period)
+    else:
+        if outside[0]:
+            starts = np.insert(starts, 0, t[0])
+        if outside[-1]:
+            ends = np.append(ends, t[-1])
+    return float(np.max(ends - starts))
+
+
+def check_input_limits(m: ReceiverMetrics, t: np.ndarray, pins: tuple[np.ndarray, ...], *,
+                       minimum: float | None, maximum: float | None, allow_s: float,
+                       periodic: bool) -> str:
+    """Check external pin voltages over the whole run, including startup and quiet lines."""
+    m.vin_min_v, m.vin_max_v, m.vin_allow_s = minimum, maximum, allow_s
+    events = []
+    for label, limit in (("min", minimum), ("max", maximum)):
+        if limit is None:
+            continue
+        widths = [_longest_excursion(t, v - limit if label == "min" else limit - v, periodic)
+                  for v in pins]
+        duration = max(widths)
+        if label == "min":
+            m.below_min_s = duration
+        else:
+            m.above_max_s = duration
+        if duration > 0:
+            leg = ("P ", "N ")[widths.index(duration)] if m.diff else ""
+            direction = "below" if label == "min" else "above"
+            span = "continuously" if math.isinf(duration) else f"for {duration * 1e12:.5g} ps"
+            events.append(f"{leg}{direction} VIN {label} ({limit:g} V) {span}")
+    if not events:
+        return ""
+    status = "FAIL" if m.vin_failed else "within allowance"
+    note = f"VIN {status}: " + ", ".join(events) + f" (allowed {allow_s * 1e12:.5g} ps)"
+    m.notes.append(note)
+    return note
 
 
 @dataclass(frozen=True)

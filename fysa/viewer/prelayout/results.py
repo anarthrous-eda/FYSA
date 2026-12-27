@@ -2,7 +2,7 @@
 
 * **Waveforms** - every run overlaid. *Follow selection* focuses the chart
   on the selected probes without changing the manual list. Comparison pairs
-  the current traces with dashed baseline traces at the same sweep point and
+  the current traces with muted baseline traces at the same sweep point and
   corner, using each run's own time base. A pair is drawn as ``Vp - Vn``, or
   as its two legs and common mode.
 * **Eye** - one receiver in one run, as a density, with its thresholds (a
@@ -14,9 +14,13 @@ Problems, run notes and errors are on the window's Messages tab.
 """
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+
 import numpy as np
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -38,16 +42,54 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.atomic_write import write_text
-from fysa.prelayout.run import CaseResult, Probe, RunResult
+from fysa.prelayout.run import Case, CaseResult, Probe, RunResult
 from fysa.viewer import prefs
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
+from fysa.viewer.plot_controls import swatch
 from fysa.viewer.plot_data import Trace, quantity
 from fysa.viewer.plotting import PlotCanvas
 from fysa.viewer.prelayout.signals import SignalTree
+from fysa.viewer.prelayout.trace_style import TraceStyle, TraceStyleDialog
 
-_STYLES = ("-", "--", ":", "-.")
+
+@dataclass(frozen=True)
+class _TraceKey:
+    """A stable identity across redraws, including overlapping A/B and sweep traces."""
+    probe: str
+    run: tuple[Case, int]  # exact sweep point and occurrence, even for repeated values
+    suffix: str
+    baseline: bool = False
+
+
+def _wave_colour(slot: int, palette: Sequence[str]) -> str:
+    """Keep the standard colours, then spread additional traces around the hue wheel."""
+    if slot < len(palette):
+        return palette[slot]
+    extra = slot - len(palette)
+    # Golden-angle steps separate adjacent traces. Alternate lightness so
+    # similar hues stay distinguishable on the current plot background.
+    hue = (0.92 + extra * 0.61803398875) % 1
+    lightness = 0.62 if QColor(palette[0]).lightnessF() > 0.5 else 0.34
+    return QColor.fromHslF(hue, 0.76, lightness + 0.1 * (extra % 2)).name()
+
+
+class _Waveform(Trace):
+    def ink(self, colours: Sequence[str]) -> str:
+        return self.custom_colour or _wave_colour(self.colour, colours)
+
+
+def _pin_limits(case: CaseResult | None) -> dict[str, tuple[tuple[str, float], ...]]:
+    """External pin limits are separate from the logic thresholds measured at the die."""
+    if case is None:
+        return {}
+    return {
+        f"{m.block}.in": tuple((f"{m.block} VIN {side}", value)
+                               for side, value in (("min", m.vin_min_v), ("max", m.vin_max_v))
+                               if value is not None)
+        for m in case.metrics if m.vin_min_v is not None or m.vin_max_v is not None
+    }
 
 
 def matching_case(baseline: RunResult | None, current: CaseResult) -> CaseResult | None:
@@ -77,7 +119,10 @@ class ResultsPanel(QWidget):
         self.probe_colours: dict[str, str] = {}
         # One entry per plotted trace. Preserve the physical probe identity
         # through comparisons, sweep labels and P/N/common mode expansion.
-        self._trace_probes: list[tuple[str, int]] = []
+        self._runs: list[tuple[Case, int]] = []
+        self._trace_keys: list[_TraceKey] = []
+        self._colour_slots: dict[_TraceKey, int] = {}
+        self._styles: dict[_TraceKey, TraceStyle] = {}
         self._saved_checks: dict[str, Qt.CheckState] = {}
         self.highlight: int | None = None
         self.follow: list[str] = []
@@ -116,6 +161,7 @@ class ResultsPanel(QWidget):
             self.probe_stack.addWidget(tree)
             self.search.textChanged.connect(tree.set_search)
             tree.probe_hovered.connect(self._browser_hover)
+            tree.style_requested.connect(self._style_signal)
             tree.pin_toggled.connect(self._toggle_pin)
             tree.visibility_changed.connect(self._probe_changed)
         v.addWidget(self.probe_stack, 1)
@@ -126,11 +172,14 @@ class ResultsPanel(QWidget):
         v.addWidget(self.pair_mode)
         self.thr_box = QCheckBox("Receiver thresholds")
         self.thr_box.setChecked(True)
+        self.thr_box.setToolTip("Show logic thresholds in orange. Red dashed VIN limits stay "
+                                "visible on the corresponding input voltages.")
         self.thr_box.toggled.connect(lambda _o: self.redraw())
         v.addWidget(self.thr_box)
         split.addWidget(self.browser)
         self.wave_plot = PlotCanvas(whatif=True)
         self.wave_plot.trace_hovered.connect(self._trace_hover)
+        self.wave_plot.trace_style_requested.connect(self._edit_trace)
         self.wave_plot.traces_changed.connect(self._sync_colours)
         split.addWidget(self.wave_plot)
         split.setStretchFactor(1, 1)
@@ -205,7 +254,7 @@ class ResultsPanel(QWidget):
         self.redraw()
 
     def _trace_hover(self, index: int) -> None:
-        label = self._trace_probes[index][0] if 0 <= index < len(self._trace_probes) else ""
+        label = self._trace_keys[index].probe if 0 <= index < len(self._trace_keys) else ""
         self._active_tree().highlight(label)
         self.probe_hovered.emit(label)
 
@@ -214,7 +263,7 @@ class ResultsPanel(QWidget):
         self.probe_hovered.emit(label)
 
     def set_hovered_probe(self, label: str) -> None:
-        """Emphasise all plotted traces belonging to a physical pin."""
+        """Highlight the legend entries belonging to a physical pin."""
         labels = {label}
         bid, _, pin = label.partition(".")
         if pin in ("in", "out") and label not in self.probe_colours:
@@ -224,21 +273,78 @@ class ResultsPanel(QWidget):
                 labels = internal
                 label = min(internal)
         self.wave_plot.set_hovered_traces(
-            [i for i, (probe, _) in enumerate(self._trace_probes) if probe in labels])
+            [i for i, key in enumerate(self._trace_keys) if key.probe in labels])
         self._active_tree().highlight(label)
 
-    def _sync_colours(self) -> None:
-        """Pick a visible trace for each pin, preferring the selected case."""
-        colours = {}
+    def _style_signal(self, label: str) -> None:
+        """Let overlapping waveforms be picked by name, even beyond the short legend."""
+        keys = [key for key in self._trace_keys if key.probe == label]
+        if not keys:
+            return
+        if len(keys) == 1:
+            self._edit_trace(self._trace_keys.index(keys[0]))
+            return
         plot = self.wave_plot
-        for i, (label, ci) in enumerate(self._trace_probes):
+        menu = QMenu(self)
+        choices = {}
+        for i, key in enumerate(self._trace_keys):
+            if key.probe == label:
+                tr = plot.traces[i]
+                icon = swatch(plot.trace_colour(i), tr.style, tr.width)
+                choices[menu.addAction(icon, tr.name.replace("&", "&&"))] = key
+        choice = choices.get(menu.exec(QCursor.pos()))
+        menu.deleteLater()
+        if choice in self._trace_keys:
+            self._edit_trace(self._trace_keys.index(choice))
+
+    def _edit_trace(self, index: int) -> None:
+        if not 0 <= index < len(self._trace_keys):
+            return
+        key = self._trace_keys[index]
+        plot = self.wave_plot
+        tr = plot.traces[index]
+        palette = plot.colours.colours
+        dialog = TraceStyleDialog(tr.name, self._styles.get(key, TraceStyle()),
+                                  _wave_colour(tr.colour, palette), tuple(palette), self,
+                                  default_width=tr.default_width)
+        try:
+            if not dialog.exec():
+                return
+            style = dialog.value()
+        finally:
+            dialog.deleteLater()
+        if style == TraceStyle():
+            self._styles.pop(key, None)
+        else:
+            self._styles[key] = style
+        # A Live run can complete while the dialog is open, changing trace order.
+        if key in self._trace_keys:
+            index = self._trace_keys.index(key)
+            self._apply_style(plot.traces[index], style)
+            plot.restyle_trace(index)
+
+    @staticmethod
+    def _apply_style(trace: Trace, style: TraceStyle) -> None:
+        trace.custom_colour = style.colour
+        trace.style = style.pattern
+        trace.width = style.width
+
+    def _sync_colours(self) -> None:
+        """Prefer the selected case and current result over the A reference."""
+        plot = self.wave_plot
+        active = self._runs[self.highlight] if self.highlight is not None else None
+        colours = {}
+        for i, key in enumerate(self._trace_keys):
             if i >= len(plot.traces) or i in plot.hidden:
                 continue
-            if label not in colours or (ci == self.highlight and colours[label][0] != ci):
-                colours[label] = (ci, plot.trace_colour(i))
-        self.probe_colours = {k: v[1] for k, v in colours.items()}
+            priority = (key.run == active, not key.baseline)
+            if key.probe not in colours or priority > colours[key.probe][0]:
+                colours[key.probe] = (priority, i)
+        self.probe_colours = {k: plot.trace_colour(i) for k, (_, i) in colours.items()}
+        icons = {k: swatch(self.probe_colours[k], plot.traces[i].style, plot.traces[i].width)
+                 for k, (_, i) in colours.items()}
         self.unpin_all.setEnabled(bool(self.pinned))
-        self._active_tree().decorate(self.probe_colours, self.pinned)
+        self._active_tree().decorate(icons, self.pinned)
         self.probe_colours_changed.emit(self.probe_colours)
 
     def _build_eye(self) -> QWidget:
@@ -283,6 +389,8 @@ class ResultsPanel(QWidget):
         """Discard stale data. Optionally carry manual ticks through an edit and rerun."""
         if not keep_checks:
             self._saved_checks.clear()
+            self._styles.clear()
+            self._colour_slots.clear()
             self.pinned.clear()
             self.search.clear()
         elif self.probe_list.count():
@@ -299,7 +407,8 @@ class ResultsPanel(QWidget):
         with QSignalBlocker(self.eye_rx), QSignalBlocker(self.eye_case):
             self.eye_rx.clear()
             self.eye_case.clear()
-        self._trace_probes.clear()
+        self._trace_keys.clear()
+        self._runs.clear()
         self._sync_browser()
         self.wave_plot.clear(message)
         self.eye_plot.clear(message)
@@ -319,11 +428,23 @@ class ResultsPanel(QWidget):
         self.thresholds = thresholds
         self.highlight = None
         labels: list[str] = []
+        self._runs.clear()
+        counts: Counter[Case] = Counter()
         for cr in res.cases:
+            counts[cr.case] += 1
+            self._runs.append((cr.case, counts[cr.case]))
             for k in cr.probes:
                 if k not in labels:
                     labels.append(k)
         labels.sort(key=lambda s: (s.split(".")[0], s))
+        # Allocate before filtering. Default traces keep their familiar palette,
+        # and previously unseen pins get the same colour in any selection order.
+        defaults = set(default_probes)
+        for label in sorted(labels, key=lambda name: name not in defaults):
+            for run, cr in zip(self._runs, res.cases, strict=True):
+                if probe := cr.probes.get(label):
+                    suffix = " (Vdiff)" if probe.diff else ""
+                    self._colour_slot(_TraceKey(label, run, suffix))
         self.pinned.intersection_update(labels)
         selected = {lab for lab in labels if prev.get(lab) == Qt.CheckState.Checked}
         selected.update(lab for lab in default_probes if lab not in prev)
@@ -401,6 +522,9 @@ class ResultsPanel(QWidget):
 
     # --- plots --------------------------------------------------------------------
 
+    def _colour_slot(self, key: _TraceKey) -> int:
+        return self._colour_slots.setdefault(key, len(self._colour_slots))
+
     def redraw(self) -> None:
         res = self.result
         if res is None:
@@ -408,7 +532,7 @@ class ResultsPanel(QWidget):
         probes = self._checked()
         legs = self.pair_mode.currentIndex() == 1
         traces = []
-        trace_probes: list[tuple[str, int]] = []
+        keys: list[_TraceKey] = []
         comparing = self.baseline is not None
         unmatched = 0
         for ci, cr in enumerate(res.cases):
@@ -418,33 +542,45 @@ class ResultsPanel(QWidget):
             t = cr.t * 1e9
             ref = matching_case(self.baseline, cr)
             ref_t = ref.t * 1e9 if ref is not None else None
-            for pi, label in enumerate(probes):
+            run = self._runs[ci]
+            limits, ref_limits = _pin_limits(cr), _pin_limits(ref)
+            for label in probes:
                 pr = cr.probes.get(label)
                 if pr is None:
                     continue
                 tag = f"{label} · {cr.case.label}" if len(res.cases) > 1 else label
+                if run[1] > 1:
+                    tag += f" (#{run[1]})"
                 current = _waves(pr, legs)
                 prior = ref.probes.get(label) if ref is not None else None
+                a_limits, b_limits = ref_limits.get(label, ()), limits.get(label, ())
+                if prior is not None and a_limits != b_limits:
+                    common = set(a_limits) & set(b_limits)
+                    a_limits = tuple((s if (s, v) in common else f"A · {s}", v) for s, v in a_limits)
+                    b_limits = tuple((s if (s, v) in common else f"B · {s}", v) for s, v in b_limits)
                 original = _waves(prior, legs) if prior is not None else {}
-                for leg, (suffix, wave) in enumerate(current.items()):
+                for suffix, wave in current.items():
                     name = tag + suffix
-                    # Distinct colours for probes even when sweeping or plotting the pair legs.
-                    colour = (ci * len(probes) + pi) * (3 if legs else 1) + leg
+                    key = _TraceKey(label, run, suffix)
+                    colour = self._colour_slot(key)
+                    pin_voltage = suffix in ("", " P", " N")
                     if comparing:
                         if ref_t is not None and len(ref_t) and suffix in original:
-                            trace_probes.append((label, ci))
-                            traces.append(Trace("A · " + name, ref_t, original[suffix],
-                                                colour, "--", alpha=alpha * 0.68))
+                            keys.append(_TraceKey(label, run, suffix, baseline=True))
+                            traces.append(_Waveform(
+                                "A · " + name, ref_t, original[suffix], colour, alpha=alpha * 0.55,
+                                voltage_limits=a_limits if pin_voltage else ()))
                         else:
                             unmatched += 1
                         name = "B · " + name
-                        style = "-"
-                    else:
-                        style = _STYLES[(pi + leg) % len(_STYLES)]
-                    trace_probes.append((label, ci))
-                    traces.append(Trace(name, t, wave, colour, style, alpha=alpha,
-                                        emphasis=self.highlight == ci))
-        self._trace_probes = trace_probes
+                    keys.append(key)
+                    traces.append(_Waveform(
+                        name, t, wave, colour, alpha=alpha, emphasis=self.highlight == ci,
+                        voltage_limits=b_limits if pin_voltage else ()))
+        self._trace_keys = keys
+        for key, trace in zip(keys, traces, strict=True):
+            if key in self._styles:
+                self._apply_style(trace, self._styles[key])
         if not traces:
             self.wave_plot.clear("No waveform for this selection" if probes else
                                  "Tick probes on the left to plot them")
@@ -457,7 +593,7 @@ class ResultsPanel(QWidget):
                     levels.update(y for y in thr[:2] if np.isfinite(y))
         title = f"{res.name} · {len(res.cases)} run" + ("s" if len(res.cases) != 1 else "")
         if comparing:
-            title = "A dashed · B solid"
+            title = "A muted · B current"
             if unmatched:
                 title += f" · {unmatched} without A"
         self.wave_plot.set_traces(title, traces,

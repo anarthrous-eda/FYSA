@@ -1,12 +1,12 @@
 """The What-if window: a schematic of a pre-layout topology, run as you edit.
 
-The navigation strip opens the schematic (the block palette on the left,
+Tabs, grouped as in board mode, open **Schematic** (the block palette on the left,
 the schematic in the middle, the inspector - the selected block's
 parameters - on the right, and the results - waveforms, eye, table - along
 the bottom), then **Messages** (the log, the topology's problems and the
 runs' notes), **Settings** (What-if's own: engine, corner, time step,
 stimulus, IBIS-AMI, Live re-runs, the IBIS index cache) and **Help** (F1).
-The toolbar holds the run controls: **Run** (F5), **Stop**, the engine -
+The tab row ends with **Run** (F5) or **Stop** (Esc). The toolbar holds the engine -
 *Live* (IBIS linearised; re-runs a moment after every edit) or *Accurate*
 (nonlinear IBIS; runs when asked) - the IBIS corner (one, or all three), the
 stimulus and the sweeps.
@@ -25,11 +25,12 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QObject, QSignalBlocker, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QMimeData, QObject, QSignalBlocker, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QIcon, QKeySequence, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -73,14 +74,17 @@ from fysa.viewer.assets import apply_window_icon
 from fysa.safe_paths import OtherComputerError
 from fysa.viewer.about import add_website_actions, show_about
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
 from fysa.viewer.share_prompt import apply_allowed_shares, ask_shares
 from fysa.viewer.update_ui import update_session
 from fysa.viewer.prelayout.ibis_picker import IbisPicker
-from fysa.viewer.prelayout.inspector import Inspector
+from fysa.viewer.prelayout.inspector import Inspector, StackupReadout
 from fysa.viewer.prelayout.measurements import MeasurementsPanel
 from fysa.viewer.prelayout.results import ResultsPanel, matching_case
-from fysa.viewer.prelayout.workspace import ReceiverPanel, WorkspaceBar, badge, changes, measurements
+from fysa.viewer.prelayout.workspace import (
+    ReceiverPanel, WorkspaceBar, badge, changes, measurements, vin_readout,
+)
 from fysa.viewer.prelayout.schematic import (
     BLOCK_MIME,
     SchematicScene,
@@ -293,8 +297,13 @@ HELP_HTML = """
 <h2>What-if mode</h2>
 <p>Try a link before there is a board: draw drivers, lines and receivers,
 choose ideal or IBIS buffers, and see waveforms, eyes and margins.</p>
+<p>The top-right <b>Run</b> button (F5) becomes <b>Stop</b> (Esc) during a simulation.
+It stays available on every tab. Clear <b>Auto-run</b> next to <b>Engine</b>
+to edit values or change corners without running. Press F5 when ready.</p>
 <h3>Draft, Probe and Compare</h3>
-<p><b>Draft</b> gives the drawing the whole canvas. Use Blocks to open the palette.
+<p>The controls at the top centre of the canvas switch between <b>Draft</b>,
+<b>Probe</b> and <b>Compare</b>. <b>Blocks</b> opens the palette in any mode.
+Draft gives the drawing the whole canvas.
 Select a block to edit its values above the canvas. Type a value with units and press Enter,
 drag a number horizontally, or scroll over a focused field. Hold Shift for finer steps.
 Double-click a block for Properties. Open Sweeps to change a swept parameter.</p>
@@ -304,16 +313,34 @@ Click a pin or its name to probe it. Shift-click to add or remove a probe.
 Drag between pins to wire them. Click empty space to restore your checked signals.</p>
 <p>Under <b>Display</b>, choose Off (hover only), Selected or All for pin names.
 Each mode remembers its own setting. Zoom, Fit and Pan sit beside Display.</p>
-<p>In the Inspector, <b>Measurements</b> shows the selected pins. Model delay comes
+<p>The Inspector keeps your chosen tab as you select components, wires or pins.
+<b>Measurements</b> shows the selected pins. Model delay comes
 from the line model. The measured delay uses the rising 50% crossings from a to b.
 <b>Receivers</b> shows the high and low margins. Click a receiver row to locate it.
 Each badge shows the smaller margin. AMI results have separate Table rows.</p>
 <p>Search <b>Signals</b> by component or pin. Use the pin icon or P to keep a trace
 visible across selections. Turn off Follow selection to choose signals manually.
 Double-click a waveform legend entry to solo it. Double-click again to restore the others.
-Use Cursors for time and voltage differences.</p>
+Use Cursors for time and voltage differences. Choose the precision and voltage
+units in <b>Settings &gt; Waveform readout</b>.</p>
+<p><b>Ctrl+drag</b> a rectangle to zoom in once. For repeated zooms, choose
+<b>Box zoom</b> next to Fit graph or press <b>Z</b> with the plot focused.
+Esc cancels box zoom. Fit graph restores the full range.</p>
+<p>Right-click a waveform, its legend entry or a plotted row in Signals to edit
+the colour, pattern and width. You can also choose a signal under Plot settings
+and select <b>Trace style</b>. Reset restores the solid line and automatic colour.
+Each trace keeps its colour when other traces are hidden. Styles last until
+you close or replace the topology.</p>
+<p>Enter optional <b>VIN max</b> and <b>VIN min</b> in receiver Properties.
+A blank field disables that limit. Red dashed lines show limits on external
+input pins. For a pair, select P, N and common mode to see the limits on
+each leg. An excursion longer than <b>Allowed excursion</b> fails the
+receiver. Zero flags any excursion. Use the ratings for your device.</p>
+<p>For a stackup transmission line, run the model and select the line to see
+its solved impedance and delay. A single-ended line also shows capacitance
+in pF/mm and inductance in nH/mm.</p>
 <p><b>Compare</b> pins the completed simulation as A. Edit a value and let Live run,
-or press F5 for B. The dashed A traces and B − A figures use matching corners, sweep
+or press F5 for B. The muted A traces and B − A figures use matching corners, sweep
 points and probes. Try the multi-drop template and change S2 from 8 to 300 mm.
 Replace A starts a new comparison. Clear A releases it. The reference lasts until
 you close or replace this topology. Reports and CSV use the current run only.</p>
@@ -354,9 +381,9 @@ high; its receiver is judged on noise). A differential driver has a
 </ul>
 <h3>Running</h3>
 <ul>
-<li><b>Live</b> linearises each IBIS buffer at its operating point and solves
-in the frequency domain - it re-runs as you edit. It warns where the clamps
-would conduct, which it can't model.</li>
+<li><b>Live</b> and <b>Manual</b> use the same frequency-domain solver.
+It linearises IBIS buffers at the operating point and warns where clamps
+would conduct. <b>Auto-run</b> enables Live updates after edits.</li>
 <li><b>Accurate</b> steps the buffers' full I-V tables and switching
 waveforms in time against the interconnect (F5 to run, Esc to stop).</li>
 <li><b>Corner</b>: typical, slow-weak (min), fast-strong (max), or all three.
@@ -417,6 +444,7 @@ class PrelayoutWindow(TitledWindow):
         self.undo.cleanChanged.connect(self._clean_changed)
         self.mode = "Draft"
         self._pins: list[str] = []
+        self._run_blocker = ""
         self.baseline: RunResult | None = None
         self._baseline_topo: Topology | None = None
         self._case_key: Case | None = None
@@ -424,7 +452,7 @@ class PrelayoutWindow(TitledWindow):
         self._gen = 0
         self._thread: QThread | None = None
         self._worker: _RunWorker | None = None
-        self._pending = False
+        self._pending: str | None = None
         self._running_gen = -1
         self._live_timer = QTimer(self)
         self._live_timer.setSingleShot(True)
@@ -436,20 +464,43 @@ class PrelayoutWindow(TitledWindow):
     # --- construction -----------------------------------------------------------
 
     def _build(self) -> None:
-        # The workspace modes and application pages share a single row.
+        # Share the board window’s grouped tab strip.
         from PySide6.QtWidgets import QSplitter
 
+        from fysa.viewer.fypa_copies.tab_strip import GroupedTabWidget, TabGroup, TabStrip
         from fysa.viewer.help_tab import HelpTab
         from fysa.viewer.messages_tab import MessagesTab
         from fysa.viewer.prelayout.settings_tab import WhatIfSettingsTab
+        from fysa.viewer.run_button import RunButton
+
         shell = QWidget(self)
         shell_lay = QVBoxLayout(shell)
         shell_lay.setContentsMargins(0, 0, 0, 0)
         shell_lay.setSpacing(0)
-        self.tabs = QTabWidget(shell)
-        self.tabs.tabBar().hide()
+        self.tabs = GroupedTabWidget(shell)
+        self._tab_strip = TabStrip(self.tabs, shell)
+        self.tabs.strip = self._tab_strip
         self.workspace = WorkspaceBar()
-        shell_lay.addWidget(self.workspace)
+        self.run_btn = RunButton()
+        self.run_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.run_btn.setFixedWidth(max(120, self.run_btn.width()))
+        self.run_btn.runRequested.connect(self._run_or_stop)
+        themed_style(self.run_btn, lambda t: (
+            f"QPushButton {{ background: {t['accent_btn']}; color: #ffffff; padding: 5px;"
+            "border: 0; border-radius: 5px; font-weight: 600; }"
+            f"QPushButton:hover {{ background: {t['accent_btn_hov']}; }}"
+            f"QPushButton:disabled {{ background: {t['bg_header']}; color: {t['fg_dim']}; }}"
+        ))
+        header = QHBoxLayout()
+        header.setSpacing(0)
+        header.addWidget(self._tab_strip)
+        # Leave the same right and bottom clearance as the board's Run corner.
+        corner = QHBoxLayout()
+        corner.setContentsMargins(0, 0, 11, 8)
+        corner.addWidget(self.workspace, 1, Qt.AlignmentFlag.AlignBottom)
+        corner.addWidget(self.run_btn, 0, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight)
+        header.addLayout(corner, 1)
+        shell_lay.addLayout(header)
         shell_lay.addWidget(self.tabs, 1)
         self.setCentralWidget(shell)
         self.scene = SchematicScene(self)
@@ -480,9 +531,7 @@ class PrelayoutWindow(TitledWindow):
         self.scene.block_pressed.connect(self._body_pressed)
         self.results.probe_hovered.connect(self._highlight_pin)
         self.results.probe_colours_changed.connect(self._probe_colours)
-        self.workspace.mode_requested.connect(self._activate_mode)
-        self.workspace.page_requested.connect(self._activate_page)
-        self.tabs.currentChanged.connect(self._page_changed)
+        self.view.modes.mode_requested.connect(self.set_mode)
         self.workspace.edit.edited.connect(self._on_param)
         self.workspace.edit.invalid.connect(lambda msg: self.statusBar().showMessage(msg, 6000))
         self.workspace.case.currentIndexChanged.connect(self._select_case)
@@ -515,6 +564,9 @@ class PrelayoutWindow(TitledWindow):
         sidebar.setSpacing(2)
         sidebar.addWidget(self.receiver_panel.reference)
         sidebar.addWidget(self.inspector_pane, 1)
+        self.stackup_readout = StackupReadout()
+        sidebar.addWidget(self.stackup_readout)
+        self.inspector_pane.currentChanged.connect(self._show_stackup)
         self.results_pane = self.results
         top = QSplitter(Qt.Orientation.Horizontal)
         top.addWidget(self.palette_pane)
@@ -544,10 +596,21 @@ class PrelayoutWindow(TitledWindow):
         self._tab_messages = self.tabs.addTab(self.messages, "Messages")
         self.settings_tab = WhatIfSettingsTab()
         self.settings_tab.settings_changed.connect(self._on_settings)
-        self.settings_tab.editing_changed.connect(lambda: self.refresh(rerun=True))
+        self.settings_tab.editing_changed.connect(self._on_run_preference)
+        for plot in (self.results.wave_plot, self.results.eye_plot):
+            self.settings_tab.readout_changed.connect(plot.set_readout_format)
+            plot.set_readout_format(self.settings_tab.readout_digits.value(),
+                                    self.settings_tab.voltage_unit.currentData())
         self._tab_settings = self.tabs.addTab(self.settings_tab, "Settings")
         self.help_tab = HelpTab(sections=help_sections(), expanded={"Getting started"})
         self._tab_help = self.tabs.addTab(self.help_tab, "Help")
+        self._tab_strip.rebuild([
+            TabGroup([self._tab_schematic], caption="WHAT-IF", key="views", tone="accent"),
+            TabGroup([self._tab_messages, self._tab_settings, self._tab_help], caption="APP",
+                     key="app", tone="neutral"),
+        ])
+        self.tabs.currentChanged.connect(
+            lambda page: self.workspace.setVisible(page == self._tab_schematic))
         self._build_menus()
         self._build_toolbar()
         self.progress = QProgressBar()
@@ -615,7 +678,7 @@ class PrelayoutWindow(TitledWindow):
 
         v = mb.addMenu("&View")
         self._act(v, "&Fit Schematic", self.view.fit, QKeySequence("Home"))
-        for label, button, pane in (("&Blocks", self.workspace.blocks, self.palette_pane),
+        for label, button, pane in (("&Blocks", self.view.modes.blocks, self.palette_pane),
                                     ("&Inspector", self.workspace.inspector, self.details)):
             a = QAction(label, self)
             a.setCheckable(True)
@@ -639,7 +702,7 @@ class PrelayoutWindow(TitledWindow):
                       QKeySequence(key))
 
         s = mb.addMenu("&Simulate")
-        self.run_act = self._act(s, "&Run", lambda: self.run(), QKeySequence("F5"))
+        self.run_act = self._act(s, "&Run", self._manual_run, QKeySequence("F5"))
         self.stop_act = self._act(s, "&Stop", self.stop, QKeySequence("Esc"))
         self.run_act.setIcon(run_icon())
         self.stop_act.setIcon(stop_icon())
@@ -655,23 +718,23 @@ class PrelayoutWindow(TitledWindow):
         self._act(h, "&About FYSA", lambda: show_about(self))
 
     def _build_toolbar(self) -> None:
-        tb = QToolBar("Run", self)
+        tb = QToolBar("Simulation settings", self)
         tb.setObjectName("run")
         tb.setMovable(False)
-        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.addToolBar(tb)
-        tb.addAction(self.run_act)
-        tb.addAction(self.stop_act)
-        tb.addSeparator()
+        self._sync_run_button()
         tb.addWidget(QLabel(" Engine "))
         self.engine_combo = QComboBox()
         for k, label in ENGINE_LABELS.items():
             self.engine_combo.addItem(label, k)
-        self.engine_combo.setToolTip(
-            "Live: IBIS buffers linearised at their operating point; re-runs as you edit.\n"
-            "Accurate: the full nonlinear IBIS curves and switching, in time; runs on F5.")
+        self.engine_combo.setToolTip(plain(self.settings_tab.engine.toolTip()))
         self.engine_combo.currentIndexChanged.connect(self._on_engine)
         tb.addWidget(self.engine_combo)
+        tb.addSeparator()
+        self.auto_run = QCheckBox("Auto-run")
+        self.auto_run.toggled.connect(self.settings_tab.autorun.setChecked)
+        tb.addWidget(self.auto_run)
+        self._sync_auto_run()
         tb.addWidget(QLabel("  Corner "))
         self.corner_combo = QComboBox()
         for k in ("typ", "min", "max", "all"):
@@ -714,10 +777,11 @@ class PrelayoutWindow(TitledWindow):
         self.baseline = self._baseline_topo = None
         self._case_key = None
         self.receiver_panel.active = ""
+        self._run_blocker = ""
         self.results.clear("Run (F5) to simulate")
         self.workspace.case.clear()
         self.workspace.inspector.setChecked(False)
-        self.workspace.blocks.setChecked(not self.topo.blocks)
+        self.view.modes.blocks.setChecked(not self.topo.blocks)
         self.tabs.setCurrentIndex(self._tab_schematic)
         self.set_mode("Draft")
         self._open_probe = True
@@ -758,27 +822,52 @@ class PrelayoutWindow(TitledWindow):
 
     def refresh(self, *, rerun: bool) -> None:
         self._sync_controls()
+        probs = self.topo.problems()
+        blocked = bool(self._run_blocker)
+        self._run_blocker = probs[0] if probs else ""
         if rerun:
             self._cancel_obsolete()
-            if self.result is not None:
+            self.statusBar().clearMessage()
+            if self.result is not None or blocked != bool(probs):
                 self.result = None
-                self.results.clear("Design changed. Run (F5) for updated results.", keep_checks=True)
+                message = ("Resolve the design problems in Messages before running." if probs else
+                           "Design changed. Run (F5) for updated results.")
+                self.results.clear(message, keep_checks=True)
                 self.workspace.case.clear()
         self.summaries = {b.id: block_summary(b, self.result) for b in self.topo.blocks}
         with QSignalBlocker(self.scene):
             self.scene.sync(self.topo, self.summaries)
         self._update_workspace()
-        probs = self.topo.problems()
         self._show_state(probs)
-        if rerun and self.engine() == "live":
-            if probs:
-                self._live_timer.stop()
-            else:
-                from fysa.viewer.prelayout.settings_tab import live_autorun, live_delay_ms
-                if live_autorun():
-                    self._live_timer.start(live_delay_ms())
-                else:
-                    self._live_timer.stop()
+        if rerun and not probs and self.auto_run.isChecked():
+            self._live_timer.start(self.settings_tab.delay.value())
+
+    def _sync_auto_run(self) -> None:
+        live = self.engine() == "live"
+        enabled = self.settings_tab.autorun.isChecked()
+        with QSignalBlocker(self.auto_run):
+            self.auto_run.setEnabled(live)
+            self.auto_run.setChecked(live and enabled)
+        self.auto_run.setToolTip(
+            "Run automatically after edits or corner changes. Turn off to run manually with F5."
+            if live else "Accurate uses manual runs only. Press F5 to run.")
+        label = ENGINE_LABELS["live"] if enabled else "Manual (linearised)"
+        for combo in (self.engine_combo, self.settings_tab.engine):
+            combo.setItemText(combo.findData("live"), label)
+
+    def _on_run_preference(self) -> None:
+        # Scheduling is a local preference. Keep the current simulation and cursors.
+        self._sync_auto_run()
+        self._live_timer.stop()
+        if not self.auto_run.isChecked():
+            if self._pending == "auto":
+                self._pending = None
+                self._sync_run_button()
+        elif (self.result is None and not self._run_blocker
+              and (self._worker is None or self._worker.cancelled)):
+            self._live_timer.start(self.settings_tab.delay.value())
+        if self.result is None and self._thread is None and not self._run_blocker:
+            self._show_state([])
 
     def _show_state(self, probs: list[str]) -> None:
         t = _T()
@@ -790,7 +879,7 @@ class PrelayoutWindow(TitledWindow):
         else:
             self.state_label.setToolTip("")
             if self.result is None:
-                self.state_label.setText("Ready")
+                self.state_label.setText("Ready" if self.auto_run.isChecked() else "Ready · F5 to run")
                 self.state_label.setStyleSheet(f"color: {t['fg_dim']};")
         self.messages.set_records(self._message_records(probs))
 
@@ -835,6 +924,7 @@ class PrelayoutWindow(TitledWindow):
         self.sweep_btn.setText(f"Sweeps ({n})…" if n else "Sweeps…")
         if hasattr(self, "settings_tab"):
             self.settings_tab.load(self.topo)
+            self._sync_auto_run()
 
     def engine(self) -> str:
         return str(self.topo.setting("engine"))
@@ -981,28 +1071,6 @@ class PrelayoutWindow(TitledWindow):
         self.inspector_pane.setCurrentWidget(self.inspector)
         self.inspector.setFocus()
 
-    def _activate_mode(self, mode: str) -> None:
-        self.tabs.setCurrentIndex(self._tab_schematic)
-        self.set_mode(mode)
-
-    def _activate_page(self, page: int) -> None:
-        self.tabs.setCurrentIndex(page)
-        self._page_changed(page)
-
-    def _page_changed(self, page: int) -> None:
-        self.workspace.sync(page, self.mode)
-
-    def _choose_panel(self) -> None:
-        """Follow a deliberate selection, never steal a tab on a Live refresh."""
-        if self.mode == "Draft":
-            self.inspector_pane.setCurrentWidget(self.inspector)
-            return
-        bid = self.inspector.block_id
-        receiver = bid and self.topo.has_block(bid) and self.topo.block(bid).type == "receiver"
-        use_pins = self._pins or self.scene.selected_wires() or (
-            self.scene.selected_block_ids() and not receiver)
-        self.inspector_pane.setCurrentWidget(self.pin_panel if use_pins else self.receiver_panel)
-
     def set_mode(self, mode: str) -> None:
         """Switch the presentation only. Returning to Draft keeps any pinned run."""
         if mode == "Compare" and self.baseline is None:
@@ -1013,7 +1081,6 @@ class PrelayoutWindow(TitledWindow):
         changed = self.mode != mode
         self.mode = mode
         self._open_probe = False
-        self.workspace.sync(self.tabs.currentIndex(), mode)
         self.view.set_mode(mode)
         self.show_results.setChecked(mode != "Draft")
         self.results_pane.setVisible(mode != "Draft")
@@ -1025,7 +1092,6 @@ class PrelayoutWindow(TitledWindow):
             self.workspace.inspector.setChecked(False)
             self._pins.clear()
         self._update_workspace()
-        self._choose_panel()
         if changed:
             QTimer.singleShot(0, self, self.view.refit)
 
@@ -1066,7 +1132,7 @@ class PrelayoutWindow(TitledWindow):
     def _update_workspace(self) -> None:
         comparing = self.mode == "Compare"
         can_pin = self._can_pin()
-        self.workspace.buttons["Compare"].setEnabled(can_pin or self.baseline is not None)
+        self.view.modes.buttons["Compare"].setEnabled(can_pin or self.baseline is not None)
         self.receiver_panel.pin.setEnabled(can_pin and self.result is not self.baseline)
         self.workspace.case.setVisible(self.mode != "Draft" and self.workspace.case.count() > 1)
         self.workspace.case.setToolTip(plain(self.workspace.case.currentText()))
@@ -1096,7 +1162,9 @@ class PrelayoutWindow(TitledWindow):
                 note += f"  (+{len(diff) - 1} more)"
             if case and not reference:
                 note = "No matching A run for this corner and sweep point."
-        if not case:
+        if not case and self._run_blocker:
+            note = self._run_blocker
+        elif not case:
             note = "Run (F5) to update B. A is pinned." if comparing else "Run (F5) to simulate."
         elif case.error:
             note = "Run failed. See Messages."
@@ -1109,7 +1177,6 @@ class PrelayoutWindow(TitledWindow):
     def _selection_changed(self) -> None:
         self._pins.clear()
         self._on_selection()
-        self._choose_panel()
 
     def _body_pressed(self, bid: str) -> None:
         if self._pins:
@@ -1130,7 +1197,6 @@ class PrelayoutWindow(TitledWindow):
             self.set_mode("Probe")
         else:
             self._on_selection()
-            self._choose_panel()
 
     def _highlight_pin(self, ref: str) -> None:
         bid, _, name = ref.partition(".")
@@ -1155,6 +1221,12 @@ class PrelayoutWindow(TitledWindow):
         self.scene.set_probe_colours(mapped)
         self.pin_panel.recolour(colours)
 
+    def _show_stackup(self) -> None:
+        bid = self.inspector.block_id
+        active = self.inspector_pane.currentWidget() is not self.receiver_panel
+        block = self.topo.block(bid) if active and bid and self.topo.has_block(bid) else None
+        self.stackup_readout.show_line(block, self._current_case())
+
     def _on_selection(self) -> None:
         def exists(ref: str) -> bool:
             bid, _, pin = ref.partition(".")
@@ -1169,11 +1241,22 @@ class PrelayoutWindow(TitledWindow):
         bid = ids[0] if len(ids) == 1 else None
         case = self._current_case()
         block = self.topo.block(bid) if bid and self.topo.has_block(bid) else None
-        detail = case.lines.get(bid, "") if bid and case else ""
         focus = QApplication.focusWidget()
         if (bid != self.inspector.block_id or self.inspector.topo is not self.topo
                 or not isinstance(focus, QLineEdit) or not self.inspector.isAncestorOf(focus)):
-            self.inspector.show_block(self.topo, bid, f"Computed: {detail}" if detail else "")
+            self.inspector.show_block(self.topo, bid)
+        # A width mismatch can prevent the next run. Always show the current
+        # configured line instead of leaving an earlier computed result visible.
+        summary = ""
+        if block and not (block.type == "tline" and block.p("definition") == "stackup"):
+            if block.type == "receiver":
+                summary = vin_readout(self.receiver_panel.latest.get(block.id))
+            elif case and block.id in case.lines:
+                summary = f"Computed · {case.lines[block.id]}"
+            elif block.type == "tline" and block.p("definition") == "simple":
+                summary = f"Configured · {block_summary(block)}"
+        self.inspector.show_summary(summary)
+        self._show_stackup()
         delay = case.line_delays_s.get(bid) if case and bid and not case.error else None
         self.workspace.edit.show_block(self.topo, block, delay)
         probes: list[str] = []
@@ -1382,8 +1465,6 @@ class PrelayoutWindow(TitledWindow):
         self._mark_dirty()
         self._sync_controls()
         self.refresh(rerun=True)
-        if key != "live":
-            self.state_label.setText("Accurate: F5 to run")
 
     def _on_corner(self, _i: int) -> None:
         self.topo.settings["corner"] = self.corner_combo.currentData()
@@ -1400,8 +1481,35 @@ class PrelayoutWindow(TitledWindow):
 
     # --- running -------------------------------------------------------------------------
 
+    def _run_or_stop(self) -> None:
+        if self._thread is None:
+            self._manual_run()
+        else:
+            self.stop()
+
+    def _manual_run(self) -> None:
+        # F5 and the Run button can arrive while an editor still has focus.
+        focus = QApplication.focusWidget()
+        if isinstance(focus, QLineEdit) and self.isAncestorOf(focus):
+            if focus in self.workspace.edit.fields and focus.isModified():
+                focus.returnPressed.emit()
+            focus.clearFocus()
+            # Inspector edits are queued to let the field finish before a rebuild.
+            QApplication.sendPostedEvents(self, QEvent.Type.MetaCall)
+        self.run()
+
+    def _sync_run_button(self) -> None:
+        running = self._thread is not None
+        stopping = running and self._worker is not None and self._worker.cancelled and not self._pending
+        self.run_btn.setIcon(self.stop_act.icon() if running else self.run_act.icon())
+        self.run_btn.setText("Stopping…" if stopping else "Stop" if running else "Run")
+        self.run_btn.setToolTip("Stop the simulation (Esc)" if running else "Run the simulation (F5)")
+        self.run_btn.setEnabled(not stopping)
+
     def run(self, *, auto: bool = False) -> None:
         self._live_timer.stop()
+        if auto and not self.auto_run.isChecked():
+            return
         if not auto and self.mode == "Draft":
             self._open_probe = True
         probs = self.topo.problems()
@@ -1413,7 +1521,8 @@ class PrelayoutWindow(TitledWindow):
         if self._thread is not None:
             if self._worker is not None:
                 self._worker.cancelled = True
-            self._pending = True
+            self._pending = "auto" if auto else "manual"
+            self._sync_run_button()
             return
         self._gen += 1
         gen = self._gen
@@ -1433,6 +1542,7 @@ class PrelayoutWindow(TitledWindow):
         self.progress.setVisible(True)
         self.state_label.setText("Running…")
         self.state_label.setStyleSheet(f"color: {_T()['accent']};")
+        self._sync_run_button()
         self._thread.start()
 
     def _cancel_obsolete(self) -> None:
@@ -1442,9 +1552,10 @@ class PrelayoutWindow(TitledWindow):
 
     def stop(self) -> None:
         self._live_timer.stop()
-        self._pending = False
+        self._pending = None
         if self._worker is not None:
             self._worker.cancelled = True
+            self._sync_run_button()
 
     def _on_progress(self, msg: str, frac: float) -> None:
         self.progress.setValue(int(frac * 1000))
@@ -1482,7 +1593,8 @@ class PrelayoutWindow(TitledWindow):
             self.state_label.setText(plain(f"Pass - {len(res.cases)} run(s), {res.elapsed_s:.2f} s"))
             self.state_label.setStyleSheet(f"color: {t['ok']}; font-weight: 600;")
         self._show_state([])
-        self.statusBar().showMessage(f"{res.engine.capitalize()}: {len(res.cases)} run(s) in "
+        engine_label = self.engine_combo.currentText()
+        self.statusBar().showMessage(f"{engine_label} · {len(res.cases)} run(s) in "
                                      f"{res.elapsed_s:.2f} s", 6000)
         self.run_finished.emit()
 
@@ -1503,9 +1615,10 @@ class PrelayoutWindow(TitledWindow):
         self._thread = None
         self._worker = None
         self.progress.setVisible(False)
+        self._sync_run_button()
         if self._pending:
-            self._pending = False
-            self.run(auto=True)
+            pending, self._pending = self._pending, None
+            self.run(auto=pending == "auto")
 
     def wait_idle(self, ms: int = 120000) -> bool:
         """Process events until no run is going or due (tests)."""
@@ -1660,7 +1773,7 @@ class PrelayoutWindow(TitledWindow):
         super().closeEvent(event)
 
 
-_CAUTION = ("not run", "would conduct", "fewer than", "not found", "left out", "skew",
+_CAUTION = ("vin fail", "not run", "would conduct", "fewer than", "not found", "left out", "skew",
             "not modelled", "is not", "held", "scaled", "limited", "cannot", "no library")
 
 

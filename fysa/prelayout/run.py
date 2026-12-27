@@ -21,10 +21,11 @@ import numpy as np
 
 from fysa.prelayout.engine_linear import run_live
 from fysa.prelayout.engine_nonlinear import run_accurate
-from fysa.prelayout.metrics import Launch, ReceiverMetrics, receiver_metrics
+from fysa.prelayout.metrics import Launch, ReceiverMetrics, check_input_limits, receiver_metrics
 from fysa.prelayout.netlist import build
 from fysa.prelayout.stimulus import bits_for, make_pattern, time_step
 from fysa.prelayout.topology import CORNER_LABELS, CORNERS, Topology, spec
+from fysa.solver2d.lines import LineParams
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +80,7 @@ class CaseResult:
     elapsed_s: float = 0.0
     lines: dict[str, str] = field(default_factory=dict)
     line_delays_s: dict[str, float] = field(default_factory=dict)
+    line_sections: dict[str, LineParams] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool | None:
@@ -107,6 +109,15 @@ class RunResult:
                 continue
             for m in cr.metrics:
                 verdict = {True: "pass", False: "FAIL", None: "-"}[m.passed]
+                limits = {}
+                if m.vin_min_v is not None:
+                    limits["VIN min V"] = f"{m.vin_min_v:g}"
+                    limits["Longest below min ps"] = _excursion_ps(m.below_min_s)
+                if m.vin_max_v is not None:
+                    limits["VIN max V"] = f"{m.vin_max_v:g}"
+                    limits["Longest above max ps"] = _excursion_ps(m.above_max_s)
+                if limits:
+                    limits["Allowed per excursion ps"] = f"{m.vin_allow_s * 1e12:g}"
                 out.append({
                     "Case": cr.case.label, "Receiver": m.block + (" (pair)" if m.diff else ""),
                     "Result": verdict,
@@ -122,6 +133,7 @@ class RunResult:
                     "Rise 20-80 ps": _num(m.rise_s * 1e12, 4),
                     "Vcm V": _num(m.vcm_v, 4),
                     "Noise p-p mV": _mv(m.noise_pp_v) if m.quiet else "",
+                    **limits,
                     "Notes": "; ".join(m.notes),
                 })
         return out
@@ -137,6 +149,10 @@ class RunResult:
         for r in rows:
             w.writerow(r)
         return buf.getvalue()
+
+
+def _excursion_ps(seconds: float) -> str:
+    return "continuous" if math.isinf(seconds) else _num(seconds * 1e12, 5)
 
 
 def _mv(x: float) -> str:
@@ -341,6 +357,7 @@ def run_case(topo: Topology, case: Case, engine: str,
         net = build(topo, case.corner)
         cr.lines = dict(net.line_summaries)
         cr.line_delays_s = dict(net.line_delays_s)
+        cr.line_sections = dict(net.line_sections)
         stim = topo.stimulus()
         pattern = make_pattern(stim, delay_s=net.delay_total_s, edge_s=net.edge_min_s)
         dt, spu, notes = time_step(pattern, net.edge_min_s,
@@ -374,6 +391,23 @@ def run_case(topo: Topology, case: Case, engine: str,
                 r.block, r.diff, t, p.v, kind=pattern.kind, spu=spu, ui=pattern.ui_s,
                 vinh=vinh, vinl=vinl, drv=drv, skip_ui=skip, vcm=p.vcm)
             m.probe = r.probe
+            block = topo.block(r.block)
+            if block.type == "receiver":
+                minimum, maximum = block.p("vin_min_v"), block.p("vin_max_v")
+                if minimum is not None or maximum is not None:
+                    # IBIS logic levels are measured on the die. The absolute
+                    # input ratings apply to the package pins before equalisation.
+                    pin = cr.probes[r.pin_probe]
+                    if pin.diff:
+                        assert pin.vp is not None and pin.vn is not None
+                        pins = (pin.vp, pin.vn)
+                    else:
+                        pins = (pin.v,)
+                    note = check_input_limits(
+                        m, t, pins, minimum=minimum, maximum=maximum,
+                        allow_s=block.si("vin_allow_ps"), periodic=engine == "live")
+                    if note:
+                        cr.notes.append(f"{r.pin_probe}: {case.label}, {note}")
             cr.metrics.append(m)
             if (r.ami_lib is not None or net.tx_ami) and not m.quiet:
                 _run_ami(cr, net, r, pattern, dt, spu, engine, skip, m)

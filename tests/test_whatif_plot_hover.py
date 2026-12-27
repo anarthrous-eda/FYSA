@@ -43,17 +43,21 @@ def test_hover_on_an_edge_while_measurement_is_pinned(plot, app):
     plot.trace_hovered.connect(hits.append)
     plot.jump(0, 0, True)
     before = plot.current
+    original = np.asarray(plot.canvas.buffer_rgba()).copy()
     # Move over interpolated line segments rather than exact samples.
     for y in (1.25, 3.75, 2.0):
         sx, sy = plot.axes().transData.transform((1.25, y)) / plot.canvas.device_pixel_ratio
         QTest.mouseMove(plot.canvas, QPoint(round(sx), plot.canvas.height() - round(sy)))
         app.processEvents()
+        np.testing.assert_array_equal(plot.canvas.buffer_rgba(), original)
     assert hits[-3:] == [0, 1, -1]
     assert plot.current == before and plot.pin.isChecked()
     assert plot.trace_colour(1) == plot.colours.colours[1]
 
 
-def test_external_pin_overlay_does_not_change_zoom_or_line_artists(plot, app):
+def test_external_hover_only_highlights_legend_and_keeps_custom_width(plot, app):
+    plot.traces[1].width = 0.75
+    plot.restyle_trace(1)
     plot.jump(0, 0, True)
     plot.jump(1, 1, False)
     plot._zoom(0.5)
@@ -64,10 +68,13 @@ def test_external_pin_overlay_does_not_change_zoom_or_line_artists(plot, app):
     original = np.asarray(plot.canvas.buffer_rgba()).copy()
     hits = []
     plot.trace_hovered.connect(hits.append)
-    plot.set_hovered_traces([0, 1])
-    assert np.any(np.asarray(plot.canvas.buffer_rgba()) != original)
-    plot.set_hovered_traces([])
-    np.testing.assert_array_equal(plot.canvas.buffer_rgba(), original)
+    buttons = [plot.key.widgetForAction(action) for action in plot.key.actions()[:2]]
+    for indices in ([0, 1], [1], []):
+        plot.set_hovered_traces(indices)
+        app.processEvents()
+        assert [i for i, b in enumerate(buttons) if b.property("traceHovered")] == indices
+        np.testing.assert_array_equal(plot.canvas.buffer_rgba(), original)
+    assert plot._trace_lines[1].get_linewidth() == 0.75
     assert plot.axes() is axis and plot.cursors == cursors and axis.get_xlim() == bounds
     assert lines == [(line, line.get_linewidth(), line.get_alpha()) for line in axis.lines]
     assert not hits
@@ -125,7 +132,7 @@ def test_hover_keeps_original_index_across_hidden_traces_and_split_pages(plot):
     assert hits == [6]
     plot.clear("Waiting")
     assert hits == [6, -1]
-    assert not plot._trace_lines and plot._background is None
+    assert not plot._trace_lines and not plot._highlighted
 
 
 def test_hit_testing_skips_missing_segments_and_accepts_vertical_edges():

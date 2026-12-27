@@ -87,7 +87,9 @@ def _delete_windows(keep=None) -> None:
     if app is None:
         return
     for w in app.topLevelWidgets():
-        if w is not keep:
+        # Qt also lists owned popups as top-level widgets. Let their owners
+        # destroy them, since deleting a tool button's menu first can crash Qt.
+        if w is not keep and w.parentWidget() is None:
             w.deleteLater()
     _delete_now()
     app.processEvents()

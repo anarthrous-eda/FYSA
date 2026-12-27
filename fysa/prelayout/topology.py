@@ -29,7 +29,7 @@ and writes it, and it can equally be written by hand or by a script::
 * **Wires** join two pins; pins joined directly or through other wires are
   one node (``nets`` - lists of pins - are accepted too and become wires).
   Three or more pins on a node is a multi-drop junction.
-* **Sweeps** list values for any numeric parameter (``"target":
+* **Sweeps** list values for numeric model parameters (``"target":
   "T1.length_mm"``), as ``values`` or ``start``/``stop``/``points``; several
   sweeps run as every combination.
 
@@ -78,10 +78,11 @@ class Param:
     when: Callable[[dict[str, Any]], bool] | None = None
     help: str = ""
     minimum: float | None = 0.0
+    rating: bool = False          # a receiver limit, independent of the sweep
 
     @property
     def sweepable(self) -> bool:
-        return self.kind in ("float", "int")
+        return self.kind in ("float", "int") and not self.rating
 
     def applies(self, params: dict[str, Any]) -> bool:
         return self.when is None or bool(self.when(params))
@@ -179,6 +180,13 @@ _SPECS: dict[str, tuple[Param, ...]] = {
               help="Overrides of the .ami defaults: name=value; name=value (a name may be "
               "a dotted path, e.g. CTLE.Mode=2)"),
         *_PACKAGE,
+        Param("vin_max_v", "VIN max", None, unit="V", minimum=None, rating=True,
+              help="Highest permitted input voltage at the external pin. Clear to disable."),
+        Param("vin_min_v", "VIN min", None, unit="V", minimum=None, rating=True,
+              help="Lowest permitted input voltage at the external pin. Clear to disable."),
+        Param("vin_allow_ps", "Allowed excursion", 0.0, unit="ps", scale=1e-12, rating=True,
+              help="Longest permitted continuous time above VIN max or below VIN min. "
+              "Zero flags any excursion."),
     ),
     "tline": (
         Param("diff", "Differential pair", False, "bool"),
@@ -365,6 +373,8 @@ def coerce(p: Param, value: Any) -> Any:
         return v
     if p.kind in ("file", "text"):
         return "" if value is None else str(value)
+    if p.rating and (value is None or isinstance(value, str) and not value.strip()):
+        return p.default
     if isinstance(value, bool):
         raise ValueError(f"{p.label}: expected a number")
     if isinstance(value, (int, float)):
@@ -385,6 +395,10 @@ def _parse_with_unit(p: Param, text: str) -> float:
     num, unit = float(m.group(1)), m.group(2)
     if not unit or unit == p.unit:
         return num
+    if p.rating:
+        base, expected = ("[Vv]", "a voltage") if p.unit == "V" else ("s", "a time")
+        if not re.fullmatch(r"[fpnuµμmkKMGT]?" + base, unit):
+            raise ValueError(f"{p.label}: expected {expected}")
     if p.unit == "mm" and unit.lower() in _LENGTH_M:
         return num * _LENGTH_M[unit.lower()] / 1e-3
     from fysa.units import parse_si_value
@@ -591,13 +605,20 @@ class Topology:
             if b.type not in _SPECS:
                 out.append(f"{b.id}: unknown block type {b.type!r}.")
                 continue
+            params = {**default_params(b.type), **b.params}
+            checked = {}
             for p in _SPECS[b.type]:
-                if not p.applies({**default_params(b.type), **b.params}):
+                if not p.applies(params):
                     continue
                 try:
-                    coerce(p, b.p(p.key))
+                    checked[p.key] = coerce(p, b.p(p.key))
                 except ValueError as e:
                     out.append(f"{b.id}: {e}")
+            if b.type == "receiver":
+                low, high = checked.get("vin_min_v"), checked.get("vin_max_v")
+                if low is not None and high is not None and low >= high:
+                    out.append(f"{b.id}: VIN min must be below VIN max. "
+                               "Clear either field to disable that limit.")
             if b.type in ("driver", "receiver") and b.p("source") == "ibis":
                 if not b.p("ibis_file") or not b.p("ibis_model"):
                     out.append(f"{b.id}: choose an IBIS file and model, or set Model to ideal.")
@@ -639,8 +660,8 @@ class Topology:
                 bad = a if wa is None else c
                 out.append(f"Wire {a} - {c}: there is no pin {bad}.")
             elif wa != wc:
-                out.append(f"Wire {a} - {c} joins a pair to a single-ended pin; "
-                           "use one leg (.p / .n) of the pair.")
+                out.append(f"Wire {a} - {c} joins a pair to a single-ended pin. "
+                           "Match the pin types or connect one leg (.p / .n) of the pair.")
         if not any(b.type == "driver" and b.p("enabled") for b in self.blocks):
             out.append("There is no driving driver.")
         for sw in self.sweeps:
@@ -653,7 +674,9 @@ class Topology:
             except KeyError:
                 out.append(f"Sweep {sw.target}: {b.type} has no parameter {sw.key!r}.")
                 continue
-            if not p.sweepable:
+            if p.rating:
+                out.append(f"Sweep {sw.target}: receiver limits apply to every run.")
+            elif not p.sweepable:
                 out.append(f"Sweep {sw.target}: {p.label} is not a number.")
             elif not sw.values:
                 out.append(f"Sweep {sw.target}: no values.")

@@ -49,7 +49,7 @@ def test_settings_tab_shows_and_changes_the_topology(win):
     # Only What-if settings: no board-mode groups.
     from PySide6.QtWidgets import QGroupBox
     groups = [g.title() for g in st.findChildren(QGroupBox)]
-    assert groups == ["Appearance", "Simulation - saved with the topology",
+    assert groups == ["Appearance", "Waveform readout", "Simulation - saved with the topology",
                       "Stimulus - saved with the topology", "Editing - this computer",
                       "IBIS models - this computer"]
     st.per_edge.setValue(20)

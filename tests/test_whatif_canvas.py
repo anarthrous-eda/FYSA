@@ -7,13 +7,14 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt
-from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QWheelEvent
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QRectF, Qt
+from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage, QPainter, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from fysa.prelayout.report import block_summary
 from fysa.prelayout.templates import cmos, lvds, multidrop
+from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.prelayout.schematic import BLOCK_MIME, SchematicScene, SchematicView, render_png
 
 
@@ -82,6 +83,48 @@ def test_emphasis_follows_stub_and_stops_at_junction(canvas):
     assert len(scene.selected_wires()) == 1
     assert {(w.a, w.b) for w in scene.wires if w.emphasised} == branch
     assert render_png(topo).startswith(b"\x89PNG")
+
+
+def test_lvds_leads_are_solid_but_wires_have_a_centre_gap(canvas):
+    scene, _ = canvas
+    scene.sync(lvds())
+    # Render only the narrow band containing the four leads and two wires.
+    start = scene.blocks["TX"].pin_scene_pos("out")
+    end = scene.blocks["RX"].pin_scene_pos("in")
+    band = QRectF(start.x() - 20, start.y() - 4, end.x() - start.x() + 40, 8)
+    image = QImage(band.size().toSize() * 4, QImage.Format.Format_ARGB32)
+    with QPainter(image) as painter:
+        scene.render(painter, QRectF(image.rect()), band)
+
+    def pixel(point):
+        return image.pixelColor(((point - band.topLeft()) * 4).toPoint()).name()
+
+    for block in scene.blocks.values():
+        for pin, base in block.pin_geo.values():
+            assert pixel(block.mapToScene((pin + base) / 2)) == _T()["fg"]
+    for wire in scene.wires:
+        middle = wire.path().pointAtPercent(0.5)
+        assert pixel(middle) == _T()["bg"]
+        assert pixel(middle + QPointF(0, 1.5)) == _T()["accent"]
+
+
+def test_canvas_modes_stay_centred_and_clear_of_fitted_drawing(canvas, app):
+    scene, view = canvas
+    scene.sync(lvds())
+    modes = view.modes
+    assert modes.parentWidget() is view.viewport()
+    for width, compact in ((300, True), (1100, False)):
+        view.resize(width, 285)
+        app.processEvents()
+        view.fit()
+        frame = view.viewport().rect()
+        assert frame.contains(modes.geometry())
+        assert abs(modes.geometry().center().x() - frame.center().x()) <= 1
+        drawing = view.mapFromScene(scene.itemsBoundingRect()).boundingRect()
+        assert modes.geometry().bottom() < drawing.top() < drawing.bottom() < view.controls.y()
+        for button in (modes.blocks, *modes.buttons.values()):
+            assert button.accessibleName() and not button.icon().isNull()
+            assert (button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly) == compact
 
 
 def test_wire_preview_snaps_and_escape_cancels(canvas):

@@ -5,7 +5,8 @@ The form is built from the block type's parameter specifications
 to the current choices (a differential driver shows its swing and common
 mode, an IBIS one its file and model). A number may be typed with a unit
 (``2.5 in``, ``1.2 ns``); a bad value is outlined and not applied. Each
-numeric parameter has a sweep button (filled when it is swept).
+numeric model parameter has a sweep button (filled when it is swept).
+The receiver input limits apply to every run.
 
 Edits go to the window as ``(block id, key, value)``; the window applies
 them through its undo stack and refreshes this form.
@@ -22,6 +23,8 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -32,6 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fysa.prelayout.run import CaseResult
 from fysa.prelayout.topology import (
     BLOCK_LABELS,
     Block,
@@ -41,6 +45,7 @@ from fysa.prelayout.topology import (
     default_params,
     param_specs,
 )
+from fysa.solver2d.lines import LineParams
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
@@ -58,9 +63,86 @@ _STRUCTURAL = {"diff", "source", "definition", "mode", "structure", "package", "
 
 
 def _fmt(v) -> str:
+    if v is None:
+        return ""
     if isinstance(v, float):
         return f"{v:.6g}"
     return str(v)
+
+
+class StackupReadout(QFrame):
+    """Computed line properties shared by the parameter and measurement tabs."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("stackupReadout")
+        themed_style(self, lambda t: (
+            f"QFrame#stackupReadout {{background: {t['bg_alt']}; border-top: 1px solid {t['border']};}}"
+            f"QLabel {{background: transparent; color: {t['fg_muted']};}}"
+            f"QLabel#value {{color: {t['fg']};}}"
+            f"QLabel#headline {{color: {t['accent']}; font-weight: 600;}}"
+        ))
+        grid = QGridLayout(self)
+        grid.setContentsMargins(10, 8, 10, 9)
+        grid.setHorizontalSpacing(5)
+        grid.setColumnMinimumWidth(2, 10)
+        grid.setVerticalSpacing(4)
+        self.title, self.impedance = QLabel(), QLabel()
+        self.title.setObjectName("headline")
+        self.impedance.setObjectName("headline")
+        self.impedance.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        grid.addWidget(self.title, 0, 0, 1, 2)
+        grid.addWidget(self.impedance, 0, 3, 1, 2, Qt.AlignmentFlag.AlignRight)
+        self.fields = []
+        for i in range(6):
+            row, col = i // 2 + 1, (i % 2) * 3
+            label, value = QLabel(), QLabel()
+            value.setObjectName("value")
+            value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            grid.addWidget(label, row, col)
+            grid.addWidget(value, row, col + 1, Qt.AlignmentFlag.AlignRight)
+            self.fields.append((label, value))
+        self.hide()
+
+    def show_line(self, block: Block | None, case: CaseResult | None) -> None:
+        if block is None or block.type != "tline" or block.p("definition") != "stackup":
+            self.hide()
+            return
+        self.show()
+        if case is None or block.id not in case.line_sections:
+            self.title.setText("Computed stackup")
+            self.impedance.setText("Run (F5)" if case is None else "Unavailable")
+            for label, value in self.fields:
+                label.hide()
+                value.hide()
+            return
+        length = dict(case.case.values).get(f"{block.id}.length_mm", block.p("length_mm"))
+        self._display(case.line_sections[block.id], length)
+
+    def _display(self, section: LineParams, length_mm: float) -> None:
+        self.title.setText("Computed · Single-ended" if len(section.names) == 1
+                           else "Computed · Differential")
+        if len(section.names) == 1:
+            self.impedance.setText(f"Z0  {section.z0():.2f} Ω")
+            pair = (("C′", f"{section.C[0, 0] * 1e9:.4g} pF/mm", "Capacitance per unit length"),
+                    ("L′", f"{section.L[0, 0] * 1e6:.4g} nH/mm", "Inductance per unit length"))
+        else:
+            self.impedance.setText(f"Zdiff  {section.zdiff():.2f} Ω")
+            even, odd = section.even_odd()
+            pair = (("Zeven", f"{even:.2f} Ω", "Even-mode impedance"),
+                    ("Zodd", f"{odd:.2f} Ω", "Odd-mode impedance"))
+        delay = section.delay_ps_per_mm()
+        rows = (*pair, ("Eff. Dk", f"{section.eps_eff():.3f}", "Effective dielectric constant"),
+                ("Delay", f"{delay:.4g} ps/mm", "Propagation delay per unit length"),
+                ("Length", f"{length_mm:g} mm", "Length at the selected sweep point"),
+                ("Total", f"{delay * length_mm:.4g} ps", "One-way model delay"))
+        for (label, value), (name, text, tip) in zip(self.fields, rows, strict=True):
+            label.setText(name)
+            value.setText(text)
+            label.setToolTip(plain(tip))
+            value.setAccessibleName(tip)
+            label.show()
+            value.show()
 
 
 class Inspector(QWidget):
@@ -80,6 +162,13 @@ class Inspector(QWidget):
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.Shape.NoFrame)
         lay.addWidget(self._scroll)
+        # Model readouts can change while a parameter field still owns focus.
+        self.summary = QLabel()
+        self.summary.setContentsMargins(10, 6, 10, 7)
+        self.summary.setWordWrap(True)
+        themed_style(self.summary, lambda t: f"color: {t['fg_muted']};")
+        lay.addWidget(self.summary)
+        self.summary.hide()
         self._empty()
 
     # --- building -----------------------------------------------------------------
@@ -95,8 +184,11 @@ class Inspector(QWidget):
         self._scroll.setWidget(w)
         self._edits = {}
 
-    def show_block(self, topo: Topology | None, block_id: str | None,
-                   summary: str = "") -> None:
+    def show_summary(self, text: str) -> None:
+        self.summary.setText(plain(text))
+        self.summary.setVisible(bool(text))
+
+    def show_block(self, topo: Topology | None, block_id: str | None) -> None:
         self.topo = topo
         self.block_id = block_id
         if topo is None or block_id is None or not topo.has_block(block_id):
@@ -116,8 +208,12 @@ class Inspector(QWidget):
         self._edits = {"__name__": name}
         params = {**default_params(b.type), **b.params}
         swept = {s.key for s in topo.sweeps if s.block == b.id}
+        ratings = []
         for p in param_specs(b.type):
             if not p.applies(params):
+                continue
+            if p.rating:
+                ratings.append(p)
                 continue
             row = self._row(b, p, p.key in swept)
             label = p.label + (f" ({p.unit})" if p.unit and p.kind in ("float", "int") else "")
@@ -127,11 +223,20 @@ class Inspector(QWidget):
             btn.setToolTip("Pick a file and search its models (large files are indexed once)")
             btn.clicked.connect(lambda _c=False, bid=b.id: self.choose_ibis.emit(bid))
             form.addRow("", btn)
-        if summary:
-            info = QLabel(plain(summary))
-            info.setWordWrap(True)
-            themed_style(info, lambda t: f"color: {t['fg_dim']};")
-            form.addRow(info)
+        if ratings:
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+            group = QGroupBox("Input voltage limits")
+            themed_style(group, lambda t: f"QLineEdit {{ placeholder-text-color: {t['fg_muted']}; }}")
+            limits = QFormLayout(group)
+            limits.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+            for p in ratings:
+                limits.addRow(f"{p.label} ({p.unit})", self._row(b, p, False))
+            pins = "Each P/N pin" if b.is_diff else "Input pin"
+            hint = QLabel(f"{pins} to ground. 0 ps flags any excursion.")
+            hint.setWordWrap(True)
+            themed_style(hint, lambda t: f"color: {t['fg_muted']};")
+            limits.addRow(hint)
+            form.addRow(group)
         self._scroll.setWidget(host)
 
     def _row(self, b: Block, p: Param, swept: bool) -> QWidget:
@@ -158,8 +263,14 @@ class Inspector(QWidget):
         h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(4)
         e = QLineEdit(_fmt(value))
-        e.setToolTip(plain(tip + ("\n\nA unit may be typed: 2.5 in, 1.2 ns, 100 nF"
-                            if p.kind in ("float", "int") else "")))
+        if p.rating:
+            e.setAccessibleName(f"{p.label} ({p.unit})")
+            if p.default is None:
+                e.setPlaceholderText("Off")
+                e.setClearButtonEnabled(True)
+        elif p.kind in ("float", "int"):
+            tip += "\n\nA unit may be typed: 2.5 in, 1.2 ns, 100 nF"
+        e.setToolTip(plain(tip))
         if p.kind == "text" and p.key == "ibis_model":
             e.setReadOnly(True)
             e.setPlaceholderText("(Choose IBIS Model…)")
@@ -198,6 +309,10 @@ class Inspector(QWidget):
             edit.setToolTip(plain(str(e)))
             return
         edit.setStyleSheet("")
+        if p.rating:
+            edit.setToolTip(plain(p.help))
+            if not text:
+                edit.setText(_fmt(value))
         if value != self.topo.block(block_id).p(p.key):
             self.param_changed.emit(block_id, p.key, value)
 

@@ -1,6 +1,7 @@
 """The What-if window's Settings tab: only what What-if mode uses.
 
 * **Appearance** - the theme and colour scheme (shared with board mode).
+* **Waveform readout** - cursor precision and voltage units on this computer.
 * **Simulation** and **Stimulus** - kept in the ``.whatif`` file, changed
   through the window's undo stack: engine, IBIS corner, the most runs a
   sweep may make, the time step (samples on the fastest edge, samples per
@@ -35,9 +36,12 @@ from fysa.prelayout.topology import CORNER_LABELS, ENGINE_LABELS, Topology
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import add_theme_controls, sync_theme_controls, themed_style
 from fysa.viewer.plain_text import plain
+from fysa.viewer.plot_data import VOLTAGE_SCALES
 
 _LIVE_KEY = "prelayout/live_autorun"
 _DELAY_KEY = "prelayout/live_delay_ms"
+_DIGITS_KEY = "prelayout/readout_digits"
+_UNIT_KEY = "prelayout/voltage_unit"
 DEFAULT_DELAY_MS = 350
 
 
@@ -65,6 +69,7 @@ class WhatIfSettingsTab(QWidget):
 
     settings_changed = Signal(dict, dict)
     editing_changed = Signal()
+    readout_changed = Signal(int, str)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -92,15 +97,41 @@ class WhatIfSettingsTab(QWidget):
         self.theme, self.scheme = add_theme_controls(f)
         outer.addWidget(g)
 
+        # Readout preferences only affect presentation, even during a Live run.
+        from fysa.viewer.prefs import _settings
+        prefs = _settings()
+        g = QGroupBox("Waveform readout")
+        f = QFormLayout(g)
+        self.readout_digits = QSpinBox()
+        self.readout_digits.setRange(2, 8)
+        try:
+            digits = int(prefs.value(_DIGITS_KEY, 4))
+        except (TypeError, ValueError, OverflowError):
+            digits = 4
+        self.readout_digits.setValue(digits if 2 <= digits <= 8 else 4)
+        self.readout_digits.setToolTip("Maximum significant figures for cursor values and differences")
+        f.addRow("Significant figures", self.readout_digits)
+        self.voltage_unit = QComboBox()
+        self.voltage_unit.addItem("Auto (V, mV, µV, nV)", "auto")
+        for unit in VOLTAGE_SCALES:
+            self.voltage_unit.addItem(unit, unit)
+        index = self.voltage_unit.findData(prefs.value(_UNIT_KEY, "auto"))
+        self.voltage_unit.setCurrentIndex(max(0, index))
+        self.voltage_unit.setToolTip("Auto chooses a unit for each voltage and voltage difference")
+        f.addRow("Voltage units", self.voltage_unit)
+        self.readout_digits.valueChanged.connect(self._on_readout)
+        self.voltage_unit.currentIndexChanged.connect(self._on_readout)
+        outer.addWidget(g)
+
         # Simulation (the file's).
         g = QGroupBox("Simulation - saved with the topology")
         f = QFormLayout(g)
         self.engine = QComboBox()
         for k, label in ENGINE_LABELS.items():
             self.engine.addItem(label, k)
-        self.engine.setToolTip("Live: IBIS buffers linearised at their operating point; "
-                               "re-runs as you edit. Accurate: the full nonlinear IBIS "
-                               "curves and switching, in time; runs on F5.")
+        self.engine.setToolTip("Live and Manual use the same fast linearised solver. "
+                               "Auto-run controls when it runs. Accurate uses the full nonlinear "
+                               "IBIS curves and runs on demand (F5).")
         f.addRow("Engine", self.engine)
         self.corner = QComboBox()
         for k in ("typ", "min", "max", "all"):
@@ -159,7 +190,7 @@ class WhatIfSettingsTab(QWidget):
         # Editing (this computer's).
         g = QGroupBox("Editing - this computer")
         f = QFormLayout(g)
-        self.autorun = QCheckBox("Live re-runs after each edit")
+        self.autorun = QCheckBox("Auto-run after edits (linearised engine)")
         self.autorun.setChecked(live_autorun())
         f.addRow("", self.autorun)
         self.delay = QSpinBox()
@@ -167,6 +198,7 @@ class WhatIfSettingsTab(QWidget):
         self.delay.setSingleStep(50)
         self.delay.setSuffix(" ms")
         self.delay.setValue(live_delay_ms())
+        self.delay.setEnabled(self.autorun.isChecked())
         self.delay.setToolTip("How long after the last edit the Live run starts")
         f.addRow("Re-run after", self.delay)
         self.autorun.toggled.connect(self._on_editing)
@@ -276,6 +308,12 @@ class WhatIfSettingsTab(QWidget):
             self.settings_changed.emit(*vals)
 
     # --- this computer's ------------------------------------------------------------
+
+    def _on_readout(self, *_a) -> None:
+        digits, unit = self.readout_digits.value(), self.voltage_unit.currentData()
+        _save(_DIGITS_KEY, digits)
+        _save(_UNIT_KEY, unit)
+        self.readout_changed.emit(digits, unit)
 
     def _on_editing(self, *_a) -> None:
         _save(_LIVE_KEY, self.autorun.isChecked())

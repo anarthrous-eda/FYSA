@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from threading import Event
 
 import numpy as np
 import pytest
@@ -13,7 +14,7 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from fysa.prelayout.run import Case, CaseResult, Probe
+from fysa.prelayout.run import Cancelled, Case, CaseResult, Probe
 from fysa.prelayout.templates import cmos, lvds, multidrop
 from fysa.prelayout.topology import Sweep
 from fysa.viewer.prelayout import settings_tab
@@ -39,14 +40,154 @@ def win(app, monkeypatch):
     w.close()
 
 
+def test_grouped_tabs_keep_run_top_right_and_canvas_modes_local(win, app):
+    assert win.wait_idle()
+    strip, run = win._tab_strip, win.run_btn
+    assert strip.group_caption("views") == ("WHAT-IF", "accent")
+    assert strip.group_caption("app") == ("APP", "neutral")
+    assert [win.tabs.tabText(i) for i in strip.tab_order()] == [
+        "Schematic", "Messages", "Settings", "Help"]
+    origin = run.mapTo(win, QPoint())
+    assert win.width() - origin.x() - run.width() < 24
+    for i in (1, 2, 3, 0):
+        tab = strip.tab_button(i)
+        assert not tab.icon().isNull()
+        QTest.mouseClick(tab, Qt.MouseButton.LeftButton)
+        app.processEvents()
+        assert win.tabs.currentIndex() == i and tab.isChecked()
+        assert win.view.modes.isVisible() == win.workspace.isVisible() == (i == 0)
+        assert run.isVisible() and run.mapTo(win, QPoint()) == origin
+        assert abs(run.mapTo(win, run.rect().center()).y() - tab.mapTo(win, tab.rect().center()).y()) < 5
+    win.view.modes.blocks.click()
+    assert win.palette_pane.isVisible() and win.view.modes.buttons["Probe"].isChecked()
+
+
+def test_one_button_runs_stops_and_recovers(win, monkeypatch):
+    assert win.wait_idle()
+    original, button = win.result, win.run_btn
+    release = Event()
+
+    def cancellable(topo, *, progress, cancel):
+        release.wait(5)
+        assert cancel()
+        raise Cancelled()
+
+    with monkeypatch.context() as patch:
+        patch.setattr("fysa.viewer.prelayout.window.simulate", cancellable)
+        try:
+            button.click()
+            assert button.text() == "Stop" and button.isEnabled()
+            button.click()
+            assert not button.isEnabled()
+        finally:
+            release.set()
+        assert win.wait_idle() and win.result is original and win.state_label.text() == "Stopped"
+    assert button.text() == "Run" and button.isEnabled()
+    button.click()
+    assert win.wait_idle() and win.result is not original
+    assert button.text() == "Run" and button.isEnabled()
+
+
+def test_manual_linearised_run_keeps_solver_and_stops_queued_edits(win, monkeypatch):
+    assert win.wait_idle()
+    monkeypatch.setattr(settings_tab, "_save", lambda *_: None)
+    old, generation = win.result, win._gen
+    win.auto_run.click()
+    assert win.engine() == "live" and "Manual" in win.engine_combo.currentText()
+    assert not win.settings_tab.autorun.isChecked() and not win.settings_tab.delay.isEnabled()
+    assert win.result is old and win.undo.isClean()
+    win.corner_combo.setCurrentIndex(win.corner_combo.findData("min"))
+    win._on_param("T1", "length_mm", 44)
+    assert win.wait_idle() and win._gen == generation and win.result is None
+    win.run_btn.click()
+    assert win.wait_idle() and win._gen == generation + 1
+    assert win.result.engine == "live" and win.result.cases[0].case.corner == "min"
+    result = win.result
+    win.settings_tab.autorun.click()
+    assert win.auto_run.isChecked() and win.result is result
+    win._on_param("T1", "length_mm", 55)
+    assert win._live_timer.isActive()
+    win.auto_run.click()
+    assert win.wait_idle() and win._gen == generation + 1
+    win.engine_combo.setCurrentIndex(win.engine_combo.findData("accurate"))
+    assert not win.auto_run.isEnabled() and not win.auto_run.isChecked()
+    win.engine_combo.setCurrentIndex(win.engine_combo.findData("live"))
+    assert win.auto_run.isEnabled() and not win.auto_run.isChecked()
+    win.settings_tab.autorun.click()
+    assert win.wait_idle() and win._gen == generation + 2
+
+
+def test_manual_run_includes_the_active_receiver_edit(win, monkeypatch):
+    assert win.wait_idle()
+    monkeypatch.setattr(settings_tab, "_save", lambda *_: None)
+    win.auto_run.click()
+    win._open_inspector("U2")
+    for method, expected in (("F5", 2.8), ("Run", 3.1)):
+        field = win.inspector._edits["vin_max_v"]
+        field.setFocus()
+        field.selectAll()
+        QTest.keyClicks(field, str(expected))
+        if method == "F5":
+            QTest.keyClick(field, Qt.Key.Key_F5)
+        else:
+            QTest.mouseClick(win.run_btn, Qt.MouseButton.LeftButton)
+        assert win.wait_idle() and win.result is not None
+        assert win.receiver_panel.latest["U2"].vin_max_v == expected
+
+
+def test_input_limits_match_visible_receiver_and_update_verdict(win):
+    topo = cmos()
+    topo.block("R1").params["r_ohm"] = 15
+    topo.block("U2").params.update(vin_max_v=3.6, vin_min_v=-0.3, vin_allow_ps=250)
+    win.set_topology(topo, path=None)
+    assert win.wait_idle()
+    win.scene.select_block("U2")
+    plot = win.results.wave_plot
+
+    def limits(i=0):
+        lines = [line for line in plot.axes(i).lines if "VIN" in line.get_label()]
+        assert all(line.is_dashed() and line.get_color() in ("#ff666c", "#bc2031")
+                   for line in lines)
+        return sorted(line.get_ydata()[0] for line in lines)
+
+    assert limits() == [-0.3, 3.6] and plot.levels == [0.8, 2.0]
+    assert win.result.cases[0].metrics[0].worst_margin_v > 0
+    assert "VIN FAIL" in win.inspector.summary.text() and "VIN FAIL" in win.receiver_panel.limits.text()
+    assert win.scene.blocks["U2"].badge == ("FAIL · VIN", False)
+    assert "VIN FAIL" in win.messages.messages_text()
+    win.results.thr_box.click()
+    assert limits() == [-0.3, 3.6] and not plot.levels
+    win.results.set_focus(["U2.in", "U1.out"])
+    plot.solo_trace(1)
+    assert limits() == []
+    plot.solo_trace(1)
+    plot.split.trigger()
+    assert limits(0) == [-0.3, 3.6] and not limits(1)
+    win._on_param("U2", "vin_allow_ps", 1500)
+    assert win.wait_idle() and win.scene.blocks["U2"].badge[1]
+    assert "VIN Pass" in win.receiver_panel.limits.text()
+    win._on_param("U2", "vin_max_v", None)
+    win._on_param("U2", "vin_min_v", None)
+    assert win.wait_idle() and not limits() and win.receiver_panel.limits.isHidden()
+
+    topo = lvds()
+    topo.block("RX").params["vin_max_v"] = 1.25
+    win.set_topology(topo, path=None)
+    assert win.wait_idle()
+    win.scene.select_block("RX")
+    assert not limits()  # A physical pin limit cannot be applied to Vdiff.
+    win.results.pair_mode.setCurrentIndex(1)
+    assert limits(0) == limits(1) == [1.25] and not limits(2)  # P and N, not Vcm.
+
+
 def test_live_compare_from_canvas_and_back(win):
     bar = win.workspace
     assert win.mode == "Draft" and win.results.isHidden()
-    assert not bar.buttons["Compare"].isEnabled()
+    assert not win.view.modes.buttons["Compare"].isEnabled()
     assert win.wait_idle() and win.mode == "Probe"
     assert not win.results.isHidden()
     original = win.result
-    bar.buttons["Compare"].click()
+    win.view.modes.buttons["Compare"].click()
     assert original is win.baseline and win.mode == "Compare"
     win.scene.select_block("S2")
     assert bar.edit.param.currentData() == "length_mm"
@@ -61,6 +202,7 @@ def test_live_compare_from_canvas_and_back(win):
     assert win.scene.blocks["U2"].badge == ("FAIL -36 mV", False)
     assert "S2" in win.receiver_panel.note.text()
     panel = win.receiver_panel
+    win.inspector_pane.setCurrentWidget(panel)
     item = panel.rows.topLevelItem(0)
     assert item and item.text(0) == "U2" and item.text(1) == "FAIL"
     QTest.mouseClick(panel.rows.viewport(), Qt.MouseButton.LeftButton,
@@ -68,24 +210,101 @@ def test_live_compare_from_canvas_and_back(win):
     assert panel.active == "U2" and win.scene.selected_block_ids() == ["U2"]
     assert float(panel.cells[1, 1].text()) == pytest.approx(281.1)
     assert float(panel.cells[1, 3].text()) == pytest.approx(-317.1)
-    assert [t.style for t in win.results.wave_plot.traces] == ["--", "-"]
+    assert [t.style for t in win.results.wave_plot.traces] == ["-", "-"]
     win.undo.undo()
     assert win.wait_idle() and win.baseline is original
     assert win.scene.blocks["U2"].badge[1] is True
     assert float(panel.cells[1, 3].text()) == 0.0
     panel.pin.click()
     assert win.baseline is win.result and win.baseline is not original
-    bar.buttons["Draft"].click()
+    win.view.modes.buttons["Draft"].click()
     assert win.results.isHidden() and win.scene.blocks["U2"].badge is None
-    bar.buttons["Compare"].click()
+    win.view.modes.buttons["Compare"].click()
     assert win.baseline is win.result
     win.receiver_panel.clear.click()
     assert win.baseline is None and win.results.baseline is None and win.mode == "Probe"
 
 
+def test_inspector_keeps_chosen_tab_while_selection_changes(win, app):
+    win.set_topology(lvds(), path=None)
+    assert win.wait_idle()
+    tabs = win.inspector_pane
+    bar = tabs.tabBar()
+    view = win.view
+    left = Qt.MouseButton.LeftButton
+
+    def centre(bid):
+        item = win.scene.blocks[bid]
+        return view.mapFromScene(item.mapToScene(item._body.center()))
+
+    for page in (win.inspector, win.pin_panel, win.receiver_panel):
+        QTest.mouseClick(bar, left, pos=bar.tabRect(tabs.indexOf(page)).center())
+        for bid, refs in (("TX", ["TX.out"]), ("T1", ["T1.a", "T1.b"]), ("RX", ["RX.in"])):
+            QTest.mouseClick(view.viewport(), left, pos=centre(bid))
+            app.processEvents()
+            assert tabs.currentWidget() is page
+            assert win.inspector.block_id == bid
+            assert win.pin_panel.refs == refs
+        assert win.receiver_panel.active == "RX"
+        pin = view.mapFromScene(win.scene.blocks["T1"].pin_scene_pos("a"))
+        QTest.mouseClick(view.viewport(), left, pos=pin)
+        assert tabs.currentWidget() is page and win.pin_panel.refs == ["T1.a"]
+        win.scene.wires[0].setSelected(True)
+        assert tabs.currentWidget() is page
+        win.scene.clearSelection()
+        assert tabs.currentWidget() is page
+
+    win.set_mode("Compare")
+    assert tabs.currentWidget() is win.receiver_panel
+    QTest.mouseDClick(view.viewport(), left, pos=centre("T1"))
+    QTest.mouseRelease(view.viewport(), left, pos=centre("T1"))
+    assert tabs.currentWidget() is win.inspector and win.inspector.block_id == "T1"
+
+
+def test_lvds_checkbox_clears_differential_results_even_when_wiring_blocks_run(win, app):
+    win.set_topology(lvds(), path=None)
+    assert win.wait_idle()
+    win._open_inspector("T1")
+    assert "Zdiff 100" in win.scene.blocks["T1"].summary
+    assert "Zdiff 100" in win.inspector.summary.text()
+    original = win.result
+    generation = win._running_gen
+
+    def make_single(bid):
+        win._open_inspector(bid)
+        win.inspector._edits["diff"].click()
+        app.processEvents()
+        assert not win.topo.block(bid).is_diff
+
+    make_single("T1")
+    assert win.result is None and len(win.topo.problems()) == 2
+    assert not win.results.wave_plot.traces
+    assert win.scene.blocks["T1"].summary.startswith("Z0 50")
+    assert "Configured" in win.inspector.summary.text()
+    assert "Z0 50" in win.inspector.summary.text() and "Zdiff" not in win.inspector.summary.text()
+    win._on_done(original, generation)
+    assert win.result is None and "Zdiff" not in win.scene.blocks["T1"].summary
+    make_single("TX")
+    win._open_inspector("T1")
+    assert len(win.topo.problems()) == 1
+    assert "T1.b - RX.in" in win.receiver_panel.note.text()
+    assert "Z0 50" in win.inspector.summary.text()
+    # Match the screenshot, with RX still differential and a parameter focused.
+    field = win.inspector._edits["z0_ohm"]
+    field.setFocus()
+    win._on_param("T1", "z0_ohm", 60)
+    assert win.inspector._edits["z0_ohm"] is field
+    assert "Z0 60" in win.inspector.summary.text()
+    make_single("RX")
+    assert win.wait_idle() and not win.topo.problems()
+    win._open_inspector("T1")
+    assert "Z0 60" in win.scene.blocks["T1"].summary
+    assert "Computed" in win.inspector.summary.text() and "Z0 60" in win.inspector.summary.text()
+
+
 def test_manual_draft_and_non_electrical_edits(win):
     assert win.wait_idle()
-    win.workspace.buttons["Draft"].click()
+    win.view.modes.buttons["Draft"].click()
     win.scene.select_block("S2")
     win.workspace.edit.length.setValue(80)
     assert win.wait_idle() and win.mode == "Draft"
@@ -142,7 +361,7 @@ def test_stale_worker_result_cannot_repopulate_edited_design(win, monkeypatch):
     win.set_topology(lvds(), path=None)
     win._on_done(old, generation)
     assert win.result is None and win.baseline is None
-    assert win.mode == "Draft" and not win.workspace.buttons["Compare"].isEnabled()
+    assert win.mode == "Draft" and not win.view.modes.buttons["Compare"].isEnabled()
 
 
 def test_insert_is_one_edit_and_leaves_other_taps_intact(win):
@@ -177,6 +396,7 @@ def test_t3_pin_names_match_graph_and_measurements(win, app):
     assert win.wait_idle()
     scene = win.scene
     app.processEvents()
+    win.inspector_pane.setCurrentWidget(win.pin_panel)
     inspector_pos = win.workspace.inspector.pos()
     scene.select_block("T3")
     app.processEvents()
@@ -256,11 +476,11 @@ def test_contextual_controls_and_navigation(win, app):
     assert win.topo.block("T3").p("z0_ohm") == 53
     assert win.wait_idle()
     win.scene.select_block("U2")
-    assert win.inspector_pane.currentWidget() is win.receiver_panel
+    assert win.receiver_panel.active == "U2"
     assert edit.param.currentData() == "c_in_pf"
     win.scene.select_block("U1")
     assert edit.param.currentData() == "v_high_v"
-    win.workspace.pages[2].click()
+    win._tab_strip.tab_button(win._tab_settings).click()
     assert win.tabs.currentIndex() == win._tab_settings and not edit.isVisible()
     QTest.keyClick(win, Qt.Key.Key_1, Qt.KeyboardModifier.ControlModifier)
     assert win.tabs.currentIndex() == win._tab_schematic and edit.isVisible()

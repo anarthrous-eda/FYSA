@@ -12,17 +12,23 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.viewer.plain_text import plain
-from fysa.viewer.plot_data import Grid, Trace, quantity
+from fysa.viewer.plot_data import DASH_PATTERNS, Grid, Trace, quantity
 
 
-def swatch(colour: str, style: str = "-") -> QIcon:
+def swatch(colour: str, style: str = "-", width: float | None = None, alpha: float = 1) -> QIcon:
     pix = QPixmap(40, 24)
     pix.setDevicePixelRatio(2)
     pix.fill(Qt.GlobalColor.transparent)
     with QPainter(pix) as p:
-        pen = QPen(QColor(colour), 2.0)
-        pen.setStyle({"--": Qt.PenStyle.DashLine, ":": Qt.PenStyle.DotLine,
-                      "-.": Qt.PenStyle.DashDotLine}.get(style, Qt.PenStyle.SolidLine))
+        p.setOpacity(alpha)
+        pen = QPen(QColor(colour), width or 2.0)
+        if style in DASH_PATTERNS:
+            # Fit at least one gap into a 20-pixel legend sample at any width.
+            pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+            pen.setDashPattern([length / pen.widthF() for length in DASH_PATTERNS[style]])
+        else:
+            pen.setStyle({"--": Qt.PenStyle.DashLine, ":": Qt.PenStyle.DotLine,
+                          "-.": Qt.PenStyle.DashDotLine}.get(style, Qt.PenStyle.SolidLine))
         p.setPen(pen)
         p.drawLine(0, 6, 20, 6)
     return QIcon(pix)
@@ -43,11 +49,21 @@ def tool_icon(name: str, colour: str) -> QIcon:
     with QPainter(pix) as p:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(QPen(QColor(colour), 1.5))
-        for x, y, w, h in paths[name]:
-            if w and h:
-                p.drawRoundedRect(QRectF(x, y, w, h), 1, 1)
-            else:
-                p.drawLine(x, y, x + w, y + h)
+        if name == "box_zoom":
+            p.setPen(QPen(QColor(colour), 1.25, Qt.PenStyle.DashLine))
+            p.drawLine(2, 2, 14, 2)
+            p.drawLine(2, 2, 2, 14)
+            p.drawLine(14, 2, 14, 5)
+            p.drawLine(2, 14, 5, 14)
+            p.setPen(QPen(QColor(colour), 1.8))
+            p.drawEllipse(QRectF(7, 7, 9, 9))
+            p.drawLine(15, 15, 19, 19)
+        else:
+            for x, y, w, h in paths[name]:
+                if w and h:
+                    p.drawRoundedRect(QRectF(x, y, w, h), 1, 1)
+                else:
+                    p.drawLine(x, y, x + w, y + h)
     return QIcon(pix)
 
 
@@ -124,8 +140,9 @@ class Inspector(QScrollArea):
     extrema = Signal(int, int, bool, bool)
     toggled = Signal(int, bool)
     landmark = Signal(float)
+    style_requested = Signal(int)
 
-    def __init__(self) -> None:
+    def __init__(self, *, styles: bool = False) -> None:
         super().__init__()
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -150,6 +167,14 @@ class Inspector(QScrollArea):
         self.signal_box.setAccessibleName("Trace for maximum and minimum")
         self.signal_box.currentTextChanged.connect(lambda text: self.signal_box.setToolTip(plain(text)))
         layout.addWidget(self.signal_box)
+        self.style_button = None
+        if styles:
+            self.style_button = QToolButton()
+            self.style_button.setText("Trace style…")
+            self.style_button.setToolTip("Change the selected trace colour, pattern or width")
+            self.style_button.clicked.connect(
+                lambda: self.style_requested.emit(self.signal_box.currentData()))
+            layout.addWidget(self.style_button)
         self.readings = QLabel()
         self.readings.setTextFormat(Qt.TextFormat.RichText)
         self.readings.setWordWrap(True)
@@ -226,7 +251,7 @@ class Inspector(QScrollArea):
         selected = self.signal_box.currentText()
         self.signal_box.clear()
         for i, tr in enumerate(traces):
-            icon = swatch(palette.colours[tr.colour % len(palette.colours)], tr.style)
+            icon = swatch(tr.ink(palette.colours), tr.style, tr.width)
             item = QListWidgetItem(icon, tr.name)
             item.setCheckState(Qt.CheckState.Unchecked if i in hidden else Qt.CheckState.Checked)
             item.setToolTip(plain(f"{tr.name}\nDouble-click a visible trace to measure it."))
@@ -236,6 +261,8 @@ class Inspector(QScrollArea):
         self.signal_box.addItems([g.name for g in grids])
         self.signal_box.setCurrentText(selected)
         self.listing.blockSignals(False)
+        if self.style_button is not None:
+            self.style_button.setVisible(bool(traces))
         self.listing.setVisible(len(traces) > 1)
         self.trace_heading.setVisible(len(traces) > 1)
         self.search.setVisible(len(traces) > 5)
@@ -248,7 +275,8 @@ class Inspector(QScrollArea):
         self.metrics.setText("\n".join(metrics))
         self.metrics.setVisible(bool(metrics))
 
-    def update_values(self, points, series: list[Trace | Grid], x_unit, y_unit, palette) -> None:
+    def update_values(self, points, series: list[Trace | Grid], x_unit, y_unit, palette,
+                      format_value=quantity) -> None:
         self.rows[1].setVisible(len(points) == 2)
         index = self.signal_box.currentIndex()
         if not 0 <= index < len(series):
@@ -263,16 +291,16 @@ class Inspector(QScrollArea):
         else:
             values = [tr.sample(x) for x in xs]
             unit = y_unit
-            colour = palette.colours[tr.colour % len(palette.colours)]
+            colour = tr.ink(palette.colours)
         if len(points) == 2:
             for column in (xs, ys, values):
                 column.append(column[1] - column[0])
         rows = []
         for i, name in enumerate(("A", "B", "Δ")[:len(xs)]):
-            coord = escape(quantity(xs[i], x_unit))
+            coord = escape(format_value(xs[i], x_unit))
             if isinstance(tr, Grid):
-                coord += "<br>" + escape(quantity(ys[i], y_unit))
-            val = escape(quantity(values[i], unit))
+                coord += "<br>" + escape(format_value(ys[i], y_unit))
+            val = escape(format_value(values[i], unit))
             rows.append(f'<tr><td>{name}</td><td align="right">{coord}</td>'
                         f'<td align="right" style="color:{colour}">{val}</td></tr>')
         self.readings.setText('<table width="100%" cellspacing="2">' + "".join(rows) + "</table>")
@@ -283,6 +311,7 @@ class TraceGestures(QObject):
 
     hovered = Signal(int)
     solo = Signal(int)
+    style_requested = Signal(int)
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
@@ -311,6 +340,10 @@ class TraceGestures(QObject):
             self.hovered.emit(button.property("traceIndex"))
         elif kind == QEvent.Type.Leave:
             self.hovered.emit(-1)
+        elif kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.RightButton:
+            self.cancel()
+            self.style_requested.emit(button.property("traceIndex"))
+            return True
         elif kind == QEvent.Type.MouseButtonDblClick and event.button() == Qt.MouseButton.LeftButton:
             self.cancel()
             button.setDown(False)

@@ -1,7 +1,7 @@
 """Grouped What-if probe browser. The leaves retain the simulator's pin names."""
 from __future__ import annotations
 
-from PySide6.QtCore import QModelIndex, QPointF, QRectF, QSignalBlocker, QSize, Qt, Signal
+from PySide6.QtCore import QModelIndex, QPointF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QIcon,
@@ -36,23 +36,11 @@ def _pin_icon(pinned: bool) -> QIcon:
     return QIcon(pixmap)
 
 
-def _swatch(colour: str) -> QIcon:
-    pixmap = QPixmap(28, 28)
-    pixmap.setDevicePixelRatio(2)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(QColor(colour))
-    painter.drawRoundedRect(QRectF(0, 5, 14, 4), 2, 2)
-    painter.end()
-    return QIcon(pixmap)
-
-
 class SignalTree(QTreeView):
     """Components with checkable pins and a separate latch for keeping a signal."""
 
     probe_hovered = Signal(str)
+    style_requested = Signal(str)
     pin_toggled = Signal(str)
     visibility_changed = Signal(str)
 
@@ -80,6 +68,8 @@ class SignalTree(QTreeView):
         self._search = ""
         self._hover = ""
         self.clicked.connect(self._on_click)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._request_style)
         self.entered.connect(self._on_enter)
         self.viewportEntered.connect(lambda: self._emit_hover(""))
         self._model.dataChanged.connect(self._on_change)
@@ -135,7 +125,8 @@ class SignalTree(QTreeView):
         for label in labels:
             block = label.partition(".")[0]
             item = QStandardItem(label)
-            item.setToolTip(plain(f"{label} · Check to include this probe. P pins it across selections."))
+            item.setToolTip(plain(f"{label} · Check to plot. P pins it across selections. "
+                                   "Right-click a plotted signal to change its style."))
             item.setCheckable(True)
             item.setCheckState(Qt.CheckState.Checked if label in checked else Qt.CheckState.Unchecked)
             pin = QStandardItem(pins, "")
@@ -163,13 +154,11 @@ class SignalTree(QTreeView):
             self.setRowHidden(group.row(), QModelIndex(), name not in matches)
             self.setExpanded(group.index(), bool(self._search) or name in self._expanded)
 
-    def decorate(self, colours: dict[str, str], pinned: set[str]) -> None:
+    def decorate(self, icons: dict[str, QIcon], pinned: set[str]) -> None:
         """Match the actual waveform palette, even after zooming, soloing or retheming."""
         pins = (_pin_icon(False), _pin_icon(True))
-        swatches = {c: _swatch(c) for c in set(colours.values())}
         for label, item in self.leaves.items():
-            colour = colours.get(label, "")
-            item.setIcon(swatches.get(colour, QIcon()))
+            item.setIcon(icons.get(label, QIcon()))
             pin = self._pins[label]
             on = label in pinned
             pin.setIcon(pins[int(on)])
@@ -191,6 +180,10 @@ class SignalTree(QTreeView):
     @staticmethod
     def _label(index: QModelIndex) -> str:
         return index.siblingAtColumn(0).data() if index.parent().isValid() else ""
+
+    def _request_style(self, pos) -> None:
+        if label := self._label(self.indexAt(pos)):
+            self.style_requested.emit(label)
 
     def _on_click(self, index: QModelIndex) -> None:
         if index.column() == 1 and (label := self._label(index)):

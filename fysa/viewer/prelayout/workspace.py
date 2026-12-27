@@ -7,7 +7,6 @@ from PySide6.QtCore import QEvent, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QButtonGroup,
     QComboBox,
     QGridLayout,
     QHBoxLayout,
@@ -43,10 +42,26 @@ def _number(value: float, *, sign: bool = False) -> str:
 
 
 def badge(m: ReceiverMetrics) -> tuple[str, bool | None]:
+    if m.vin_failed:
+        return "FAIL · VIN", False
     if m.passed is None:
         return "No margin", None
     status = "PASS" if m.passed else "FAIL"
     return f"{status} {_number(1e3 * m.worst_margin_v, sign=True)} mV", m.passed
+
+
+def vin_readout(m: ReceiverMetrics | None) -> str:
+    """Longest continuous excursion on each side of the input range."""
+    if m is None or (m.vin_min_v is None and m.vin_max_v is None):
+        return ""
+    status = "FAIL" if m.vin_failed else "Pass"
+    lines = [f"VIN {status} · {m.vin_allow_s * 1e12:.4g} ps allowed per excursion"]
+    for side, level, duration in (("Above", m.vin_max_v, m.above_max_s),
+                                  ("Below", m.vin_min_v, m.below_min_s)):
+        if level is not None:
+            time = "continuous" if math.isinf(duration) else f"{duration * 1e12:.4g} ps"
+            lines.append(f"{side} {level:g} V · {time}")
+    return "\n".join(lines)
 
 
 def measurements(case: CaseResult | None) -> dict[str, ReceiverMetrics]:
@@ -365,39 +380,12 @@ class QuickEdit(QWidget):
 
 
 class WorkspaceBar(QWidget):
-    """One navigation row shared by the schematic and the application pages."""
-    mode_requested = Signal(str)
-    page_requested = Signal(int)
+    """Selection, run and Inspector controls beside the Schematic tab group."""
 
     def __init__(self) -> None:
         super().__init__()
-        row = QHBoxLayout(self)
-        row.setContentsMargins(7, 5, 7, 5)
-        row.setSpacing(3)
-        self.blocks = QPushButton("Blocks")
-        self.blocks.setCheckable(True)
-        self.blocks.setToolTip("Show or hide the block palette")
-        row.addWidget(self.blocks)
-        row.addSpacing(7)
-        self.group = QButtonGroup(self)
-        self.buttons = {}
-        for title, tip in (
-            ("Draft", "Draw on the full canvas. Live results stay in the background."),
-            ("Probe", "Select a wire, pin or block to inspect waveforms."),
-            ("Compare", "Pin the current run as A and compare subsequent results as B."),
-        ):
-            button = QPushButton(title)
-            button.setObjectName("mode")
-            button.setToolTip(plain(tip))
-            button.setCheckable(True)
-            button.clicked.connect(lambda _checked, name=title: self.mode_requested.emit(name))
-            self.group.addButton(button)
-            self.buttons[title] = button
-            row.addWidget(button)
-        row.addSpacing(7)
-        self.context = QWidget()
-        inline = QHBoxLayout(self.context)
-        inline.setContentsMargins(0, 0, 0, 0)
+        inline = QHBoxLayout(self)
+        inline.setContentsMargins(6, 0, 9, 0)
         self.edit = QuickEdit()
         inline.addWidget(self.edit, 1)
         self.case = QComboBox()
@@ -410,43 +398,13 @@ class WorkspaceBar(QWidget):
         self.inspector.setCheckable(True)
         self.inspector.setToolTip("Show or hide properties, measurements and receivers")
         inline.addWidget(self.inspector)
-        row.addWidget(self.context, 1)
-        self.spacer = QWidget()
-        row.addWidget(self.spacer, 1)
-        row.addSpacing(8)
-        self.pages = {}
-        for i, text in enumerate(("Messages", "Settings", "Help"), 1):
-            button = QPushButton(text)
-            button.setObjectName("page")
-            button.setCheckable(True)
-            button.clicked.connect(lambda _checked, index=i: self.page_requested.emit(index))
-            self.pages[i] = button
-            row.addWidget(button)
-        themed_style(self, lambda t: (
+        themed_style(self.inspector, lambda t: (
             f"QPushButton {{ border: 1px solid {t['gridline']}; border-radius: 4px;"
             f"padding: 5px 10px; color: {t['fg_muted']}; background: {t['bg']}; }}"
-            "QPushButton#page { border-color: transparent; padding: 5px 7px; }"
-            f"QPushButton#mode {{ font-weight: 600; background: {t['bg_alt']}; }}"
-            f"QPushButton:hover, QPushButton#mode:hover {{ background: {t['bg_hover']};"
-            f"color: {t['fg_strong']}; }}"
-            f"QPushButton:checked, QPushButton#page:checked {{ border-color: {t['border']};"
+            f"QPushButton:hover {{ background: {t['bg_hover']}; color: {t['fg_strong']}; }}"
+            f"QPushButton:checked {{ border-color: {t['border']};"
             f"color: {t['accent']}; background: {t['bg_alt']}; }}"
-            f"QPushButton#mode:checked {{ background: {t['bg_selection']};"
-            f"color: {t['fg_strong']}; border-color: {t['accent']}; }}"
-            f"QPushButton:disabled {{ color: {t['fg_dim']}; }}"
         ))
-        self.sync(0, "Draft")
-
-    def sync(self, page: int, mode: str) -> None:
-        self.context.setVisible(page == 0)
-        self.spacer.setVisible(page != 0)
-        self.blocks.setVisible(page == 0)
-        self.group.setExclusive(False)
-        for name, button in self.buttons.items():
-            button.setChecked(page == 0 and name == mode)
-        self.group.setExclusive(True)
-        for index, button in self.pages.items():
-            button.setChecked(index == page)
 
 
 _METRICS = [
@@ -523,6 +481,12 @@ class ReceiverPanel(QScrollArea):
                 self.cells[r, c] = cell
         grid.setColumnStretch(0, 1)
         lay.addWidget(self.detail)
+        self.limits = QLabel()
+        self.limits.setWordWrap(True)
+        self.limits.setToolTip("Longest continuous excursion at the receiver pin. "
+                               "For differential inputs, the longer of the two legs is shown.")
+        self.limits.hide()
+        lay.addWidget(self.limits)
         lay.addStretch()
         self.active = ""
 
@@ -558,8 +522,10 @@ class ReceiverPanel(QScrollArea):
         self.rows.setFixedHeight(self.rows.header().sizeHint().height() + 6 +
                                  min(5, n) * max(24, self.rows.sizeHintForRow(0)))
         self.detail.setVisible(bool(n))
+        self.limits.hide()
         if self.active not in self.latest:
             self.active = min(self.latest, default="", key=lambda bid: (
+                not self.latest[bid].vin_failed,
                 self.latest[bid].worst_margin_v if self.latest[bid].passed is not None else math.inf))
         self.focus_receiver(self.active)
 
@@ -573,6 +539,10 @@ class ReceiverPanel(QScrollArea):
                 self.rows.setCurrentItem(item)
                 break
         m, old = self.latest[bid], self.original.get(bid)
+        text = vin_readout(m)
+        self.limits.setVisible(bool(text))
+        self.limits.setText(plain(text))
+        self.limits.setStyleSheet(f"color: {_T()['err']};" if m.vin_failed else "")
         if old and (m.diff != old.diff or m.probe != old.probe):
             old = None
         for c, label in enumerate((m.probe or bid, "A", "B" if self.comparing else "Value", "B − A")):

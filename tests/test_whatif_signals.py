@@ -8,13 +8,14 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QDialogButtonBox
 
 from fysa.prelayout.run import Case, CaseResult, Probe, RunResult
 from fysa.viewer import prefs
 from fysa.viewer.prelayout.results import ResultsPanel
+from fysa.viewer.prelayout.trace_style import TraceStyle, TraceStyleDialog
 
 
 def run() -> RunResult:
@@ -62,6 +63,135 @@ def test_probe_identity_and_visible_colours(panel):
     assert len(colours[-1]) == 2
     panel.clear()
     assert colours[-1] == {}
+
+
+def test_fixed_colours_survive_checks_focus_and_reordered_runs(panel):
+    plot = panel.wave_plot
+
+    def colours():
+        return {tr.name: plot.trace_colour(i) for i, tr in enumerate(plot.traces)}
+
+    panel.set_focus(["T3.a", "T3.b", "RX.in"])
+    panel.pair_mode.setCurrentIndex(1)
+    original = colours()
+    assert len(set(original.values())) == 10  # More than the seven base colours.
+    expected = {k: v for k, v in original.items() if not k.startswith("T3.a")}
+    panel.focus_list.leaves["T3.a"].setCheckState(Qt.CheckState.Unchecked)
+    assert colours() == expected
+    panel.follow_box.setChecked(False)
+    panel.probe_list.leaves["T3.b"].setCheckState(Qt.CheckState.Checked)
+    assert colours() == expected
+    panel.probe_list.leaves["RX.in"].setCheckState(Qt.CheckState.Unchecked)
+    assert colours() == {k: v for k, v in expected.items() if k.startswith("T3.b")}
+    panel.clear(keep_checks=True)
+    updated = run()
+    updated.cases.reverse()
+    panel.set_result(updated, {}, ["RX.in"])
+    panel.follow_box.setChecked(True)
+    panel.set_focus(["RX.in", "T3.b", "T3.a"])
+    assert colours() == original
+
+
+def test_repeated_sweep_points_have_independent_styles(panel, monkeypatch):
+    result = run()
+    for cr in result.cases:
+        cr.case = Case("typ", (("T3.length_mm", 8.0),))
+    panel.set_result(result, {}, ["T3.b"])
+    panel.set_focus(["T3.b"])
+    plot = panel.wave_plot
+    assert plot.trace_colour(0) != plot.trace_colour(1)
+
+    def accept(editor):
+        editor.pattern.setCurrentIndex(editor.pattern.findData("short"))
+        return 1
+
+    monkeypatch.setattr(TraceStyleDialog, "exec", accept)
+    plot.trace_style_requested.emit(1)
+    assert [tr.style for tr in plot.traces] == ["-", "short"]
+    panel.set_case(1)
+    assert [tr.style for tr in plot.traces] == ["-", "short"]
+    assert panel.probe_colours["T3.b"] == plot.trace_colour(1)
+
+
+def test_edit_trace_from_legend_preserves_plot_and_follows_pin(panel, monkeypatch):
+    plot = panel.wave_plot
+    assert all(tr.style == "-" for tr in plot.traces)
+    plot.jump(0, 0, True)
+    plot._zoom(0.7)
+    before = plot.axes().get_xlim(), plot.current
+    colour = plot.colours.colours[4]
+
+    def accept(editor):
+        editor.swatches[colour].click()
+        editor.pattern.setCurrentIndex(editor.pattern.findData("long"))
+        editor.thickness.setValue(2.75)
+        return 1
+
+    monkeypatch.setattr(TraceStyleDialog, "exec", accept)
+    button = plot.key.widgetForAction(plot.key.actions()[1])
+    QTest.mouseClick(button, Qt.MouseButton.RightButton)
+    line = plot._trace_lines[1]
+    assert line.get_color() == colour and line.get_linewidth() == 2.75
+    assert line.is_dashed() and plot.traces[1].style == "long"
+    assert panel.probe_colours["T3.b"] == colour and not plot.hidden
+    assert (plot.axes().get_xlim(), plot.current) == before and plot.pin.isChecked()
+    assert plot.traces[3].style == "-"  # other corner of the same pin
+    panel.set_focus(["T3.b"])
+    assert plot.traces[0].style == "long" and plot.trace_colour(0) == colour
+    panel.clear(keep_checks=True)
+    panel.set_result(run(), {}, ["T3.b"])
+    panel.set_focus(["T3.b"])
+    assert plot.traces[0].style == "long"
+    panel.clear()
+    panel.set_result(run(), {}, ["T3.b"])
+    assert plot.traces[0].style == "-" and plot.traces[0].custom_colour is None
+
+
+def test_style_from_waveform_settings_and_browser(panel, monkeypatch):
+    panel.set_result(RunResult("Single", "live", "step", cases=run().cases[:1]), {}, ["T3.a"])
+    panel.set_focus(["T3.a"])
+    plot = panel.wave_plot
+    plot.canvas.draw()
+    calls = []
+
+    def edit(editor):
+        calls.append(editor.value())
+        if len(calls) == 1:
+            editor.pattern.setCurrentIndex(editor.pattern.findData("short"))
+            return 1
+        editor.buttons.button(QDialogButtonBox.StandardButton.Reset).click()
+        return int(len(calls) == 3)  # cancel once, then accept reset
+
+    monkeypatch.setattr(TraceStyleDialog, "exec", edit)
+    tr = plot.traces[0]
+    sx, sy = plot.axes().transData.transform((tr.x[5], tr.y[5])) / plot.canvas.device_pixel_ratio
+    QTest.mouseClick(plot.canvas, Qt.MouseButton.RightButton,
+                     pos=QPoint(round(sx), plot.canvas.height() - round(sy)))
+    assert tr.style == "short" and calls == [TraceStyle()]
+    plot.inspector.style_button.click()
+    assert tr.style == "short" and len(calls) == 2
+    tree = panel.focus_list
+    tree.customContextMenuRequested.emit(tree.visualRect(tree.leaves["T3.a"].index()).center())
+    assert len(calls) == 3 and tr.style == "-" and not panel._styles
+
+
+def test_style_separates_reference_and_pair_legs(panel, monkeypatch):
+    panel.set_focus(["RX.in"])
+    panel.set_baseline(run())
+    panel.pair_mode.setCurrentIndex(1)
+    plot = panel.wave_plot
+    assert all(t.style == "-" for t in plot.traces)
+    assert plot.traces[0].alpha < plot.traces[1].alpha
+
+    def accept(editor):
+        editor.pattern.setCurrentIndex(editor.pattern.findData(":"))
+        return 1
+
+    monkeypatch.setattr(TraceStyleDialog, "exec", accept)
+    plot.trace_style_requested.emit(2)
+    panel.redraw()
+    assert [i for i, tr in enumerate(plot.traces) if tr.style == ":"] == [2]
+    assert plot.traces[2].name.startswith("A") and plot.traces[2].name.endswith(" N")
 
 
 def test_bidirectional_links_follow_comparison_legs_and_cases(panel):

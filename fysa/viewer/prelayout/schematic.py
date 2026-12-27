@@ -23,7 +23,7 @@ from __future__ import annotations
 import math
 from collections import deque
 
-from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import (
     QActionGroup,
     QBrush,
@@ -41,6 +41,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
+    QButtonGroup,
     QFrame,
     QGraphicsItem,
     QGraphicsObject,
@@ -61,6 +62,7 @@ from fysa.viewer import prefs
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
+from fysa.viewer.viewer_icons import icon
 
 BLOCK_MIME = "application/x-fysa-block"
 #: FYSA's transmitter / receiver colours (the board canvas's pin markers,
@@ -162,19 +164,15 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
     ibis = block is not None and block.type in ("driver", "receiver") \
         and block.p("source") == "ibis"
     if block_type in ("driver", "receiver"):
-        # Keep the board's TX/RX colours. Use a thin contrasting outline
-        # behind the brand stroke where it would blend into the canvas.
+        # Match the board's TX/RX colours with a single stroke on each triangle.
         brand = QColor(DRIVER_COLOUR if block_type == "driver" else RECEIVER_COLOUR)
         tri = QPolygonF([r.topLeft(), QPointF(r.right(), r.center().y()), r.bottomLeft()])
         fill = QColor(brand)
         fill.setAlpha(40)
-        if (col["bg"].lightness() < 128) == (block_type == "driver"):
-            contrast = brand.lighter(175) if block_type == "driver" else brand.darker(210)
-            p.setPen(QPen(contrast, 4))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPolygon(tri)
         p.setBrush(QBrush(fill))
-        p.setPen(QPen(brand, 2.6 if selected else 2.2))
+        outline = QPen(brand, 2.6 if selected else 2.2)
+        outline.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(outline)
         p.drawPolygon(tri)
         p.setPen(QPen(col["fg"], 1.6))
         if diff:
@@ -476,16 +474,15 @@ class BlockItem(QGraphicsObject):
             p.setBrush(tint)
             p.setPen(QPen(col["sel"], 1.3, Qt.PenStyle.DashLine))
             p.drawRoundedRect(self._body.adjusted(-6, -6, 6, 6), 6, 6)
+        # Solid leads end at the pin. Only the wire between pins has a centre gap.
+        # Paint the body over the lead so the TX tip retains its rounded outline.
+        for name, (pt, base) in self.pin_geo.items():
+            width = 4.0 if self.pin_width(name) == 2 else 1.6
+            p.setPen(QPen(col["fg"], width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            p.drawLine(base, pt)
         paint_symbol(p, self.block.type, self.block, self.n_ports(), col, selected=selected)
         self._name_boxes.clear()
         for name, (pt, base) in self.pin_geo.items():
-            w = self.pin_width(name)
-            p.setPen(QPen(col["fg"], 5.0 if w == 2 else 1.6,
-                          Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
-            p.drawLine(base, pt)
-            if w == 2:
-                p.setPen(QPen(col["bg"], 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
-                p.drawLine(base, pt)
             self._paint_pin(p, name, pt, base, col)
         self._paint_labels(p, selected, col)
 
@@ -1290,6 +1287,75 @@ def _out_dir(item: BlockItem, pin: str) -> float:
     return 1.0 if pt.x() > base.x() else -1.0
 
 
+class _ModeControls(QFrame):
+    """Keep the palette toggle separate from the three exclusive canvas modes."""
+
+    mode_requested = Signal(str)
+
+    def __init__(self, viewport: QWidget) -> None:
+        super().__init__(viewport)
+        self.setObjectName("canvasModes")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        self._icons: dict[QToolButton, str] = {}
+
+        def tool(name: str, glyph: str, tip: str) -> QToolButton:
+            button = QToolButton(self)
+            button.setText(name)
+            button.setAccessibleName(name)
+            button.setToolTip(plain(f"{name} — {tip}"))
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setIconSize(QSize(22, 22))
+            button.setCheckable(True)
+            self._icons[button] = glyph
+            button.toggled.connect(self.apply_theme)
+            row.addWidget(button)
+            return button
+
+        self.blocks = tool("Blocks", "chip", "Show or hide the block palette")
+        row.addSpacing(8)
+        group = QButtonGroup(self)
+        self.buttons = {}
+        for name, glyph, tip in (
+            ("Draft", "junction", "Draw on the full canvas. Live results stay in the background."),
+            ("Probe", "signal", "Select a wire, pin or block to inspect waveforms."),
+            ("Compare", "compare", "Pin the current run as A and compare subsequent results as B."),
+        ):
+            button = tool(name, glyph, tip)
+            group.addButton(button)
+            button.clicked.connect(lambda _checked, mode=name: self.mode_requested.emit(mode))
+            self.buttons[name] = button
+        themed_style(self, lambda t: (
+            "QFrame#canvasModes { background: transparent; border: none; }"
+            f"QToolButton {{ background: {t['bg_alt']}; color: {t['fg_muted']};"
+            f"border: 1px solid {t['border']}; border-radius: 7px; padding: 5px 7px; }}"
+            f"QToolButton:checked {{ background: {t['bg_selection']}; color: {t['accent']};"
+            f"border-color: {t['accent_btn']}; }}"
+            f"QToolButton:hover {{ background: {t['bg_hover_strong']}; color: {t['fg_strong']};"
+            f"border-color: {t['accent']}; }}"
+            f"QToolButton:pressed {{ background: {t['bg_selection']}; }}"
+            f"QToolButton:disabled {{ color: {t['fg_dim']}; }}"
+        ))
+        self.apply_theme()
+
+    def apply_theme(self) -> None:
+        t = _T()
+        for button, glyph in self._icons.items():
+            button.setIcon(icon(glyph, t["accent" if button.isChecked() else "fg_muted"]))
+
+    def place(self, width: int) -> None:
+        # Use the real label widths so display scaling cannot clip Compare.
+        for button in self._icons:
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        if self.sizeHint().width() + 16 > width:
+            for button in self._icons:
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.adjustSize()
+        self.move(max(0, (width - self.width()) // 2), 8)
+        self.raise_()
+
+
 class SchematicView(QGraphicsView):
     """Zoom with the wheel about the cursor; pan with the middle button or
     Space + drag; Home fits. A box dragged on bare canvas selects: dragged
@@ -1321,6 +1387,7 @@ class SchematicView(QGraphicsView):
 
     def _build_controls(self) -> None:
         # Child of the viewport: never exported or transformed with the drawing.
+        self.modes = _ModeControls(self.viewport())
         self.controls = QFrame(self.viewport())
         self.controls.setObjectName("canvasControls")
         row = QHBoxLayout(self.controls)
@@ -1396,6 +1463,7 @@ class SchematicView(QGraphicsView):
         self._position_controls()
 
     def _position_controls(self) -> None:
+        self.modes.place(self.viewport().width())
         self.controls.adjustSize()
         self.controls.move(max(0, self.viewport().width() - self.controls.width() - 10),
                            max(0, self.viewport().height() - self.controls.height() - 10))
@@ -1403,6 +1471,7 @@ class SchematicView(QGraphicsView):
     def set_mode(self, mode: str) -> None:
         """Pin names are chosen per workspace. Other layers are shared."""
         self._mode = mode
+        self.modes.buttons[mode].setChecked(True)
         self.pin_section.setText(f"Pin names · {mode}")
         choices = ("selected", "all", "off") if mode == "Draft" else ("all", "selected", "off")
         value = prefs._load_choice(_DISPLAY + "pins/" + mode, choices)
@@ -1545,14 +1614,15 @@ class SchematicView(QGraphicsView):
         view = self.maximumViewportSize()
         width = view.width() - self.verticalScrollBar().sizeHint().width()
         height = view.height() - self.horizontalScrollBar().sizeHint().height()
-        # Reserve a strip for navigation, even for a deep branching circuit.
+        # Centre the drawing in the clear area between the floating controls.
+        header = self.modes.y() + self.modes.height() + 4
         footer = self.controls.height() + 12
-        height -= footer
+        height -= header + footer
         if width <= 0 or height <= 0:
             return
         scale = min(1.6, width / (rect.width() + 54), height / (rect.height() + 54))
         self.setTransform(QTransform.fromScale(scale, scale))
-        self.centerOn(rect.center() + QPointF(0, footer / (2 * scale)))
+        self.centerOn(rect.center() + QPointF(0, (footer - header) / (2 * scale)))
         self._sync_zoom()
 
 

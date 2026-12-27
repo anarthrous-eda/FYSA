@@ -178,26 +178,38 @@ On the launcher, the **What-if** card starts a new topology from a template
 `.whatif` file. No board is required. Try the [What-if walkthrough](docs/whatif-workspace.md)
 with `python FYSA.py gui --whatif multidrop` or `FYSA-WhatIf.cmd` on Windows.
 
-1. **Draft.** Open *Blocks* to drag symbols onto the canvas. Wire pins by
+1. **Draft.** The controls at the top centre of the schematic switch modes.
+   Open *Blocks* to drag symbols onto the canvas. Wire pins by
    dragging from pin to pin. Three or more pins form a multi-drop junction.
    Drop a series component on a highlighted single-ended wire to insert it.
 2. **Set it up.** Select a symbol to edit its values above the canvas.
    Drag a number horizontally or type a value with units and press Enter.
-   Double-click the symbol for the full Inspector. For an IBIS buffer,
+   The Inspector keeps your chosen tab across selections. Double-click a
+   symbol to open its *Properties*. For an IBIS buffer,
    *Choose IBIS Model…* opens the file and lists its models: type words to
    narrow them (`lvds 1.3`, `hstl12 40`). The details pane says what FYSA
    will use: rails, C_comp, V-t tables, thresholds per corner, the pair and
    its on-die termination, and whether it is IBIS-AMI (the analog buffer is
    simulated; the algorithmic equaliser is not).
-3. **Run.** *Live* re-runs a moment after each edit. *Accurate* (F5) steps
+3. **Run.** The top-right *Run* button switches to *Stop* while running.
+   Clear *Auto-run* beside *Engine* to switch from *Live* to *Manual*
+   with the same linearised solver. Press F5 to run. *Accurate* (F5) steps
    the nonlinear buffers in time; use it where clamps conduct (Live warns).
    Choose a corner or all three; the ⇄ button beside any number sweeps it.
    *Stimulus…* sets a PRBS, clock, step or bit pattern.
-4. **Probe.** Select a line to see both ends in *Measurements*. The pin
+4. **Probe.** Open *Measurements* and select a line to see both ends. The pin
    labels match the waveform colours. Hover either to find the other.
    Click a pin to probe it and Shift-click to add or remove another.
    Change pin names in *Display* beside *Fit* on the canvas. Search
    *Signals* to keep specific waveforms visible across selections.
+   Ctrl+drag to zoom into a rectangle. Press Z to toggle *Box zoom*.
+   Set cursor precision and voltage units under *Settings > Waveform readout*.
+   Right-click a waveform or legend entry to customise its colour, pattern
+   and width. Colours stay with traces as you change the selection.
+   Set optional *VIN min* and *VIN max* in receiver properties to check
+   external pin voltages against the red dashed limits. A zero excursion
+   allowance flags any violation. Select a stackup line for its computed
+   impedance and delay, plus per-unit-length C and L for a single trace.
    *Table* shows receiver verdicts and margins. Click a row to select
    the run. *Eye* shows one receiver at a time. Use *File > Export Report*
    (Ctrl+P) to save the schematic, setup, table, waveforms and eyes as PDF or

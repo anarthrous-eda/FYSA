@@ -2,8 +2,23 @@
 
 Run `python FYSA.py gui --whatif multidrop` or double-click `FYSA-WhatIf.cmd`
 in a Windows checkout. This opens an unsaved copy of the three-drop bus.
-With Live enabled, the first simulation opens Probe. If automatic runs are
-off, press **F5**.
+The first simulation opens Probe. The **Run** button at the top right
+of the tab row switches to **Stop** during a simulation. **Esc** also
+stops the run.
+
+Clear **Auto-run** beside **Engine** to edit the design or change corners
+without starting a simulation. **Manual (linearised)** uses the same solver
+as **Live (linearised)**. Press **Run** or **F5** when ready. The preference
+is saved on this computer. **Accurate** always runs on demand.
+
+The **Schematic**, **Messages**, **Settings** and **Help** tabs stay in
+place when you switch modes. On the schematic, the top-centre buttons
+open the block palette and switch between Draft, Probe and Compare.
+They stay centred as you open the side panels or pan the canvas.
+
+In the **Inspector**, choose **Properties**, **Measurements** or **Receivers**.
+The tab stays selected as you click components, wires or pins, clear the
+selection or switch modes. Double-clicking a symbol opens its **Properties**.
 
 ## Draft
 
@@ -19,8 +34,7 @@ adjust length, characteristic impedance and effective dielectric constant.
 Type a value with units and press **Enter**, drag a number horizontally
 or turn the wheel over a focused field. **Shift** gives finer steps.
 **Esc** cancels an edit. Releasing a drag applies one undoable change.
-Double-click a symbol to open **Inspector > Properties**. Use **Sweeps**
-for values already controlled by a sweep.
+Use **Sweeps** for values already controlled by a sweep.
 
 The canvas controls in the bottom right group zoom, percentage, **Fit**,
 **Pan** and **Display**. The pin name setting is saved separately for each mode.
@@ -42,9 +56,15 @@ in the file. **Home** fits the drawing. Zoom or pan to keep a manual view.
 
 ![Draft with the S2 length control selected](whatif-workspace/draft.png)
 
+For a differential pair, the short leads between the component body and
+its pin are solid. The gap between the two blue strokes marks the wire
+between pins.
+
+![LVDS driver, transmission line and receiver](whatif-workspace/lvds.png)
+
 ## Probe
 
-1. Select **T3**. The coloured `a` and `b` labels at its ends match
+1. Open **Measurements** and select **T3**. The coloured `a` and `b` labels at its ends match
    `T3.a` and `T3.b` in the legend and the **Measurements** columns.
 2. Hover over a pin, signal row, legend entry or waveform to locate its
    counterpart. Click a pin or its name to isolate it. **Shift-click**
@@ -76,6 +96,93 @@ failures across all runs. The **Table** includes separate AMI results.
 
 ![T3 with matching pin labels, waveform traces and measurement columns](whatif-workspace/probe.png)
 
+### Zoom and read a waveform
+
+Hold **Ctrl** and drag a rectangle with the left mouse button. The selected
+time and voltage ranges fill the plot. Release the mouse to return to the
+cursor tool. For repeated zooms, choose **Box zoom** next to **Fit graph** or
+press **Z** with the plot focused. **Esc** cancels box zoom. **Fit graph**
+restores the full view.
+
+![Box zoom on the rising edge with the VIN max line visible](whatif-workspace/box-zoom.png)
+
+Open **Settings > Waveform readout** to choose 2–8 significant figures
+(default 4). **Auto** selects V, mV, µV or nV independently for each voltage
+and difference. Choose a fixed unit to compare traces in the same units.
+Changes apply to pinned readings immediately. FYSA calculates B minus A
+before rounding. These settings leave simulation data and CSV values intact.
+
+### Customise a waveform
+
+Every trace starts as a solid line. Each pin, run and pair leg keeps its
+assigned colour when you hide other signals, reorder the traces or rerun
+the model. Hover highlights the legend entry without thickening the line.
+
+Right-click a waveform or its legend
+entry to change the colour, pattern and width. To pick a trace that
+overlaps another, right-click its plotted pin in **Signals** and choose
+the run or leg you want. You can also use **Plot settings > Trace style**.
+
+![T3.b set to long green dashes at 2.50 pt](whatif-workspace/trace-style.png)
+
+**Auto** follows the plot palette or line width. **Reset** restores both
+and selects a solid line. Press **OK** to apply changes or **Cancel** to
+leave the waveform as it was. Live runs and selection changes keep the
+style for the same pin, run, pair leg and comparison side. Styles stay
+in this window until you close the design or open another topology.
+
+### Check receiver input voltage
+
+In **Properties**, open a receiver and enter **VIN max**, **VIN min** or
+both under **Input voltage limits**. A blank field disables that limit.
+Set **Allowed excursion** in ps. Zero flags any excursion. With a positive
+allowance, a receiver fails if any single continuous excursion lasts longer
+than the allowance. Use the limits and timing applicable to your device.
+
+Red dashed lines show the limits when you plot the receiver’s external input
+(`U2.in` in the example). Orange lines mark the logic thresholds. For a
+differential input, select **P, N and common mode** to see the limits on the
+two individual pin waveforms. The check always uses the voltage of each
+external pin relative to ground, including with an IBIS package model.
+
+The example below uses a 15 Ω series resistor and illustrative limits.
+The logic margins pass, but the input exceeds 3.6 V for 1,309 ps. The
+250 ps allowance causes a **FAIL · VIN** badge. **Receivers** shows the
+longest excursion on each side. **Table**, **Messages** and CSV include
+the details.
+
+![Receiver properties and red dashed input limits on a simulated step](whatif-workspace/vin-limits.png)
+
+FYSA interpolates crossings between simulated samples. Live joins excursions
+across a repeating pattern boundary. Accurate checks the recorded time window.
+The result describes the simulated waveform against the limits you enter.
+It cannot predict device damage or resolve an excursion missed by the samples.
+
+### Change a differential line to single-ended
+
+**Differential pair** changes only the selected component. In the LVDS
+point-to-point example, clearing it on T1 changes the line to **Z0 50 Ω**.
+A red wire marks a connection between a single-ended pin and a full pair.
+While this blocks a new run, the canvas and **Properties** show the configured
+impedance of the simple line. The previous run’s **Zdiff 100 Ω** no longer applies.
+
+To simulate the entire link as single-ended, clear **Differential pair** on
+TX and RX too. To tap just one leg of a pair, reconnect the wire and choose
+the positive or negative leg. **Messages** lists the connections to fix.
+
+![TX and T1 are single-ended while RX is still differential](whatif-workspace/single-ended.png)
+
+### Read a stackup line
+
+Double-click a transmission line, set **Defined by** to **stackup**
+and enter the geometry. After a Live run or **F5**, select the line to see
+the computed values for the active sweep point. For a single-ended line,
+**Z0** is the characteristic impedance, **C′** is capacitance in pF/mm
+and **L′** is inductance in nH/mm. The readout also shows effective Dk,
+delay per millimetre and total one-way delay.
+
+![Solved single-ended stackup properties](whatif-workspace/stackup.png)
+
 ## Compare
 
 1. Select **Compare** after the original bus has run. This pins A.
@@ -83,7 +190,8 @@ failures across all runs. The **Table** includes separate AMI results.
    **Enter**. Wait for Live or press **F5** to obtain B.
 3. Open **Receivers** and select **U2**. Its low margin drops from about
    +281 mV to −36 mV, even though the receiver on the edited stub, U3,
-   still passes. The dashed line shows A. The solid line shows B.
+   still passes. A is muted and B is drawn at full strength. Both
+   traces are solid by default.
 4. Press **Ctrl+Z** to restore 8 mm. The differences return to zero after
    the next run. **Replace A** pins the current results as a new reference.
    **Clear A** releases the reference and returns to Probe.
