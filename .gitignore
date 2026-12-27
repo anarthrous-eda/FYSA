@@ -64,6 +64,11 @@ ExampleDesigns/Validation_Textbook/*
 !ExampleDesigns/Validation_Textbook/WhatIf/
 !ExampleDesigns/Validation_Textbook/reference/
 
+# ...and the open measured data cases (docs/open-measured-data.md). The
+# fysa_* files compare.py writes are left out by reference/.gitignore.
+!ExampleDesigns/Validation_FR4_Stepped_Line/
+!ExampleDesigns/Validation_Thin_Microstrip_Stubs/
+
 # Editor metadata
 .vscode/
 .idea/

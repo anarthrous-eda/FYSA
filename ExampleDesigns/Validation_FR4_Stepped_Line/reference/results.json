@@ -1,0 +1,76 @@
+{
+  "fit": {
+    "stepped_2018": {
+      "dk": 4.5244,
+      "df": 0.01492,
+      "fitted_on": "msl_2018 3 mm line, 0.5-5 GHz",
+      "fysa_copper_loss_share_of_measured_loss": 0.092
+    },
+    "gcpw_2017": {
+      "dk": 4.493,
+      "df": 0.0142,
+      "fitted_on": "msl_2017 3 mm line, 0.5-5 GHz",
+      "fysa_copper_loss_share_of_measured_loss": 0.094
+    }
+  },
+  "stepped_line_rms_error": {
+    "0.01-2 GHz": {
+      "S11": 0.0233,
+      "S21": 0.0106,
+      "S22": 0.0222,
+      "S11_magnitude_only": 0.0169,
+      "S21_magnitude_only": 0.0091
+    },
+    "0.01-5 GHz": {
+      "S11": 0.0668,
+      "S21": 0.0643,
+      "S22": 0.0771,
+      "S11_magnitude_only": 0.0483,
+      "S21_magnitude_only": 0.0208
+    }
+  },
+  "stepped_line_first_S21_minimum": {
+    "fysa_GHz": 2.03,
+    "measured_GHz": 1.93,
+    "fysa_abs_S21": 0.5336,
+    "measured_abs_S21": 0.5175
+  },
+  "lines_mean_0.5-5GHz": {
+    "msl_2018": {
+      "fysa": {
+        "eeff": 3.372,
+        "loss_dB_per_cm": 0.0761,
+        "z_ohm": 47.663
+      },
+      "measured": {
+        "eeff": 3.372,
+        "loss_dB_per_cm": 0.0761,
+        "z_ohm": 48.617
+      }
+    },
+    "msl_2017": {
+      "fysa": {
+        "eeff": 3.342,
+        "loss_dB_per_cm": 0.0722,
+        "z_ohm": 48.768
+      },
+      "measured": {
+        "eeff": 3.342,
+        "loss_dB_per_cm": 0.0722,
+        "z_ohm": 48.82
+      }
+    },
+    "gcpw_2017": {
+      "fysa": {
+        "eeff": 3.182,
+        "loss_dB_per_cm": 0.0716,
+        "z_ohm": 66.295
+      },
+      "measured": {
+        "eeff": 2.815,
+        "loss_dB_per_cm": 0.0693,
+        "z_ohm": 51.431
+      }
+    }
+  }
+}
