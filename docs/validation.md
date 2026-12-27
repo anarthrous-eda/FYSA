@@ -4,9 +4,14 @@ Every solver is checked against closed-form answers, and the numbers are kept
 here (the rule FYSA keeps from FYPA). Regenerate a table with the script named
 in its section, and update this file when a solver changes.
 
-The references are exact results and published formulas. None is a
-measurement or another field solver's output: FYSA has not been compared with
-hardware or with a commercial or full-wave solver.
+The references are exact results and published formulas, and one
+measurement: a microstrip on FR-4 measured to 14 GHz (see *Measured
+microstrip* below, where FYSA is within the stated bands to 5 GHz and falls
+short above). That is the only comparison with hardware. FYSA has not been
+compared with a commercial or full-wave solver.
+
+Where two sets of S-parameters are compared, the result is stated as one
+number with a pass band: see *S-parameter comparisons* below.
 
 ## 2D field solver (`fysa/solver2d`)
 
@@ -305,6 +310,181 @@ The other modules are checked the same way:
   every issue (faster on a board with many layer changes).
 - The rectified-offset figure follows the EMIRR definition with one value
   per part; it is a screening number, not a prediction.
+
+## S-parameter comparisons (`fysa/validation/similarity.py`)
+
+Every comparison of FYSA's S-parameters with a reference is stated two ways,
+both on the complex values:
+
+- **RMS complex error**, `sqrt(mean(|a - b|^2))` over the points of a band
+  (`rms_complex_error`). Strict: an error in delay is charged in full.
+- **S-parameters similarity (SPS)**, 0 to 100 % (`similarity`), from Y.
+  Shlepnev, "Evaluation of S-Parameters Similarity with Modified Hausdorff
+  Distance", arXiv:2105.10057 (2021), also his IBIS summit talk of Aug 2021.
+  Each sample is a point (Re S, Im S, f / f_norm); the distance from a point
+  to the other curve is the distance to its nearest point; the modified
+  Hausdorff distance (Dubuisson and Jain, ICPR 1994) is the mean of those;
+  SPS = 100 max(1 - distance, 0); a matrix scores its worst element. f_norm
+  is the paper's 1 GHz.
+
+**Pass band.** The paper suggests, for broadband interconnects: 99 to 100
+good, 90 to 99 acceptable, 80 to 90 inconclusive, below 80 bad. FYSA calls a
+comparison a **pass at 90 or above**, inconclusive from 80 to 90 and a fail
+below 80. The tiers are the paper's; calling "acceptable" a pass is FYSA's
+choice.
+
+    python -m fysa.validation.similarity model.s2p reference.s2p --fmax-ghz 10
+
+prints both numbers per element and the score. The two files must have the
+same ports and reference impedance.
+
+`tests/test_similarity.py` checks it on cases worked by hand: identical
+curves score 100; a constant offset d on a flat curve scores 100 (1 - d);
+two points 0.1 and 0.3 away score 80; a curve sampled 20 MHz off scores
+97.94 (f_norm 1 GHz) and 99.79 (10 GHz); an N-port scores its worst element.
+
+### What is FYSA's reading, and what it leaves out
+
+- The paper gives a one-directional distance (model against measurement)
+  and a symmetric one (the larger of the two directions) and does not say
+  which its examples use. FYSA uses the symmetric one unless asked.
+- The paper was read as text, its equations through a text extraction; the
+  formulas above agree with the IBIS slides. Simberian's own implementation
+  was not available to check a score against, so **FYSA's scores have not
+  been compared with Simbeor's on the same data.**
+- The score depends on how finely the sweeps are sampled, because nothing is
+  interpolated: a 1 % delay error on a 1 ns line to 10 GHz scores 83 at
+  100 MHz steps and 94 at 10 MHz steps. State the step with a score.
+- Feature Selective Validation (IEEE Std 1597.1) is not implemented: the
+  standard could not be read while this was written.
+- No check of passivity, causality or reciprocity of either set.
+
+## Measured microstrip, 0.1 - 14 GHz (`ExampleDesigns/Validation_FR4_Microstrip`)
+
+The one comparison with hardware. A 20 mm long, 0.880 mm wide microstrip
+between two 2.941 mm lines on bare 1.6 mm FR-4, measured by Ziad Hatab (Graz
+University of Technology) on a R&S ZVA67 with a multiline TRL calibration
+(https://github.com/ZiadHatab/SMA-PCB-mTRL-kit, MIT; 279 points, 50 MHz
+steps). The example's README has the geometry and the files.
+
+Regenerate: `uv run python scripts/validate_measured_microstrip.py`
+(`--write` also writes the plot and FYSA's `.s2p` into the example's
+`reference/` folder). Pinned by `tests/test_measured_microstrip.py`.
+
+**What FYSA computes.** The board is loaded and the net is turned into
+FYSA's own simulation circuit at the default settings: field-solved Z0 and
+effective Dk for each width, skin-effect loss with 1 µm rms Hammerstad
+roughness (FYSA's default; the foil was not measured, and smooth copper
+changes no figure below by more than 0.002), and the wideband dielectric.
+The narrow section's two-port is referenced to FYSA's own complex
+characteristic impedance of the 2.941 mm line, which is what a TRL
+calibration references a measurement to (Marks, IEEE Trans. MTT 39(7),
+1991). **Nothing is fitted to the measured section**: Dk 4.849 and Df 0.0213
+were fitted on the separate 50 Ω lines with a closed-form model, and are
+used as they stand.
+
+**The baseline** is that closed-form model (Hammerstad-Jensen with
+Kirschning-Jansen dispersion, scikit-rf) predicting the same section.
+
+RMS complex error against the measurement (S11 is the mean of S11 and S22,
+S21 the mean of S21 and S12, as the baseline takes them):
+
+| Model | S11, 0.1 - 5 GHz | S21, 0.1 - 5 GHz | S11, 0.1 - 10 GHz | S21, 0.1 - 10 GHz | S11, 0.1 - 14 GHz | S21, 0.1 - 14 GHz |
+|---|---|---|---|---|---|---|
+| Closed-form baseline (with dispersion) | 0.022 | 0.058 | 0.056 | 0.114 | 0.067 | 0.147 |
+| **FYSA, default settings** | 0.025 | 0.077 | 0.088 | 0.207 | 0.139 | 0.337 |
+| FYSA, smooth copper | 0.025 | 0.078 | 0.089 | 0.208 | 0.140 | 0.339 |
+| FYSA, lossless | 0.026 | 0.065 | 0.078 | 0.169 | 0.123 | 0.280 |
+| FYSA, real reference impedance (47.61 Ω) | 0.030 | 0.076 | 0.093 | 0.205 | 0.144 | 0.335 |
+
+**FYSA does not beat the baseline in any band.** To 5 GHz it is close
+(S11 0.025 against 0.022); to 14 GHz its S21 error is 2.3 times the
+baseline's.
+
+Similarity of the same curves (f_norm 1 GHz, 50 MHz steps, both directions),
+and of the whole 2 × 2 matrix (worst element), which is what the command
+line gives for `fysa_line_90ohm_step.s2p` against `line_90ohm_step.s2p`:
+
+| Band | S11 | S21 | Whole matrix | Verdict |
+|---|---|---|---|---|
+| 0.1 - 5 GHz | 97.8 | 94.5 | 94.4 | pass (acceptable) |
+| 0.1 - 10 GHz | 93.3 | 85.8 | 85.8 | inconclusive |
+| 0.1 - 14 GHz | 89.2 | 76.9 | 76.8 | fail (bad) |
+
+![FYSA and the measurement](../ExampleDesigns/Validation_FR4_Microstrip/reference/fysa_vs_measured.png)
+
+### Why FYSA falls short
+
+The error is in phase, not magnitude. The RMS difference of the magnitudes
+alone is 0.010 (S11) and 0.005 (S21) to 5 GHz, 0.042 and 0.016 to 10 GHz,
+0.078 and 0.023 to 14 GHz. FYSA's section is electrically too short, and
+more so as frequency rises:
+
+| Frequency | Phase lag of S21, measured | FYSA | FYSA short by |
+|---|---|---|---|
+| 1 GHz | 49.4° | 48.1° | 1.3° (2.6 %) |
+| 2 GHz | 90.3° | 87.2° | 3.1° (3.4 %) |
+| 5 GHz | 229.0° | 219.5° | 9.4° (4.1 %) |
+| 10 GHz | 457.5° | 431.2° | 26.2° (5.7 %) |
+| 14 GHz | 645.9° | 601.9° | 44.0° (6.8 %) |
+
+1. **No microstrip dispersion.** The field solver is quasi-static: its
+   effective Dk is the low-frequency one. On the 2.941 mm line itself the
+   measured effective Dk rises with frequency while FYSA's falls (the
+   wideband dielectric model lowers Dk with frequency, which is right for
+   the material and all FYSA has):
+
+   | Frequency | Effective Dk, measured | FYSA | Loss, measured (dB/cm) | FYSA |
+   |---|---|---|---|---|
+   | 1 GHz | 3.623 | 3.611 | 0.032 | 0.041 |
+   | 2 GHz | 3.625 | 3.576 | 0.064 | 0.080 |
+   | 5 GHz | 3.689 | 3.530 | 0.174 | 0.197 |
+   | 10 GHz | 3.840 | 3.495 | 0.370 | 0.389 |
+   | 14 GHz | 3.946 | 3.478 | 0.571 | 0.542 |
+
+   This accounts for the whole gap to the baseline. The baseline's model
+   recomputed with its dispersion switched off (`--closed-form`, needs
+   scikit-rf: `uv run --with scikit-rf python
+   scripts/validate_measured_microstrip.py --closed-form`) gives 0.026 /
+   0.089 / 0.140 on S11 and 0.079 / 0.207 / 0.336 on S21: FYSA's figures
+   with smooth copper to within 0.004. With dispersion on, the same
+   recomputation gives the baseline (0.022 / 0.056 / 0.067 and 0.057 /
+   0.114 / 0.146), which also confirms the error definition used here is
+   the baseline's. The lossless row is better than the default one for the
+   same reason: without the wideband dielectric, Dk does not fall.
+2. **A delay neither model explains.** At 1 GHz, where dispersion is
+   negligible, the measured section is already 2.6 % longer electrically
+   than FYSA's. The baseline's error is mostly phase too (13° in 457° at
+   10 GHz, from the example's README). The two width steps, which FYSA does not
+   model, and the section being on a different board from the lines Dk was
+   fitted on are both candidates. Neither is proven.
+3. **Loss is overstated at low frequency**: by about a quarter at 1 GHz on
+   the 2.941 mm line and 5 % at 10 GHz, and understated by 5 % at 14 GHz
+   (the table above). It matters little here (magnitude
+   errors are small) but two causes are known. FYSA applies the substrate's
+   loss tangent to the line's whole capacitance, including the part of the
+   field in air; for a microstrip the factor should be εr (εeff - 1) /
+   (εeff (εr - 1)) (Pozar, *Microwave Engineering*, 4th ed., eq. 3.198),
+   0.910 for this line, and the Df used was fitted with a model that
+   applies it. The default 1 µm roughness adds little (0.040 dB/cm at 1 GHz
+   with smooth copper, 0.041 with it). The rest is not explained.
+
+### What it leaves out
+
+- One board, one geometry, one laminate: single-ended bare microstrip.
+  No stripline, pair, soldermask, via or connector has been compared with
+  a measurement.
+- Dk and Df are fitted (on other lines, with another model), so absolute
+  delay and loss are not predicted from a datasheet here. The fit model has
+  dispersion and FYSA has not, so the fitted Dk is not the one FYSA would
+  fit for itself; it was not refitted, to keep the test independent.
+- Geometry is from the CAD files; the boards were not cross-sectioned.
+- The measurement's own uncertainty is not established. The spread between
+  calibration variants (`reference.json`) is up to 0.033 in S to 5 GHz and
+  0.085 to 14 GHz (largest values, not RMS), so differences of a few
+  hundredths are not resolved by this data.
+- The width steps and microstrip dispersion are not modelled (above).
+- Above 14 GHz the data's author calls the data unreliable.
 
 ## What-if mode (`fysa/prelayout`)
 

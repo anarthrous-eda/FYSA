@@ -9,8 +9,9 @@ and whether your fast signals arrive cleanly and on time.
 
 > **Disclaimer:** FYSA is a design-aid tool. Treat its results as guidance
 > and validate against measurement. See [Validation](docs/validation.md) for
-> how its solvers compare with closed-form answers, and what each model
-> leaves out.
+> how its solvers compare with closed-form answers and with one measured
+> microstrip (it agrees to about 5 GHz and falls short above, having no
+> microstrip dispersion), and what each model leaves out.
 
 ## What it does
 
@@ -166,7 +167,8 @@ tested on. The **Help** tab (`F1`) has every shortcut and what each tab does.
 
 | | |
 |---|---|
-| [Validation](docs/validation.md) | Every solver against exact results and published formulas; what each model leaves out |
+| [Validation](docs/validation.md) | Every solver against exact results and published formulas, and a [measured microstrip](docs/validation.md#measured-microstrip-01---14-ghz-exampledesignsvalidation_fr4_microstrip); what each model leaves out |
+| [Similarity score](docs/validation.md#s-parameter-comparisons-fysavalidationsimilaritypy) | One number for how alike two sets of S-parameters are: `python -m fysa.validation.similarity a.s2p b.s2p` |
 | Help tab (`F1`) | Shortcuts, mouse controls and every tab, in the app |
 | [Graph workbench](docs/graph-redesign.md#using-the-workbench) | Split traces, compare A/B cursors and jump to a trace's maximum or minimum |
 | [Developer guide](docs/developer-guide.md) | Building the executable, releases |
