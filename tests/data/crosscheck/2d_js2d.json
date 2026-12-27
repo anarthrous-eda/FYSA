@@ -1,0 +1,987 @@
+{
+ "tool": "js-2d-fields",
+ "version": "0.1.0",
+ "settings": {
+  "tolerance": 0.002,
+  "maxIterations": 16,
+  "maxNodes": 200000
+ },
+ "source": "https://github.com/Ttl/js_2d_fields (GPL-3.0-or-later)",
+ "cases": {
+  "ms_thin": {
+   "quasistatic": {
+    "mesh": {
+     "nodes": 70263,
+     "nx": 211,
+     "ny": 333
+    },
+    "passes": 13,
+    "stop": "converged",
+    "certificate_error": 0.000754903,
+    "seconds": 16.124,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r": 8.86142,
+      "l": 3.08604e-07,
+      "g": 0.00129858,
+      "c": 1.20707e-10,
+      "alpha_db_m": 1.04617,
+      "alpha_c_db_m": 0.767165,
+      "alpha_d_db_m": 0.27902
+     },
+     "1e+09": {
+      "r": 27.4513,
+      "l": 2.99788e-07,
+      "g": 0.0129836,
+      "c": 1.17678e-10,
+      "alpha_db_m": 5.20807,
+      "alpha_c_db_m": 2.38274,
+      "alpha_d_db_m": 2.8254
+     },
+     "1e+10": {
+      "r": 86.2061,
+      "l": 2.96843e-07,
+      "g": 0.129146,
+      "c": 1.14646e-10,
+      "alpha_db_m": 35.8965,
+      "alpha_c_db_m": 7.42401,
+      "alpha_d_db_m": 28.473
+     },
+     "5e+09": {
+      "r": 61.0126,
+      "l": 2.9741e-07,
+      "g": 0.0647714,
+      "c": 1.15559e-10,
+      "alpha_db_m": 19.4934,
+      "alpha_c_db_m": 5.26995,
+      "alpha_d_db_m": 14.2237
+     }
+    },
+    "z0": 50.1084,
+    "eps_eff": 3.12505,
+    "c": 1.17678e-10,
+    "l": 2.95473e-07
+   },
+   "fullwave": {
+    "mesh": {
+     "triangles": 1356,
+     "nodes": 702
+    },
+    "passes": 8,
+    "stop": "converged",
+    "certificate_error": 0.000811616,
+    "seconds": 6.325,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r": 8.75224,
+      "l": 3.08426e-07,
+      "g": 0.00129994,
+      "c": 1.20736e-10,
+      "alpha_db_m": 1.03729,
+      "alpha_c_db_m": 0.757986,
+      "alpha_d_db_m": 0.279304
+     },
+     "1e+09": {
+      "r": 27.4769,
+      "l": 2.99909e-07,
+      "g": 0.0129975,
+      "c": 1.17704e-10,
+      "alpha_db_m": 5.21336,
+      "alpha_c_db_m": 2.38497,
+      "alpha_d_db_m": 2.8284
+     },
+     "1e+10": {
+      "r": 86.8185,
+      "l": 2.97315e-07,
+      "g": 0.129868,
+      "c": 1.14757e-10,
+      "alpha_db_m": 36.115,
+      "alpha_c_db_m": 7.47519,
+      "alpha_d_db_m": 28.6398
+     },
+     "5e+09": {
+      "r": 61.3076,
+      "l": 2.97599e-07,
+      "g": 0.0649143,
+      "c": 1.15604e-10,
+      "alpha_db_m": 19.5513,
+      "alpha_c_db_m": 5.2952,
+      "alpha_d_db_m": 14.2561
+     }
+    },
+    "z0": 50.1085,
+    "eps_eff": 3.12636,
+    "c": 1.17704e-10,
+    "l": 2.95538e-07
+   }
+  },
+  "ms_thick": {
+   "quasistatic": {
+    "mesh": {
+     "nodes": 23115,
+     "nx": 115,
+     "ny": 201
+    },
+    "passes": 10,
+    "stop": "converged",
+    "certificate_error": 0.000989518,
+    "seconds": 9.447,
+    "warnings": [
+     "narrow-gap: Conductors 100 \u00b5m apart face each other across only 15 skin depths (6.61 \u00b5m): the quasi-static surface-impedance model can be inaccurate in this case. The full-wave solver models the current in the gap."
+    ],
+    "freqs": {
+     "1e+08": {
+      "r": 13.5343,
+      "l": 3.29485e-07,
+      "g": 0.00112763,
+      "c": 1.08735e-10,
+      "alpha_db_m": 1.33698,
+      "alpha_c_db_m": 1.07579,
+      "alpha_d_db_m": 0.2612
+     },
+     "1e+09": {
+      "r": 41.4235,
+      "l": 3.15706e-07,
+      "g": 0.0112795,
+      "c": 1.06168e-10,
+      "alpha_db_m": 5.97029,
+      "alpha_c_db_m": 3.32696,
+      "alpha_d_db_m": 2.64341
+     },
+     "1e+10": {
+      "r": 130.493,
+      "l": 3.11243e-07,
+      "g": 0.112226,
+      "c": 1.03532e-10,
+      "alpha_db_m": 37.0589,
+      "alpha_c_db_m": 10.426,
+      "alpha_d_db_m": 26.6334
+     },
+     "5e+09": {
+      "r": 92.3117,
+      "l": 3.12101e-07,
+      "g": 0.0562808,
+      "c": 1.04326e-10,
+      "alpha_db_m": 20.6985,
+      "alpha_c_db_m": 7.39317,
+      "alpha_d_db_m": 13.3056
+     }
+    },
+    "z0": 53.9636,
+    "eps_eff": 2.95006,
+    "c": 1.06168e-10,
+    "l": 3.09169e-07
+   },
+   "fullwave": {
+    "mesh": {
+     "triangles": 1415,
+     "nodes": 730
+    },
+    "passes": 7,
+    "stop": "converged",
+    "certificate_error": 0.00108821,
+    "seconds": 5.26,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r": 13.5384,
+      "l": 3.30223e-07,
+      "g": 0.00112954,
+      "c": 1.08804e-10,
+      "alpha_db_m": 1.33712,
+      "alpha_c_db_m": 1.07555,
+      "alpha_d_db_m": 0.261567
+     },
+     "1e+09": {
+      "r": 41.871,
+      "l": 3.16026e-07,
+      "g": 0.0112963,
+      "c": 1.06168e-10,
+      "alpha_db_m": 6.00959,
+      "alpha_c_db_m": 3.36143,
+      "alpha_d_db_m": 2.64816
+     },
+     "1e+10": {
+      "r": 132.195,
+      "l": 3.11696e-07,
+      "g": 0.112603,
+      "c": 1.0355e-10,
+      "alpha_db_m": 37.2941,
+      "alpha_c_db_m": 10.556,
+      "alpha_d_db_m": 26.7381
+     },
+     "5e+09": {
+      "r": 93.4099,
+      "l": 3.12408e-07,
+      "g": 0.0563903,
+      "c": 1.04329e-10,
+      "alpha_db_m": 20.8146,
+      "alpha_c_db_m": 7.47803,
+      "alpha_d_db_m": 13.3365
+     }
+    },
+    "z0": 53.9807,
+    "eps_eff": 2.9519,
+    "c": 1.06168e-10,
+    "l": 3.09364e-07
+   }
+  },
+  "ms_wide": {
+   "quasistatic": {
+    "mesh": {
+     "nodes": 71048,
+     "nx": 214,
+     "ny": 332
+    },
+    "passes": 13,
+    "stop": "converged",
+    "certificate_error": 0.000706614,
+    "seconds": 15.833,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r": 1.91996,
+      "l": 3.05612e-07,
+      "g": 0.00135721,
+      "c": 1.24483e-10,
+      "alpha_db_m": 0.460336,
+      "alpha_c_db_m": 0.169746,
+      "alpha_d_db_m": 0.290596
+     },
+     "1e+09": {
+      "r": 6.05316,
+      "l": 3.03549e-07,
+      "g": 0.0135681,
+      "c": 1.21313e-10,
+      "alpha_db_m": 3.47302,
+      "alpha_c_db_m": 0.53024,
+      "alpha_d_db_m": 2.94283
+     },
+     "1e+10": {
+      "r": 19.1089,
+      "l": 3.02892e-07,
+      "g": 0.134944,
+      "c": 1.18144e-10,
+      "alpha_db_m": 31.3119,
+      "alpha_c_db_m": 1.654,
+      "alpha_d_db_m": 29.6583
+     },
+     "5e+09": {
+      "r": 13.5146,
+      "l": 3.03018e-07,
+      "g": 0.0676819,
+      "c": 1.19098e-10,
+      "alpha_db_m": 15.9896,
+      "alpha_c_db_m": 1.17419,
+      "alpha_d_db_m": 14.8156
+     }
+    },
+    "z0": 49.9428,
+    "eps_eff": 3.29912,
+    "c": 1.21313e-10,
+    "l": 3.02588e-07
+   },
+   "fullwave": {
+    "mesh": {
+     "triangles": 818,
+     "nodes": 431
+    },
+    "passes": 6,
+    "stop": "converged",
+    "certificate_error": 0.00117722,
+    "seconds": 3.177,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r": 1.93415,
+      "l": 3.05681e-07,
+      "g": 0.00135915,
+      "c": 1.24553e-10,
+      "alpha_db_m": 0.461977,
+      "alpha_c_db_m": 0.171047,
+      "alpha_d_db_m": 0.290929
+     },
+     "1e+09": {
+      "r": 6.10666,
+      "l": 3.03665e-07,
+      "g": 0.0136043,
+      "c": 1.21412e-10,
+      "alpha_db_m": 3.48501,
+      "alpha_c_db_m": 0.535092,
+      "alpha_d_db_m": 2.94992
+     },
+     "1e+10": {
+      "r": 19.9262,
+      "l": 3.11541e-07,
+      "g": 0.142982,
+      "c": 1.19065e-10,
+      "alpha_db_m": 33.4541,
+      "alpha_c_db_m": 1.70815,
+      "alpha_d_db_m": 31.746
+     },
+     "5e+09": {
+      "r": 13.7812,
+      "l": 3.05177e-07,
+      "g": 0.0694122,
+      "c": 1.19735e-10,
+      "alpha_db_m": 16.4039,
+      "alpha_c_db_m": 1.19659,
+      "alpha_d_db_m": 15.2073
+     }
+    },
+    "z0": 49.9305,
+    "eps_eff": 3.30184,
+    "c": 1.21412e-10,
+    "l": 3.02686e-07
+   }
+  },
+  "ms_mask": {
+   "quasistatic": {
+    "mesh": {
+     "nodes": 61035,
+     "nx": 195,
+     "ny": 313
+    },
+    "passes": 12,
+    "stop": "converged",
+    "certificate_error": 0.000562933,
+    "seconds": 13.966,
+    "warnings": [
+     "narrow-gap: Conductors 100 \u00b5m apart face each other across only 15 skin depths (6.61 \u00b5m): the quasi-static surface-impedance model can be inaccurate in this case. The full-wave solver models the current in the gap."
+    ],
+    "freqs": {
+     "1e+08": {
+      "r": 13.4753,
+      "l": 3.29367e-07,
+      "g": 0.00152103,
+      "c": 1.27726e-10,
+      "alpha_db_m": 1.48751,
+      "alpha_c_db_m": 1.16247,
+      "alpha_d_db_m": 0.325059
+     },
+     "1e+09": {
+      "r": 41.6473,
+      "l": 3.15878e-07,
+      "g": 0.0152078,
+      "c": 1.24176e-10,
+      "alpha_db_m": 6.91729,
+      "alpha_c_db_m": 3.62121,
+      "alpha_d_db_m": 3.29617
+     },
+     "1e+10": {
+      "r": 131.204,
+      "l": 3.11391e-07,
+      "g": 0.151273,
+      "c": 1.20624e-10,
+      "alpha_db_m": 44.5935,
+      "alpha_c_db_m": 11.3277,
+      "alpha_d_db_m": 33.2664
+     },
+     "5e+09": {
+      "r": 92.8142,
+      "l": 3.12254e-07,
+      "g": 0.0758683,
+      "c": 1.21694e-10,
+      "alpha_db_m": 24.6475,
+      "alpha_c_db_m": 8.03713,
+      "alpha_d_db_m": 16.6107
+     }
+    },
+    "z0": 49.9085,
+    "eps_eff": 3.45196,
+    "c": 1.24176e-10,
+    "l": 3.09305e-07
+   },
+   "fullwave": {
+    "mesh": {
+     "triangles": 541,
+     "nodes": 292
+    },
+    "passes": 3,
+    "stop": "converged",
+    "certificate_error": 0.00110269,
+    "seconds": 2.543,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r": 13.5307,
+      "l": 3.30143e-07,
+      "g": 0.00152215,
+      "c": 1.27803e-10,
+      "alpha_db_m": 1.49177,
+      "alpha_c_db_m": 1.16662,
+      "alpha_d_db_m": 0.32515
+     },
+     "1e+09": {
+      "r": 41.8361,
+      "l": 3.15882e-07,
+      "g": 0.0152192,
+      "c": 1.24252e-10,
+      "alpha_db_m": 6.93613,
+      "alpha_c_db_m": 3.63898,
+      "alpha_d_db_m": 3.29715
+     },
+     "1e+10": {
+      "r": 132.105,
+      "l": 3.11491e-07,
+      "g": 0.151649,
+      "c": 1.20738e-10,
+      "alpha_db_m": 44.7466,
+      "alpha_c_db_m": 11.4099,
+      "alpha_d_db_m": 33.3367
+     },
+     "5e+09": {
+      "r": 93.3626,
+      "l": 3.12247e-07,
+      "g": 0.075958,
+      "c": 1.21778e-10,
+      "alpha_db_m": 24.7112,
+      "alpha_c_db_m": 8.08801,
+      "alpha_d_db_m": 16.6232
+     }
+    },
+    "z0": 49.8864,
+    "eps_eff": 3.45309,
+    "c": 1.24252e-10,
+    "l": 3.0922e-07
+   }
+  },
+  "sl_centred": {
+   "quasistatic": {
+    "mesh": {
+     "nodes": 10912,
+     "nx": 88,
+     "ny": 124
+    },
+    "passes": 8,
+    "stop": "converged",
+    "certificate_error": 0.00112295,
+    "seconds": 2.876,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r": 13.2648,
+      "l": 3.75147e-07,
+      "g": 0.00164316,
+      "c": 1.34747e-10,
+      "alpha_db_m": 1.46809,
+      "alpha_c_db_m": 1.10082,
+      "alpha_d_db_m": 0.36729
+     },
+     "1e+09": {
+      "r": 39.4717,
+      "l": 3.63118e-07,
+      "g": 0.0164223,
+      "c": 1.30909e-10,
+      "alpha_db_m": 7.01113,
+      "alpha_c_db_m": 3.28698,
+      "alpha_d_db_m": 3.72423
+     },
+     "1e+10": {
+      "r": 123.248,
+      "l": 3.58932e-07,
+      "g": 0.163282,
+      "c": 1.27071e-10,
+      "alpha_db_m": 47.758,
+      "alpha_c_db_m": 10.1749,
+      "alpha_d_db_m": 37.5837
+     },
+     "5e+09": {
+      "r": 87.2874,
+      "l": 3.5974e-07,
+      "g": 0.0819025,
+      "c": 1.28227e-10,
+      "alpha_db_m": 25.9967,
+      "alpha_c_db_m": 7.23009,
+      "alpha_d_db_m": 18.767
+     }
+    },
+    "z0": 52.2196,
+    "eps_eff": 4.2,
+    "c": 1.30909e-10,
+    "l": 3.56975e-07
+   },
+   "fullwave": {
+    "mesh": {
+     "triangles": 782,
+     "nodes": 435
+    },
+    "passes": 3,
+    "stop": "converged",
+    "certificate_error": 0.00127724,
+    "seconds": 2.771,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r": 13.6477,
+      "l": 3.76096e-07,
+      "g": 0.00164521,
+      "c": 1.3477e-10,
+      "alpha_db_m": 1.49917,
+      "alpha_c_db_m": 1.13149,
+      "alpha_d_db_m": 0.367682
+     },
+     "1e+09": {
+      "r": 41.823,
+      "l": 3.63528e-07,
+      "g": 0.0164428,
+      "c": 1.30931e-10,
+      "alpha_db_m": 7.20985,
+      "alpha_c_db_m": 3.48165,
+      "alpha_d_db_m": 3.7282
+     },
+     "1e+10": {
+      "r": 131.288,
+      "l": 3.59019e-07,
+      "g": 0.163486,
+      "c": 1.27093e-10,
+      "alpha_db_m": 48.4631,
+      "alpha_c_db_m": 10.8393,
+      "alpha_d_db_m": 37.6238
+     },
+     "5e+09": {
+      "r": 92.8887,
+      "l": 3.59885e-07,
+      "g": 0.0820046,
+      "c": 1.28248e-10,
+      "alpha_db_m": 26.4808,
+      "alpha_c_db_m": 7.69385,
+      "alpha_d_db_m": 18.787
+     }
+    },
+    "z0": 52.211,
+    "eps_eff": 4.2,
+    "c": 1.30931e-10,
+    "l": 3.56916e-07
+   }
+  },
+  "sl_offset": {
+   "quasistatic": {
+    "mesh": {
+     "nodes": 23625,
+     "nx": 125,
+     "ny": 189
+    },
+    "passes": 10,
+    "stop": "converged",
+    "certificate_error": 0.000858092,
+    "seconds": 4.332,
+    "warnings": [
+     "narrow-gap: Conductors 100 \u00b5m apart face each other across only 15 skin depths (6.61 \u00b5m): the quasi-static surface-impedance model can be inaccurate in this case. The full-wave solver models the current in the gap."
+    ],
+    "freqs": {
+     "1e+08": {
+      "r": 14.5228,
+      "l": 3.43668e-07,
+      "g": 0.00163148,
+      "c": 1.50364e-10,
+      "alpha_db_m": 1.6575,
+      "alpha_c_db_m": 1.32941,
+      "alpha_d_db_m": 0.32811
+     },
+     "1e+09": {
+      "r": 44.7842,
+      "l": 3.29577e-07,
+      "g": 0.0163089,
+      "c": 1.46523e-10,
+      "alpha_db_m": 7.46011,
+      "alpha_c_db_m": 4.13725,
+      "alpha_d_db_m": 3.32296
+     },
+     "1e+10": {
+      "r": 139.864,
+      "l": 3.24682e-07,
+      "g": 0.162185,
+      "c": 1.42745e-10,
+      "alpha_db_m": 46.3282,
+      "alpha_c_db_m": 12.8523,
+      "alpha_d_db_m": 33.4765
+     },
+     "5e+09": {
+      "r": 98.9537,
+      "l": 3.25602e-07,
+      "g": 0.0813471,
+      "c": 1.43892e-10,
+      "alpha_db_m": 25.8395,
+      "alpha_c_db_m": 9.1161,
+      "alpha_d_db_m": 16.7237
+     }
+    },
+    "z0": 46.9168,
+    "eps_eff": 4.24728,
+    "c": 1.46523e-10,
+    "l": 3.22524e-07
+   },
+   "fullwave": {
+    "mesh": {
+     "triangles": 615,
+     "nodes": 334
+    },
+    "passes": 3,
+    "stop": "converged",
+    "certificate_error": 0.00129157,
+    "seconds": 2.936,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r": 14.862,
+      "l": 3.45056e-07,
+      "g": 0.00163272,
+      "c": 1.50431e-10,
+      "alpha_db_m": 1.68672,
+      "alpha_c_db_m": 1.3585,
+      "alpha_d_db_m": 0.328222
+     },
+     "1e+09": {
+      "r": 45.6032,
+      "l": 3.29583e-07,
+      "g": 0.0163209,
+      "c": 1.46621e-10,
+      "alpha_db_m": 7.53785,
+      "alpha_c_db_m": 4.21454,
+      "alpha_d_db_m": 3.32332
+     },
+     "1e+10": {
+      "r": 143.669,
+      "l": 3.24712e-07,
+      "g": 0.162195,
+      "c": 1.42801e-10,
+      "alpha_db_m": 46.6735,
+      "alpha_c_db_m": 13.2046,
+      "alpha_d_db_m": 33.469
+     },
+     "5e+09": {
+      "r": 101.546,
+      "l": 3.25605e-07,
+      "g": 0.081395,
+      "c": 1.43956e-10,
+      "alpha_db_m": 26.0844,
+      "alpha_c_db_m": 9.35745,
+      "alpha_d_db_m": 16.727
+     }
+    },
+    "z0": 46.8878,
+    "eps_eff": 4.24768,
+    "c": 1.46621e-10,
+    "l": 3.22341e-07
+   }
+  },
+  "ms_pair": {
+   "quasistatic": {
+    "mesh": {
+     "nodes": 53040,
+     "nx": 204,
+     "ny": 260
+    },
+    "passes": 16,
+    "stop": "iterations",
+    "certificate_error": 0.00121998,
+    "seconds": 53.376,
+    "warnings": [
+     "narrow-gap: Conductors 100 \u00b5m apart face each other across only 15 skin depths (6.61 \u00b5m): the quasi-static surface-impedance model can be inaccurate in this case. The full-wave solver models the current in the gap."
+    ],
+    "freqs": {
+     "1e+08": {
+      "r11": 13.4502,
+      "r12": 1.81613,
+      "r_even": 15.2664,
+      "r_odd": 11.6341,
+      "alpha_even_db_m": 1.37664,
+      "alpha_odd_db_m": 1.29259
+     },
+     "1e+09": {
+      "r11": 41.5524,
+      "r12": 5.81876,
+      "r_even": 47.3712,
+      "r_odd": 35.7337,
+      "alpha_even_db_m": 6.29441,
+      "alpha_odd_db_m": 5.64312
+     },
+     "1e+10": {
+      "r11": 130.905,
+      "r12": 18.4182,
+      "r_even": 149.323,
+      "r_odd": 112.487,
+      "alpha_even_db_m": 39.682,
+      "alpha_odd_db_m": 33.9718
+     },
+     "5e+09": {
+      "r11": 92.6037,
+      "r12": 13.0219,
+      "r_even": 105.626,
+      "r_odd": 79.5819,
+      "alpha_even_db_m": 22.0697,
+      "alpha_odd_db_m": 19.1375
+     }
+    },
+    "z_even": 60.032,
+    "z_odd": 46.9718,
+    "k_l": 0.172344,
+    "k_c": 0.0711295
+   },
+   "fullwave": {
+    "mesh": {
+     "triangles": 2132,
+     "nodes": 1094
+    },
+    "passes": 7,
+    "stop": "converged",
+    "certificate_error": 0.000929345,
+    "seconds": 15.883,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r11": 13.713,
+      "r12": 1.63715,
+      "r_even": 15.3501,
+      "r_odd": 12.0758,
+      "alpha_even_db_m": 1.38135,
+      "alpha_odd_db_m": 1.33028
+     },
+     "1e+09": {
+      "r11": 42.4701,
+      "r12": 5.29228,
+      "r_even": 47.7624,
+      "r_odd": 37.1778,
+      "alpha_even_db_m": 6.32323,
+      "alpha_odd_db_m": 5.77578
+     },
+     "1e+10": {
+      "r11": 134.172,
+      "r12": 16.8805,
+      "r_even": 151.052,
+      "r_odd": 117.291,
+      "alpha_even_db_m": 39.9119,
+      "alpha_odd_db_m": 34.468
+     },
+     "5e+09": {
+      "r11": 94.8098,
+      "r12": 11.8978,
+      "r_even": 106.708,
+      "r_odd": 82.9119,
+      "alpha_even_db_m": 22.1674,
+      "alpha_odd_db_m": 19.4567
+     }
+    },
+    "z_even": 60.0637,
+    "z_odd": 46.9919,
+    "k_l": 0.172444,
+    "k_c": 0.071126
+   }
+  },
+  "sl_pair": {
+   "quasistatic": {
+    "mesh": {
+     "nodes": 21708,
+     "nx": 134,
+     "ny": 162
+    },
+    "passes": 13,
+    "stop": "converged",
+    "certificate_error": 0.00130372,
+    "seconds": 12.747,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r11": 16.3216,
+      "r12": 0.716932,
+      "r_even": 17.0385,
+      "r_odd": 15.6047,
+      "alpha_even_db_m": 1.71513,
+      "alpha_odd_db_m": 1.87058
+     },
+     "1e+09": {
+      "r11": 48.2754,
+      "r12": 2.02862,
+      "r_even": 50.304,
+      "r_odd": 46.2467,
+      "alpha_even_db_m": 7.73142,
+      "alpha_odd_db_m": 8.21965
+     },
+     "1e+10": {
+      "r11": 150.618,
+      "r12": 6.3403,
+      "r_even": 156.959,
+      "r_odd": 144.278,
+      "alpha_even_db_m": 50.0019,
+      "alpha_odd_db_m": 51.5125
+     },
+     "5e+09": {
+      "r11": 106.681,
+      "r12": 4.48879,
+      "r_even": 111.17,
+      "r_odd": 102.192,
+      "alpha_even_db_m": 27.5874,
+      "alpha_odd_db_m": 28.6628
+     }
+    },
+    "z_even": 54.5016,
+    "z_odd": 44.5896,
+    "k_l": 0.100029,
+    "k_c": 0.100029
+   },
+   "fullwave": {
+    "mesh": {
+     "triangles": 1326,
+     "nodes": 704
+    },
+    "passes": 4,
+    "stop": "converged",
+    "certificate_error": 0.000958331,
+    "seconds": 6.784,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r11": 16.6506,
+      "r12": 0.601483,
+      "r_even": 17.2521,
+      "r_odd": 16.0491,
+      "alpha_even_db_m": 1.7302,
+      "alpha_odd_db_m": 1.91022
+     },
+     "1e+09": {
+      "r11": 50.6384,
+      "r12": 1.89759,
+      "r_even": 52.5359,
+      "r_odd": 48.7408,
+      "alpha_even_db_m": 7.90883,
+      "alpha_odd_db_m": 8.46106
+     },
+     "1e+10": {
+      "r11": 158.626,
+      "r12": 5.89263,
+      "r_even": 164.518,
+      "r_odd": 152.733,
+      "alpha_even_db_m": 50.6238,
+      "alpha_odd_db_m": 52.3654
+     },
+     "5e+09": {
+      "r11": 112.269,
+      "r12": 4.17786,
+      "r_even": 116.447,
+      "r_odd": 108.091,
+      "alpha_even_db_m": 28.0161,
+      "alpha_odd_db_m": 29.2491
+     }
+    },
+    "z_even": 54.519,
+    "z_odd": 44.6137,
+    "k_l": 0.0999188,
+    "k_c": 0.0999188
+   }
+  },
+  "ms_mask_conformal": {
+   "quasistatic": {
+    "mesh": {
+     "nodes": 62648,
+     "nx": 191,
+     "ny": 328
+    },
+    "passes": 11,
+    "stop": "converged",
+    "certificate_error": 0.00057133,
+    "seconds": 13.16,
+    "warnings": [
+     "narrow-gap: Conductors 100 \u00b5m apart face each other across only 15 skin depths (6.61 \u00b5m): the quasi-static surface-impedance model can be inaccurate in this case. The full-wave solver models the current in the gap."
+    ],
+    "freqs": {
+     "1e+08": {
+      "r": 13.4752,
+      "l": 3.29365e-07,
+      "g": 0.00136822,
+      "c": 1.21151e-10,
+      "alpha_db_m": 1.43182,
+      "alpha_c_db_m": 1.1316,
+      "alpha_d_db_m": 0.300232
+     },
+     "1e+09": {
+      "r": 41.6466,
+      "l": 3.15876e-07,
+      "g": 0.0136884,
+      "c": 1.17956e-10,
+      "alpha_db_m": 6.57149,
+      "alpha_c_db_m": 3.5275,
+      "alpha_d_db_m": 3.04407
+     },
+     "1e+10": {
+      "r": 131.27,
+      "l": 3.1139e-07,
+      "g": 0.136249,
+      "c": 1.14758e-10,
+      "alpha_db_m": 41.7669,
+      "alpha_c_db_m": 11.0486,
+      "alpha_d_db_m": 30.7188
+     },
+     "5e+09": {
+      "r": 92.0368,
+      "l": 3.12139e-07,
+      "g": 0.0683204,
+      "c": 1.1576e-10,
+      "alpha_db_m": 23.1047,
+      "alpha_c_db_m": 7.77039,
+      "alpha_d_db_m": 15.3346
+     }
+    },
+    "z0": 51.2073,
+    "eps_eff": 3.27904,
+    "c": 1.17956e-10,
+    "l": 3.09303e-07
+   },
+   "fullwave": {
+    "mesh": {
+     "triangles": 547,
+     "nodes": 295
+    },
+    "passes": 3,
+    "stop": "converged",
+    "certificate_error": 0.00122287,
+    "seconds": 2.586,
+    "warnings": [],
+    "freqs": {
+     "1e+08": {
+      "r": 13.529,
+      "l": 3.30137e-07,
+      "g": 0.00136933,
+      "c": 1.21226e-10,
+      "alpha_db_m": 1.43584,
+      "alpha_c_db_m": 1.13551,
+      "alpha_d_db_m": 0.300333
+     },
+     "1e+09": {
+      "r": 41.8327,
+      "l": 3.15868e-07,
+      "g": 0.0136997,
+      "c": 1.1803e-10,
+      "alpha_db_m": 6.58979,
+      "alpha_c_db_m": 3.54466,
+      "alpha_d_db_m": 3.04513
+     },
+     "1e+10": {
+      "r": 132.084,
+      "l": 3.11452e-07,
+      "g": 0.136625,
+      "c": 1.14877e-10,
+      "alpha_db_m": 41.9114,
+      "alpha_c_db_m": 11.1225,
+      "alpha_d_db_m": 30.7889
+     },
+     "5e+09": {
+      "r": 93.3431,
+      "l": 3.12228e-07,
+      "g": 0.0684085,
+      "c": 1.15805e-10,
+      "alpha_db_m": 23.2334,
+      "alpha_c_db_m": 7.8816,
+      "alpha_d_db_m": 15.3518
+     }
+    },
+    "z0": 51.1834,
+    "eps_eff": 3.28006,
+    "c": 1.1803e-10,
+    "l": 3.09208e-07
+   }
+  }
+ }
+}

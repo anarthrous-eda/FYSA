@@ -8,10 +8,28 @@ The references are exact results and published formulas, and one
 measurement: a microstrip on FR-4 measured to 14 GHz (see *Measured
 microstrip* below, where FYSA is within the stated bands to 5 GHz and falls
 short above). That is the only comparison with hardware. FYSA has not been
-compared with a commercial or full-wave solver.
+compared with a commercial solver.
 
 Where two sets of S-parameters are compared, the result is stated as one
 number with a pass band: see *S-parameter comparisons* below.
+
+FYSA has been compared with three free solvers by other authors (js-2d-fields
+and MMTL in 2D, openEMS in 3D); the numbers, how far each reference is itself
+settled, and every gap found are in
+[FYSA against independent field solvers](validation-crosscheck.md), with the
+effort the 3D solver took in [openEMS trial](3d-solver-trial.md). In short
+(regenerate with `scripts/crosscheck_2d.py` and `scripts/crosscheck_3d.py`):
+
+| What | FYSA against the reference | Reference settled to |
+|---|---|---|
+| Z0 of microstrip, stripline and pairs | within 0.4 % of js-2d-fields, 0.6 % of MMTL | 0.1 to 0.7 % |
+| Effective Dk | -0.6 to +1.1 % | 1.7 % between the references |
+| Resistance, 1 to 10 GHz | within 2.3 %; offset stripline +6.8 % | up to 6 % between the reference's two solvers |
+| Dielectric conductance G as the simulations use it | +12 to +18 % on microstrip and unlike-ply stripline | 0.1 % |
+| Soldermask drawn flat against a mask that follows the copper | Z0 -2.9 %, effective Dk +4.7 % | 0.1 % |
+| Through via, effective impedance | 40.1 against 56.5 ohm (FYSA 28 % low); 35.2 against 65.0 ohm with no ground via | 3 % (three meshes) |
+| Via stub null | 26.0 against 20.2 to 20.8 GHz (FYSA 25 to 29 % high) | 3 % (three meshes) |
+| Trace over a 1 mm x 8 mm slot in its plane | FYSA no effect; openEMS S21 -1.5 dB at 5 GHz, -5.5 dB at 10 GHz | 0.02 dB (three meshes) |
 
 ## 2D field solver (`fysa/solver2d`)
 
@@ -681,8 +699,9 @@ was the only model before.
   planes and a ground via 3 mm away reads D = 6 mm; with nothing nearby the
   assumed antipad is used (`test_via_antipad_is_measured_from_the_planes`,
   `test_via_falls_back_to_the_return_via_then_to_the_assumed_antipad`).
-- **Not checked against a 3D solver or a measurement.** The coaxial form is
-  a reduced model. The antipad it uses is now the board's own rather than a
+- **Not checked against a measurement.** One via has been compared with a 3D
+  solver ([cross-check](validation-crosscheck.md#via_through)): the coaxial
+  form came out 28 % low there. The coaxial form is a reduced model. The antipad it uses is now the board's own rather than a
   guess, which is the improvement; the model itself is unchanged, and a
   via's impedance should be read as an estimate (the same order as the
   ±25 % a coaxial fallback shows against 3D results in published
