@@ -11,10 +11,10 @@ user typed, a cross-section, RLGC values or a Touchstone file.
   (:mod:`fysa.sim.loss`).
 * **rlgc** - L, C (and mutual terms for a pair), DC and skin resistance, a
   loss tangent: the W-element form.
-* **via** - the board model of a barrel or open stub, from its drill,
-  plane clearance and surrounding dielectric.
 * **touchstone** - an S-parameter file, with its ports mapped to the
   line's ends.
+
+A **via** block is a line too: its barrel (:func:`via_line`).
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ import numpy as np
 from fysa.sim import loss as lossmod
 from fysa.sim import netparams
 from fysa.sim.circuit import FreqFn
+from fysa.sim.netgraph import barrel_z0
 from fysa.sim.touchstone import Network, read_touchstone
 from fysa.solver2d.fem import CrossSection
 from fysa.solver2d.lines import LineParams, solve_lines
@@ -162,25 +163,6 @@ def stackup_line(b: Block) -> LineModel:
                      impedance=imp, section=lp)
 
 
-def via_line(b: Block) -> LineModel:
-    """Lossless barrel model shared with the board, one uncoupled barrel per leg."""
-    from fysa.sim.netgraph import barrel_z0
-    drill, antipad, er = float(b.p("drill_mm")), float(b.p("antipad_mm")), float(b.p("er"))
-    if drill <= 0 or antipad <= drill or er < 1:
-        raise ValueError(f"{b.id}: need a positive drill, larger antipad and Dk of at least 1")
-    z0 = barrel_z0(drill, antipad, er)
-    n = 2 if b.is_diff else 1
-    v = C_LIGHT / math.sqrt(er)
-    length = b.si("length_mm")
-    delay = length / v
-    summary = f"Via Z0 {z0:.1f} ohm" + (" per leg" if n == 2 else "")
-    if b.origin.get("geometry", {}).get("stub") and length > 0:
-        summary += f", open stub resonance {v / (4 * length) / 1e9:.3g} GHz"
-    summary += f", {delay * 1e12:.3g} ps"
-    return LineModel(n, length, np.eye(n) * z0 / v, np.eye(n) / (z0 * v), summary=summary,
-                     delay_s=delay, impedance=z0)
-
-
 def rlgc_line(b: Block) -> LineModel:
     l_, c_ = b.si("l_nh_per_mm"), b.si("c_pf_per_mm")
     if b.is_diff:
@@ -294,12 +276,34 @@ def line_model(b: Block, resolve) -> LineModel:
         return stackup_line(b)
     if d == "rlgc":
         return rlgc_line(b)
-    if d == "via":
-        return via_line(b)
     path = resolve(b.p("sparam_file"))
     if path is None or not path.exists():
         raise ValueError(f"{b.id}: Touchstone file not found")
     return touchstone_line(b, path)
+
+
+# --- vias ---------------------------------------------------------------------------------
+
+def via_line(b: Block) -> LineModel:
+    """A via block's barrel between its two layers: the coaxial line board
+    mode uses (:func:`fysa.sim.netgraph.barrel_z0`), lossless; a pair is two
+    of them, uncoupled. Its stubs are more of the same line."""
+    er = max(float(b.p("er")), 1.0)
+    if b.p("definition") == "geometry":
+        z0 = barrel_z0(float(b.p("drill_mm")), float(b.p("antipad_mm")), er)
+    else:
+        z0 = max(float(b.p("z0_ohm")), 1e-3)
+    n = 2 if b.is_diff else 1
+    v = C_LIGHT / math.sqrt(er)
+    length = b.si("length_mm")
+    delay = length / v
+    summary = f"Z0 {z0:.1f} ohm" + (" per leg" if n == 2 else "")
+    stub = max(b.si("stub_a_mm"), b.si("stub_b_mm"))
+    if stub > 0:
+        summary += f", stub resonance {v / (4 * stub) / 1e9:.3g} GHz"
+    summary += f", {delay * 1e12:.3g} ps"
+    return LineModel(n, length, np.eye(n) * z0 / v, np.eye(n) / (z0 * v), summary=summary,
+                     delay_s=delay, impedance=z0)
 
 
 # --- coupled lines (crosstalk) ------------------------------------------------------------

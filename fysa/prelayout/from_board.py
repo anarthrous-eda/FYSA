@@ -10,8 +10,9 @@ and each piece becomes a block:
   the dielectric around it - the same numbers board mode uses. Consecutive
   sections of one layer and width with nothing attached between them are
   merged;
-* a via is its barrel (a simple line of its impedance and Dk); a stub past
-  the last used layer is left open at its far end;
+* a via is a **via** block with its hole, antipad, Dk and stubs (one block
+  per section where it joins more than two layers); a via used on one layer
+  only is a line left open at its far end;
 * a coupled stretch (of a differential pair, or of an aggressor beside the
   signal) is a **coupled-lines** block with the stretch's L and C matrices;
   where several aggressors run beside it together, the **bundle** of three
@@ -78,6 +79,7 @@ class _Builder:
         self._supplies: dict[str, str | None] = {}
         self.selected: frozenset[SegmentKey] = frozenset()
         self.split_all = False
+        self.pads = False
         self._ids: set[str] = set()
         self._next_suffix: dict[str, int] = {}
 
@@ -137,24 +139,52 @@ class _Builder:
                 "r_ohm_per_mm": round(rdc * 1e-3, 7), "rs_ohm_per_mm": round(rs * 1e-3, 7),
                 "tand": round(df if self.s.losses else 0.0, 5)}
 
-    def add_line(self, p: LinePiece) -> None:
+    def add_line(self, p: LinePiece, *, pad_stub: bool = False) -> None:
         name = self.layer_name(p.layer_id)
         params = self.rlgc_params(p.layer_id, p.width_mm)
         params["length_mm"] = round(p.length_mm, 4)
-        b = self.topo.add_block("tline", params=params,
-                                block_id=self.unique(f"T_{name}"))
+        label = f"T_{name}"
+        if p.pad:
+            label = f"PAD_{p.pad}" + ("_STUB" if pad_stub else "")
+        b = self.topo.add_block("tline", params=params, block_id=self.unique(label))
         self.record_line(b, p)
+        if p.pad:
+            b.origin.update(pad=p.pad, stub=pad_stub, trace_width_mm=p.trace_width_mm)
+            part, _, pin = p.pad.rpartition(".")
+            if part and pin:
+                b.origin.update(pins=[[part, pin]], part=part)
         self.attach(p.a, f"{b.id}.a")
         self.attach(p.b, f"{b.id}.b")
 
-    def add_barrel(self, p: BarrelPiece) -> None:
-        b = self.topo.add_block("tline", params={
-            "definition": "simple", "z0_ohm": round(p.z0, 3), "eps_eff": round(p.dk, 3),
-            "length_mm": round(p.length_mm, 4)}, block_id=self.unique("VIA_STUB" if p.stub
-                                                                     else "VIA"))
-        self.record_line(b, p)
-        self.attach(p.a, f"{b.id}.a")
-        self.attach(p.b, f"{b.id}.b")
+    def add_barrels(self, barrels: list[BarrelPiece]) -> None:
+        """Each section of a via between two used layers as a via block, with
+        the via's stubs on the sections they hang from."""
+        stubs = [p for p in barrels if p.stub]
+        for p in barrels:
+            if p.stub:
+                continue
+            params = {"length_mm": p.length_mm, "er": p.dk,
+                      "drill_mm": p.drill_mm, "antipad_mm": p.antipad_mm}
+            if p.antipad_mm <= p.drill_mm or p.drill_mm <= 0:
+                params = {"definition": "impedance", "z0_ohm": p.z0,
+                          "length_mm": params["length_mm"], "er": params["er"]}
+            for end, node in (("a", p.a), ("b", p.b)):
+                stub = next((q for q in stubs if q.via == p.via and node in (q.a, q.b)), None)
+                if stub is not None:
+                    stubs.remove(stub)
+                    params[f"stub_{end}_mm"] = stub.length_mm
+            b = self.topo.add_block("via", params=params, block_id=self.unique("VIA"))
+            self.record_line(b, p)
+            self.attach(p.a, f"{b.id}.a")
+            self.attach(p.b, f"{b.id}.b")
+        # A via used on one layer only is all stub.
+        for p in stubs:
+            b = self.topo.add_block("tline", params={
+                "definition": "simple", "z0_ohm": round(p.z0, 3), "eps_eff": round(p.dk, 3),
+                "length_mm": round(p.length_mm, 4)}, block_id=self.unique("VIA_STUB"))
+            self.record_line(b, p)
+            self.attach(p.a, f"{b.id}.a")
+            self.attach(p.b, f"{b.id}.b")
 
     def add_coupled(self, p: CoupledPiece) -> None:
         st = self.board.stackup
@@ -409,9 +439,14 @@ def net_topology(board, project, net: str, *, settings: SimSettings | None = Non
 
 
 def _builder(board, project, settings, models) -> _Builder:
-    return _Builder(board, project,
-                    settings or SimSettings.from_dict(project.sim_settings if project else None),
-                    models or ModelSet.from_dict(project.models if project else None))
+    bld = _Builder(board, project,
+                   settings or SimSettings.from_dict(project.sim_settings if project else None),
+                   models or ModelSet.from_dict(project.models if project else None))
+    # Existing saved projects without a pad preference retain the original
+    # What-if transfer. Board Accurate SI passes its resolved settings.
+    bld.pads = settings.pads if settings is not None else bool(
+        project and project.sim_settings.get("pads", False))
+    return bld
 
 
 def topology_from_selection(board, project, nets: Sequence[str], *,
@@ -420,7 +455,7 @@ def topology_from_selection(board, project, nets: Sequence[str], *,
                             aggressors: int = 0, split_all: bool = False,
                             source_ohm: float = 50.0, load_ohm: float = 50.0,
                             settings: SimSettings | None = None, models: ModelSet | None = None,
-                            xnets=None) -> Topology:
+                            xnets=None, pads: bool | None = None) -> Topology:
     """Convert Board selections into an independent editable circuit.
 
     Whole channels include their extended nets, loads and the coupling
@@ -435,6 +470,8 @@ def topology_from_selection(board, project, nets: Sequence[str], *,
     bld = _builder(board, project, settings, models)
     bld.selected = frozenset((r.net, r.layer_id, r.run, r.index) for r in segments)
     bld.split_all = split_all
+    if pads is not None:
+        bld.pads = pads
     if scope == "whole":
         return _whole(bld, nets, xnets, pairs, aggressors)[0]
     if scope not in ("path", "segments"):
@@ -491,7 +528,8 @@ def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str
     nets = [n for sx in signals.values() for n in sx.nets]
     stretches = [st for pr in coupled for st in pr.stretches]
     g = build_graph(board, nets, stretches, agg_stretches=between, bundle=len(signals) > 2,
-                    track_origin=True, split_segments=bld.selected, split_all=bld.split_all)
+                    track_origin=True, split_segments=bld.selected, split_all=bld.split_all,
+                    pads=bld.pads, measure_vias=s.via_measured)
     title = "/".join(paired[main]) if main in paired else main
     if len(chosen) > (2 if main in paired else 1):
         title = ", ".join(chosen)
@@ -652,7 +690,7 @@ def _cut(bld: _Builder, name: str, xnets, scope: str, pins: Sequence[Pin],
         if net not in signal.nets or any(s.net != net for s in segments):
             raise ValueError("Pick a connected run of segments of one net.")
         g = build_graph(board, [net], track_origin=True, split_segments=bld.selected,
-                        isolated=True)
+                        isolated=True, measure_vias=bld.s.via_measured)
         _check_selection(g, bld.selected)
         first = segments[0]
         start, end = isolate_segments(g, bld.selected,
@@ -666,8 +704,10 @@ def _cut(bld: _Builder, name: str, xnets, scope: str, pins: Sequence[Pin],
         if len(pins) != 2 or pins[0] == pins[1]:
             raise ValueError("Choose two different pins of the signal.")
         g = build_graph(board, signal.nets, track_origin=True, split_all=bld.split_all,
-                        split_segments=bld.selected, join_unrouted=False)
+                        split_segments=bld.selected, join_unrouted=False, pads=bld.pads,
+                        measure_vias=bld.s.via_measured)
         start, end, parts = pin_path(board, g, signal, pins[0], pins[1])
+        g.pad_stubs.clear()  # As with open via stubs, these lie outside the path.
         desc = f"{name} {'.'.join(pins[0])} to {'.'.join(pins[1])}"
         bld.notes.append("Shortest routed path only. Branches, shunts, stubs and neighbours "
                          "outside the path are omitted.")
@@ -708,8 +748,9 @@ def _cut(bld: _Builder, name: str, xnets, scope: str, pins: Sequence[Pin],
 def _build_pieces(bld: _Builder, g) -> None:
     for p in (g.lines if bld.split_all else _merged_lines(g, bld.selected)):
         bld.add_line(p)
-    for p in g.barrels:
-        bld.add_barrel(p)
+    for p in g.pad_stubs:
+        bld.add_line(p, pad_stub=True)
+    bld.add_barrels(g.barrels)
     for p in g.coupled:
         bld.add_coupled(p)
     for p in g.bundles:
@@ -734,9 +775,9 @@ def _merged_lines(g, selected: frozenset[SegmentKey] = frozenset()) -> list[Line
         ends[p.b].append(i)
     busy = set(g.pins.values())
     for line in g.lines:
-        if not selected.isdisjoint(line.segments):
+        if line.pad or not selected.isdisjoint(line.segments):
             busy.update((line.a, line.b))
-    for p in [*g.barrels, *g.coupled, *g.bundles]:
+    for p in [*g.barrels, *g.coupled, *g.bundles, *g.pad_stubs]:
         for nd in (getattr(p, "a", None), getattr(p, "b", None),
                    *getattr(p, "near", ()), *getattr(p, "far", ())):
             if nd:

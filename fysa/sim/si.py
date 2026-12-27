@@ -323,7 +323,7 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
                                       overshoot_unclamped=raw_over))
     first = next((p for p in g.lines if drv_node in (p.a, p.b)), None) or (
         g.lines[0] if g.lines else None)
-    z0 = trace_impedance(board.stackup, first.layer_id, first.width_mm).z0 if first else 50.0
+    z0 = trace_impedance(board.stackup, first.layer_id, first.trace_width_mm).z0 if first else 50.0
     length = sum(p.length_mm for p in g.lines) + sum(p.length_mm for p in g.coupled)
     out = NetSI(net=net, nets=tuple(x.nets), driver=f"{drv[0]}.{drv[1]}",
                 driver_model=m.describe() if m else "", z0=z0, length_mm=length,

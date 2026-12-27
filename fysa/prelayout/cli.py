@@ -56,6 +56,8 @@ def add_parser(sub) -> None:
                          "aggressors on coupled lines (default 0)")
     sp.add_argument("--split-all", action="store_true",
                     help="Keep each source track or arc individually editable")
+    sp.add_argument("--pads", action="store_true", default=None,
+                    help="Include surface pad widths and open pad stubs")
     sp.add_argument("--force", action="store_true", help="Overwrite an existing file")
     sp = ws.add_parser("ibis", help="List an IBIS file's models (indexes a large file once)")
     sp.add_argument("file", type=Path)
@@ -211,7 +213,8 @@ def _from_board(args) -> int:
     try:
         pairs = [(args.pair[0], args.pair[1])] if args.pair else []
         topo = topology_from_selection(board, project, args.pair or args.net, pairs=pairs,
-                                       aggressors=args.aggressors, split_all=args.split_all)
+                                       aggressors=args.aggressors, split_all=args.split_all,
+                                       pads=args.pads)
         topo.keep_board_reference(board.routing_key)
     except (ValueError, KeyError) as e:
         print(f"FYSA: {str(e).strip(chr(39))}", file=sys.stderr)

@@ -1,7 +1,7 @@
 """Physical dimensions carried by the board's electrical line models.
 
-The initial definition stays RLGC (or the via's extracted impedance). Choosing
-stackup or via in the inspector re-solves the editable copy. The snapshot is
+The initial line definition stays RLGC. Choosing stackup in the inspector
+re-solves the editable copy. Vias use the board's barrel model. The snapshot is
 self-contained so this also works after closing the board or saving a .whatif.
 """
 from __future__ import annotations
@@ -57,8 +57,6 @@ def attach_geometry(b: Block, board, piece, settings) -> None:
         geo.update(kind="via", stub=piece.stub, antipad_source=piece.antipad_source)
         if piece.drill_mm <= 0 or piece.antipad_mm <= piece.drill_mm:
             geo["warning"] = "Via diameter or clearance unavailable. Using extracted impedance."
-            return
-        b.params.update(drill_mm=piece.drill_mm, antipad_mm=piece.antipad_mm, er=piece.dk)
         return
     geo["kind"] = "trace"
     if isinstance(piece, LinePiece):

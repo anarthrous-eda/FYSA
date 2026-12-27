@@ -1,6 +1,8 @@
 """A net's impedance along its routed path, and its TDR.
 
 * **Path profile.** The route from the transmitter pin to the receiver pin
+  (on a net that ends at a series part, to or from that part's pad:
+  :func:`path_pins`)
   is the shortest-delay path through the net's graph
   (:mod:`fysa.sim.netgraph`); each piece on it is a section with its own
   impedance: a trace's Z0 from the field solver for its layer and width, a
@@ -18,8 +20,8 @@
   through it, and the rise time blurs anything shorter than the edge.
 
 The model is FYSA's quasi-static lines with losses and coaxial via barrels,
-not a 3D solution: pads, via pads and plane cut-outs show only as far as
-those models carry them.
+not a 3D solution. A surface pad is a stretch of line as wide as the pad
+(:mod:`fysa.sim.netgraph`); via pads and plane cut-outs are not in it.
 """
 from __future__ import annotations
 
@@ -49,6 +51,7 @@ F_MAX_HZ = 40e9
 LINE = "trace"
 COUPLED = "coupled"
 VIA = "via"
+PAD = "pad"
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,10 @@ class PathSection:
     delay_s: float
     #: The section's polyline on the board, start to end.
     path: tuple[tuple[float, float], ...]
+    #: Inside a pad (``kind`` PAD, ``width_mm`` the pad's): the trace's own
+    #: width, and which pad.
+    trace_width_mm: float = 0.0
+    pad: str = ""
 
     @property
     def end_mm(self) -> float:
@@ -98,7 +105,14 @@ class PathProfile:
 
     @property
     def z_range(self) -> tuple[float, float] | None:
-        z = [s.z for s in self.sections if s.kind != VIA]
+        """Lowest and highest impedance of the trace itself."""
+        z = [s.z for s in self.sections if s.kind not in (VIA, PAD)]
+        return (min(z), max(z)) if z else None
+
+    @property
+    def pad_range(self) -> tuple[float, float] | None:
+        """Lowest and highest impedance inside a pad."""
+        z = [s.z for s in self.sections if s.kind == PAD]
         return (min(z), max(z)) if z else None
 
     @property
@@ -167,8 +181,8 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
             continue
         z0, d = line(p.layer_id, p.width_mm)
         link(p.a, p.b, p.length_mm * d,
-             (LINE, names.get(p.layer_id, str(p.layer_id)), p.layer_id, p.width_mm,
-              p.length_mm, z0, None, p.path))
+             (PAD if p.pad else LINE, names.get(p.layer_id, str(p.layer_id)), p.layer_id,
+              p.width_mm, p.length_mm, z0, None, p.path, p.trace_width_mm, p.pad))
     for p in g.coupled:
         for i in (0, 1):
             if p.nets[i] != leg:
@@ -178,7 +192,7 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
             z_odd = z0 * math.sqrt(max(1.0 - p.k_l, 1e-6) / (1.0 + p.k_c))
             link(p.near[i], p.far[i], p.length_mm * d,
                  (COUPLED, names.get(p.layers[i], str(p.layers[i])), p.layers[i],
-                  p.widths_mm[i], p.length_mm, z0, z_odd, ()))
+                  p.widths_mm[i], p.length_mm, z0, z_odd, (), p.widths_mm[i], ""))
     for b in g.bundles:
         for i, n in enumerate(b.nets):
             if n != leg:
@@ -186,13 +200,59 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
             z0, d = line(b.layers[i], b.widths_mm[i])
             link(b.near[i], b.far[i], b.length_mm * d,
                  (LINE, names.get(b.layers[i], str(b.layers[i])), b.layers[i],
-                  b.widths_mm[i], b.length_mm, z0, None, ()))
+                  b.widths_mm[i], b.length_mm, z0, None, (), b.widths_mm[i], ""))
     for p in g.barrels:
         if p.net != leg or p.stub:
             continue
         link(p.a, p.b, p.length_mm * 1e-3 * math.sqrt(p.dk) / C0,
-             (VIA, "via", None, 0.0, p.length_mm, p.z0, None, ()))
+             (VIA, "via", None, 0.0, p.length_mm, p.z0, None, (), 0.0, ""))
     return adj
+
+
+def reach(adj: dict, start: str) -> dict[str, float]:
+    """Delay from *start* to every node its copper reaches."""
+    dist = {start: 0.0}
+    q = [(0.0, start)]
+    while q:
+        d, u = heapq.heappop(q)
+        if d > dist[u]:
+            continue
+        for v, w, _info in adj.get(u, ()):
+            if d + w < dist.get(v, math.inf):
+                dist[v] = d + w
+                heapq.heappush(q, (d + w, v))
+    return dist
+
+
+def path_pins(board, project, net: str, models: ModelSet,
+              pins: dict[tuple[str, str], str], adj: dict
+              ) -> tuple[tuple[str, str], tuple[str, str]] | None:
+    """The pins *net*'s path runs between: its transmitter and receiver
+    when it has both. A net that ends at a series part has one active part
+    or none, and its path then runs to the pin furthest along the trace,
+    the part's pad. *pins* are the net's routed pins with their nodes.
+    ``None`` when no trace joins two pins."""
+    from fysa.sim.channel import _ends
+    tx, rx = _ends(board, project, [net], models)
+    a, b = (tx[0], rx[0]) if tx else (None, None)
+    receives = project is not None and b is not None and project.pin_role(*b) == "receiver"
+    if a is not None and b is not None and a in pins and b in pins \
+            and (a[0] != b[0] or (a != b and receives)) \
+            and pins[a] != pins[b] and pins[b] in reach(adj, pins[a]):
+        return a, b
+    best = None
+    for start in ([a] if a in pins else list(pins)[:60]):
+        dist = reach(adj, pins[start])
+        for k, node in pins.items():
+            if node != pins[start] and node in dist and (best is None or dist[node] > best[0]):
+                best = (dist[node], start, k)
+    if best is None:
+        return None
+    _d, start, end = best
+    # A receiver is where the signal arrives, so the path starts at the part.
+    if project is not None and project.pin_role(*start) == "receiver":
+        start, end = end, start
+    return start, end
 
 
 def path_sections(board, g: NetGraph, leg: str, start: str, end: str, *,
@@ -227,7 +287,7 @@ def path_sections(board, g: NetGraph, leg: str, start: str, end: str, *,
     out: list[PathSection] = []
     pos = 0.0
     for u, v, delay, info in steps:
-        kind, layer, lid, width, length, z0, z_odd, path, a, _b = info
+        kind, layer, lid, width, length, z0, z_odd, path, own, pad, a, _b = info
         pts = tuple(path)
         if not pts:
             xa, xb = g.node_xy.get(u), g.node_xy.get(v)
@@ -240,7 +300,8 @@ def path_sections(board, g: NetGraph, leg: str, start: str, end: str, *,
             z = z0
         # A via barrel has height, not length along the board.
         out.append(PathSection(kind=kind, layer=layer, layer_id=lid, width_mm=width,
-                               length_mm=length, z=z, start_mm=pos, delay_s=delay, path=pts))
+                               length_mm=length, z=z, start_mm=pos, delay_s=delay, path=pts,
+                               trace_width_mm=own, pad=pad))
         pos += length
     return out
 
@@ -290,8 +351,8 @@ def net_path_profile(board, project, nets: Sequence[str], *, name: str = "",
                      rise_s: float | None = None, z_ref: float | None = None,
                      with_tdr: bool = True) -> PathProfile | None:
     """The impedance profile (and TDR) of a net, or of a pair given as its
-    two nets, from its transmitter to its receiver. ``None`` when the net
-    has no active pin to start from."""
+    two nets, from its transmitter to its receiver (a single net's ends are
+    :func:`path_pins`). ``None`` when there is no pin to start from."""
     from fysa.sim.channel import _ends, pair_stretches
     from fysa.sim.netcircuit import build_net_circuit
     s = settings or SimSettings.from_dict(project.sim_settings if project else None)
@@ -299,12 +360,25 @@ def net_path_profile(board, project, nets: Sequence[str], *, name: str = "",
     nets = list(nets)
     is_pair = len(nets) == 2
     tx, rx = _ends(board, project, nets, mset)
-    if not tx:
+    if not tx and is_pair:
         return None
     stretches = pair_stretches(board, nets[0], nets[1]) if is_pair else []
     nc = build_net_circuit(board, nets, stretches=stretches, settings=s, depth=0,
                            include_pins=False)
     g = nc.graph
+    if not is_pair:
+        adj = _edges(board, g, nets[0])
+        found = path_pins(board, project, nets[0], mset,
+                          {k: n for k, n in g.pins.items() if n in adj}, adj)
+        if found is not None:
+            missed = [f"{d}.{p}" for d, p in dict.fromkeys([*tx, *rx])
+                      if (d, p) not in found and tx[0][0] != rx[0][0]]
+            if missed:
+                nc.notes.append(f"No trace joins {' and '.join(missed)} to this path (a pour or "
+                                "an unrouted stretch); it runs between the pins the trace joins.")
+            tx, rx = [found[0]], [found[1]]
+        elif not tx:
+            return None
     if any(k not in nc.pin_nodes for k in (*tx, *rx)):
         return None
     sections = path_sections(board, g, nets[0], nc.pin_nodes[tx[0]], nc.pin_nodes[rx[0]],
@@ -319,6 +393,10 @@ def net_path_profile(board, project, nets: Sequence[str], *, name: str = "",
         prof.notes.append("No routed path joins the two ends (a pour or an unrouted net); "
                           "nothing to profile.")
         return prof
+    prof.notes += [f"{label} joins the net to {nb if na in nets else na}: the TDR drops where "
+                   "it sits, and reads through it from there on."
+                   for label, prefix, _a, _b, na, nb in nc.passives if prefix in ("C", "CN")
+                   and (na in nets) != (nb in nets) and "ground" in map(board.net_role, (na, nb))]
     if tx[0] == rx[0]:
         prof.notes.append("Only one active pin on the net: the far end is open.")
     if with_tdr:

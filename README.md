@@ -41,7 +41,7 @@ and whether your fast signals arrive cleanly and on time.
   from the design's net classes (`50Z`, `90Z_Diff`) or set per class; each
   value with its typical accuracy; and a calculator that draws the
   cross-section's field (odd or even mode for a pair).
-- Impedance **along a net's path** with its **TDR**; the plot's cursor marks
+- Impedance **along a net's path**, surface pads included, with its **TDR**; the plot's cursor marks
   the position on the board.
 - **Trace properties** on the board: click a trace, or pick segments of it, for
   its impedance, capacitance, inductance, delay, resistance and loss, per unit
@@ -66,7 +66,7 @@ and whether your fast signals arrive cleanly and on time.
 
 **What-if mode: before there is a board**
 
-- Draw a link on a schematic: drivers, transmission lines, receivers,
+- Draw a link on a schematic: drivers, transmission lines, vias, receivers,
   terminations, R / L / C and S-parameter blocks; point to point or
   multi-drop, single-ended or differential.
 - Buffers are ideal or **IBIS**. Large FPGA files (hundreds of MB, a thousand
@@ -229,6 +229,11 @@ More to try:
   *other* (an uncorrelated pattern: an aggressor) or *quiet* (a victim held
   low or high). A quiet receiver is judged on its noise against the
   threshold on its side. See the *Crosstalk* template.
+- **Vias.** A *Via* block is a change of layer: the barrel between the two
+  layers, from its hole, antipad and Dk (or a typed impedance), and a stub
+  past either layer. Sweep a stub to see what back-drilling would buy. It is
+  the model board mode uses: the via's pads, its return path and the coupling
+  between a pair's two barrels are not in it.
 - **Skew.** A differential driver's *Skew of N after P*; an IBIS pair's
   `[Diff Pin]` tdelay is added at each corner.
 - **IBIS-AMI.** A driver or receiver whose model has an `[Algorithmic
@@ -247,7 +252,8 @@ More to try:
 - **From a board.** Choose one or several signals, or Shift-click the tracks
   you want to edit. Choose **Signals > Create What-if Schematic** (Ctrl+Shift+W).
   The default keeps the whole circuit and gives picked segments their own
-  marked blocks. You can also extract just a section or a pin-to-pin path.
+  marked blocks. Vias retain their holes, antipads and stubs. You can also
+  extract just a section or a pin-to-pin path.
   Review the endpoints, parts, differential pairs and optional neighbours
   before opening the copy. **Compare** uses the original circuit saved in
   the `.whatif` file. See [Working from a board](docs/whatif-workspace.md#working-from-a-board).

@@ -172,6 +172,10 @@ class SimSettings:
                             "clearance to other nets' copper on each layer it passes, "
                             "else the distance to the nearest ground or supply via. Off: "
                             "every antipad is the via's pad plus 0.3 mm each side.")
+    pads: bool = _f(True, "Model surface pads", "", CHAN,
+                    "The trace inside a surface pad takes the pad's width, and pad copper "
+                    "past the trace's end hangs there as a short open line: a pad is a brief "
+                    "dip in impedance. Off: a pad is only the point where a part connects.")
     # --- simulation -------------------------------------------------------------------
     f_max_hz: float = _f(0.0, "Highest frequency", "GHz", SIM,
                          "0 picks it from the fastest edge (5 / rise time).", 1e9, 0.0)

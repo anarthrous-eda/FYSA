@@ -194,7 +194,7 @@ class _Palette(QListWidget):
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
         self.setIconSize(symbol_pixmap("driver", 34).size())
         self.setSpacing(2)
-        for t in ("driver", "receiver", "tline", "coupled", "termination", "resistor",
+        for t in ("driver", "receiver", "tline", "via", "coupled", "termination", "resistor",
                   "capacitor", "inductor", "nport", "ground"):
             it = QListWidgetItem(QIcon(symbol_pixmap(t, 34)), BLOCK_LABELS[t])
             it.setData(Qt.ItemDataRole.UserRole, t)
@@ -1037,7 +1037,7 @@ class PrelayoutWindow(TitledWindow):
 
     def _on_insert(self, block_type: str, a: str, b: str, x: float, y: float) -> None:
         """Insert in the selected edge only. Make room in short horizontal spans."""
-        if (block_type not in {"resistor", "capacitor", "inductor", "tline"}
+        if (block_type not in {"resistor", "capacitor", "inductor", "tline", "via"}
                 or (a, b) not in self.topo.wires
                 or any(pin.count(".") != 1 or self._pin_width(pin) != 1 for pin in (a, b))):
             return
@@ -1331,7 +1331,8 @@ class PrelayoutWindow(TitledWindow):
                 summary = vin_readout(self.receiver_panel.latest.get(block.id))
             elif case and block.id in case.lines:
                 summary = f"Computed · {case.lines[block.id]}"
-            elif block.type == "tline" and block.p("definition") == "simple":
+            elif block.type == "via" or (block.type == "tline"
+                                         and block.p("definition") == "simple"):
                 summary = f"Configured · {block_summary(block)}"
         self.inspector.show_summary(summary)
         self._show_stackup()
@@ -1379,7 +1380,7 @@ class PrelayoutWindow(TitledWindow):
         a_dup = menu.addAction("Duplicate")
         a_del = menu.addAction("Delete")
         a_diff = a_src = a_ibis = a_en = None
-        if b.type in ("driver", "receiver", "tline"):
+        if b.type in ("driver", "receiver", "tline", "via"):
             menu.addSeparator()
             a_diff = menu.addAction("Differential")
             a_diff.setCheckable(True)

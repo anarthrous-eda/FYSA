@@ -761,7 +761,7 @@ class PlotCanvas(QWidget):
         if not self.band:
             return []
         lo, hi, _label = self.band
-        return [s for s in self.route if s.kind != "via" and np.isfinite(s.z)
+        return [s for s in self.route if s.kind not in ("via", "pad") and np.isfinite(s.z)
                 and not lo <= s.z <= hi]
 
     def _next_issue(self) -> None:
@@ -1093,6 +1093,8 @@ class PlotCanvas(QWidget):
             if section is not None:
                 if section.kind == "via":
                     values.append(("Via", p.label))
+                elif section.kind == "pad":
+                    values.append((f"Pad {section.pad} · {section.width_mm:g} mm", p.label))
                 else:
                     values.append((f"{section.layer} · {section.width_mm:g} mm", p.label))
                     if self.band and self._options.get("target", True) and 0 not in self.hidden:

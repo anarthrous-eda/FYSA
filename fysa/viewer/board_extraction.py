@@ -29,8 +29,9 @@ def _extract(*, board, project, progress, **options) -> Topology:
 def summary(topo: Topology) -> str:
     """Render exactly the model that will be opened, including inferred endpoints."""
     count = Counter(b.type for b in topo.blocks)
-    n_vias = sum(bool(b.origin.get("via")) for b in topo.blocks)
-    lines = [topo.name, "", f"{len(topo.blocks)} blocks    {count['tline'] - n_vias} line sections"
+    via_stubs = sum(b.type == "tline" and bool(b.origin.get("via")) for b in topo.blocks)
+    n_vias = count["via"] + via_stubs
+    lines = [topo.name, "", f"{len(topo.blocks)} blocks    {count['tline'] - via_stubs} line sections"
              f"    {count['coupled']} coupled sections    {n_vias} via sections"]
     if problems := topo.problems():
         lines += ["", "Resolve before simulation", *problems]
@@ -144,6 +145,11 @@ class ExtractionDialog(QDialog):
         self.description = QLabel()
         self.description.setWordWrap(True)
         col.addWidget(self.description)
+        self.pads = QCheckBox("Model surface pads")
+        self.pads.setChecked(bool(self.project.sim_settings.get("pads", False)))
+        self.pads.setToolTip("Include changes in width inside pads and open stubs for "
+                             "the remaining pad copper on whole circuits.")
+        col.addWidget(self.pads)
         self.whole = QWidget()
         group = QVBoxLayout(self.whole)
         group.setContentsMargins(0, 0, 0, 0)
@@ -256,6 +262,7 @@ class ExtractionDialog(QDialog):
         scope = self.scope.currentData()
         main = self.primary.currentText()
         self.whole.setVisible(scope == "whole")
+        self.pads.setVisible(scope != "segments")
         self.cut.setVisible(scope != "whole")
         self.cut_form.setRowVisible(self.start, scope == "path")
         self.cut_form.setRowVisible(self.end, scope == "path")
@@ -304,6 +311,7 @@ class ExtractionDialog(QDialog):
         return {
             "nets": names, "xnets": self.xnets, "scope": scope, "pairs": pairs, "pins": pins,
             "segments": self.segments if scope != "path" else (),
+            "pads": self.pads.isChecked() and scope != "segments",
             "split_all": self.split.isChecked() and scope == "whole",
             "aggressors": self.ranked.value() if scope == "whole" else 0,
             "source_ohm": self.source.value(), "load_ohm": self.load.value(),

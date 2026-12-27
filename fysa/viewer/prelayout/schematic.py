@@ -100,7 +100,7 @@ def body_rect(block_type: str, n_ports: int = 2) -> QRectF:
     if block_type == "coupled":
         n = max(2, n_ports // 2)
         return QRectF(0, 0, 100, 30 * n)
-    if block_type in ("resistor", "capacitor", "inductor"):
+    if block_type in ("resistor", "capacitor", "inductor", "via"):
         return QRectF(0, 10, 60, 40)
     if block_type == "termination":
         return QRectF(0, 0, 60, 80)
@@ -128,7 +128,7 @@ def pin_points(block_type: str, pins: list[tuple[str, int]]) -> dict[str, tuple[
             else:
                 out[name] = (QPointF(120, y), QPointF(100, y))
         return out
-    if block_type in ("resistor", "capacitor", "inductor"):
+    if block_type in ("resistor", "capacitor", "inductor", "via"):
         return {"a": (QPointF(-20, 30), QPointF(0, 30)), "b": (QPointF(80, 30), QPointF(60, 30))}
     if block_type == "termination":
         return {"a": (QPointF(-20, 20), QPointF(0, 20))}
@@ -241,6 +241,27 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
                 p.setPen(QPen(col["warn"], 1.0, Qt.PenStyle.DotLine))
                 for x in range(16, 90, 12):
                     p.drawLine(QPointF(r.left() + x, y0 + 23), QPointF(r.left() + x + 6, y0 + 29))
+    elif block_type == "via":
+        # Port a stays on the upper layer. Mirror the pads along with the
+        # pins when this barrel returns the signal from b to a.
+        p.save()
+        if mirrored:
+            p.translate(r.width(), 0)
+            p.scale(-1, 1)
+        top, bottom = r.top() + 2, r.bottom() - 2
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPolyline(QPolygonF([QPointF(0, 30), QPointF(6, 30), QPointF(6, top),
+                                  QPointF(44, top)]))
+        p.drawPolyline(QPolygonF([QPointF(60, 30), QPointF(54, 30), QPointF(54, bottom),
+                                  QPointF(16, bottom)]))
+        p.setBrush(QBrush(col["fill"]))
+        for x, w in (((20.0, 7.0), (33.0, 7.0)) if diff else ((24.0, 12.0),)):
+            p.drawRect(QRectF(x, top, w, bottom - top))
+        p.setPen(QPen(col["dim"], 2.0))
+        for y in (24.0, 36.0):
+            p.drawLine(QPointF(10, y), QPointF(15, y))
+            p.drawLine(QPointF(45, y), QPointF(50, y))
+        p.restore()
     elif block_type == "resistor":
         y = r.center().y()
         pts = [QPointF(r.left(), y)]
@@ -444,7 +465,7 @@ class BlockItem(QGraphicsObject):
         """
         layers = self._scene.layers
         summary = self.summary
-        if self.block.type in ("tline", "coupled") and summary.endswith(" ps"):
+        if self.block.type in ("tline", "coupled", "via") and summary.endswith(" ps"):
             values, sep, delay = summary.rpartition(", ")
             if sep:
                 if not layers["values"]:
@@ -634,7 +655,8 @@ class BlockItem(QGraphicsObject):
         """Wrap at field boundaries so a value never loses its units.
         The full computed summary remains available in the tooltip."""
         text = self.display_summary()
-        if self.block.type == "tline" and self.block.p("definition") != "touchstone":
+        if self.block.type == "via" or (self.block.type == "tline"
+                                        and self.block.p("definition") != "touchstone"):
             text = text.replace(" ohm", " Ω")
         width = self._values.width()
         if metrics.horizontalAdvance(text) <= width:
@@ -924,7 +946,7 @@ class SchematicScene(QGraphicsScene):
             block = item.block
             if block.type == "driver" and block.p("enabled"):
                 sources.add(f"{bid}.out")
-            elif block.type in ("tline", "resistor", "capacitor", "inductor"):
+            elif block.type in ("tline", "via", "resistor", "capacitor", "inductor"):
                 join(f"{bid}.a", f"{bid}.b")
             elif block.type == "coupled":
                 for i in range(1, len(item.pins) // 2 + 1):
@@ -1138,7 +1160,7 @@ class SchematicScene(QGraphicsScene):
             for ref in (wire.a, wire.b):
                 bid, _, pin = ref.partition(".")
                 item = self.blocks.get(bid)
-                if (item is not None and item.block.type == "tline" and pin in ("a", "b")
+                if (item is not None and item.block.type in ("tline", "via") and pin in ("a", "b")
                         and len(incident[bid]) == 2 and (bid, pin) not in self._dots):
                     pending.extend(incident[bid])
         for wire in self.wires:
@@ -1274,7 +1296,7 @@ class SchematicScene(QGraphicsScene):
             return
         menu = QMenu()
         sp = event.scenePos()
-        for t in ("driver", "receiver", "tline", "coupled", "termination", "resistor",
+        for t in ("driver", "receiver", "tline", "via", "coupled", "termination", "resistor",
                   "capacitor", "inductor", "nport", "ground"):
             a = menu.addAction(f"Add {BLOCK_LABELS[t].lower()}")
             a.setData(t)
@@ -1286,7 +1308,7 @@ class SchematicScene(QGraphicsScene):
 
     def _insertion(self, kind: str, pos: QPointF) -> tuple[WireItem, str, QPointF] | None:
         """Only split an unambiguous, ordinary single-ended connection."""
-        if kind not in ("resistor", "inductor", "capacitor", "tline"):
+        if kind not in ("resistor", "inductor", "capacitor", "tline", "via"):
             return None
         hits = self.items(pos)
         if len(hits) != 1 or not isinstance(hits[0], WireItem):

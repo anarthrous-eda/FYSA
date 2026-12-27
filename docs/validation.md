@@ -355,6 +355,11 @@ on (Live 239 mV, Accurate 163 mV). That run is the optional test
   up to the model's `Max_Init_Aggressors`. On Altera's Agilex 5
   `tds13_in_e0t100` (`rx_hcm_ctle_off_win64.dll`) the flow runs in both
   engines (`test_agilex_ami_dll`).
+- **Vias** are the barrel model below ([Via barrels](#via-barrels-fysasimnetgraphpy)),
+  with everything that model leaves out, and lossless. A pair is two barrels
+  with no coupling between them. The block is checked against the same barrel
+  and stubs drawn as lines, and a board's via sent to What-if against board
+  mode's own barrel (`tests/test_whatif_via.py`).
 - **Coupled lines** are uniform along their length; a *simple* block is
   homogeneous (no far-end crosstalk) - use a cross-section or matrices for
   microstrip, whose far-end coupling the field solver gives.
@@ -451,11 +456,35 @@ not judged), and every return-loss figure, none of which is a standard's.
 
 ### What it leaves out
 
-- It is FYSA's line and via models, not a 3D solution: pads, via pads and
-  plane cut-outs show only as far as those models carry them.
+- It is FYSA's line, pad and via models, not a 3D solution. Surface pads are
+  in it ([below](#surface-pads-fysasimnetgraphpy)); via pads and plane cut-outs
+  under a trace are not.
 - As on an instrument, everything behind a large discontinuity reads through
   it, and features shorter than half the edge (about 3 mm at 35 ps) blur.
 - Frequencies are capped at 40 GHz whatever the edge.
+
+## Surface pads (`fysa/sim/netgraph.py`)
+
+With *Model surface pads* on (the default), the trace inside a surface pad is
+a line as wide as the pad, and the pad copper past the trace's end is an open
+line of that width. The two have the pad's area.
+
+- **Checked** on synthetic boards (`tests/test_pads.py`): the area is kept
+  whichever way the pad is turned and the trace leaves it; the net's
+  capacitance at low frequency is the trace's plus the pads'; and a 0.6 mm pad
+  half way along a line reflects what a shunt capacitor of its size does,
+  C Z0 / 2T, within 15 %.
+- **Not checked against a 3D solver or a measurement.**
+- The fringing field at the pad's two ends is left out, so its capacitance
+  reads low, by up to about 20 % for an 0603 pad 0.12 mm over its plane.
+- A pad with less than half of its area over ground or supply copper on the
+  next layer (a cut-out made to raise its impedance) is left at the trace's
+  width, with a note.
+- Where a trace is coupled to another net inside the pad, the coupled section
+  keeps its width and the pad's extra area hangs at the pad.
+- Through-hole pads, the part's body and its solder are not modelled. Nor are
+  pads in a signal sent to What-if.
+- The impedance table and the targets judge the trace alone, not its pads.
 
 ## Via barrels (`fysa/sim/netgraph.py`)
 

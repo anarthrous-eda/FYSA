@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication
 
 from fysa.board import load_board
 from fysa.cli_sim import _attach_copper
-from fysa.prelayout.from_board import topology_from_net, topology_from_pair
+from fysa.prelayout.from_board import topology_from_net, topology_from_pair, topology_from_selection
 from fysa.prelayout.templates import multidrop
 from fysa.prelayout.topology import Topology, auto_layout
 from fysa.project_file import load_beside
@@ -64,7 +64,7 @@ def demo():
 
 
 def test_spi_cs_and_opposite_direction_aggressor(app, tmp_path, demo):
-    topo = topology_from_net(*demo, "SPI_CS", aggressors=3)
+    topo = topology_from_selection(*demo, ["SPI_CS"], aggressors=3, pads=False)
     assert sum(b.type == "coupled" for b in topo.blocks) >= 2
     scene = SchematicScene()
     scene.sync(topo)
@@ -72,6 +72,13 @@ def test_spi_cs_and_opposite_direction_aggressor(app, tmp_path, demo):
     # The MISO receiver and driver face left while CS travels to the right.
     assert scene.blocks["U1_3"].pin_scene_pos("in").x() > scene.blocks["U1_3"].pos().x()
     assert scene.blocks["U2_5"].pin_scene_pos("out").x() < scene.blocks["U2_5"].pos().x()
+    # The first via starts at a, the returning barrel at b. Both symbols
+    # retain the measured geometry and their electrical pin identities.
+    down, up = sorted((i for i in scene.blocks.values() if i.block.type == "via"),
+                      key=lambda i: i.pos().x())
+    assert down.pin_scene_pos("a").x() < down.pin_scene_pos("b").x()
+    assert up.pin_scene_pos("b").x() < up.pin_scene_pos("a").x()
+    assert all(i.block.origin["geometry"]["antipad_source"] == "measured" for i in (down, up))
     original = scene.positions()
     connections = topo.wires.copy()
     topo.block("U2_5").pos = (800, -400)

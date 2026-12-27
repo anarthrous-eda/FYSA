@@ -6,7 +6,7 @@ import pytest
 
 from fysa.prelayout.board_geometry import attach_geometry, cross_section
 from fysa.prelayout.from_board import topology_from_net, topology_from_pair
-from fysa.prelayout.lines import coupled_line, line_model
+from fysa.prelayout.lines import coupled_line, line_model, via_line
 from fysa.prelayout.run import simulate
 from fysa.prelayout.topology import Block, Sweep, Topology
 from fysa.project_file import ProjectFile
@@ -24,7 +24,7 @@ def test_line_baseline_layer_change_and_width_sweep(tmp_path):
     topo = topology_from_net(board, ProjectFile(), "SCLK")
     path = topo.save(tmp_path / "clock.whatif")
     t = Topology.load(path)
-    line = next(b for b in t.blocks if b.type == "tline")
+    line = next(b for b in t.blocks if b.type == "tline" and not b.origin.get("pad"))
     assert line.p("definition") == "rlgc"
     assert line.p("width_mm") == 0.15 and line.p("height_mm") == 0.1
     baseline = line_model(line, t.resolve)
@@ -48,20 +48,22 @@ def test_line_baseline_layer_change_and_width_sweep(tmp_path):
 def test_via_drill_clearance_and_open_stub():
     t = topology_from_net(bus_board().board(), ProjectFile(), "VSIG")
     vias = [b for b in t.blocks if b.origin.get("via")]
-    assert len(vias) == 4
-    v = next(b for b in vias if b.origin["stub"])
-    assert v.p("definition") == "simple"
-    original = line_model(v, t.resolve)
-    v.params["definition"] = "via"
-    model = line_model(v, t.resolve)
-    assert model.impedance == pytest.approx(original.impedance, abs=0.001)
-    assert "stub resonance" in model.summary
-    v.params.update(drill_mm=0.2, antipad_mm=1.2, length_mm=0.4, er=3.8)
-    model = line_model(v, t.resolve)
+    assert len(vias) == 2 and all(b.type == "via" for b in vias)
+    v = vias[0]
+    assert v.p("definition") == "geometry"
+    assert v.origin["layer_names"] == ["Top", "L2"]
+    assert v.origin["geometry"]["antipad_source"]
+    assert v.p("stub_a_mm") == 0 and v.p("stub_b_mm") > 0
+    original = via_line(v)
+    assert "stub resonance" in original.summary
+    v.params.update(drill_mm=0.2, antipad_mm=1.2, length_mm=0.09, er=3.8)
+    model = via_line(v)
     assert model.impedance == pytest.approx(barrel_z0(0.2, 1.2, 3.8))
     assert model.delay_s < original.delay_s
-    v.params["length_mm"] = 0.0
-    assert not simulate(t).cases[0].error
+    t.sweeps = [Sweep(f"{v.id}.stub_b_mm", [0, v.p("stub_b_mm")])]
+    bare, stubbed = simulate(t).cases
+    assert not bare.error and not stubbed.error
+    assert "stub resonance" not in bare.lines[v.id] and "stub resonance" in stubbed.lines[v.id]
     v.params["antipad_mm"] = 0.1
     assert any("antipad" in p for p in t.problems())
 
@@ -118,7 +120,7 @@ def test_inspector_geometry_switch_and_layer_are_undoable(monkeypatch):
     win.show()
     try:
         t = topology_from_net(bus_board().board(), ProjectFile(), "SCLK")
-        line = next(b for b in t.blocks if b.type == "tline")
+        line = next(b for b in t.blocks if b.type == "tline" and not b.origin.get("pad"))
         win.set_topology(t, path=None)
         win.scene.select_block(line.id)
         win.inspector._edits["__geometry__"].click()

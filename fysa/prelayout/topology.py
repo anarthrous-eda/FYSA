@@ -212,7 +212,7 @@ _SPECS: dict[str, tuple[Param, ...]] = {
     "tline": (
         Param("diff", "Differential pair", False, "bool"),
         Param("definition", "Defined by", "simple", "choice",
-              choices=("simple", "stackup", "rlgc", "touchstone", "via")),
+              choices=("simple", "stackup", "rlgc", "touchstone")),
         Param("length_mm", "Length", 100.0, unit="mm", scale=1e-3,
               when=lambda p: p.get("definition") != "touchstone"),
         Param("z0_ohm", "Impedance Z0", 50.0, unit="ohm",
@@ -230,9 +230,6 @@ _SPECS: dict[str, tuple[Param, ...]] = {
               "(grows as sqrt f), half dielectric (grows as f)"),
         Param("loss_at_ghz", "Loss quoted at", 1.0, unit="GHz", scale=1e9,
               when=_is("definition", "simple")),
-        Param("drill_mm", "Drill diameter", 0.3, unit="mm", when=_is("definition", "via")),
-        Param("antipad_mm", "Antipad diameter", 0.9, unit="mm", when=_is("definition", "via"),
-              help="Diameter of the clearance in the reference planes"),
         _BOARD_LAYER,
         Param("structure", "Structure", "microstrip", "choice",
               choices=("microstrip", "stripline"), when=_is("definition", "stackup")),
@@ -245,7 +242,7 @@ _SPECS: dict[str, tuple[Param, ...]] = {
               when=_is("definition", "stackup")),
         Param("height2_mm", "Dielectric to the other plane", 0.1, unit="mm",
               when=_all(_is("definition", "stackup"), _is("structure", "stripline"))),
-        Param("er", "Dk", 4.2, when=_is("definition", "stackup", "via")),
+        Param("er", "Dk", 4.2, when=_is("definition", "stackup")),
         Param("df", "Df (loss tangent)", 0.02, when=_is("definition", "stackup")),
         Param("mask_um", "Soldermask thickness", 0.0, unit="um",
               when=_all(_is("definition", "stackup"), _is("structure", "microstrip")),
@@ -323,6 +320,28 @@ _SPECS: dict[str, tuple[Param, ...]] = {
               when=_is("definition", "rlgc")),
         Param("tand", "Loss tangent", 0.0, when=_is("definition", "rlgc")),
     ),
+    "via": (
+        Param("diff", "Differential pair", False, "bool",
+              help="One barrel per leg, with no coupling between the two"),
+        Param("definition", "Defined by", "geometry", "choice",
+              choices=("geometry", "impedance")),
+        Param("length_mm", "Length between the two layers", 1.6, unit="mm", scale=1e-3,
+              help="The part of the barrel the signal travels: the height from the layer "
+              "of pin a to the layer of pin b"),
+        Param("stub_a_mm", "Stub beyond a", 0.0, unit="mm", scale=1e-3,
+              help="Unused barrel past the layer of pin a, left open. 0: none"),
+        Param("stub_b_mm", "Stub beyond b", 0.0, unit="mm", scale=1e-3,
+              help="Unused barrel past the layer of pin b, left open. 0: none, or "
+              "back-drilled away"),
+        Param("drill_mm", "Drilled hole diameter", 0.3, unit="mm",
+              when=_is("definition", "geometry")),
+        Param("antipad_mm", "Antipad diameter", 0.9, unit="mm",
+              when=_is("definition", "geometry"),
+              help="The clearance hole in the planes the via passes through"),
+        Param("z0_ohm", "Barrel impedance Z0", 35.0, unit="ohm",
+              when=_is("definition", "impedance"), help="For a pair: of each leg"),
+        Param("er", "Dk", 4.2, help="Of the board material around the barrel"),
+    ),
     "resistor": (Param("r_ohm", "Resistance", 33.0, unit="ohm"),),
     "capacitor": (
         Param("c_pf", "Capacitance", 100000.0, unit="pF", scale=1e-12),
@@ -354,11 +373,12 @@ _SPECS: dict[str, tuple[Param, ...]] = {
 
 BLOCK_TYPES = tuple(_SPECS)
 BLOCK_LABELS = {"driver": "Driver", "receiver": "Receiver", "tline": "Transmission line",
-                "coupled": "Coupled lines",
+                "coupled": "Coupled lines", "via": "Via",
                 "resistor": "Resistor", "capacitor": "Capacitor", "inductor": "Inductor",
                 "termination": "Termination", "nport": "S-parameter block",
                 "ground": "Ground"}
-_ID_PREFIX = {"driver": "U", "receiver": "U", "tline": "T", "coupled": "X", "resistor": "R",
+_ID_PREFIX = {"driver": "U", "receiver": "U", "tline": "T", "coupled": "X", "via": "V",
+              "resistor": "R",
               "capacitor": "C", "inductor": "L", "termination": "RT", "nport": "S",
               "ground": "GND"}
 
@@ -473,7 +493,7 @@ class Block:
 
     @property
     def is_diff(self) -> bool:
-        if self.type in ("driver", "receiver", "tline"):
+        if self.type in ("driver", "receiver", "tline", "via"):
             return bool(self.p("diff"))
         if self.type == "termination":
             return self.p("mode") in ("diff", "split")
@@ -487,7 +507,7 @@ class Block:
             return [("out", w)]
         if t == "receiver":
             return [("in", w)]
-        if t == "tline":
+        if t in ("tline", "via"):
             return [("a", w), ("b", w)]
         if t == "coupled":
             n = max(2, min(8, int(self.p("n_lines"))))
@@ -670,21 +690,26 @@ class Topology:
                     and float(b.p("zcomm_ohm")) <= float(b.p("zdiff_ohm")) / 4):
                 out.append(f"{b.id}: common-mode impedance must exceed Zdiff / 4 "
                            f"({float(b.p('zdiff_ohm')) / 4:g} ohm).")
-            if b.type in ("tline", "coupled") and b.p("definition") in ("stackup", "via"):
+            if b.type in ("tline", "coupled") and b.p("definition") == "stackup":
                 if checked.get("er", 1) < 1:
                     out.append(f"{b.id}: Dk must be at least 1.")
-                if b.p("definition") == "via":
-                    if checked.get("drill_mm") == 0:
-                        out.append(f"{b.id}: drilled diameter must be above zero.")
-                    elif checked.get("antipad_mm", math.inf) <= checked.get("drill_mm", 0):
-                        out.append(f"{b.id}: antipad must be wider than the drill.")
-                else:
-                    for key, value in checked.items():
-                        if value == 0 and key.startswith(("width", "height", "gap", "spacing",
-                                                         "thickness")):
-                            out.append(f"{b.id}: {spec(b.type, key).label} must be above zero.")
-                    if checked.get("mask_um", 0) > 0 and checked.get("mask_er", 1) < 1:
-                        out.append(f"{b.id}: soldermask Dk must be at least 1.")
+                for key, value in checked.items():
+                    if value == 0 and key.startswith(("width", "height", "gap", "spacing",
+                                                     "thickness")):
+                        out.append(f"{b.id}: {spec(b.type, key).label} must be above zero.")
+                if checked.get("mask_um", 0) > 0 and checked.get("mask_er", 1) < 1:
+                    out.append(f"{b.id}: soldermask Dk must be at least 1.")
+            if b.type == "via":
+                if checked.get("length_mm") == 0:
+                    out.append(f"{b.id}: the length between the two layers must be above 0.")
+                if checked.get("drill_mm") == 0:
+                    out.append(f"{b.id}: the drilled hole must be above 0.")
+                elif checked.get("antipad_mm", math.inf) <= checked.get("drill_mm", 0.0):
+                    out.append(f"{b.id}: the antipad must be wider than the drilled hole.")
+                if checked.get("z0_ohm") == 0:
+                    out.append(f"{b.id}: the barrel impedance must be above 0.")
+                if checked.get("er", 1.0) < 1:
+                    out.append(f"{b.id}: Dk must be at least 1.")
             if b.type == "coupled":
                 n = int(b.p("n_lines"))
                 if not 2 <= n <= 8:
@@ -968,7 +993,7 @@ def _bus_positions(topo: Topology) -> dict[str, tuple[float, float]]:
         return {}
     if len(kind) != len(topo.blocks) or len(topo.wires) != len(kind) - 1:
         return {}
-    if set(kind.values()) - {"driver", "tline", "receiver", "termination", "resistor",
+    if set(kind.values()) - {"driver", "tline", "via", "receiver", "termination", "resistor",
                              "capacitor", "inductor"}:
         return {}
 

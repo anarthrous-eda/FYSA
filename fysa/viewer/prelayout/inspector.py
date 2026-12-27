@@ -208,7 +208,7 @@ class Inspector(QWidget):
         name.editingFinished.connect(lambda e=name, bid=b.id: self._rename(bid, e))
         form.addRow("Name", name)
         self._edits = {"__name__": name}
-        if b.type in ("tline", "coupled") and b.origin.get("geometry"):
+        if b.type in ("tline", "coupled", "via") and b.origin.get("geometry"):
             self._geometry(form, b)
         params = {**default_params(b.type), **b.params}
         swept = {s.key for s in topo.sweeps if s.block == b.id}
@@ -252,7 +252,6 @@ class Inspector(QWidget):
     def _geometry(self, form: QFormLayout, b: Block) -> None:
         """Offer the actual board dimensions before changing the electrical definition."""
         geo = b.origin["geometry"]
-        via = geo.get("kind") == "via"
         group = QGroupBox("Board geometry")
         grid = QFormLayout(group)
         grid.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -268,52 +267,47 @@ class Inspector(QWidget):
         if geo.get("warning"):
             note(geo["warning"])
             return
-        physical = "via" if via else "stackup"
-        electrical = "simple" if via else "rlgc"
-        active = b.p("definition") == physical
-        if via:
+        if geo.get("kind") == "via":
             kind = "Open stub" if geo.get("stub") else "Barrel"
             names = " to ".join(b.origin.get("layer_names", []))
             note(f"{kind} {names}".strip())
-            if not active:
-                note(f"Drill {b.p('drill_mm'):g} mm, antipad {b.p('antipad_mm'):g} mm, "
-                     f"Dk {b.p('er'):g}")
             if source := geo.get("antipad_source"):
                 note(f"Board antipad source is {source}")
+            return
+        active = b.p("definition") == "stackup"
+        layers = geo["layers"]
+        profile = layers.get(b.p("board_layer"))
+        if not profile:
+            note("Saved layer unavailable. Check the cross-section before running.")
+            return
+        if active:
+            combo = QComboBox()
+            for key, layer in layers.items():
+                if not layer["plane"] or key == b.p("board_layer"):
+                    combo.addItem(layer["name"], key)
+            combo.setCurrentIndex(combo.findData(b.p("board_layer")))
+            combo.setToolTip("Load this layer's board dimensions and material properties")
+            combo.currentIndexChanged.connect(
+                lambda i: self.geometry_changed.emit(
+                    b.id, dict(layers[combo.itemData(i)]["params"])) if i >= 0 else None)
+            self._edits["board_layer"] = combo
+            grid.addRow("Layer", combo)
+            note("Referenced to " + " and ".join(profile["refs"]))
+            if len(profile["slabs"]) > 1:
+                note("Editing Dk or Df sets that value across the laminate. "
+                     "Soldermask is separate.")
         else:
-            layers = geo["layers"]
-            profile = layers.get(b.p("board_layer"))
-            if not profile:
-                note("Saved layer unavailable. Check the cross-section before running.")
-                return
-            if active:
-                combo = QComboBox()
-                for key, layer in layers.items():
-                    if not layer["plane"] or key == b.p("board_layer"):
-                        combo.addItem(layer["name"], key)
-                combo.setCurrentIndex(combo.findData(b.p("board_layer")))
-                combo.setToolTip("Load this layer's board dimensions and material properties")
-                combo.currentIndexChanged.connect(
-                    lambda i: self.geometry_changed.emit(
-                        b.id, dict(layers[combo.itemData(i)]["params"])) if i >= 0 else None)
-                self._edits["board_layer"] = combo
-                grid.addRow("Layer", combo)
-                note("Referenced to " + " and ".join(profile["refs"]))
-                if len(profile["slabs"]) > 1:
-                    note("Editing Dk or Df sets that value across the laminate. "
-                         "Soldermask is separate.")
-            else:
-                text = f"{profile['name']}, {b.p('structure')}, width {b.p('width_mm'):g} mm"
-                if b.type == "coupled":
-                    text += f", gap {b.p('spacing_mm'):g} mm"
-                note(text)
-            if order := geo.get("order"):
-                note("From left to right, " + ", ".join(f"line {i + 1}" for i in order))
-        label = ("Use impedance" if via else "Use RLGC") if active else "Edit board geometry"
+            text = f"{profile['name']}, {b.p('structure')}, width {b.p('width_mm'):g} mm"
+            if b.type == "coupled":
+                text += f", gap {b.p('spacing_mm'):g} mm"
+            note(text)
+        if order := geo.get("order"):
+            note("From left to right, " + ", ".join(f"line {i + 1}" for i in order))
+        label = "Use RLGC" if active else "Edit board geometry"
         button = QPushButton(label)
         button.setToolTip("Switch to the stored electrical values" if active else
                           "Recalculate this block from the saved dimensions and materials")
-        definition = electrical if active else physical
+        definition = "rlgc" if active else "stackup"
         button.clicked.connect(lambda _checked=False: self.param_changed.emit(
             b.id, "definition", definition))
         grid.addRow(button)

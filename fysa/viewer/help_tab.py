@@ -164,8 +164,11 @@ it then stays away until you open it again.</p>
 length meets it, and the largest step on the way. A differential pair's coupled
 Z<sub>diff</sub> follows a few seconds later.</li>
 <li>A <b>graph</b> of Z&#8320; from one end to the other appears when the width or the layer
-changes; its cursor marks the place on the board. <b>Impedance Tab</b> opens the same path
-there, with its TDR.</li>
+changes, or the trace runs into a pad: a surface pad is wider than its trace, so Z&#8320; dips
+there (<i>Model surface pads</i> on the Simulation tab turns this off). A pad is so short that
+a slow edge hardly sees the dip; the TDR shows how much a fast one does; its cursor marks the place on the board. <b>Impedance Tab</b> opens the same path
+there, with its TDR, and picks the net in the table. On the demo board, <b>STEPPED</b>
+changes width three times.</li>
 <li><b>Per unit length</b>: capacitance, inductance, delay and effective Dk, for each layer
 and width.</li>
 <li><b>Totals</b>: capacitance of all the net's trace; inductance, delay, DC resistance and
@@ -175,8 +178,8 @@ on the Simulation tab.</li>
 <li><b>Vias</b>, kept out of the totals: a reduced model, good to about 25&nbsp;%.</li>
 <li><b>Reference copper</b>: how much of the trace really has a ground or supply plane on
 each neighbouring layer. Every figure above is solved over <i>solid</i> planes there, for the
-trace on its own, so where this is below 100&nbsp;% the real impedance is higher. Pads,
-copper beside the trace and connected pins are left out too.</li>
+trace on its own, so where this is below 100&nbsp;% the real impedance is higher.
+Copper beside the trace and connected pins are left out too.</li>
 <li><b>Signal</b>: the delay against the driver's edge time. Above a sixth of the edge the
 trace behaves as a transmission line.</li>
 </ul>
@@ -485,7 +488,7 @@ are cleared, because they were for the old board.</p>
 """),
     ("What-if mode (no board)", """
 <p>From the launcher's <b>What-if</b> card (or <b>File &gt; New What-if</b> there):
-a schematic of drivers, transmission lines and receivers to try a link before
+a schematic of drivers, transmission lines, vias and receivers to try a link before
 there is a board. Buffers are ideal or IBIS (large FPGA files are indexed once and
 searched); lines are typed in, field-solved from a cross-section, RLGC or Touchstone.
 <b>Live</b> re-runs as you edit (IBIS linearised); <b>Accurate</b> runs the full

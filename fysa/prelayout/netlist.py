@@ -13,7 +13,8 @@ ground) and stamps each block:
   model) to the pin; a pair's on-die termination is the [Series Pin
   Mapping] model between its die nodes;
 * **lines** are multiconductor transmission lines or Touchstone blocks
-  (:mod:`fysa.prelayout.lines`); **R, L, C** and **terminations** are lumped;
+  (:mod:`fysa.prelayout.lines`); a **via** is the line of its barrel, with
+  an open line for each stub; **R, L, C** and **terminations** are lumped;
   a termination to Vtt or a Thevenin pair has a DC source.
 
 Every block pin (and every die node) is a *probe*, so any waveform can be
@@ -22,7 +23,7 @@ shown afterwards.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
 
@@ -40,6 +41,7 @@ from fysa.prelayout.lines import (
     network_admittance,
     network_delay,
     parse_ports,
+    via_line,
 )
 from fysa.prelayout.topology import Block, Topology
 
@@ -334,6 +336,27 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
             assert lm.L is not None and lm.C is not None
             net.conductors += zip(a, bb, strict=True)
             c.add_mtl(a, bb, lm.L, lm.C, lm.length_m, r_per_m=_series_r(lm), g_per_m=lm.g_fn,
+                      label=b.id)
+    elif t == "via":
+        a, bb = pin_nodes(b, "a"), pin_nodes(b, "b")
+        probe(f"{b.id}.a", a)
+        probe(f"{b.id}.b", bb)
+        lm = via_line(b)
+        net.line_summaries[b.id] = lm.summary
+        net.line_delays_s[b.id] = lm.delay_s
+        # The barrel between the layers, then what runs on past each, open.
+        parts = [(a, bb, lm)]
+        for end, near in (("a", a), ("b", bb)):
+            stub = b.si(f"stub_{end}_mm")
+            if stub > 0:
+                tip = [f"{b.id}.{end}|stub{i}" for i in range(lm.n)]
+                parts.append((near, tip, replace(lm, length_m=stub,
+                                                 delay_s=lm.delay_s * stub / lm.length_m)))
+        for near, far, part in parts:
+            assert part.L is not None and part.C is not None
+            net.delay_total_s += part.delay_s
+            net.conductors += zip(near, far, strict=True)
+            c.add_mtl(near, far, part.L, part.C, part.length_m, r_per_m=_series_r(part),
                       label=b.id)
     elif t == "coupled":
         from fysa.prelayout.lines import coupled_line

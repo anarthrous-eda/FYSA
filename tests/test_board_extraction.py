@@ -69,6 +69,7 @@ def test_isolated_rail_keeps_arc_and_connecting_via():
     board = b.board()
     topo = topology_from_selection(board, None, ["GND"], scope="segments",
                                    segments=net_segments(board, "GND"))
+    assert topo.block("VIA").type == "via"
     assert topo.block("VIA").origin["via"] == [0, 10]
     assert topo.block("VIA").p("drill_mm") == 0.3
     assert max(len(b.origin.get("spans", [])) for b in topo.blocks) >= 9
@@ -77,22 +78,47 @@ def test_isolated_rail_keeps_arc_and_connecting_via():
 
 def test_spi_cs_preserves_measured_antipads_in_saved_schematic():
     from fysa.board import load_board
+    from fysa.prelayout.lines import via_line
     from fysa.viewer.copper import build_copper
 
     from .test_trace_props import DEMO
     board = load_board(DEMO, use_cache=False)
     estimated = topology_from_net(board, ProjectFile(), "SPI_CS").block("VIA")
     assert estimated.origin["geometry"]["antipad_source"] == "assumed"
-    assert estimated.p("z0_ohm") == pytest.approx(31.544, abs=0.01)
+    assert via_line(estimated).impedance == pytest.approx(31.544, abs=0.01)
     board.attach_copper(build_copper(board).shapes)
     exported = topology_from_net(board, ProjectFile(), "SPI_CS")
     topo = Topology.from_dict(exported.to_dict())
     vias = [b for b in topo.blocks if "via" in b.origin]
     assert len(vias) == 2
     for b in vias:
+        assert b.type == "via" and b.p("definition") == "geometry"
         assert b.origin["geometry"]["antipad_source"] == "measured"
         assert b.p("antipad_mm") == pytest.approx(1.094, abs=0.001)
-        assert b.p("z0_ohm") == pytest.approx(37.147, abs=0.01)
+        assert via_line(b).impedance == pytest.approx(37.147, abs=0.01)
+
+
+def test_surface_pad_sections_preserve_selection_and_stubs_are_off_path():
+    from .test_pads import line_board
+    board = line_board().board()
+    refs = net_segments(board, "SIG")
+    project = ProjectFile(sim_settings={"pads": True})
+    t = topology_from_selection(board, project, ["SIG"], segments=refs)
+    pads = [b for b in t.blocks if b.origin.get("pad")]
+    assert len(pads) == 4 and sum(b.origin["stub"] for b in pads) == 2
+    for b in pads:
+        assert b.origin["selected"] == (not b.origin["stub"])
+        assert b.origin["pins"] in ([["U1", "1"]], [["U2", "1"]])
+        assert b.p("width_mm") == pytest.approx(0.6)
+    assert not t.problems() and not simulate(t).cases[0].error
+    bare = topology_from_selection(board, project, ["SIG"], pads=False)
+    assert not any(b.origin.get("pad") for b in bare.blocks)
+    path = topology_from_selection(board, None, ["SIG"], scope="path", pads=True,
+                                   pins=[("U1", "1"), ("U2", "1")])
+    assert sum("pad" in b.origin for b in path.blocks) == 2
+    assert not any(b.origin.get("stub") for b in path.blocks)
+    cut = topology_from_selection(board, project, ["SIG"], segments=refs, scope="segments")
+    assert not any(b.origin.get("pad") for b in cut.blocks)
 
 
 def test_pin_path_crosses_series_resistor_and_omits_branch():
