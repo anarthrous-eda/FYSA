@@ -216,6 +216,18 @@ def waveform_from_pulse(pulse: np.ndarray, bits: Sequence[int] | np.ndarray,
     return _fft_convolve(train, p)[:n]
 
 
+def add_falling_edges(wave: np.ndarray, bump: np.ndarray, bits: Sequence[int] | np.ndarray,
+                      samples_per_ui: int) -> np.ndarray:
+    """*wave* (made with one shape of edge for both directions) with its
+    falling edges reshaped: *bump* is the response to a falling edge less the
+    response to the falling edge *wave* was made with, both starting where a
+    bit does. Added at each 1 to 0."""
+    b = np.asarray(bits) != 0
+    falls = np.zeros(len(wave))
+    falls[np.nonzero(b[:-1] & ~b[1:])[0] * samples_per_ui + samples_per_ui] = 1.0
+    return wave + _fft_convolve(falls, np.asarray(bump, dtype=float))[: len(wave)]
+
+
 # --- eye folding and measurement --------------------------------------------
 
 def _threshold_phase(wave: np.ndarray, spu: int, start: int,

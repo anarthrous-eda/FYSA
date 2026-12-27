@@ -950,7 +950,9 @@ class ChannelTab(_SimTab):
                 + (f"±{eng(c.swing_v, 'V')} differential" if c.kind == "pair"
                    else f"{eng(c.swing_v, 'V')} swing")
                 + (f", judged as {html.escape(c.profile_label)}" if c.profile_label
-                   else ", no interface profile (simulation settings)") + ".")
+                   else ", no interface profile (simulation settings)")
+                + (f". Driver setup: {html.escape(c.driver_setup)}" if c.driver_setup else "")
+                + ".")
         checks = " &nbsp;·&nbsp; ".join(
             f"<span style='color:{status_colour(k.status)}'>"
             f"{STATUS_GLYPH.get(k.status, '')} {html.escape(f'{k.name} {k.value}')}</span> ({html.escape(str(k.limit))})"

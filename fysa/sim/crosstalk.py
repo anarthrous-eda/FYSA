@@ -133,6 +133,9 @@ def choose_driver(board, xnet, project, models: ModelSet, bus_parts: dict[str, i
         if project is not None and project.pin_role(d, p) == "driver":
             return d, p
     for d, p in pins:
+        if models.driver_setup(d, p) is not None:
+            return d, p
+    for d, p in pins:
         spec = models.part(d)
         if spec.get("ibis"):
             m = models.pin_model(d, p, DRIVER, SimSettings())
@@ -293,7 +296,9 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
     # edge, when set, applies to all of them).
     rises = {a: aggressor_rise(nc.pin_models.get(drv), s, w) for a, drv in agg_info.items()}
     clk = wf.clock(s.clock_hz, s.rise_s, v_high=s.v_io)
-    fmax = s.fmax(min(rises.values(), default=s.rise_s))
+    falls = {a: rises[a] if w.rise_s is not None else aggressor_fall(
+        nc.pin_models.get(drv), rises[a]) for a, drv in agg_info.items()}
+    fmax = s.fmax(min([*rises.values(), *falls.values()], default=s.rise_s))
     n_h = max(1, int(fmax / s.clock_hz))
     f_clk = clk.freqs(n_h)
     sweep = np.geomspace(10.0, 1e9, 61)
@@ -326,8 +331,10 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
     total_rx = np.zeros(0)
     total_vic = np.zeros(0)
     t = np.zeros(0)
-    inband_sq = 0.0
-    spec_total = np.zeros(nk)
+    # The legs of one differential driver switch together, so their voltages
+    # add with their signs; different drivers' add as powers.
+    inband: dict[str, np.ndarray] = {}
+    spectra: dict[str, np.ndarray] = {}
     coeffs: dict[str, np.ndarray] = {}
     for p in pairs:
         name = f"agg:{p.aggressor}"
@@ -335,13 +342,21 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
             continue
         drv = agg_info[p.aggressor]
         rise_a = rises.get(p.aggressor, s.rise_s)
-        c_clk = wf.clock(s.clock_hz, rise_a, v_high=s.v_io).harmonics(n_h)
-        coeffs[name] = c_clk
-        stim_a = (wf.burst(s.clock_hz, rise_a, s.burst_cycles, s.frame_s, v_high=s.v_io)
-                  if s.pattern == "burst" else wf.clock(s.clock_hz, rise_a, v_high=s.v_io))
+        fall_a = falls.get(p.aggressor, rise_a)
         model = nc.pin_models.get(drv)
         amp = (model.v_swing or s.v_io) if model else s.v_io
-        scale = amp / s.v_io
+        leg = model.drive if model else None
+        # A pair's N leg goes the other way (falling where the pattern rises),
+        # and later by the skew.
+        turn = leg.polarity * np.exp(-2j * np.pi * f_clk * leg.delay_s) if leg else 1.0
+        up, down = (fall_a, rise_a) if leg and leg.polarity < 0 else (rise_a, fall_a)
+        c_clk = wf.clock(s.clock_hz, up, fall_s=down, v_high=1.0).harmonics(n_h) * turn
+        coeffs[name] = c_clk * (amp if leg else s.v_io)
+        stim_a = (wf.burst(s.clock_hz, up, s.burst_cycles, s.frame_s, fall_s=down)
+                  if s.pattern == "burst" else wf.clock(s.clock_hz, up, fall_s=down))
+        scale = amp
+        found = mset.driver_setup(*drv)
+        group = f"setup:{found[0]}" if found is not None else name
         h_rx = sol.transfer(rx_node, name)[:nk] if rx_node else np.zeros(nk, complex)
         t, v_rx = wf.synthesize(c_clk * h_rx * scale, clk.period, 2048)
         peak_v = 0.0
@@ -355,9 +370,12 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
         ib = 0.0
         if sol_b is not None and rx_node is not None:
             cb = stim_a.harmonics(len(f_b) - 1) * sol_b.transfer(rx_node, name) * scale
+            if leg:
+                cb = cb * leg.polarity * np.exp(-2j * np.pi * f_b * leg.delay_s)
             ib = wf.band_rms(f_b, cb, 1.0, band)
-        inband_sq += ib * ib
-        spec_total = spec_total + np.abs(c_clk * h_rx * scale)
+            inband[group] = inband[group] + cb if group in inband else cb
+        spec = c_clk * h_rx * scale
+        spectra[group] = spectra[group] + spec if group in spectra else spec
         total_rx = v_rx - v_rx.mean() if total_rx.size == 0 else total_rx + v_rx - v_rx.mean()
         total_vic = (v_vic_worst - v_vic_worst.mean() if total_vic.size == 0
                      else total_vic + v_vic_worst - v_vic_worst.mean())
@@ -367,6 +385,8 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
             coupled_mm=sum(x.length_mm for x in p.stretches),
             peak_victim_v=peak_v, peak_rx_v=float(np.max(np.abs(v_rx - v_rx.mean()))),
             inband_rms_v=ib))
+    inband_sq = sum(wf.band_rms(f_b, cb, 1.0, band) ** 2 for cb in inband.values())
+    spec_total = sum((np.abs(v) for v in spectra.values()), np.zeros(nk))
     peak_rx = float(np.max(np.abs(total_rx))) if total_rx.size else 0.0
     peak_vic = float(np.max(np.abs(total_vic))) if total_vic.size else 0.0
     # Rectification at amplifier inputs (active, non-source pins on the victim side).
@@ -418,6 +438,13 @@ def aggressor_rise(model, s: SimSettings, w: NoiseWhatIf | None = None) -> float
         return w.rise_s
     rise = getattr(model, "rise_s", 0.0) if model is not None else 0.0
     return rise if rise and rise > 0 else s.rise_s
+
+
+def aggressor_fall(model, rise_s: float) -> float:
+    """An aggressor's falling edge: its driver setup's, else as its rising
+    edge (*rise_s*)."""
+    drive = getattr(model, "drive", None)
+    return drive.fall_s if drive is not None else rise_s
 
 
 def _add_series_r(nc: NetCircuit, r: float) -> None:

@@ -42,6 +42,7 @@ import numpy as np
 from fysa.sim import eye as eyemod
 from fysa.sim import waveform as wf
 from fysa.sim.circuit import GROUND
+from fysa.sim.driver_setup import LegDrive
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet
 from fysa.sim.netcircuit import active_pins, build_net_circuit
 from fysa.sim.netparams import single_to_mixed, z_to_s
@@ -100,6 +101,8 @@ class ChannelResult:
     verdict_notes: list[str] = field(default_factory=list)
     #: The transmitter swing it was run with. A pair's Vp - Vn is +/- this.
     swing_v: float = 0.0
+    #: The driver setup it was run with, in words ("" without one).
+    driver_setup: str = ""
 
     @property
     def reasons(self) -> str:
@@ -144,6 +147,8 @@ def _ends(board, project, nets: Sequence[str], models: ModelSet
         r = pick(pp, "receiver")
         cand = [dp for dp in pp if dp[0] in common] or pp
         cand = sorted(cand)
+        if t is None:
+            t = next((dp for dp in cand if models.driver_setup(*dp) is not None), None)
         if t is None:
             ib = [dp for dp in cand if models.part(dp[0]).get("ibis")
                   and models.pin_model(dp[0], dp[1], DRIVER, SimSettings()).kind == DRIVER]
@@ -193,7 +198,9 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
     """A pair (two nets) or a single-ended net through its channel. With a
     *profile* (:class:`fysa.profiles.Profile`) that sets a data rate, the
     channel runs at the profile's rate, edge, swing and impedance, and is
-    judged against its limits; *target* (:class:`fysa.targets.Target`) sets
+    judged against its limits. A driver setup on the transmitting pins
+    (:mod:`fysa.sim.driver_setup`) replaces the swing, edges and source
+    impedance of both; *target* (:class:`fysa.targets.Target`) sets
     the impedance window."""
     s = settings or SimSettings()
     mset = models or ModelSet()
@@ -214,7 +221,8 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
     s_tx = replace(s, driver_r_ohm=s.tx_r_ohm, rise_s=s.tx_rise_s, v_io=s.tx_swing_v,
                    receiver_c_f=0.0)
     nc = build_net_circuit(board, nets, stretches=stretches, roles=roles, drivers=names,
-                           settings=s_tx, models=ModelSet(pins=mset.pins), depth=0)
+                           settings=s_tx, models=ModelSet(pins=mset.pins, drivers=mset.drivers),
+                           depth=0)
     if any(k not in nc.pin_nodes for k in [*rx, *tx]) or len(nc.sources) != len(tx):
         return None
     rx_nodes = [nc.pin_nodes[k] for k in rx]
@@ -224,13 +232,23 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
     else:
         nc.circuit.add_r(rx_nodes[0], GROUND, s.tx_r_ohm)
     ui = 1.0 / s.data_rate_bps
-    rise = s.tx_rise_s
+    # What each leg's source does. A pair's settings swing is what each leg
+    # moves by into its load, the |VOD| a datasheet gives, so Vp - Vn runs from
+    # -swing to +swing: twice the swing peak to peak. The sources behind it sit
+    # in series with a load of their own size, which halves them, so they step
+    # by twice the swing (as the pre-layout driver made from this pair does). A
+    # single-ended swing is the source's own, before its load, and so is every
+    # driver setup's.
+    drives = [nc.pin_models[k].drive for k in tx]
+    legs = [d or LegDrive(0.0, s.tx_swing_v * (2 if is_pair else 1), s.tx_r_ohm,
+                          s.tx_rise_s, s.tx_rise_s) for d in drives]
+    rise = min(min(d.rise_s, d.fall_s) for d in legs)
     # Sixteen samples an edge: with four, the drawn edge is up to 3 % of the
     # swing out on its corners, and the solve takes about as long.
     spu = int(min(max(16, math.ceil(ui / (rise / 16))), 256))
     n_ui = 256
     period = ui * n_ui
-    stim = wf.pulse(max(ui - rise / 0.8, rise), rise / 0.8, period, v_high=1.0)
+    stim = wf.bit(ui, rise, period)
     n = min(int(max(s.fmax(rise), 2.5 * s.data_rate_bps) * period), n_ui * spu // 2 - 1)
     f = stim.freqs(n)
     sol = nc.circuit.solve(f)
@@ -239,26 +257,42 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
         if is_pair:
             return sol.transfer(rx_nodes[0], src) - sol.transfer(rx_nodes[1], src)
         return sol.transfer(rx_nodes[0], src)
-    h = vd("tx0") - (vd("tx1") if is_pair else 0.0)
-    # Swing. A pair's is what each leg moves by into its load, the |VOD| a
-    # datasheet gives, so Vp - Vn runs from -swing to +swing: twice the swing
-    # peak to peak. The sources behind it sit in series with a load of their
-    # own size, which halves them, so they step by twice the swing (as the
-    # pre-layout driver made from this pair does). A single-ended swing is the
-    # source's own, before its load.
-    amp = s.tx_swing_v
-    swing_pp = 2.0 * amp if is_pair else amp
-    c = stim.harmonics(n) * h * swing_pp
-    if s.ctle_db > 0:
-        fn = s.data_rate_bps / 2
-        c = c * eyemod.ctle_response(f, -s.ctle_db, fn / 10 ** (s.ctle_db / 20), fn, 2 * fn)
-    _t, pulse = wf.synthesize(c, period, n_ui * spu)
+    # The response to a bit whose edges are both the 0-to-1 edge, and what a
+    # 1-to-0 edge adds to it where the two differ. The N leg falls where the
+    # pattern rises, so a pair with equal legs has the same edge both ways.
+    c = np.zeros(len(f), complex)
+    c_fall = np.zeros(len(f), complex)
+    for i, d in enumerate(legs):
+        hi = (-1.0 if i else 1.0) * d.swing * vd(f"tx{i}") * np.exp(-2j * np.pi * f * d.delay_s)
+        up, down = (d.fall_s, d.rise_s) if i else (d.rise_s, d.fall_s)
+        c = c + wf.bit(ui, up, period).harmonics(n) * hi
+        if up != down:
+            c_fall = c_fall + wf.edge_change(up, down, period).harmonics(n) * hi
+    if is_pair:
+        r_t = 2 * s.tx_r_ohm
+        swing_pp = 2.0 * s.tx_swing_v if not any(drives) else (
+            sum(d.swing for d in legs) * r_t / (r_t + sum(d.r_ohm for d in legs)))
+        amp = swing_pp / 2
+    else:
+        amp = swing_pp = legs[0].swing
     taps = s.ffe()
-    if taps:
-        pulse = eyemod.ffe(pulse, taps, spu)
+
+    def received(coeffs: np.ndarray) -> np.ndarray:
+        if s.ctle_db > 0:
+            fn = s.data_rate_bps / 2
+            coeffs = coeffs * eyemod.ctle_response(
+                f, -s.ctle_db, fn / 10 ** (s.ctle_db / 20), fn, 2 * fn)
+        _t, y = wf.synthesize(coeffs, period, n_ui * spu)
+        return eyemod.ffe(y, taps, spu) if taps else y
+    pulse = received(c)
     bits = eyemod.prbs(int(s.prbs_order), 1023 if int(s.prbs_order) > 7 else 127 * 4)
     p_short = pulse[: 64 * spu]
     wave = eyemod.waveform_from_pulse(p_short, bits, spu, v_high=0.5, v_low=-0.5)
+    if np.any(c_fall):
+        bump = received(c_fall)[: len(p_short)]
+        wave = eyemod.add_falling_edges(wave, bump, bits, spu)
+        p_short = p_short.copy()
+        p_short[spu:] += bump[: len(p_short) - spu]
     try:
         met = eyemod.eye_metrics(wave, spu, bits=bits,
                                  max_delay_ui=eyemod.delay_search_ui(p_short, spu))
@@ -298,6 +332,15 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
         rl_db_nyquist=float(-20 * np.log10(max(abs(sdd11[k]), 1e-12))),
         eye=met, pda=pda, eye_wave=wave, eye_spu=spu, freqs=fr, sdd21=sdd21, sdd11=sdd11,
         scd21=scd21, notes=list(nc.notes), swing_v=amp)
+    found = mset.driver_setup(*tx[0])
+    if found is not None and drives[0] is not None:
+        res.driver_setup = found[1].describe()
+        slow = max(max(d.rise_s, d.fall_s) for d in legs)
+        if slow / 0.8 > ui:
+            res.notes.append(f"The driver setup's {slow * 1e12:g} ps edge is longer than a bit "
+                             f"({ui * 1e12:.4g} ps): the driver never reaches its levels.")
+    if is_pair and any(drives) and not all(drives):
+        res.notes.append("Only one leg has a driver setup; the other uses the channel settings.")
     if is_pair and scd21.size:
         res.mode_conv_db_nyquist = float(20 * np.log10(max(abs(scd21[k]), 1e-12)))
     # The impedance window: the class's target, else (a pair) the settings'.

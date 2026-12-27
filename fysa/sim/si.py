@@ -271,9 +271,15 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
     m = nc.pin_models.get(drv)
     rise = (m.rise_s if m and m.rise_s else s.rise_s)
     swing = (m.v_swing if m and m.v_swing else s.v_io)
-    period = max(40 * total_delay, 40 * rise, 200e-9)
-    stim = wf.pulse(period / 2, rise / 0.8, period, v_high=swing)
-    fmax = s.fmax(rise)
+    # A driver setup's low level and falling edge. The net is run by itself, so
+    # a pair's N leg is run as its P leg is: rising first, with no skew.
+    leg = m.drive if m else None
+    fall = leg.fall_s if leg else rise
+    v_low = leg.v_low if leg else 0.0
+    slow = max(rise, fall)
+    period = max(40 * total_delay, 40 * slow, 200e-9)
+    stim = wf.pulse(period / 2, rise / 0.8, period, fall_s=fall / 0.8, v_high=swing)
+    fmax = s.fmax(min(rise, fall))
     n = int(fmax * period)
     f = stim.freqs(n)
     sol = nc.circuit.solve(f)
@@ -284,16 +290,35 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
     t = np.zeros(0)
     clipped: list[str] = []
     for k in rx:
-        t, v = wf.synthesize(coeff * sol.transfer(nc.pin_nodes[k], "drv"), period, n_samp)
+        h = sol.transfer(nc.pin_nodes[k], "drv")
+        t, v = wf.synthesize(coeff * h, period, n_samp)
+        base = v_low * float(h[0].real)            # where the driver's low level puts the pin
+        v = v + base
+        t_ref = rise / 0.8 / 2
+        lo, hi = clamp_levels(nc.pin_models.get(k), v_low + swing, s) if s.rx_clamps \
+            else (-math.inf, math.inf)
         raw_over = None
-        if s.rx_clamps:
-            lo, hi = clamp_levels(nc.pin_models.get(k), swing, s)
-            if float(v.max()) > hi or float(v.min()) < lo:
-                raw_over = step_metrics(t, v, rise / 0.8 / 2, period / 2)[0]
-                v = np.clip(v, lo, hi)
-                clipped.append(f"{k[0]}.{k[1]} ({lo:.2g} to {hi:.2g} V)")
+        if float(v.max()) > hi or float(v.min()) < lo:
+            raw_over = step_metrics(t, v - base, t_ref, period / 2)[0]
+            v = np.clip(v, lo, hi)
+            clipped.append(f"{k[0]}.{k[1]} ({lo:.2g} to {hi:.2g} V)")
         waves[f"{k[0]}.{k[1]}"] = v
-        over, under, settle, flight, mono = step_metrics(t, v, rise / 0.8 / 2, period / 2)
+        over, under, settle, flight, mono = step_metrics(t, v - base, t_ref, period / 2)
+        if fall != rise or v_low != 0.0:
+            # The falling edge too, turned over: its own shape, and clamped
+            # from the other side. The worse of the two counts.
+            shape = wf.pulse(period / 2, fall / 0.8, period, fall_s=rise / 0.8, v_high=swing)
+            _t, d = wf.synthesize(shape.harmonics(n) * h, period, n_samp)
+            top = base + swing * float(h[0].real)
+            down = top - np.clip(top - d, lo, hi)
+            f_over, f_under, f_settle, _f, f_mono = step_metrics(t, down, fall / 0.8 / 2,
+                                                                 period / 2)
+            if raw_over is not None or f_over > over:
+                raw = max(raw_over if raw_over is not None else over,
+                          step_metrics(t, d, fall / 0.8 / 2, period / 2)[0])
+                raw_over = raw if raw > max(over, f_over) + 1e-9 else raw_over
+            over, under, settle = max(over, f_over), max(under, f_under), max(settle, f_settle)
+            mono = mono and f_mono
         results.append(ReceiverResult(f"{k[0]}.{k[1]}", over, under, settle, flight, mono,
                                       overshoot_unclamped=raw_over))
     first = next((p for p in g.lines if drv_node in (p.a, p.b)), None) or (
@@ -308,6 +333,10 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
         out.notes.append("Receiver clamp estimate: clipped at " + ", ".join(clipped[:4])
                          + (" and more" if len(clipped) > 4 else "")
                          + "; the clamps' damping of later ringing is not modelled.")
+    found = mset.driver_setup(*drv)
+    if found is not None and found[1].diff:
+        out.notes.append(f"{out.driver} is one leg of a differential driver; this is the leg by "
+                         "itself. The Channels tab runs the pair.")
     bad = out.worst_overshoot > s.overshoot_limit or any(not r.monotonic for r in results)
     out.flagged = bad
     r_drv = (m.r_ohm if m and m.r_ohm else s.driver_r_ohm)
@@ -320,17 +349,18 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
             out.overshoot_terminated = term.worst_overshoot
             out.waves_terminated = term.waves
     if with_eye and rx and waves:
-        out.eye, out.eye_wave, out.eye_spu = _eye_for(nc, rx[0], s, rise, swing)
+        out.eye, out.eye_wave, out.eye_spu = _eye_for(nc, rx[0], s, rise, swing, fall, v_low)
     return out
 
 
-def clamp_levels(model, swing: float, s: SimSettings) -> tuple[float, float]:
+def clamp_levels(model, v_high: float, s: SimSettings) -> tuple[float, float]:
     """``(low, high)`` pin voltages where a receiver's clamps conduct: from
-    its IBIS clamp curves, else a diode drop beyond ground and the swing."""
+    its IBIS clamp curves, else a diode drop beyond ground and the driver's
+    high level."""
     lo = getattr(model, "clamp_lo_v", None)
     hi = getattr(model, "clamp_hi_v", None)
     return (lo if lo is not None else -s.clamp_vf_v,
-            hi if hi is not None else swing + s.clamp_vf_v)
+            hi if hi is not None else v_high + s.clamp_vf_v)
 
 
 def _add_driver_r(nc: NetCircuit, r: float) -> None:
@@ -353,21 +383,24 @@ def _add_driver_r(nc: NetCircuit, r: float) -> None:
 
 
 def _eye_for(nc: NetCircuit, rx: tuple[str, str], s: SimSettings, rise: float,
-             swing: float) -> tuple[eyemod.EyeMetrics | None, np.ndarray, int]:
+             swing: float, fall: float, v_low: float) -> tuple[eyemod.EyeMetrics | None, np.ndarray, int]:
     """PRBS7 at the clock rate through the net, at receiver *rx*."""
     ui = 1.0 / s.clock_hz
     # Samples per UI: a quarter of the edge, between 32 and 512.
-    spu = int(min(max(32, math.ceil(ui / (rise / 4))), 512))
+    spu = int(min(max(32, math.ceil(ui / (min(rise, fall) / 4))), 512))
     nbits = 127
     period = ui * 160
-    stim = wf.pulse(ui - rise / 0.8, rise / 0.8, period, v_high=1.0)
-    n = min(int(s.fmax(rise) * period), 160 * spu // 2 - 1)
-    sol = nc.circuit.solve(stim.freqs(n))
-    _t, pulse = wf.synthesize(stim.harmonics(n) * sol.transfer(nc.pin_nodes[rx], "drv"),
-                              period, 160 * spu)
+    stim = wf.bit(ui, rise, period)
+    n = min(int(s.fmax(min(rise, fall)) * period), 160 * spu // 2 - 1)
+    h = nc.circuit.solve(stim.freqs(n)).transfer(nc.pin_nodes[rx], "drv")
+    _t, pulse = wf.synthesize(stim.harmonics(n) * h, period, 160 * spu)
     bits = eyemod.prbs(7, nbits * 3)
     p_short = pulse[: 40 * spu]
-    wave = eyemod.waveform_from_pulse(p_short, bits, spu, v_high=swing, v_low=0.0)
+    wave = eyemod.waveform_from_pulse(p_short, bits, spu, v_high=v_low + swing, v_low=v_low)
+    if fall != rise:
+        change = wf.edge_change(rise, fall, period)
+        _t, bump = wf.synthesize(change.harmonics(n) * h, period, 160 * spu)
+        wave = eyemod.add_falling_edges(wave, swing * bump[: 40 * spu], bits, spu)
     try:
         met = eyemod.eye_metrics(wave, spu, bits=bits,
                                  max_delay_ui=eyemod.delay_search_ui(p_short, spu))

@@ -273,6 +273,23 @@ exported from FYPA, one per rail.</li>
 </ul>
 <p>An aggressor switches with its own driver's edges: set on the pin, else the part,
 else its IBIS ramp, else the global edge rate.</p>
+<h3>Driver setup</h3>
+<p>To describe one driver as in What-if, click its pad on the <b>Board</b> tab and tick
+<b>Set up this driver</b> under <b>Driver setup</b>. A single-ended driver has a low and a
+high level; tick <b>Differential</b> on a leg of a pair for one driver on both legs, with
+its open-circuit swing, common mode and the N leg's skew. Both have an output resistance
+and separate rise and fall times. The pin becomes its signal's driver.</p>
+<ul>
+<li>A setup comes before the part's IBIS model, the pin's resistance and edge under
+Models, the settings, and an interface profile's swing, edge and impedance. The clock,
+data rate and pattern still come from the settings or the profile.</li>
+<li><b>Channels</b> and <b>Noise</b> use the swing, resistance, both edges and the skew.
+They work with changes in voltage, so the common mode does not alter them.</li>
+<li><b>SI</b> uses the levels, resistance and both edges, and reports the worse edge. It
+runs each net by itself, so a pair's legs separately. <b>Run Accurate</b> takes the setup
+too, but needs an IBIS model on another pin of the net, such as the receiver.</li>
+<li><b>Send to What-if</b> takes the whole setup along.</li>
+</ul>
 """),
     ("Scenarios", """
 <p>A scenario changes the stackup or trace widths and is compared against the design as
