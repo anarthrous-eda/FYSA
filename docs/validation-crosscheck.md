@@ -25,6 +25,18 @@ points to. Nothing here is a measurement of a real board.
 
 ## Summary: the gaps, largest first
 
+Two of these have had a model added since this cross-check was made, and the
+numbers on this page are without them (`scripts/crosscheck_3d.py` turns both
+off, and the surface-pad model too, since the structures have no pad at
+their ports):
+
+- Row 1, the slot and the split: *Model plane gaps* (on by default) now puts
+  the opening's impedance in series. How it does against the same openEMS
+  runs is in [validation.md](validation.md), *Plane gaps*.
+- Row 2, the pad at a stub's open end: *Via pad capacitance* (off by
+  default) adds the via's pads. See [validation.md](validation.md), *Via
+  pads*.
+
 | # | What | FYSA against the reference | Reference settled to | Cause, in our view |
 |---|---|---|---|---|
 | 1 | Trace over a slot or a split in its reference plane | FYSA: no effect at all. openEMS: S21 -1.5 dB at 5 GHz and -5.5 dB at 10 GHz for a 1 mm x 8 mm slot; -0.7 dB at 1 GHz and -4.0 dB at 10 GHz for a split | 0.02 dB across three meshes | Not modelled: the line is solved as if the plane were solid (already listed under "What the solver leaves out"). The return-path check is there to flag such a trace (not run here), but nothing reaches the S-parameters, eye or TDR. |
@@ -469,8 +481,9 @@ Split:
 | openEMS fine | 1602204 | 4.39 | 0.86 | -4.00 | -5.55 |
 | FYSA | - | 0.00 | 0.00 | 0.00 | 0.00 |
 
-FYSA solves both as the plain line: no reflection, no loss, no added
-delay. openEMS:
+With *Model plane gaps* off, FYSA solves both as the plain line: no
+reflection, no loss, no added delay (with it on, see
+[validation.md](validation.md), *Plane gaps*). openEMS:
 
 - **Slot (1 mm x 8 mm):** barely visible at 1 GHz (S21 -0.05 dB, S11
   -21.5 dB), -1.5 dB at 5 GHz and -5.5 dB from 10 GHz up. At low frequency

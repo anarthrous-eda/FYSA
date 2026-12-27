@@ -79,7 +79,8 @@ def _ring(x: float, y: float, r: float, n: int = 64) -> tuple[Pt2D, ...]:
 def fysa_board(s: geo.Structure):
     """Structure *s* as a FYSA board: traces from the reference planes to
     the discontinuity, the via, the ground vias and the two planes with
-    their antipads (and the slot, which FYSA's line model does not use)."""
+    their antipads (and the slot, which FYSA's line model does not use; the
+    plane-gap model, kept off here, does)."""
     from fysa.viewer.copper import build_copper
     from tests.design_builder import DesignBuilder
     rows, plies = _stackup()
@@ -123,11 +124,18 @@ def fysa_line():
 
 def fysa_sparams(s: geo.Structure, f: np.ndarray):
     """``(S11, S21, via record or None)`` of structure *s* from FYSA's
-    models, losses off, normalised to FYSA's own impedance of the trace."""
+    models, losses off, normalised to FYSA's own impedance of the trace.
+
+    Two settings are off so that this stays the comparison the document
+    describes. *Model surface pads*: J1 and J2 only mark the reference
+    planes, and the openEMS structures have no pad there. *Model plane
+    gaps*: the document's slot and split rows are FYSA's line over a solid
+    plane; the gap model against the same openEMS runs is
+    ``scripts/validate_plane_gap.py``."""
     board = fysa_board(s)
     z_line = trace_impedance(board.stackup, L1, geo.TRACE_W_MM).z0
     net = export_sparams(board, ["SIG"], [("J1", "1"), ("J2", "1")], None, freqs=f,
-                         z_ref=z_line, settings=SimSettings(losses=False))
+                         z_ref=z_line, settings=SimSettings(losses=False, pads=False, plane_gaps=False))
     vias = build_graph(board, ["SIG"]).vias
     return net.s[:, 0, 0], net.s[:, 1, 0], (vias[0] if vias else None)
 

@@ -31,7 +31,11 @@ effort the 3D solver took in [openEMS trial](3d-solver-trial.md). In short
 | Soldermask drawn flat against a mask that follows the copper | Z0 -2.9 %, effective Dk +4.7 % | 0.1 % |
 | Through via, effective impedance | 40.1 against 56.5 ohm (FYSA 28 % low); 35.2 against 65.0 ohm with no ground via | 3 % (three meshes) |
 | Via stub null | 26.0 against 20.2 to 20.8 GHz (FYSA 25 to 29 % high) | 3 % (three meshes) |
-| Trace over a 1 mm x 8 mm slot in its plane | FYSA no effect; openEMS S21 -1.5 dB at 5 GHz, -5.5 dB at 10 GHz | 0.02 dB (three meshes) |
+| Trace over a 1 mm x 8 mm slot in its plane, *Model plane gaps* off | FYSA no effect; openEMS S21 -1.5 dB at 5 GHz, -5.5 dB at 10 GHz | 0.02 dB (three meshes) |
+| The same with *Model plane gaps* on (the default; see *Plane gaps* below) | FYSA S21 -0.62 dB at 5 GHz, -2.08 dB at 10 GHz | 0.02 dB (three meshes) |
+
+The via rows are the barrel alone, without *Via pad capacitance* (off by
+default; see *Via pads* below).
 
 ## 2D field solver (`fysa/solver2d`)
 
@@ -665,7 +669,8 @@ not judged), and every return-loss figure, none of which is a standard's.
   in it ([below](#surface-pads-fysasimnetgraphpy)), and a slot, void or split
   under the trace as its series element
   ([Plane gaps](#plane-gaps-fysasimplanegappy): named in the notes, not a
-  section of the profile); via pads are not.
+  section of the profile); via pads only with *Via pad capacitance* on
+  ([Via pads](#via-pads-fysasimviapadpy-fysasolver2daxisympy)).
 - As on an instrument, everything behind a large discontinuity reads through
   it, and features shorter than half the edge (about 3 mm at 35 ps) blur.
 - Frequencies are capped at 40 GHz whatever the edge.

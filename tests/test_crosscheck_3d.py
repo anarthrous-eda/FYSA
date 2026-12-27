@@ -114,9 +114,11 @@ def test_stub_null_gap_is_as_documented():
 
 
 @pytest.mark.parametrize("name", ["slot", "split"])
-def test_plane_gap_is_not_in_fysa(name):
-    """FYSA solves the trace as if the plane were solid: no reflection and
-    no loss, where openEMS loses 4 to 6 dB at 10 GHz."""
+def test_plane_gap_is_not_in_fysas_line_model(name):
+    """With *Model plane gaps* off (as the cross-check is run) FYSA solves
+    the trace as if the plane were solid: no reflection and no loss, where
+    openEMS loses 4 to 6 dB at 10 GHz. The gap model itself is held to the
+    same openEMS runs in tests/test_plane_gap.py."""
     r = result(name)
     row = at(r["rows"], 10.0)
     assert row["fysa_s21_db"] > -0.01 and row["fysa_s11_db"] < -100.0
