@@ -100,7 +100,7 @@ def reference_conductance(circuit: Circuit, rail_nodes: list[str], dt: float) ->
     return out
 
 
-def rail_kernels(Hp: np.ndarray, H: np.ndarray, n_pads: int, n_ports: int,
+def rail_kernels(Hp: np.ndarray, H: np.ndarray, pads_on_rail: np.ndarray, n_ports: int,
                  freqs: np.ndarray, dt: float) -> np.ndarray:
     """The engine's port kernels (as spectra, *Hp* = impedance times the
     spectrum of a current linear between samples) with the rail nodes' rows
@@ -128,21 +128,56 @@ def rail_kernels(Hp: np.ndarray, H: np.ndarray, n_pads: int, n_ports: int,
     therefore taken out of the transform and put back exactly: the averaged
     response to a current linear between samples is ``R (I_k + I_k-1) / 2 +
     L (I_k - I_k-1) / dt``. What is left (decoupling resonances, a
-    Touchstone PDN's detail) goes through the transform as before. Both
-    steps are FYSA's own numerical choices; ``docs/validation.md`` checks
+    Touchstone PDN's detail) goes through the transform as before.
+
+    A pad whose ``C_comp`` ends on a rail node (*pads_on_rail*) rather
+    than on ground is no longer shorted by it at high frequency, so its row
+    is treated likewise: the real part of its impedance at Nyquist is taken
+    out and put back as the instantaneous ``R I_k``. Other pads' rows are
+    left exactly as they are without a rail block.
+
+    These are FYSA's own numerical choices; ``docs/validation.md`` checks
     them against an independent time-stepper."""
     x = freqs * dt
     w = 2.0 * np.pi * freqs
-    box = np.sinc(x) * np.exp(-1j * np.pi * x)
-    out = Hp.copy()
-    out[:, n_pads:n_ports, :] *= box[:, None, None]
-    k = (np.sinc(x) ** 2 * box)[:, None, None]
-    r_inf = H[-1, n_pads:n_ports, n_pads:n_ports].real
-    l_inf = np.maximum(H[-1, n_pads:n_ports, n_pads:n_ports].imag, 0.0) / max(w[-1], 1e-30)
+    tri = (np.sinc(x) ** 2)[:, None, None]
+    box = (np.sinc(x) * np.exp(-1j * np.pi * x))[:, None, None]
     delay = np.exp(-1j * w * dt)[:, None, None]
+    n_pads = len(pads_on_rail)
+    ports = slice(0, n_ports)
+    rails = slice(n_pads, n_ports)
+    out = Hp.copy()
+    # Pads on a rail node: the resistive part at Nyquist is instantaneous.
+    r_pad = H[-1, :n_pads, ports].real[None, :, :] * pads_on_rail[None, :, None]
+    out[:, :n_pads, :] += r_pad * (1.0 - tri)
+    # Rail nodes: averaged over the step; R and L at Nyquist put back exactly.
+    out[:, rails, :] *= box
+    r_inf = np.zeros((n_ports - n_pads, n_ports))
+    l_inf = np.zeros_like(r_inf)
+    r_inf[:, :] = H[-1, rails, ports].real
+    l_inf[:, n_pads:] = np.maximum(H[-1, rails, rails].imag, 0.0) / max(w[-1], 1e-30)
     asym = r_inf[None, :, :] + 1j * w[:, None, None] * l_inf[None, :, :]
     exact = 0.5 * r_inf[None, :, :] * (1.0 + delay) + l_inf[None, :, :] / dt * (1.0 - delay)
-    out[:, n_pads:n_ports, n_pads:] += exact - asym * k
+    out[:, rails, :] += exact - asym * tri * box
+    return out
+
+
+def exact_dc(W: np.ndarray, H: np.ndarray, pads_on_rail: np.ndarray) -> np.ndarray:
+    """The kernels *W* ``(n, targets, ports)`` with the sums - the DC
+    response - of the rows :func:`rail_kernels` changed made exact.
+
+    A spectrum cut off at the Nyquist frequency gives a kernel with a
+    little of its response before ``t = 0``, which the engine drops; the
+    sum of what is kept, the level the run settles at, is then slightly
+    off. Here the dropped part is put on the first sample, so the settled
+    levels are those of the DC operating point. FYSA's own numerical
+    choice, used only for rail nodes and the pads on them."""
+    n_ports = W.shape[2]
+    rows = np.ones(n_ports, dtype=bool)
+    rows[:len(pads_on_rail)] = pads_on_rail
+    out = W.copy()
+    lost = H[0, :n_ports, :n_ports].real - W[:, :n_ports, :].sum(axis=0)
+    out[0, :n_ports, :] += lost * rows[:, None]
     return out
 
 
@@ -233,6 +268,11 @@ class SupplyTables:
         self.inc = self.pad_sel - self.ref_sel
         self.rail_of = [(port.get(d.vdd, -1) if d.vdd is not None else -1,
                          port.get(d.vss, -1) if d.vss is not None else -1) for d in devs]
+        #: pads whose C_comp ends on a rail node rather than on ground
+        self.pads_on_rail = np.array([
+            (d.vdd is not None and d.buffer.c_comp_up > 0)
+            or (d.vss is not None and d.buffer.c_comp - d.buffer.c_comp_up > 0)
+            for d in devs], dtype=bool)
 
     def pad_k(self, k: np.ndarray, extra: np.ndarray | None = None) -> np.ndarray:
         """Pad coefficients (P,) as a port vector (M,), the rail rows holding

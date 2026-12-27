@@ -39,7 +39,9 @@ def block_summary(b: Block, res: RunResult | None = None) -> str:
     if t in ("driver", "receiver"):
         if b.p("source") == "ibis":
             name = b.p("ibis_model") or "(choose a model)"
-            return f"IBIS {name}" + ("" if t == "receiver" or b.p("enabled") else ", idle")
+            rail = f", on {b.p('rail')}" if t == "driver" and str(b.p("rail")).strip() else ""
+            return (f"IBIS {name}" + ("" if t == "receiver" or b.p("enabled") else ", idle")
+                    + rail)
         if t == "driver":
             if b.is_diff:
                 return (f"{b.p('vod_v'):g} V o/c, {b.p('r_out_ohm'):g} Ω/leg, "
@@ -77,6 +79,13 @@ def block_summary(b: Block, res: RunResult | None = None) -> str:
         return f"{b.p('r_ohm'):g} Ω"
     if t == "nport":
         return Path(str(b.p("sparam_file"))).name or "(choose a file)"
+    if t == "rail":
+        text = f"L {b.p('l_vdd_nh'):g} / {b.p('l_vss_nh'):g} nH"
+        if float(b.p("c_decap_nf")) > 0:
+            text += f", C {b.p('c_decap_nf'):g} nF"
+        if b.p("pdn_file"):
+            text += f", {Path(str(b.p('pdn_file'))).name}"
+        return text
     return ""
 
 
@@ -156,6 +165,47 @@ def waveform_figures(res: RunResult) -> list[tuple[str, bytes]]:
             ax.set_title(title)
             print_style(ax)
             out.append((label, _figure_png(fig)))
+    return out
+
+
+#: The supply rail table's columns (keys of :meth:`RunResult.rows`).
+RAIL_COLUMNS = ["Case", "Receiver", "Result", "Supply droop mV", "Ground bounce mV",
+                "Rail limit mV", "Quiet output noise p-p mV", "Edge delay vs ideal rails ps",
+                "Notes"]
+RAIL_HEADS = {"Receiver": "Rail"}
+
+
+def rail_figures(res: RunResult) -> list[tuple[str, bytes]]:
+    """Each supply rail block's power and ground node over every run."""
+    import matplotlib
+    matplotlib.use("Agg", force=False)
+    from matplotlib.figure import Figure
+    from fysa.plot_style import print_style
+    blocks = list(dict.fromkeys(r.block for cr in res.cases for r in cr.rails))
+    out = []
+    for block in blocks:
+        runs = [cr for cr in res.cases if not cr.error
+                and any(r.block == block for r in cr.rails)][:16]
+        fig = Figure(figsize=(9, 4.2), layout="constrained")
+        for row, (pin, name) in enumerate((("vdd", "Supply"), ("vss", "Ground"))):
+            ax = fig.add_subplot(2, 1, row + 1)
+            for cr in runs:
+                pr = cr.probes.get(f"{block}.{pin}")
+                rail = next(r for r in cr.rails if r.block == block)
+                if pr is None:
+                    continue
+                ref = rail.v_supply if pin == "vdd" else rail.v_ground
+                ax.plot(cr.t * 1e9, (pr.v - ref) * 1e3, label=cr.case.label)
+                if rail.limit_v > 0:
+                    for y in (rail.limit_v, -rail.limit_v):
+                        ax.axhline(y * 1e3, color="#bc2031", lw=1, ls="--")
+            ax.set_ylabel(f"{name} noise (mV)")
+            if row == 0:
+                ax.set_title(f"{block}: supply and ground nodes against their supply values")
+            else:
+                ax.set_xlabel("Time (ns)")
+            print_style(ax)
+        out.append((block, _figure_png(fig)))
     return out
 
 
@@ -298,9 +348,14 @@ def write_pdf(topo: Topology, res: RunResult, path: str | Path, *,
     story.append(Paragraph("Results", h2))
     cols = ["Case", "Receiver", "Result", "Worst margin mV", "Eye height mV", "Eye width UI",
             "Overshoot mV", "Undershoot mV", "Flight ps", "Rise 20-80 ps", "Noise p-p mV"]
-    story.append(table(cols, [[r.get(c, "") for c in cols] for r in rows],
-                       status_col=2))
-    figs = waveform_figures(res)
+    story.append(table(cols, [[r.get(c, "") for c in cols] for r in rows
+                              if "Rail noise mV" not in r], status_col=2))
+    rail_rows = [[r.get(c, "") for c in RAIL_COLUMNS] for r in rows if "Rail noise mV" in r]
+    if rail_rows:
+        story.append(Paragraph("Supply rails", h2))
+        story.append(table([RAIL_HEADS.get(c, c) for c in RAIL_COLUMNS], rail_rows,
+                           status_col=2))
+    figs = waveform_figures(res) + rail_figures(res)
     if figs:
         story.append(Paragraph("Waveforms", h2))
         for _label, png in figs:
@@ -410,8 +465,13 @@ def write_html(topo: Topology, res: RunResult, path: str | Path, *,
             "Overshoot mV", "Undershoot mV", "Flight ps", "Rise 20-80 ps", "Noise p-p mV",
             "Notes"]
     parts += ["<h2>Results</h2>",
-              table(cols, [[r.get(c, "") for c in cols] for r in rows], status_col=2)]
-    figs = waveform_figures(res)
+              table(cols, [[r.get(c, "") for c in cols] for r in rows
+                           if "Rail noise mV" not in r], status_col=2)]
+    rail_rows = [[r.get(c, "") for c in RAIL_COLUMNS] for r in rows if "Rail noise mV" in r]
+    if rail_rows:
+        parts += ["<h2>Supply rails</h2>",
+                  table([RAIL_HEADS.get(c, c) for c in RAIL_COLUMNS], rail_rows, status_col=2)]
+    figs = waveform_figures(res) + rail_figures(res)
     if figs:
         parts.append("<h2>Waveforms</h2>")
         parts += [img(png, label) for label, png in figs]

@@ -132,7 +132,7 @@ def _with_rails(net: Netlist, nodes: dict[str, int], Y: np.ndarray, J: np.ndarra
     extra supply current."""
     from fysa.prelayout.supply import SupplyTables
     tables = SupplyTables(net)
-    P, M = tables.n_pads, tables.M
+    M = tables.M
     if len(ku) < M:
         ku = tables.pad_k(ku, tables.static_extra(net, ku, kd))
         kd = tables.pad_k(kd)

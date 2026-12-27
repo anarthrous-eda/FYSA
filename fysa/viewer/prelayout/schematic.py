@@ -104,6 +104,8 @@ def body_rect(block_type: str, n_ports: int = 2) -> QRectF:
     if block_type == "nport":
         rows = max(1, math.ceil(n_ports / 2))
         return QRectF(0, 0, 80, 40 * rows)
+    if block_type == "rail":
+        return QRectF(0, 0, 60, 80)
     return QRectF(0, 20, 40, 30)          # ground
 
 
@@ -140,6 +142,9 @@ def pin_points(block_type: str, pins: list[tuple[str, int]]) -> dict[str, tuple[
                 j = i - half
                 out[name] = (QPointF(100, 20 + 40 * j), QPointF(80, 20 + 40 * j))
         return out
+    if block_type == "rail":
+        return {"vdd": (QPointF(80, 20), QPointF(60, 20)),
+                "vss": (QPointF(80, 60), QPointF(60, 60))}
     return {"g": (QPointF(20, 0), QPointF(20, 20))}
 
 
@@ -303,6 +308,18 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
         p.setFont(f)
         p.setPen(QPen(col["code"]))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, f"S{n_ports}P")
+    elif block_type == "rail":
+        # A supply: a box with its power and ground nodes named at their pins.
+        p.drawRect(r)
+        f = QFont(p.font())
+        f.setPointSizeF(7)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QPen(col["code"]))
+        p.drawText(QRectF(r.left(), r.top() + 10, r.width() - 5, 20),
+                   Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, "VDD")
+        p.drawText(QRectF(r.left(), r.top() + 50, r.width() - 5, 20),
+                   Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, "VSS")
     else:   # ground
         p.drawLine(QPointF(20, 0), QPointF(20, 26))
         _ground(p, QPointF(20, 26))
@@ -1236,7 +1253,7 @@ class SchematicScene(QGraphicsScene):
         menu = QMenu()
         sp = event.scenePos()
         for t in ("driver", "receiver", "tline", "via", "coupled", "termination", "resistor",
-                  "capacitor", "inductor", "nport", "ground"):
+                  "capacitor", "inductor", "nport", "rail", "ground"):
             a = menu.addAction(f"Add {BLOCK_LABELS[t].lower()}")
             a.setData(t)
         chosen = menu.exec(event.screenPos())

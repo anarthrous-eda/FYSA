@@ -8,8 +8,8 @@
     python FYSA.py whatif from-board DESIGN OUT.whatif (--net NET | --pair POS NEG)
     python FYSA.py gui LINK.whatif                     the schematic editor
 
-``run`` exits with status 1 when a receiver fails a margin, so it can gate a
-script.
+``run`` exits with status 1 when a receiver fails a margin, or a supply
+rail block its noise limit, so it can gate a script.
 """
 from __future__ import annotations
 
@@ -55,7 +55,8 @@ def add_parser(sub) -> None:
                     help="With --net: also its N most strongly coupled signals, as "
                          "aggressors on coupled lines (default 0)")
     sp.add_argument("--force", action="store_true", help="Overwrite an existing file")
-    sp = ws.add_parser("ibis", help="List an IBIS file's models (indexes a large file once)")
+    sp = ws.add_parser("ibis", help="List an IBIS file's models (indexes a large file once); "
+                       "PWR marks power-aware models ([Composite Current] or ISSO tables)")
     sp.add_argument("file", type=Path)
     sp.add_argument("--search", default="", help="Words the model name, type or pin "
                     "signal names must contain")
@@ -138,12 +139,25 @@ def format_result(res) -> str:
                 lines.append(line)
     cols = ("Case", "Receiver", "Result", "Worst margin mV", "Eye height mV", "Eye width UI",
             "Overshoot mV", "Flight ps")
-    rows = res.rows()
+    rail_rows = [r for r in res.rows() if "Rail noise mV" in r]
+    rows = [r for r in res.rows() if "Rail noise mV" not in r]
     widths = {c: max(len(c), *(len(str(r.get(c, ""))) for r in rows)) for c in cols} \
         if rows else {c: len(c) for c in cols}
     lines.append("  " + "  ".join(c.ljust(widths[c]) for c in cols))
     for r in rows:
         lines.append("  " + "  ".join(str(r.get(c, "")).ljust(widths[c]) for c in cols))
+    for r in rail_rows:
+        line = (f"  {r['Receiver']}, {r['Case']}: supply droop {r['Supply droop mV']} mV, "
+                f"ground bounce {r['Ground bounce mV']} mV")
+        if r["Rail limit mV"]:
+            line += f", limit {r['Rail limit mV']} mV: {r['Result']}"
+        if r["Quiet output noise p-p mV"]:
+            line += f"; quiet outputs p-p mV: {r['Quiet output noise p-p mV']}"
+        if r["Edge delay vs ideal rails ps"]:
+            line += f"; edges later than with ideal rails, ps: {r['Edge delay vs ideal rails ps']}"
+        if r["Notes"]:
+            line += f"; {r['Notes']}"
+        lines.append(line)
     for n in res.notes:
         lines.append(f"Note: {n}")
     return "\n".join(lines)
@@ -228,7 +242,7 @@ def _ibis(args) -> int:
     found = lib.search(args.search, can_drive=can)
     print(f"{lib.file_name}: IBIS {lib.version}, {len(lib.summaries)} models, "
           f"components {', '.join(lib.components) or '-'}; {len(found)} shown")
-    print(f"  {'Model':<34} {'Type':<12} {'V':>5} {'C_comp':>8} {'V-t':>4}  AMI  Pins")
+    print(f"  {'Model':<34} {'Type':<12} {'V':>5} {'C_comp':>8} {'V-t':>4}  AMI  PWR  Pins")
     for s in found:
         c = f"{s.c_comp_f * 1e12:.2f}p" if s.c_comp_f else "-"
         v = f"{s.v_range:g}" if s.v_range else "-"
@@ -236,5 +250,5 @@ def _ibis(args) -> int:
             ("ramp" if s.has_ramp else "-")
         sig = ", ".join(s.signals[:3]) + (" ..." if len(s.signals) > 3 else "")
         print(f"  {s.name:<34} {s.model_type:<12} {v:>5} {c:>8} {vt:>4}  "
-              f"{'yes' if s.ami else '   '}  {sig}")
+              f"{'yes' if s.ami else '   '}  {'yes' if s.power_aware else '   '}  {sig}")
     return 0

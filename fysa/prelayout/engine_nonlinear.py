@@ -39,7 +39,7 @@ import numpy as np
 from fysa.sim.circuit import GROUND, Circuit
 from fysa.prelayout.dc import operating_point
 from fysa.prelayout.netlist import Netlist
-from fysa.prelayout.supply import SupplyTables, rail_kernels, reference_conductance
+from fysa.prelayout.supply import SupplyTables, exact_dc, rail_kernels, reference_conductance
 from fysa.prelayout.stimulus import (
     Pattern,
     bits_for,
@@ -189,8 +189,10 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     tri = np.sinc(freqs * dt) ** 2
     Hp = H[:, :, :P] * tri[:, None, None]
     if sup is not None:
-        Hp = rail_kernels(Hp, H, len(devs), P, freqs, dt)
+        Hp = rail_kernels(Hp, H, sup.pads_on_rail, P, freqs, dt)
     W = np.fft.irfft(Hp, m, axis=0)[:n]                                # (n, targets, P)
+    if sup is not None:
+        W = exact_dc(W, H, sup.pads_on_rail)
     W = np.ascontiguousarray(W.transpose(1, 2, 0))                     # (targets, P, n)
     Wp = W[:P]                                                          # ports only
     v_dc = np.array([op[nd] for nd in targets])
@@ -205,6 +207,10 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     if P:
         Dn = np.fft.rfft(di, m, axis=1)                                 # (P, nf)
         Wf = np.fft.rfft(W, m, axis=2)                                  # (targets, P, nf)
+        if sup is not None and sup.pads_on_rail.any():
+            # With C_comp on a rail node the other nodes' kernels lose too
+            # much by being cut to t >= 0: use their whole spectra.
+            Wf = np.ascontiguousarray(Hp.transpose(1, 2, 0))
         out_v += np.fft.irfft(np.einsum("tpf,pf->tf", Wf, Dn), m, axis=1)[:, :n]
         # The pads themselves: the stepped values (identical up to rounding).
         out_v[:P] = v_port

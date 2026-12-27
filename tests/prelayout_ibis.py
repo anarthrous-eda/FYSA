@@ -72,7 +72,7 @@ def _i_dev(v: float, ku: float, kd: float) -> float:
     return ku * i_pu + kd * i_pd + i_gc + i_pc
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def waveform(rising: bool, r_fix: float, v_fix: float, t_end: float = 2e-9,
              n: int = 201) -> tuple[np.ndarray, np.ndarray]:
     """Die voltage of the synthetic driver into its fixture (RK4 on

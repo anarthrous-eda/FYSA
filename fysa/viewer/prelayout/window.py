@@ -176,7 +176,7 @@ class _Palette(QListWidget):
         self.setIconSize(symbol_pixmap("driver", 34).size())
         self.setSpacing(2)
         for t in ("driver", "receiver", "tline", "via", "coupled", "termination", "resistor",
-                  "capacitor", "inductor", "nport", "ground"):
+                  "capacitor", "inductor", "nport", "rail", "ground"):
             it = QListWidgetItem(QIcon(symbol_pixmap(t, 34)), BLOCK_LABELS[t])
             it.setData(Qt.ItemDataRole.UserRole, t)
             it.setToolTip(plain(f"Drag onto the schematic, or double-click to add a "
