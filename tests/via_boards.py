@@ -1,6 +1,8 @@
 """Synthetic boards with one signal via, for the via pad and back-drill tests."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import shapely
 
 from fysa.importers.altium.extract import Pt2D, RawStackupLayer, RawVia
@@ -26,19 +28,17 @@ def stackup(gaps: list[float], dk: float = 4.3) -> tuple[RawStackupLayer, ...]:
 
 
 def via_board(gaps: list[float], planes: dict[int, float], *, exit_layer: int = 32,
-              drill: float = 0.3, pad: float = 0.6, dk: float = 4.3, copper: bool = True,
+              entry_layer: int = 1, drill: float = 0.3, pad: float = 0.6, dk: float = 4.3, copper: bool = True,
               **via_fields):
-    """U1 on the top layer, a track to a through via at :data:`VIA_XY`, and
-    on from it on *exit_layer* to U2. *planes* maps a layer id to the
+    """U1 and a track on *entry_layer* to a through via at :data:`VIA_XY`,
+    and on from it on *exit_layer* to U2. *planes* maps a layer id to the
     diameter of the round hole its GND plane has round the via (0: no
     hole). Extra *via_fields* go to the via record (back-drill layers)."""
     d = DesignBuilder(stackup=stackup(gaps, dk))
-    d.part("U1", "IC", {"1": "SIG"}, at=(0, 0))
-    d.part("U2", "IC", {"1": "SIG"}, at=(30, 0))
-    d.pads[-1] = d.pads[-1].__class__(**{**{k: getattr(d.pads[-1], k) for k in
-                                           d.pads[-1].__dataclass_fields__},
-                                         "layer_id": exit_layer})
-    d.track("SIG", (0, 0), VIA_XY, width=0.15, layer=1)
+    for des, x, layer in (("U1", 0, entry_layer), ("U2", 30, exit_layer)):
+        d.part(des, "IC", {"1": "SIG"}, at=(x, 0))
+        d.pads[-1] = replace(d.pads[-1], layer_id=layer)
+    d.track("SIG", (0, 0), VIA_XY, width=0.15, layer=entry_layer)
     d.track("SIG", VIA_XY, (30, 0), width=0.15, layer=exit_layer)
     d.vias.append(RawVia(center=Pt2D(*VIA_XY), diameter_mm=pad, hole_diameter_mm=drill,
                          layer_start=1, layer_end=32, net_index=d.net("SIG"), **via_fields))
