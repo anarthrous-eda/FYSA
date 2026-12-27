@@ -226,6 +226,65 @@ def mesh_spread(name: str) -> dict[str, list[float]]:
     return out
 
 
+def openems_notes(name: str, r: dict) -> list[str]:
+    """What the stored 3D result itself says about the opening: the power
+    that reaches neither port, the series impedance at 1 GHz (from S21 and
+    from S11, each over the plain line's S21: ``S21 = 2 / (2 + z)``,
+    ``S11 = z / (2 + z)``), the capacitance the trace loses (half the
+    difference of the two inductance readings, over Z0 squared) and where
+    S21 is lowest."""
+    f, o11, o21, z0 = load(name, r["level"])
+    _f, _l11, l21, _z = load("line", r["level"])
+    out = []
+    lost = 1.0 - np.abs(o11) ** 2 - np.abs(o21) ** 2
+    out.append("openEMS, power reaching neither port: " + ", ".join(
+        f"{100 * lost[int(np.argmin(np.abs(f - g * 1e9)))]:.0f} % at {g:g} GHz"
+        for g in (1.0, 5.0, 10.0)) + ".")
+    i = int(np.argmin(np.abs(f - 1e9)))
+    zt = 2.0 * (l21[i] / o21[i] - 1.0) * z0
+    rr = o11[i] / l21[i]
+    zr = 2.0 * rr / (1.0 - rr) * z0
+    out.append(f"openEMS, series impedance at 1 GHz: {zt.real:.1f} + j{zt.imag:.1f} ohm from "
+               f"S21, {zr.real:.1f} + j{zr.imag:.1f} ohm from S11.")
+    lo = r["openems_l_nh"]
+    out.append(f"openEMS, capacitance lost over the opening: "
+               f"{(lo[1] - lo[2]) * 1e-9 / (2 * z0 * z0) * 1e12:.3f} pF.")
+    m = f <= 20e9
+    k = int(np.argmin(np.abs(o21[m])))
+    out.append(f"openEMS, S21 is lowest ({db(o21[m][k]):.2f} dB) at {f[m][k] / 1e9:.1f} GHz.")
+    model = r["model"]
+    if model is not None and model.pair is not None:
+        out.append(f"FYSA: trace {r['z_fysa']:.1f} ohm, source radius r0 {model.pair[3]:.2f} mm.")
+    else:
+        out.append(f"FYSA: trace {r['z_fysa']:.1f} ohm.")
+    return out
+
+
+def variants() -> list[str]:
+    """FYSA's own figures for cases with no 3D result to hold them to."""
+    from fysa.sim.netgraph import build_graph
+
+    def model(**kw):
+        return build_graph(gap_board(**kw), ["SIG"], gaps=True).gaps[0].model
+    one_ghz = np.array([1e9])
+    cap = model(slot_mm=(0.2, 0.0), split_nets=True, backing=False, caps=(("100n", 3.0),))
+    z_cap = complex(cap.impedance(one_ghz)[0])
+    both = model(slot_mm=(0.2, 0.0), split_nets=True, caps=(("100n", 3.0),))
+    z_both = complex(both.impedance(one_ghz)[0])
+    return [
+        "## FYSA only (no 3D result)",
+        "",
+        f"- 1 mm x 8 mm slot, no plane beyond: {model(slot_mm=(1.0, 8.0), backing=False).l_h * 1e9:.2f} nH",
+        f"- 1 mm x 8 mm slot crossed 2 mm off its middle: "
+        f"{model(slot_mm=(1.0, 8.0), offset_mm=2.0).l_h * 1e9:.2f} nH",
+        f"- 0.2 mm split between two nets, no plane beyond, 100 nF 3 mm along it: "
+        f"{z_cap.real:.2f} + j{z_cap.imag:.1f} ohm at 1 GHz "
+        f"({z_cap.imag / (2 * math.pi) :.2f} nH, of which 0.60 nH is the capacitor's ESL)",
+        f"- the same with the plane 1 mm beyond: {z_both.real:.2f} + j{z_both.imag:.1f} ohm "
+        "at 1 GHz",
+        ""]
+
+
 def report() -> str:
     lines: list[str] = []
     for name in CASES:
@@ -260,6 +319,7 @@ def report() -> str:
                      f"{r['openems_delay_ps']:.2f} |")
         lines.append(f"| FYSA | {fy[0]:.2f} | {fy[1]:.2f} | {fy[2]:.2f} | "
                      f"{r['fysa_delay_ps']:.2f} |")
+        lines += [""] + openems_notes(name, r)
         sp = mesh_spread(name)
         if len(sp["l_nh"]) > 1:
             lines.append("")
@@ -269,6 +329,7 @@ def report() -> str:
                          + ", ".join(f"{x:.2f}" for x in sp["s21_5"]) + " dB; at 10 GHz "
                          + ", ".join(f"{x:.2f}" for x in sp["s21_10"]) + " dB.")
         lines.append("")
+    lines += variants()
     return "\n".join(lines)
 
 

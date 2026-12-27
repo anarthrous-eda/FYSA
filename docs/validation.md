@@ -127,7 +127,10 @@ whose Dk is taken as exact.
   an inner trace sits in the resin of the ply above it. See
   `fysa/solver2d/board_xsec.py`.
 - **Reference planes** for board traces are the adjacent copper layers, taken
-  as solid. A trace over a split or a void is not modelled yet (Phase 1).
+  as solid. Where a trace crosses a slot, a void or a split, the circuit
+  simulation adds the opening's series impedance at the crossing
+  ([Plane gaps](#plane-gaps-fysasimplanegappy)); the trace's own impedance
+  over the opening is still that of a solid plane.
 - Trapezoidal etch profile: traces are rectangles.
 
 ## Coupling coefficients (`fysa/solver2d/coupling_xsec.py`, `fysa/coupling.py`)
@@ -298,8 +301,10 @@ The other modules are checked the same way:
   nets) within 20 mm return it, and the voltage between the victim's two
   ends, in series with its signal at the source and through its filter, is
   the noise. Voids and splits change the plane's shape, which the
-  rectangle cannot show, so those issues keep an order-of-magnitude detour
-  estimate (about 1 nH per mm of detour times dI/dt). Return-path lines are
+  rectangle cannot show, so for the noise a victim picks up those issues
+  keep an order-of-magnitude detour estimate (about 1 nH per mm of detour
+  times dI/dt). (What the opening does to the crossing trace's own signal is
+  modelled: [Plane gaps](#plane-gaps-fysasimplanegappy).) Return-path lines are
   warnings unless *Count return-path noise in totals* is on (off by
   default); *Return-path cavity model* off uses the detour estimate for
   every issue (faster on a board with many layer changes).
@@ -457,8 +462,10 @@ not judged), and every return-loss figure, none of which is a standard's.
 ### What it leaves out
 
 - It is FYSA's line, pad and via models, not a 3D solution. Surface pads are
-  in it ([below](#surface-pads-fysasimnetgraphpy)); via pads and plane cut-outs
-  under a trace are not.
+  in it ([below](#surface-pads-fysasimnetgraphpy)), and a slot, void or split
+  under the trace as its series element
+  ([Plane gaps](#plane-gaps-fysasimplanegappy): named in the notes, not a
+  section of the profile); via pads are not.
 - As on an instrument, everything behind a large discontinuity reads through
   it, and features shorter than half the edge (about 3 mm at 35 ps) blur.
 - Frequencies are capped at 40 GHz whatever the edge.
@@ -516,6 +523,186 @@ was the only model before.
   cavity model's job, for an aggressor's layer change).
 - Back-drilling: a stub is the barrel past the last layer the net uses.
 - A non-round antipad is read as the nearest edge on each layer.
+
+## Plane gaps (`fysa/sim/planegap.py`)
+
+With *Model plane gaps* on (the default) and the board's copper read, a trace
+that crosses an opening in its reference plane gets the opening's impedance in
+series at the crossing. It reaches reflections, channels and eyes, S-parameter
+export, the TDR and a signal sent to What-if (as an inductor), and the
+return-path issue list shows the value ("modelled as 1.23 nH in series,
++12.5 ps"). The geometry comes from the copper polygons
+(`fysa/return_path.py`, `plane_gaps`): the opening's outline, how far it runs
+either side of the trace, the nets either side, whether a solid plane lies on
+the next layer beyond it, and the capacitors across it.
+
+**A closed opening (slot, void, cut-out): a series inductance.** The
+low-frequency problem is magnetostatic: with the plane closed the trace's
+current puts a known tangential field on it (the return-current density
+I d / (pi (d^2 + y^2)) under a line current, Johnson and Graham, *High-Speed
+Digital Design*, 1993, eq. 5.1); opening the plane lets flux through, and the
+flux that makes the tangential field continuous across the opening, with no
+net flux through it, gives the added inductance. It is an integral equation
+with the kernel 1 / (2 pi R) for a half space and its image series between
+two planes, solved by the method of moments with square patches and point
+matching (R. F. Harrington, *Field Computation by Moment Methods*, 1968,
+section 2-2, the charged plate, which has the same kernel; the aperture as a
+source radiating into each side with the opening closed is Harrington and
+Mautz, IEEE Trans. Antennas Propag. 24 (6), 1976, 870-873; the static
+small-hole limit is Bethe, Phys. Rev. 66, 1944, 163). No constant in it is
+fitted, and dielectrics do not enter. The side away from the trace is a half
+space or, with a solid plane on the next layer, the space between two planes;
+the trace's side is a half space (microstrip) or the space between its two
+reference planes (stripline).
+
+**A split with a solid plane beyond it: the plane pair.** No current gets
+round a plane cut right across. With a continuous plane on the next layer it
+goes from the cut plane's edge into the space between the two planes and out
+again on the far side: each is a current fed into an endless pair of planes
+at an open edge, Z = 2 (j eta h / (2 pi r0)) H0(k r0) / H1(k r0) (the radial
+transmission line, Ramo, Whinnery and Van Duzer, *Fields and Waves in
+Communication Electronics*, 3rd ed., section 9.3; the open edge as a magnetic
+wall, as in the cavity model above), twice for the two sides. Its real part
+is w mu h at low frequency: power that leaves between the planes. r0 is the
+geometric mean distance of the return current's spread from itself (Grover,
+*Inductance Calculations*, 1946, chapter 3), 0.43 mm for the test trace.
+**Capacitors across the split** (between its two nets, within 20 mm, the four
+nearest) are parallel branches: C, ESR and ESL from the settings, plus the
+inductance of the stretch of gap between the trace and the capacitor.
+
+Of these references, the Bethe paper's abstract and the 4 a^3 / 3
+polarisability, and the titles and years of Harrington and Mautz and of
+Booker (below), were confirmed online; the books and the page numbers are
+cited from memory and were not opened.
+
+### Checked against closed forms (`tests/test_plane_gap.py`)
+
+- A small round hole under a distant line current: Bethe's magnetic
+  polarisability 4 a^3 / 3 gives L = mu0 (4 a^3 / 3) / (pi d)^2. The solver
+  is within 5 % with 80 patches and within 1.5 % with 1264, from below
+  (`test_circular_hole_matches_bethe`).
+- The image series between two planes and its mode (Bessel K0) form agree
+  where the code changes from one to the other; a plane 200 mm beyond
+  changes a slot's inductance by under 2 %; halving the patch size of the
+  1 mm x 8 mm slot twice converges, the middle size within 1.5 % of the
+  finest.
+- The plane pair's resistance at an open edge is w mu h / 2 at low
+  frequency, within 2 %.
+
+### Checked against openEMS (3D FDTD)
+
+`uv run python scripts/validate_plane_gap.py` prints these, and
+`tests/test_plane_gap.py` holds FYSA to them. The board is the cross-check's
+(`scripts/crosscheck_3d_structures.py`): a 0.4 mm trace on L1 (49.4 ohm),
+0.2 mm over the L2 plane with the opening, a solid L3 plane 1.0 mm below,
+Dk 4.2, lossless, planes ending in absorbing boundaries; S-parameters are
+normalised to each tool's own trace impedance, 6 mm either side of the
+opening. The 1 mm x 8 mm slot and the split are the stored runs of the 3D
+cross-check at three meshes (67, 50 and 33 um cells), which agree with each
+other to 0.01 nH, 0.05 ps and 0.02 dB at 10 GHz. The 1 mm x 4 mm and
+0.5 mm x 12 mm slots were solved afterwards (`scripts/plane_gap_openems.py`,
+medium mesh only) to see that the model is not right for one case only; the
+model was not changed after them.
+
+"Series L" is the mean of the inductance read from S11 and from the phase of
+S21 up to 2 GHz. The two differ because the trace also loses a little
+capacitance over the opening, which adds to one and subtracts from the other
+(openEMS, 1 mm x 8 mm slot: 1.34 nH from S11, 1.15 nH from S21); FYSA's own
+figure is read the same way, which makes it 0.03 nH lower than the
+inductance it put in.
+
+| Slot | Series L openEMS (nH) | Series L FYSA (nH) | Added delay openEMS (ps) | Added delay FYSA (ps) | FYSA's inductance (nH) | Half wave at or above (GHz) |
+|---|---|---|---|---|---|---|
+| 1 mm x 8 mm | 1.25 | 1.20 (-4 %) | 12.24 | 11.86 (-3 %) | 1.23 | 9.1 |
+| 1 mm x 4 mm | 0.80 | 0.80 (0 %) | 7.41 | 7.97 (+8 %) | 0.81 | 18.3 |
+| 0.5 mm x 12 mm | 1.30 | 1.20 (-8 %) | 13.63 | 11.85 (-13 %) | 1.23 | 6.1 |
+
+S21 in dB, openEMS then FYSA:
+
+| f (GHz) | 1 x 8 slot | 1 x 4 slot | 0.5 x 12 slot | Split |
+|---|---|---|---|---|
+| 1 | -0.05 / -0.03 | -0.02 / -0.01 | -0.05 / -0.03 | -0.70 / -0.83 |
+| 2 | -0.17 / -0.11 | -0.07 / -0.05 | -0.21 / -0.11 | -1.31 / -1.65 |
+| 3 | -0.43 / -0.23 | -0.16 / -0.10 | -0.60 / -0.23 | -1.83 / -2.40 |
+| 5 | -1.50 / -0.62 | -0.47 / -0.28 | -2.62 / -0.62 | -2.65 / -3.66 |
+| 10 | -5.53 / -2.08 | -2.16 / -1.01 | -4.22 / -2.08 | -4.00 / -5.82 |
+
+How to read it:
+
+- **Slots, low frequency.** The inductance and the delay it adds are right
+  to a few percent (8 % and 13 % on the longest slot, which is already
+  resonating inside the range they are read over), and S21 is within
+  0.1 dB to 2 GHz.
+- **Slots, higher up.** A slot resonates where it is half a wavelength long
+  (Booker, J. IEE 93 part IIIA, 1946), and well before that it starts to
+  send power into the board between the planes: openEMS has 11 % of the
+  power reaching neither port at 5 GHz and 40 % at 10 GHz on the
+  1 mm x 8 mm slot. FYSA has the reflection but none of that, so it shows
+  too little loss, never too much: at a third of the half-wave frequency it
+  has about half the loss in dB (-0.23 against -0.43 dB at 3 GHz, -0.40
+  against -0.73 dB at 6.1 GHz, -0.11 against -0.21 dB at 2 GHz), and at
+  10 GHz on the 8 mm slot -2.1 dB against -5.5 dB. The issue text names
+  the half-wave frequency ("holds well below 9.1 GHz"); it is worked out
+  with the highest Dk beside the plane, so it is the lowest the resonance
+  can be (in the openEMS result the 8 mm slot's S21 is lowest at
+  12.3 GHz).
+- **Split.** The resistance is right at low frequency (7.9 ohm at 1 GHz
+  against 7.4 ohm in the 3D result) and S21 is within 0.12 dB at
+  1 GHz, but FYSA shows too much loss above: 0.6 dB too much at 3 GHz,
+  1.0 dB at 5 GHz, 1.8 dB at 10 GHz. Its reactance is about half as large
+  again as the 3D result's at 1 GHz (20.6 against 13.4 to 14.6 ohm), so the
+  delay it adds reads 10.1 ps against 4.4 ps. The 3D result has what the
+  model leaves out: the wave along the gap, which carries current past the
+  crossing, and the field in the gap itself. Read a split's figures as the
+  right size and on the pessimistic side, not as a prediction.
+
+Why it is on by default: before it, every one of these read 0 dB and 0 ps.
+With it the slots' low-frequency figures are right to a few percent and
+their loss is understated above; the split's loss is overstated by the
+amounts above.
+
+FYSA only, with no 3D result to hold them to: the 1 mm x 8 mm slot with no
+plane beyond reads 1.56 nH; crossed 2 mm off its middle, 1.05 nH; a 0.2 mm
+split between two nets with no plane beyond and a 100 nF capacitor 3 mm
+along it reads j12.1 ohm at 1 GHz (1.93 nH, 0.60 nH of it the capacitor's
+ESL), and with the plane 1 mm beyond as well 0.94 + j7.5 ohm.
+
+### What it leaves out
+
+- **Radiation and resonance of a slot.** The inductance is the
+  low-frequency value at every frequency. See above for how far off that is.
+- **The capacitance the trace loses over the opening** (about 0.04 pF on
+  the 1 mm slot, from the 3D result's S11 and S21), and the trace's own
+  impedance there, which stays that of a solid plane.
+- **Finite planes at a split.** The plane pair is endless, as in the 3D
+  runs: the resonances of the real planes either side, the capacitance of a
+  small copper island at low frequency, and the wave along the gap are not
+  in it. Not checked on a finite board.
+- **A split with no solid plane on the next layer and no capacitor across
+  it** has no modelled return path: it is flagged, with the reason, and the
+  line is solved as before. So is a split under a stripline, an opening
+  where the plane beyond covers it only partly (between 10 % and 90 %), and
+  an opening in both of a stripline's planes at once.
+- **Capacitors across a split** are not checked against 3D: the branch is
+  the capacitor in series with one side of a slot as long as the distance to
+  it. Stitching vias beside a slot (joining the plane to the one beyond) are
+  not in it.
+- **Traces that share an opening.** A crossing inside a coupled stretch (a
+  differential pair, or a neighbour running beside the trace there) is not
+  modelled, with a note that counts them: the two currents share the
+  opening, and for a pair largely cancel. Crosstalk through a shared slot is
+  not modelled either.
+- The trace is taken as straight over the opening, its current as uniform
+  across its width, the planes as thin and lossless. Openings shorter than
+  0.3 mm along the trace with the same net either side, antipads of the
+  net's own vias, and an opening the trace ends over are skipped. An
+  opening more than 25 mm from the crossing in any direction is taken as a
+  split.
+- The stripline case (the opening in one of two planes) and the case with no
+  plane beyond are solved by the same code but were not run in 3D.
+- A split sent to What-if is its resistance and reactance at 1 GHz, fixed.
+- The noise a victim picks up from an aggressor crossing a void or split
+  still uses the detour estimate of the circuit simulation section.
 
 ## Scenarios (`fysa/whatif.py`)
 

@@ -47,6 +47,13 @@ and whether your fast signals arrive cleanly and on time.
   its impedance, capacitance, inductance, delay, resistance and loss, per unit
   length and in total, and how much of it really runs over a plane.
 - Reflections at every receiver, with a suggested series termination.
+- A trace that crosses a **slot, void or split in its reference plane** is
+  modelled, not only flagged: a slot adds its inductance in series (within a
+  few percent of a 3D solver at low frequency), a split the path through the
+  plane beyond it and the capacitors across it. It shows in the reflections,
+  eyes, TDR and exported S-parameters, and the return-path issue names the
+  value. Above a slot's resonance, and for a split, it is an estimate: see
+  [what it leaves out](docs/validation.md#plane-gaps-fysasimplanegappy).
 - Bus skew and SPI round-trip timing, via-stub resonance, eye diagrams. Via
   impedance uses each via's real antipad, measured from the copper.
 - Differential pairs and channels: impedance, skew, loss, mode conversion and

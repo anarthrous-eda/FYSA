@@ -540,8 +540,10 @@ def plane_gaps(board: Board, ref: RefCopper, pts, layer_id: int, net: str,
                            True, (before, after), d_mm=st.dielectric_between(layer_id, nb),
                            dk=_gap_dielectric(st, layer_id, nb)[1])
             out.append(gap)
-            # A stripline's other plane must be whole over the opening.
-            other = [o for o in neighbours if o != nb]
+            # A stripline's other plane must be whole over the opening (a
+            # neighbouring layer with no reference copper along the run is
+            # not a plane at all).
+            other = [o for o in neighbours if o != nb and spans[o]]
             if other:
                 if not any(x0 - 1e-6 <= a and b <= x1 + 1e-6
                            for x0, x1 in _merge([(x0, x1) for x0, x1, _n in spans[other[0]]])):
