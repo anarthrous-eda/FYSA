@@ -422,7 +422,9 @@ class _Dicts:
         does not draw."""
         t = node.tag
         w, h = _f(node, "width") * unit, _f(node, "height") * unit
-        line = self.width(node, unit) if self.hollow(node) else None
+        # A hollow shape is its outline drawn with the line width it gives
+        # (no copper at all when it gives none).
+        line = (self.width(node, unit) or 0.0) if self.hollow(node) else None
         made: _Shape | None = None
         if t == "Circle":
             d = _f(node, "diameter") * unit
@@ -482,7 +484,7 @@ class _Dicts:
                 made = _poly_shape(_poly_steps(poly, unit),
                                    [_poly_steps(c, unit) for c in node.children("Cutout")])
                 if made is not None and self.hollow(poly):
-                    line = self.width(poly, unit)
+                    line = self.width(poly, unit) or 0.0
         elif t == "Polygon":
             made = _poly_shape(_poly_steps(node, unit))
         else:

@@ -536,6 +536,150 @@ overshoot either way, to 1 part in 10⁶.
   from the gap on each side. Pairs that would touch are named and not valued.
 - **Pads, vias and pours** keep their size.
 
+## IPC-2581 import (`fysa/importers/ipc2581`)
+
+An importer has no physics to check; what can be checked is that FYSA reads
+what the file says. The section says what the format knowledge rests on, what
+was compared with what, and what was assumed.
+
+### Sources
+
+The IPC-2581 standard is a paid document and **was not read**. Everything the
+importer knows comes from:
+
+- the IPC-2581 consortium's XSD schemas for revisions B1 and C
+  (`IPC-2581B1.xsd`, `IPC-2581C.xsd`), as carried in KiCad's source tree under
+  `qa/data/pcbnew/ipc2581`: element and attribute names, enumerations
+  (`layerFunction`, `platingStatus`, `units`), which children an element may
+  have;
+- one real file: the consortium's revision C "testcase 3"
+  (`testcase3-RevC-full.xml`, 3 MB, written by Allegro 17.4, in KiCad's source
+  tree under `qa/data/pcbnew/plugins/2581`): a 6-layer board in inches with 42
+  parts and 261 nets;
+- the source of KiCad's IPC-2581 exporter (`pcbnew/pcb_io/ipc2581`,
+  GPL-3.0-or-later), read for the structure it writes (nested `Set`s, `Line`
+  in `UserSpecial`, `Contour` for zones, `SlotCavity`, back-drill `Spec`s). No
+  code was copied.
+
+None of the three is shipped with FYSA (the real file and the schemas carry no
+licence statement of their own). `scripts/fetch_ipc2581_testdata.py` downloads
+them, pinned to one commit of KiCad's tree and checked by hash; the tests that
+need them are skipped without them.
+
+### What was compared
+
+**The real file** (`test_real_file_*` in `tests/test_import_ipc2581.py`, run
+with the file downloaded):
+
+| Check | Result |
+|-------|--------|
+| Holes in the file: 108 `VIA`, 63 `PLATED`, 3 `NONPLATED` | 108 vias, 63 through-hole pads, 3 unplated holes |
+| `Pad` elements: (108 + 63 + 3) x 6 layers + 432 surface pads | every one accounted for: 432 surface pads read |
+| Via: 0.040 in pad, 0.024 in drill, `Span` TOP to BOTTOM | 1.016 mm, 0.6096 mm, layers 1 to 32 |
+| Stack-up: 6 copper layers of 0.001 in, 5 dielectrics of 0.008 in, Dk 4.5, Df 0.035 | 0.0254 mm, 0.2032 mm, 4.5, 0.035, in the file's order |
+| Nets (`LogicalNet`) and parts (`Component`) | 261 and 42 |
+| Copper `Contour`s on the six copper layers | 294, one region each |
+| Routed length per net and layer, added up from the XML by a separate ElementTree script (`_file_lengths`) | 146 (net, layer) pairs, 3836.496 mm in all; FYSA's tracks and arcs agree on each pair to 10^-6 mm |
+| Pads of U10 (top, turned 35.096 degrees) and U11 (bottom, turned 82.601 degrees and mirrored) | each pad's long side is across its row, to 0.5 degrees (the file's 3-decimal inches) |
+
+The length check uses the importer's own arithmetic for nothing: the script
+reads `Polyline`, `Line` and `Arc` with `xml.etree` and adds lengths, so it
+would catch a dropped segment, a wrong unit or an arc swept the wrong way
+round, but not a point both readers place wrongly.
+
+The pad check is what fixes the order of an `Xform`: turning first and
+mirroring second puts U11's pads square to their rows; mirroring first does
+not (`test_real_file_pads_are_square_to_their_rows`).
+
+**A hand-written twin of a KiCad board**
+(`tests/data/ipc2581/fr4_microstrip_revC.xml`). It describes
+`ExampleDesigns/Validation_FR4_Microstrip/FR4_Microstrip.kicad_pcb` in
+revision C, laid out the way KiCad's exporter source writes a board. **It was
+written by hand, not exported by KiCad**, so it checks that the two importers
+agree on one board, not that FYSA reads KiCad's output.
+`test_the_twin_reads_like_the_kicad_board` and
+`test_the_twin_gives_the_same_impedance_as_the_kicad_board`: the same 7 nets,
+the same stack-up (0.035 / 1.55 / 0.035 mm, Dk 4.849, Df 0.0213), the same
+track ends and widths (6 routed nets, 397.5 mm in all), the same ground pour
+(129 x 149 mm), the same outline and the same impedance rows.
+
+**A hand-written revision B board**
+(`tests/data/ipc2581/handwritten_4layer_revB.xml`, in microns): one of each
+thing the importer reads, with the expected value of each worked out by hand
+in the tests: ply thicknesses and Dk / Df, a quarter-turn arc's length, a
+through, a blind and a back-drilled via's span, each pad shape, a plane's
+three cut-outs, an unplated hole, a slot, the rounded outline's area, parts,
+values and a not-fitted part.
+
+Both data files validate against the schema of their revision
+(`test_the_data_files_follow_the_schema`, run with lxml and the schemas
+downloaded). The real file does not validate against the final revision C
+schema (it carries an `Xform` inside dictionary shapes, which revision B
+allowed, repeats `PhyNet` names, has no `stackupStatus` and places a part
+that is not in its bill of materials); FYSA reads it all the same
+(`test_the_real_file_breaks_the_final_schema_and_is_read_all_the_same`).
+
+**Hostile files** (`test_entity_expansion_is_refused`,
+`test_an_external_entity_is_never_fetched`, `test_an_external_dtd_is_refused`,
+`test_damaged_files_give_an_error_that_names_the_file`): a file with a
+`DOCTYPE` is refused before any entity is declared, so nothing is expanded and
+nothing is fetched; a cut-off file, 5000 nested elements, a file with no board
+data and a file with 33 copper layers each give an error message.
+
+### What was not tested
+
+- **No file exported by KiCad, Altium, Mentor / Siemens, Zuken or any tool but
+  Allegro 17.4.** KiCad's layout is covered only by files written by hand from
+  its exporter's source.
+- **Revision A**: no schema and no sample was found. A file that says
+  revision A is read with the same code and opens with a note saying so.
+- **Revision B from a real tool**: only the hand-written file.
+- Back-drill, blind vias, slots, solder mask plies, a file with no drill
+  layer, units other than inches: hand-written files only.
+- A mirrored shape that is not symmetric (see below).
+
+### What is assumed (FYSA's own reading, not from the standard)
+
+- An `Xform` turns first and mirrors second (fixed by the real file, above),
+  and the mirror negates x. The real file's mirrored shapes are rectangles,
+  which look the same mirrored in x or in y, so the axis is a guess. An
+  `Xform` offset is added to the `Location`.
+- `Octagon` and `Hexagon` `length` is the distance across the flats; a
+  `Triangle` is isosceles and centred on its bounding box.
+- A dielectric Dk of 1 or less and a Df of 0 mean "not stated" (KiCad's
+  exporter treats a solder mask's values that way). The Checklist then asks.
+- A `DIELCOVERLAY` outside the outer copper is the board's solder mask.
+- A back-drilled via's barrel ends at its `MUST_NOT_CUT_LAYER`.
+  `MAX_STUB_LENGTH` is not used: the stub left below that layer is not modelled.
+- A `Hole` belongs to the pads at its own x, y; when there are none, to the
+  nearest pads of the padstack its `Set` names that still cover it.
+- With no drill layer in the file, a pad stack with a `PadstackHoleDef` is
+  drilled through the layers its pads are on.
+
+### What it leaves out
+
+- **Negative layers** (`polarity="NEGATIVE"`, on a `Layer` or a `Set`): not
+  read; the layer has no copper and a note says so.
+- **Thermal reliefs and antipads** from the padstack definitions
+  (`padUse="THERMAL"` / `"ANTIPAD"`): only what is drawn in the layer's
+  features is copper. A `Thermal` or `Donut` shape is read as a round ring.
+  `Butterfly` and `Moire` shapes are not read.
+- **Line ends**: every line is drawn with a round end (`lineEnd="SQUARE"` is
+  not kept). Hatched and meshed fills are read as solid.
+- **Solder mask openings**: the mask layers' features are not read. Pads are
+  taken as open and vias as tented.
+- **Text, silkscreen, paste, assembly and document layers**, 3D bodies, pin
+  names and package drawings.
+- **Net classes, differential pairs and `LogicalNet` classes**: pairs are found
+  by name, as for an Allegro board.
+- **Panels**: one `Step` is read (the one `Content` names first); `StepRepeat`
+  is not followed.
+- **Impedance requirements** (`Impedance` specs) and material names: not used.
+- **Conductor properties**: conductivity, roughness and etch factor in a
+  `Spec` are not read; FYSA's own copper model is used.
+- **Compressed files**: an IPC-2581 file inside a `.zip` must be unpacked.
+- More than 32 copper layers are refused.
+
 ## Checklist (`fysa/readiness.py`)
 
 The Checklist reports defaults in force; it computes nothing. Its tests

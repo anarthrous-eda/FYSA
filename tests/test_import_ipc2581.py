@@ -16,7 +16,8 @@ Three kinds of test, and what each one is evidence of:
   ``qa/data/pcbnew/plugins/2581``). It is not shipped (3 MB, no licence
   statement of its own); the tests that need it are skipped unless
   ``IPC2581_TESTDATA`` names the folder it is in, or it is in an
-  ``ipc2581-testdata`` folder beside FYSA.
+  ``ipc2581-testdata`` folder beside FYSA
+  (``scripts/fetch_ipc2581_testdata.py`` downloads it there).
 """
 from __future__ import annotations
 
@@ -58,7 +59,7 @@ def _real() -> Path:
     root = Path(env) if env else REPO.parent / "ipc2581-testdata"
     if not (root / REAL_NAME).is_file():
         pytest.skip(f"the public IPC-2581 test file {REAL_NAME} is not downloaded "
-                    "(set IPC2581_TESTDATA to its folder)")
+                    "(scripts/fetch_ipc2581_testdata.py)")
     return root / REAL_NAME
 
 
@@ -513,6 +514,14 @@ def test_negative_layers_are_not_read_and_say_so(tmp_path):
     x = extract_ipc2581_project(_write(tmp_path, _doc(body, layers=layers)))
     assert x.shape_based_regions == ()
     assert any("PWR is drawn negative" in n for n in x.load_notes)
+    # A negative set on a positive layer, and a shape marked as a void, are no copper.
+    body = ('<LayerFeature layerRef="TOP"><Set polarity="NEGATIVE"><Features>'
+            '<Location x="1" y="1"/><Circle diameter="1"/></Features></Set>'
+            '<Set><Features><Location x="5" y="5"/><Circle diameter="1">'
+            '<FillDesc fillProperty="VOID"/></Circle></Features></Set></LayerFeature>')
+    x = extract_ipc2581_project(_write(tmp_path, _doc(body), "sets.xml"))
+    assert x.shape_based_regions == () and x.arcs == () and x.tracks == ()
+    assert any("1 negative feature sets" in n for n in x.load_notes)
 
 
 def test_a_mirrored_turned_pad_is_turned_the_other_way(tmp_path):
@@ -589,14 +598,35 @@ def test_the_data_files_follow_the_schema():
     """Each hand-written data file validates against the consortium's XSD
     for its revision. Needs lxml and the schemas (``IPC-2581B1.xsd``,
     ``IPC-2581C.xsd``; KiCad's source tree has them under
-    ``qa/data/pcbnew/ipc2581``) in ``IPC2581_XSD_DIR``; skipped otherwise."""
+    ``qa/data/pcbnew/ipc2581``) beside the real test file or in
+    ``IPC2581_XSD_DIR``; skipped otherwise."""
     etree = pytest.importorskip("lxml.etree")
-    folder = os.environ.get("IPC2581_XSD_DIR")
-    if not folder or not (Path(folder) / "IPC-2581C.xsd").is_file():
-        pytest.skip("IPC2581_XSD_DIR does not name a folder with the IPC-2581 schemas")
+    folder = os.environ.get("IPC2581_XSD_DIR") or os.environ.get("IPC2581_TESTDATA") \
+        or str(REPO.parent / "ipc2581-testdata")
+    if not (Path(folder) / "IPC-2581C.xsd").is_file():
+        pytest.skip("the IPC-2581 schemas are not downloaded "
+                    "(scripts/fetch_ipc2581_testdata.py)")
     for data, xsd in ((REV_B, "IPC-2581B1.xsd"), (TWIN, "IPC-2581C.xsd")):
         schema = etree.XMLSchema(etree.parse(str(Path(folder) / xsd)))
         schema.assertValid(etree.parse(str(data)))
+
+
+def test_the_real_file_breaks_the_final_schema_and_is_read_all_the_same():
+    """Allegro 17.4's revision C file is not valid against the final
+    revision C schema in four ways: an Xform inside a dictionary shape (a
+    revision B habit), PhyNet names used more than once, a Stackup with no
+    stackupStatus, and a part that is not in the bill of materials."""
+    etree = pytest.importorskip("lxml.etree")
+    real = _real()
+    if not (real.parent / "IPC-2581C.xsd").is_file():
+        pytest.skip("the IPC-2581 schemas are not downloaded "
+                    "(scripts/fetch_ipc2581_testdata.py)")
+    schema = etree.XMLSchema(etree.parse(str(real.parent / "IPC-2581C.xsd")))
+    assert not schema.validate(etree.parse(str(real)))
+    kinds = {next((k for k in ("Xform", "PhyNet", "stackupStatus", "RefDesKeyRef")
+                   if k in e.message), e.message) for e in schema.error_log}
+    assert kinds == {"Xform", "PhyNet", "stackupStatus", "RefDesKeyRef"}
+    assert len(extract_ipc2581_project(real).tracks) == 2390
 
 
 # --- the real file: the consortium's revision C test case 3, from Allegro 17.4 -------------------
@@ -682,7 +712,8 @@ def test_real_file_counts(real):
     contours = sum(1 for lf in root.iter(f"{NS}LayerFeature")
                    if lf.get("layerRef") in ("TOP", "GND", "IS1", "IS2", "VCC", "BOTTOM")
                    for _ in lf.iter(f"{NS}Contour"))
-    assert len(x.shape_based_regions) == contours
+    assert len(x.shape_based_regions) == contours == 294
+    assert (len(x.tracks), len(x.arcs)) == (2390, 18)
     assert len(x.board_outline) > 50 and sum(1 for r in x.regions if r.is_board_cutout) == 11
 
 
@@ -701,7 +732,8 @@ def test_real_file_trace_length_per_net_matches_the_xml(real):
     ids = {s.name: s.layer_id for s in real.stackup}
     ours = {key: v for key, v in _lengths(real).items() if key[0]}
     assert {(net, ids[layer]) for net, layer in theirs} == set(ours)
-    assert len(ours) > 140
+    assert len(ours) == 146
+    assert sum(theirs.values()) == pytest.approx(3836.496, abs=1e-3)
     for (net, layer), mm in theirs.items():
         assert ours[net, ids[layer]] == pytest.approx(mm, abs=1e-6), (net, layer)
 
