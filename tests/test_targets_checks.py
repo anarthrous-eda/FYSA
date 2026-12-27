@@ -418,9 +418,9 @@ def via_board(pours: bool, return_via: float | None):
     d.via("SIG", 15, 0, start=1, end=32)
     d.track("SIG", (15, 0), (30, 0), width=0.15, layer=32)
     if pours:
-        for lid in (2, 3):                      # a 1.2 mm slot in the planes at the via
-            d.pour("GND", -5, -5, 14.4, 5, lid)
-            d.pour("GND", 15.6, -5, 35, 5, lid)
+        for lid in (2, 3):                      # a 1 mm slot in the planes at the via
+            d.pour("GND", -5, -5, 14.5, 5, lid)
+            d.pour("GND", 15.5, -5, 35, 5, lid)
     if return_via is not None:
         d.via("GND", 15 + return_via, 0, start=1, end=32)
     board = d.board()
@@ -432,11 +432,12 @@ def test_via_antipad_is_measured_from_the_planes():
     board = via_board(pours=True, return_via=None)
     v = build_graph(board, ["SIG"]).vias[0]
     assert v["antipad_source"] == ANTIPAD_MEASURED
-    assert v["antipad_mm"] == pytest.approx(1.2, rel=0.02)
-    assert v["z0"] == pytest.approx(60 / np.sqrt(v["dk"]) * np.log(1.2 / 0.3), rel=0.02)
+    assert v["antipad_mm"] == pytest.approx(1.0, rel=0.02)
+    assert v["z0"] == pytest.approx(60 / np.sqrt(v["dk"]) * np.log(1.0 / 0.3), rel=0.02)
     off = build_graph(board, ["SIG"], measure_vias=False).vias[0]
-    assert off["antipad_source"] == ANTIPAD_ASSUMED and off["antipad_mm"] == pytest.approx(0.9)
-    assert v["z0"] > off["z0"]
+    # Guessed: the 0.6 mm pad and 0.3 mm all round it.
+    assert off["antipad_source"] == ANTIPAD_ASSUMED and off["antipad_mm"] == pytest.approx(1.2)
+    assert v["z0"] < off["z0"]
 
 
 def test_via_falls_back_to_the_return_via_then_to_the_assumed_antipad():

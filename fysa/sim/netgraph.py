@@ -74,7 +74,7 @@ JOIN_MM = 0.01
 MIN_PIECE_MM = 1e-3
 #: Layer id of Altium's Multi-Layer (through-hole pads).
 MULTI_LAYER = 74
-#: Extra annular clearance assumed for a via's antipad (mm), for its impedance.
+#: Clearance assumed all round a via's pad for its antipad (mm), for its impedance.
 ANTIPAD_EXTRA_MM = 0.3
 #: Copper of another net further than this from a via's centre is not its
 #: antipad edge (mm).
@@ -392,7 +392,7 @@ def via_antipad(board, v, net: str, span: Sequence[int], index: _CopperIndex | N
     if returns is not None and len(returns):
         d = np.hypot(returns[:, 0] - v.center.x, returns[:, 1] - v.center.y)
         near = float(d.min())
-    assumed = v.diameter_mm + ANTIPAD_EXTRA_MM
+    assumed = v.diameter_mm + 2.0 * ANTIPAD_EXTRA_MM
     if index is None:
         return assumed, ANTIPAD_ASSUMED, near
     floor = v.hole_diameter_mm / 2 + 0.02
