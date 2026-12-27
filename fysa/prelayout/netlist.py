@@ -50,6 +50,12 @@ log = logging.getLogger(__name__)
 #: keeps the conductances only, would see an open circuit instead of a short.
 R_SHORT_OHM = 1e-6
 
+#: Leak to ground (S) that holds a conductor nothing else holds at DC, such as
+#: an unconnected line beside a driven one. The solver's own gmin is lost in
+#: rounding beside the conductance of a line (up to 1 / R_SHORT_OHM): the
+#: matrix is then singular, or the conductor sits at an arbitrary voltage.
+G_HOLD_S = 1e-6
+
 
 def _series_r(lm: LineModel) -> FreqFn:
     """A line's series impedance per metre, or the least resistance if it
@@ -140,6 +146,8 @@ class Netlist:
     line_summaries: dict[str, str] = field(default_factory=dict)
     line_delays_s: dict[str, float] = field(default_factory=dict)
     line_sections: dict[str, LineParams] = field(default_factory=dict)
+    #: the two ends of every line conductor (joined at DC)
+    conductors: list[tuple[str, str]] = field(default_factory=list)
 
 
 class _Nodes:
@@ -241,8 +249,38 @@ def build(topo: Topology, corner: str = "typ") -> Netlist:
         for nd in (a, bn):
             if nd is not None and nd != GROUND and not c.has_node(nd):
                 c.add_g(nd, GROUND, 1e-12)
+    _hold_floating(net)
     net.edge_min_s = min(edges) if edges else 1e-9
     return net
+
+
+def _hold_floating(net: Netlist) -> None:
+    """Tie every group of nodes joined at DC, but with no DC path to ground,
+    to ground through :data:`G_HOLD_S`."""
+    c = net.circuit
+    groups = _Nodes()
+    for a, b in net.conductors:
+        groups.join(a, b)
+    dc = np.array([0.0])
+    for br in c.branches:
+        if float(np.real(br.y(dc)[0])) > 1e-9:          # not a capacitor
+            groups.join(br.a, br.b)
+    for d in net.devices:
+        i, _ = d.buffer.current(np.linspace(0.0, d.buffer.vcc, 5))
+        if d.driving or np.max(np.abs(i)) > 1e-8:
+            groups.join(d.node, GROUND)
+    lines = {nd for ends in net.conductors for nd in ends}
+    for blk in c.blocks:
+        # S-parameter data: its DC paths are its own.
+        if not lines.issuperset(blk.nodes):
+            for nd in blk.nodes:
+                groups.join(nd, GROUND)
+    held = {groups.find(GROUND)}
+    for a, _ in net.conductors:
+        root = groups.find(a)
+        if root not in held:
+            held.add(root)
+            c.add_g(a, GROUND, G_HOLD_S)
 
 
 def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_nodes,
@@ -294,6 +332,7 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
             net.f_data_max = fmax if net.f_data_max is None else min(net.f_data_max, fmax)
         else:
             assert lm.L is not None and lm.C is not None
+            net.conductors += zip(a, bb, strict=True)
             c.add_mtl(a, bb, lm.L, lm.C, lm.length_m, r_per_m=_series_r(lm), g_per_m=lm.g_fn,
                       label=b.id)
     elif t == "coupled":
@@ -308,6 +347,7 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
         net.line_delays_s[b.id] = lm.delay_s
         net.delay_total_s += lm.delay_s
         assert lm.L is not None and lm.C is not None
+        net.conductors += zip(near, far, strict=True)
         c.add_mtl(near, far, lm.L, lm.C, lm.length_m, r_per_m=_series_r(lm), g_per_m=lm.g_fn,
                   label=b.id)
     elif t in ("resistor", "capacitor", "inductor"):

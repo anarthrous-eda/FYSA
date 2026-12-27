@@ -343,6 +343,34 @@ def test_lossless_part_passes_dc(synth, engine, middle, ibis):
         assert np.median(near[part]) == pytest.approx(np.median(far[part]), abs=0.01)
 
 
+@pytest.mark.parametrize("engine", ["live", "accurate"])
+@pytest.mark.parametrize("line", [
+    {}, {"length_mm": 1.0}, {"length_mm": 37.0}, {"n_lines": 4}, {"loss_db_per_mm": 0.01}])
+@pytest.mark.parametrize("load", [None, "receiver"])
+def test_unconnected_line_stays_near_ground(engine, line, load):
+    """A line with nothing holding it at DC beside a driven one: the case
+    solves (its matrix must not be singular) and the line settles within the
+    crosstalk step (0.1 V here) of 0 V, not at an arbitrary level."""
+    blocks = [{"id": "U1", "type": "driver", "params": {"r_out_ohm": 50, "invert": True}},
+              {"id": "X", "type": "coupled", "params": line},
+              {"id": "RT", "type": "termination", "params": {"r_ohm": 50}}]
+    wires = [["U1.out", "X.a1"], ["X.b1", "RT.a"]]
+    if load:
+        blocks.append({"id": "U2", "type": "receiver", "params": {"r_in_ohm": 0}})
+        wires.append(["X.b2", "U2.in"])
+    cr = simulate(Topology.from_dict({
+        "settings": {"stimulus": {"kind": "step", "window_ns": 40}},
+        "blocks": blocks, "wires": wires}), engine=engine).cases[0]
+    assert cr.error is None
+    far = cr.probes["RT.a"].v
+    n = len(far)
+    assert np.median(far[: n // 5]) == pytest.approx(1.65, abs=0.02)
+    for pin in ("X.a2", "X.b2"):
+        v = cr.probes[pin].v
+        for part in (slice(0, n // 5), slice(n * 2 // 5, n // 2)):
+            assert abs(np.median(v[part])) < 0.1
+
+
 # --- command line -------------------------------------------------------------------------
 
 def test_cli_new_check_run(tmp_path, capsys):

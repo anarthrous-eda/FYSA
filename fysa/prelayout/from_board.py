@@ -426,10 +426,10 @@ def topology_from_pair(board, project, positive: str, negative: str, *,
         params["diff"] = True
         setup = mset.driver_setup(d, p) if role == DRIVER else None
         if setup is not None:
-            _key, su, negative = setup
+            _key, su, on_n_leg = setup
             if su.diff:
                 params = su.block_params()
-                if negative:            # its positive leg is this pair's negative net
+                if on_n_leg:            # its positive leg is this pair's negative net
                     params.update(invert=True, skew_ps=-su.skew_ps)
             else:
                 params = {"source": "ideal", "diff": True,

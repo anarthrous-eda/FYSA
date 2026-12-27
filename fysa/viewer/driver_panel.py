@@ -284,7 +284,7 @@ class DriverPanel(QWidget):
         try:
             nets = w.xnets.of(net).nets if net else ()
         except KeyError:
-            nets = (net,)
+            nets = (net,) if net else ()
         for n in nets:
             for d, q in active_pins(w.board, n):
                 if (d, q) != (designator, pin) and w.project.pin_role(d, q) == PIN_DRIVER:
