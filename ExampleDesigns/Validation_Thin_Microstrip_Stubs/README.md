@@ -42,6 +42,11 @@ FYSA gives the line 50.5 ohm and an effective Dk of 3.34.
   is roughly a delay, so it turns the phase of S11 and barely changes its
   size. Sizes and resonance frequencies are therefore compared; the complex
   error is listed but means little.
+* FYSA's *Model surface pads* setting is off in `compare.py`. On, it takes
+  the connector's signal pad as a short, very wide line over the plane, and
+  the results move well away from the measurement (see the top of
+  `compare.py` and "Surface pads" under the open-data section of
+  docs/validation.md). Not looked into further.
 * Antmicro does not say which connector was measured or what was on the other
   one. The curves are flat and small at low frequency, so the far end was
   terminated. The port is taken to be the one Antmicro's own simulation

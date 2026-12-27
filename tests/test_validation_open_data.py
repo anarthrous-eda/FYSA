@@ -139,3 +139,25 @@ def test_meander_data_is_not_a_clean_reference(stubs):
         assert m["measured_abs_S11_max"] > 1.05 and m["measured_abs_S11_min"] < 0.35
         assert m["fysa_abs_S11_min"] > 0.7
         assert m["fysa_delay_ps"] == pytest.approx(243.0, abs=2.0)
+
+
+def test_surface_pad_model_moves_the_stub_board_away_from_the_measurement(stubs):
+    """The comparison is run with *Model surface pads* off. With it on FYSA
+    takes each SMA connector's signal pad as a wide line over the plane: the
+    matched stubs then reflect a quarter to a third of the wave below
+    0.5 GHz where 6 and 13 % was measured, and the meanders gain 33 ps. Kept
+    here so the documents' statement stays a reproduced one."""
+    compare, off = stubs
+    on = compare.results(compare.curves(pads=True))
+    for case, low_on in (("stub_short", 0.27), ("stub_long", 0.33)):
+        low = on["stubs"][case]["abs_S11_below_0.5GHz"]
+        assert low["fysa"] == pytest.approx(low_on, abs=0.02)
+        assert low["fysa"] > low["measured"] + 0.15
+        assert off["stubs"][case]["abs_S11_below_0.5GHz"]["fysa"] == \
+            pytest.approx(low["measured"], abs=0.02)
+    for name, m in on["meanders"].items():
+        assert m["fysa_delay_ps"] == pytest.approx(276.0, abs=2.0)
+        assert m["fysa_delay_ps"] - off["meanders"][name]["fysa_delay_ps"] == \
+            pytest.approx(33.0, abs=2.0)
+        assert m["fysa_abs_S11_min"] < 0.15
+

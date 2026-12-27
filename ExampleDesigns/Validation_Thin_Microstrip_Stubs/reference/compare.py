@@ -12,6 +12,13 @@ The measurements (`*_vna.csv`, Antmicro, Apache-2.0) are one-port S11 at the
 SMA connector, 0.2 - 6 GHz. The connector and its launch are in them and not
 in FYSA's result, so magnitudes and resonance frequencies are compared, and
 the complex error is given for the record only.
+
+*Model surface pads* is off for this comparison (`pads=False` below). With it
+on, FYSA takes each SMA connector's 2.3 mm wide signal pad as 2.1 mm of line
+that wide, 0.12 mm over the plane, and the results move a long way from the
+measurement (`curves(pads=True)`; `tests/test_validation_open_data.py` pins
+by how much). Whether that pad model is right for an edge-launch connector
+has not been settled; this script keeps to what was compared.
 """
 from __future__ import annotations
 
@@ -53,15 +60,18 @@ def delay_ps(f: np.ndarray, s: np.ndarray, f_max: float = 3e9) -> float:
     return float(-slope / (2 * np.pi) / 2 * 1e12)
 
 
-def curves(board_path: Path = BOARD) -> dict:
-    """FYSA's and the measured curves, as arrays, for any other metric."""
+def curves(board_path: Path = BOARD, pads: bool = False) -> dict:
+    """FYSA's and the measured curves, as arrays, for any other metric.
+    *pads*: with the surface-pad model (see the top of this file)."""
     from fysa.board import load_board
     from fysa.sim.channel import export_sparams
+    from fysa.sim.settings import SimSettings
     board = load_board(board_path, use_cache=False)
     out = {}
     for case, (net, ports, *_) in {**STUBS, **MEANDERS}.items():
         f, m = measured(case)
-        sim = export_sparams(board, [net], ports, None, freqs=f)
+        sim = export_sparams(board, [net], ports, None, freqs=f,
+                             settings=SimSettings(pads=pads))
         out[case] = {"freq_hz": f, "measured_s11": m, "fysa": sim.s, "fysa_network": sim}
     return out
 
