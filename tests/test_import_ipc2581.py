@@ -760,6 +760,33 @@ def test_real_file_pads_are_square_to_their_rows(real):
         assert checked >= 16
 
 
+def _netlist(path: Path) -> dict[tuple[str, str], str]:
+    """(part, pin) -> net, from the file's LogicalNet section alone."""
+    root = ET.parse(path).getroot()
+    return {(ref.get("componentRef"), ref.get("pin")): net.get("name")
+            for net in root.iter(f"{NS}LogicalNet") for ref in net.iter(f"{NS}PinRef")}
+
+
+def _pin_nets(board) -> dict[tuple[str, str], str]:
+    return {(c.designator, p.designator): p.net for c in board.components for p in c.pins}
+
+
+def test_every_pin_is_on_the_net_the_logical_netlist_gives_it(tmp_path):
+    # The pads' nets come from the copper layers' Set elements; the LogicalNet
+    # section says the same thing a second way, and FYSA does not read pins from it.
+    path = tmp_path / REV_B.name
+    shutil.copy(REV_B, path)
+    assert _pin_nets(load_board(path, use_cache=False)) == _netlist(REV_B)
+    assert len(_netlist(REV_B)) == 8
+
+
+def test_real_file_every_pin_is_on_the_net_the_logical_netlist_gives_it(tmp_path):
+    path = tmp_path / REAL_NAME
+    shutil.copy(_real(), path)
+    pins = _pin_nets(load_board(path, use_cache=False))
+    assert pins == _netlist(path) and len(pins) == 487
+
+
 def test_real_file_parts_and_values(tmp_path):
     path = tmp_path / REAL_NAME
     shutil.copy(_real(), path)

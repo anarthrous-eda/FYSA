@@ -579,6 +579,7 @@ with the file downloaded):
 | Stack-up: 6 copper layers of 0.001 in, 5 dielectrics of 0.008 in, Dk 4.5, Df 0.035 | 0.0254 mm, 0.2032 mm, 4.5, 0.035, in the file's order |
 | Nets (`LogicalNet`) and parts (`Component`) | 261 and 42 |
 | Copper `Contour`s on the six copper layers | 294, one region each |
+| Net of each of the 487 pins, from the pads on the copper layers, against the file's `LogicalNet` section (which the importer takes only net names from) | all 487 agree |
 | Routed length per net and layer, added up from the XML by a separate ElementTree script (`_file_lengths`) | 146 (net, layer) pairs, 3836.496 mm in all; FYSA's tracks and arcs agree on each pair to 10^-6 mm |
 | Pads of U10 (top, turned 35.096 degrees) and U11 (bottom, turned 82.601 degrees and mirrored) | each pad's long side is across its row, to 0.5 degrees (the file's 3-decimal inches) |
 
