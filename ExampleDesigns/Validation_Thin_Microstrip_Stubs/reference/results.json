@@ -1,0 +1,94 @@
+{
+  "stubs": {
+    "stub_short": {
+      "measured_resonance_GHz": 5.147,
+      "measured_abs_S11_at_resonance": 0.882,
+      "ports": {
+        "J9": {
+          "fysa_resonance_GHz": 4.85,
+          "resonance_error_percent": -5.8,
+          "fysa_abs_S11_at_resonance": 0.867,
+          "abs_S11_rms_error": {
+            "0.2-3 GHz": 0.0746,
+            "0.2-6 GHz": 0.067
+          },
+          "complex_S11_rms_error_connector_not_removed": {
+            "0.2-3 GHz": 0.3006,
+            "0.2-6 GHz": 0.8247
+          }
+        },
+        "J10": {
+          "fysa_resonance_GHz": 4.769,
+          "resonance_error_percent": -7.3,
+          "fysa_abs_S11_at_resonance": 0.772,
+          "abs_S11_rms_error": {
+            "0.2-3 GHz": 0.0868,
+            "0.2-6 GHz": 0.0786
+          },
+          "complex_S11_rms_error_connector_not_removed": {
+            "0.2-3 GHz": 0.5262,
+            "0.2-6 GHz": 0.8639
+          }
+        }
+      },
+      "abs_S11_below_0.5GHz": {
+        "measured": 0.059,
+        "fysa": 0.048,
+        "fysa_with_R3_R4_fitted": 0.955
+      }
+    },
+    "stub_long": {
+      "measured_resonance_GHz": 1.994,
+      "measured_abs_S11_at_resonance": 0.87,
+      "ports": {
+        "J7": {
+          "fysa_resonance_GHz": 1.924,
+          "resonance_error_percent": -3.5,
+          "fysa_abs_S11_at_resonance": 0.91,
+          "abs_S11_rms_error": {
+            "0.2-3 GHz": 0.0656,
+            "0.2-6 GHz": 0.0776
+          },
+          "complex_S11_rms_error_connector_not_removed": {
+            "0.2-3 GHz": 0.3983,
+            "0.2-6 GHz": 0.5992
+          }
+        },
+        "J8": {
+          "fysa_resonance_GHz": 1.913,
+          "resonance_error_percent": -4.1,
+          "fysa_abs_S11_at_resonance": 0.862,
+          "abs_S11_rms_error": {
+            "0.2-3 GHz": 0.0518,
+            "0.2-6 GHz": 0.0834
+          },
+          "complex_S11_rms_error_connector_not_removed": {
+            "0.2-3 GHz": 1.0712,
+            "0.2-6 GHz": 0.9179
+          }
+        }
+      },
+      "abs_S11_below_0.5GHz": {
+        "measured": 0.13,
+        "fysa": 0.135,
+        "fysa_with_R3_R4_fitted": 0.836
+      }
+    }
+  },
+  "meanders": {
+    "meander_loose": {
+      "measured_delay_ps_with_connector": 247.2,
+      "fysa_delay_ps": 243.0,
+      "measured_abs_S11_max": 1.097,
+      "measured_abs_S11_min": 0.214,
+      "fysa_abs_S11_min": 0.745
+    },
+    "meander_tight": {
+      "measured_delay_ps_with_connector": 242.1,
+      "fysa_delay_ps": 243.0,
+      "measured_abs_S11_max": 1.086,
+      "measured_abs_S11_min": 0.322,
+      "fysa_abs_S11_min": 0.745
+    }
+  }
+}
