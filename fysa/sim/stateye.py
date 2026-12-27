@@ -352,9 +352,15 @@ def _one_density(c: np.ndarray, k0: int, level: float, n: int, dv: float) -> np.
     return _add_cursors(pdf, level * others / dv)
 
 
-def _crossing(good: float, bad: float, target: float) -> float:
+def _crossing(good: float, bad: float, target: float, empty: float = 1.0) -> float:
     """How far from a point at or under *target* towards its neighbour over
-    it the BER reaches *target*, taking log BER to run straight between."""
+    it the BER reaches *target*, taking log BER to run straight between.
+    Where the point's BER is exactly 0 (no noise or jitter: nothing to
+    interpolate) the answer is *empty*: 1 along the voltage axis, where the
+    neighbour's bin is where the probability sits, and 1/2 along the time
+    axis, where the edge is somewhere between the two phases."""
+    if float(good) <= 0.0:
+        return empty
     lg, lb, lt = (math.log10(max(float(x), _TINY)) for x in (good, bad, target))
     return min(max((lt - lg) / (lb - lg), 0.0), 1.0) if lb > lg else 1.0
 
@@ -372,8 +378,8 @@ def _opening(b: np.ndarray, target: float) -> tuple[float, float] | None:
         a -= 1
     while c < len(b) - 1 and b[c + 1] <= target:
         c += 1
-    left = a - _crossing(b[a], b[a - 1], target) if a > 0 else float(a)
-    right = c + _crossing(b[c], b[c + 1], target) if c < len(b) - 1 else float(c)
+    left = a - _crossing(b[a], b[a - 1], target, 0.5) if a > 0 else float(a)
+    right = c + _crossing(b[c], b[c + 1], target, 0.5) if c < len(b) - 1 else float(c)
     return left, right
 
 
@@ -417,6 +423,9 @@ def _contour(t_ui: np.ndarray, v: np.ndarray, ber: np.ndarray, target: float, j_
         return BerContour(target, t_out, up, lo, 0.0, 0.0, threshold_v, 0.0, 0.0)
     left = float(np.interp(span[0], np.arange(len(t_ui)), t_ui))
     right = float(np.interp(span[1], np.arange(len(t_ui)), t_ui))
+    if right - left > 1.0:           # the grid's half-step at each end, at most
+        mid = 0.5 * (left + right)
+        left, right = mid - 0.5, mid + 0.5
     # The tallest opening is read on the phases that were computed: between
     # them a sharp-peaked pulse's best phase would be interpolated away.
     h = np.where(np.isfinite(upper - lower) & (np.abs(t_ui) <= 0.5), upper - lower, 0.0)

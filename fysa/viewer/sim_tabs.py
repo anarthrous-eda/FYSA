@@ -962,6 +962,13 @@ class ChannelTab(_SimTab):
             extra.append(f"Mode conversion {c.mode_conv_db_nyquist:.0f} dB at Nyquist "
                          "(information: skew and asymmetry turn the signal into common "
                          "mode).")
+        if getattr(c, "stat_eye", None) is not None:
+            se, j = c.stat_eye, c.jitter
+            extra.append(html.escape(
+                f"Eye for random data at BER {se.target_ber:g}: {eng(se.height_v, 'V')} high, "
+                f"{se.width_ui:.2f} UI wide"
+                + (f" (total jitter {j.tj_ui:.2f} UI)" if j is not None else "")
+                + (f", after {c.equaliser}" if c.equaliser else "") + "."))
         extra += [html.escape(n) for n in c.verdict_notes + c.notes[:3]]
         self.detail.setText(head + "<br>" + checks + "<br>" + " ".join(extra))
 

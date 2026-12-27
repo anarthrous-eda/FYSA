@@ -128,7 +128,9 @@ def test_low_ber_contour_of_a_lossy_channel_approaches_peak_distortion() -> None
     assert eye.sample_indices[np.argmin(np.abs(eye.t_ui - eye.contour.t_height_ui))] \
         == pda.best_phase
     # And the eye only grows as the BER is relaxed.
-    heights = [eye.contour_at(b).height_v for b in (1e-15, 1e-9, 1e-6, 1e-3, 1e-2)]
+    # (An RC pulse's cursors fall off so fast that the patterns bunch within
+    # a bin or two until the first post-cursor's sign is given up, at 1/4.)
+    heights = [eye.contour_at(b).height_v for b in (1e-15, 1e-9, 1e-6, 1e-3, 1e-2, 0.3)]
     assert all(b >= a - 1e-9 for a, b in zip(heights, heights[1:], strict=False))
     assert heights[-1] > heights[0]
 
