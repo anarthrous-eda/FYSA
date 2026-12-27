@@ -145,7 +145,7 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
     nets = list(dict.fromkeys(nets))
     st = board.stackup
     g = build_graph(board, nets, stretches, agg_stretches=agg_stretches, bundle=bundle,
-                    measure_vias=s.via_measured)
+                    measure_vias=s.via_measured, pads=s.pads)
     c = Circuit()
     notes = list(g.notes)
 
@@ -158,7 +158,7 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
             imp_cache[key] = (ti.z0, ti.eps_eff, ti.c_pf_per_mm * 1e-9)
         return imp_cache[key]
 
-    for p in g.lines:
+    for p in [*g.lines, *g.pad_stubs]:
         z0, ee, cpm = imp(p.layer_id, p.width_mm)
         lpm = z0 * z0 * cpm
         rf = gf = None

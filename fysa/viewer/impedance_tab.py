@@ -771,6 +771,8 @@ class ImpedanceTab(QWidget):
                  f"{sum(1 for s in p.sections if s.kind == 'via')} via(s)."]
         if zr is not None:
             parts.append(f"{what} of the sections {zr[0]:.1f} to {zr[1]:.1f} Ω.")
+        if p.pad_range is not None:
+            parts.append("In the pads {:.1f} to {:.1f} Ω.".format(*p.pad_range))
         if tr is not None:
             parts.append(f"TDR {tr[0]:.1f} to {tr[1]:.1f} Ω (series loss lifts it along the "
                          "line, as on an instrument).")

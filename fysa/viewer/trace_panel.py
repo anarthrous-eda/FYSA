@@ -46,8 +46,9 @@ HELP = (
     "every segment from the last one picked to this one."
     "<p>Impedance, capacitance and inductance come from the 2D field solver, for the trace on "
     "its own over <b>solid planes</b> on the neighbouring copper layers. <i>Reference copper</i> "
-    "says how much of the trace really has a plane there. Pads, copper beside the trace on its "
-    "own layer and connected pins are not included.</p>"
+    "says how much of the trace really has a plane there. Copper beside the trace on its own "
+    "layer and connected pins are not included. <b>Pads</b> are in the graph, and what they add "
+    "is listed apart from the totals.</p>"
     "<p><b>Capacitance</b> is summed over all the net's trace. <b>Inductance, delay, resistance "
     "and loss</b> are summed from one end to the other, so branches off that path are left out. "
     "The inductance is that of the loop the trace makes with its planes.</p>"
@@ -91,6 +92,9 @@ def property_groups(p: TraceProps) -> list[tuple[str, list[Row]]]:
     if not p.segments and p.largest_step is not None:
         a, b, r = p.largest_step
         rows.append(("Largest step", f"{a:.1f} to {b:.1f} Ω, reflects {r * 100:.1f} %", ""))
+    pads = p.base.pads
+    if pads is not None and pads.z is not None and not p.segments:
+        rows.append(("In its pads", f"{_range(*pads.z)} Ω", ""))
     out.append(("Impedance", rows))
 
     if one is not None:
@@ -119,6 +123,11 @@ def property_groups(p: TraceProps) -> list[tuple[str, list[Row]]]:
             rows += [("Inductance", f"{num(v.l_nh, 2)} nH", ""),
                      ("Delay", f"{num(v.delay_ps, 2)} ps", "")]
         out.append(("Vias, not in the totals", rows))
+
+    if pads is not None and not p.segments:
+        out.append(("Pads, not in the totals", [
+            ("Number", str(pads.count), ""),
+            ("Added capacitance", f"{num(pads.c_pf, 2)} pF", "")]))
 
     rows = []
     for r in p.refs:

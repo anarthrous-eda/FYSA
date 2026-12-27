@@ -316,10 +316,12 @@ def test_path_profile_and_tdr_of_a_width_step():
     board = step_board().board()
     p = net_path_profile(board, ProjectFile(), ["SIG"])
     assert p is not None and (p.tx, p.rx) == ("U1.1", "U2.1") and not p.is_pair
-    assert [round(s.length_mm) for s in p.sections] == [50, 30]
+    assert [s.kind for s in p.sections] == ["pad", "trace", "trace", "pad"]
+    assert [round(s.length_mm) for s in p.sections[1:3]] == [50, 30]
     z_narrow = trace_impedance(board.stackup, 1, 0.15).z0
     z_wide = trace_impedance(board.stackup, 1, 0.4).z0
-    assert [s.z for s in p.sections] == pytest.approx([z_narrow, z_wide])
+    assert [s.z for s in p.sections[1:3]] == pytest.approx([z_narrow, z_wide])
+    assert p.z_range == pytest.approx((z_wide, z_narrow))
     assert p.length_mm == pytest.approx(80.0)
 
     def tdr_at(d: float) -> float:
@@ -399,7 +401,8 @@ def test_path_follows_corners_and_vias():
     d.track("SIG", (10, 10), (20, 10), width=0.15, layer=32)
     d.pads[-1] = d.pads[-1].__class__(**{**{k: getattr(d.pads[-1], k) for k in
                                            d.pads[-1].__dataclass_fields__}, "layer_id": 32})
-    p = net_path_profile(d.board(), ProjectFile(), ["SIG"], with_tdr=False)
+    p = net_path_profile(d.board(), ProjectFile(), ["SIG"], with_tdr=False,
+                         settings=SimSettings(pads=False))
     assert p is not None and [s.kind for s in p.sections] == ["trace", "via", "trace"]
     # 15 mm along the first trace is 5 mm up the second leg of the corner.
     assert p.point_at(15.0)[:2] == pytest.approx((10.0, 5.0))

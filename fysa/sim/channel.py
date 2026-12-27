@@ -302,7 +302,8 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
     pda = eyemod.peak_distortion(p_short, spu, v_high=0.5, v_low=-0.5)
     # S-parameters of the bare interconnect at the same frequencies.
     fr = np.geomspace(1e6, max(s.data_rate_bps * 2, 1e9), 201)
-    sp = export_sparams(board, nets, [*tx, *rx], None, freqs=fr, stretches=stretches)
+    sp = export_sparams(board, nets, [*tx, *rx], None, freqs=fr, stretches=stretches,
+                       settings=s)
     nyq = s.data_rate_bps / 2
     k = int(np.argmin(np.abs(fr - nyq)))
     scd21 = np.zeros(0)
@@ -351,7 +352,8 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
     from fysa import profiles as prof
     z_range = res.zdiff_range
     if not is_pair and g.lines:
-        zs = [trace_impedance(board.stackup, p.layer_id, p.width_mm).z0 for p in g.lines]
+        zs = [trace_impedance(board.stackup, p.layer_id, p.trace_width_mm).z0
+              for p in g.lines]
         z_range = (min(zs), max(zs))
     v = prof.judge(profile=profile, z_range=z_range, z_target=res.z_target,
                    z_tol_pct=res.z_tol_pct, il_db=res.il_db_nyquist, rl_db=res.rl_db_nyquist,

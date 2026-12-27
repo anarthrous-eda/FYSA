@@ -28,6 +28,18 @@ it used (``antipad_source``). This is a reduced model, not a 3D solution:
 pads, the barrel's fringing at each plane and coupling to neighbouring
 signal vias are not in it.
 
+**Pads** (with ``pads=True``): a surface pad is wider than the trace that
+runs into it, so its impedance is lower. The stretch of the run inside the
+pad takes the pad's width across the run, and the copper the run does not
+cover (past a run that ends at the pad's centre) is an open **pad stub** of
+that width there. Together they have the pad's area, so its capacitance is
+that of a line as wide as the pad; the fringing at the pad's two ends is not
+in it. A stretch coupled to another net keeps its own width, and the pad's
+extra area there goes into the stub. A pad with a cut-out in the plane next
+to it (less than :data:`PAD_PLANE_MIN` covered, with the copper attached) is
+left at the trace's width, with a note. Through-hole and via pads, the part
+and its solder are not modelled.
+
 **Coupled stretches** (:class:`fysa.coupling.Stretch`) are spliced in: the
 victim's and the aggressor's runs are split at the stretch ends, and the
 two pieces between become one coupled pair of lines. Stretches that
@@ -52,7 +64,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -70,6 +82,11 @@ ANTIPAD_SEARCH_MM = 2.0
 #: A return via further than this is not taken as the barrel's return (mm).
 RETURN_VIA_MAX_MM = 5.0
 
+#: A pad with less ground or supply copper than this beside it is not modelled.
+PAD_PLANE_MIN = 0.5
+#: Less of a pad's area than this left over is not worth a stub.
+PAD_REST_MIN = 0.05
+
 ANTIPAD_MEASURED = "measured"
 ANTIPAD_RETURN_VIA = "return via"
 ANTIPAD_ASSUMED = "assumed"
@@ -84,6 +101,8 @@ class _Run:
     widths: np.ndarray        # (K-1,) width of each polyline segment
     splits: set[float] = field(default_factory=set)
     coupled: list[tuple[float, float]] = field(default_factory=list)
+    #: Stretches inside a pad: from, to, the pad's width across the run, name.
+    pads: list[tuple[float, float, float, str]] = field(default_factory=list)
 
     @property
     def length(self) -> float:
@@ -136,6 +155,14 @@ class LinePiece:
     #: The piece's polyline from node ``a`` to node ``b`` (for drawing a
     #: position along it; empty when not recorded).
     path: tuple[tuple[float, float], ...] = ()
+    #: Inside this pad ("R1.2"): ``width_mm`` is then the pad's.
+    pad: str = ""
+    #: The trace's own width there (0: ``width_mm``).
+    drawn_width_mm: float = 0.0
+
+    @property
+    def trace_width_mm(self) -> float:
+        return self.drawn_width_mm or self.width_mm
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +209,10 @@ class NetGraph:
     coupled: list[CoupledPiece] = field(default_factory=list)
     bundles: list[BundlePiece] = field(default_factory=list)
     barrels: list[BarrelPiece] = field(default_factory=list)
+    #: Pad copper no trace runs over: open lines, not part of any path.
+    pad_stubs: list[LinePiece] = field(default_factory=list)
+    #: The modelled pads, by name.
+    pads: list[str] = field(default_factory=list)
     pins: dict[tuple[str, str], str] = field(default_factory=dict)
     pin_nets: dict[tuple[str, str], str] = field(default_factory=dict)
     node_xy: dict[str, tuple[float, float, int]] = field(default_factory=dict)
@@ -299,6 +330,16 @@ class _CopperIndex:
                 best = d
         return best
 
+    def cover(self, lid: int, shape, refs: set[str]) -> float:
+        """Share (0..1) of *shape* with copper of the nets *refs* on *lid*."""
+        import shapely
+        tree, names, geoms = self._layer(lid)
+        if tree is None:
+            return 0.0
+        parts = [geoms[int(i)].intersection(shape) for i in tree.query(shape)
+                 if names[int(i)] in refs]
+        return float(shapely.union_all(parts).area / shape.area) if parts else 0.0
+
 
 def _copper_index(board) -> _CopperIndex | None:
     shapes = getattr(board, "copper_shapes", None)
@@ -356,15 +397,142 @@ def via_antipad(board, v, net: str, span: Sequence[int], index: _CopperIndex | N
     return assumed, ANTIPAD_ASSUMED, near
 
 
+def _pad_size(pad) -> tuple[float, float]:
+    """A surface pad's sides, a round-ended one's shortened across to keep
+    its area."""
+    w, h = pad.width_mm, pad.height_mm
+    share = 1.0 if pad.shape == 1 else min(max(pad.corner_radius_pct, 0), 100) / 100.0
+    lost = (1.0 - math.pi / 4.0) * (share * min(w, h)) ** 2
+    k = math.sqrt(max(1.0 - lost / (w * h), 0.1))
+    return w * k, h * k
+
+
+def _inside_rect(r: _Run, pad, w: float, h: float
+                 ) -> list[tuple[float, float, float, float]]:
+    """The stretches of *r* inside *pad* taken as *w* x *h*: from, to, and
+    how far each goes along the pad's own two axes (mm)."""
+    a = math.radians(-pad.rotation_deg)
+    rot = np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+    pts = (r.pts - (pad.center.x, pad.center.y)) @ rot.T
+    half = np.array([w / 2, h / 2])
+    out: list[list] = []
+    for i, (p, q) in enumerate(zip(pts, pts[1:], strict=False)):
+        d = q - p
+        t0, t1 = 0.0, 1.0
+        for k in (0, 1):
+            if abs(d[k]) < 1e-12:
+                if abs(p[k]) > half[k]:
+                    t1 = -1.0
+                continue
+            u, v = sorted(((-half[k] - p[k]) / d[k], (half[k] - p[k]) / d[k]))
+            t0, t1 = max(t0, u), min(t1, v)
+        seg = float(r.cum[i + 1] - r.cum[i])
+        if (t1 - t0) * seg <= 1e-9:
+            continue
+        s0, s1 = float(r.cum[i] + t0 * seg), float(r.cum[i] + t1 * seg)
+        step = d * (t1 - t0)
+        if out and s0 - out[-1][1] < 1e-6:
+            out[-1][1] = s1
+            out[-1][2] = out[-1][2] + step
+        else:
+            out.append([s0, s1, step])
+    return [(s0, s1, abs(float(v[0])), abs(float(v[1]))) for s0, s1, v in out]
+
+
+def _along_w(dx: float, dy: float, w: float, h: float) -> bool:
+    """Whether a stretch runs along the pad's *w* side. At 45 degrees it is
+    taken along the longer one, so that equal pads come out equal."""
+    return w >= h if abs(dx - dy) <= 0.01 * max(dx, dy) else dx > dy
+
+
+def _clear_of(lo: float, hi: float, taken: Iterable[tuple]) -> list[tuple[float, float]]:
+    """``lo`` to ``hi`` less the stretches *taken*."""
+    out = [(lo, hi)]
+    for t in taken:
+        out = [(a, b) for x, y in out for a, b in ((x, min(y, t[0])), (max(x, t[1]), y))
+               if b - a > MIN_PIECE_MM]
+    return out
+
+
+def _add_pads(board, g: NetGraph, by_net_layer, node_at) -> None:
+    """Give the runs their pads' widths, and *g* the pad stubs (see the
+    module docstring)."""
+    ex, st = board.extract, board.stackup
+    index = _copper_index(board)
+    order = [c.layer_id for c in st.copper]
+    unplaned = []
+    for i, pad in enumerate(ex.pads):
+        if pad.net_index < 0 or pad.is_through_hole or pad.hole_mm > 0 \
+                or min(pad.width_mm, pad.height_mm) <= 0:
+            continue
+        net = board.net_name(pad.net_index)
+        runs = by_net_layer.get((net, pad.layer_id), ())
+        if not runs:
+            continue
+        w, h = _pad_size(pad)
+        inside = [(r, *x) for r in runs for x in _inside_rect(r, pad, w, h)]
+        if not inside:
+            continue
+        name = pad.designator
+        if pad.component_index >= 0:
+            name = f"{ex.pcb_components[pad.component_index].designator}.{name}"
+        if index is not None:
+            import shapely
+            from shapely import affinity
+            rect = affinity.rotate(shapely.box(
+                pad.center.x - w / 2, pad.center.y - h / 2, pad.center.x + w / 2,
+                pad.center.y + h / 2), pad.rotation_deg, origin="center")
+            k = order.index(pad.layer_id)
+            refs = _reference_nets(board, {net})
+            if max((index.cover(order[j], rect, refs) for j in (k - 1, k + 1)
+                    if 0 <= j < len(order)), default=0.0) < PAD_PLANE_MIN:
+                unplaned.append(name)
+                continue
+        # The pad's width across each stretch; a slanting one covers less.
+        across = [(h if _along_w(dx, dy, w, h) else w) * max(dx, dy) / (hi - lo)
+                  for _r, lo, hi, dx, dy in inside]
+        area = w * h
+        over = sum(a * (x[2] - x[1]) for a, x in zip(across, inside, strict=True)) / area
+        used = 0.0
+        for a, (r, lo, hi, _dx, _dy) in zip(across, inside, strict=True):
+            a = round(a / max(over, 1.0), 2)      # few distinct widths to solve
+            free = _clear_of(lo, hi, [*r.coupled, *r.pads])
+            for x0, x1 in free:
+                own = r.width_at((x0 + x1) / 2)
+                used += max(a, own) * (x1 - x0)
+                if a > own + 1e-4:
+                    r.pads.append((x0, x1, a, name))
+                    r.splits.update((x0, x1))
+            rest = (hi - lo) - sum(b - c for c, b in free)
+            used += rest * r.width_at((lo + hi) / 2)
+        g.pads.append(name)
+        # What no run covers hangs off the point nearest the pad's centre.
+        r, lo, hi, dx, dy = max(inside, key=lambda x: x[2] - x[1])
+        wide = round(h if _along_w(dx, dy, w, h) else w, 2)
+        rest = (area - used) / max(wide, 0.01)
+        if wide > r.width_at((lo + hi) / 2) and area - used > PAD_REST_MIN * area \
+                and rest > MIN_PIECE_MM:
+            s = min(max(r.project(pad.center.x, pad.center.y)[0], lo), hi)
+            r.splits.add(s)
+            g.pad_stubs.append(LinePiece(node_at(r, s), f"{net}|pad{i}|open", net,
+                                         pad.layer_id, wide, rest, (), name))
+    if unplaned:
+        g.notes.append(f"No plane beside {', '.join(unplaned[:6])}"
+                       + (f" and {len(unplaned) - 6} more" if len(unplaned) > 6 else "")
+                       + ": taken at the trace's width, not as pads.")
+
+
 def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 via_dk: float | None = None, agg_stretches: Sequence = (),
-                bundle: bool = False, measure_vias: bool = True) -> NetGraph:
+                bundle: bool = False, measure_vias: bool = True,
+                pads: bool = False) -> NetGraph:
     """The graph of *nets* (their routed copper, pins and vias), with
     *stretches* (aggressor-victim coupled stretches between these nets)
     spliced in; with *bundle*, aggressors sharing the victim's stretch form
     multi-line sections, coupled to each other by *agg_stretches*. With
     *measure_vias* (and the board's copper attached) each via's antipad is
-    read from the copper; otherwise it is assumed."""
+    read from the copper; otherwise it is assumed. With *pads* the surface
+    pads the trace runs into have their own width."""
     nets = list(dict.fromkeys(nets))
     g = NetGraph(nets=tuple(nets))
     uf = _UF()
@@ -448,7 +616,7 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                        "or could not be placed on the routing, and were left out.")
 
     # --- junctions: run ends, T-junctions, pads, vias ---------------------------------
-    pads = _pad_lookup(board)
+    pad_of = _pad_lookup(board)
     comp_pins = []
     for c in board.components:
         if not c.fitted:
@@ -493,7 +661,7 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
         g.pin_nets[(des, p.designator)] = p.net
         g.node_xy[pin_lab] = (p.center.x, p.center.y, p.layer_id)
         uf.find(pin_lab)
-        pad = pads.get((des, p.designator))
+        pad = pad_of.get((des, p.designator))
         joined = False
         for ri, r in enumerate(runs):
             if r.net != p.net or not _layer_matches(p.layer_id, r.layer_id):
@@ -579,6 +747,9 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
         lab = _node(r.net, r.layer_id, x, y)
         g.node_xy.setdefault(lab, (x, y, r.layer_id))
         return lab
+
+    if pads:
+        _add_pads(board, g, by_net_layer, node_at)
 
     # Coupled sections, sliced along each victim run where any member run is
     # split or a stretch starts or ends: one aggressor beside the victim is a
@@ -669,8 +840,11 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
             if sb - sa < MIN_PIECE_MM:
                 uf.union(na, nb)
                 continue
-            g.lines.append(LinePiece(na, nb, r.net, r.layer_id, r.width_at(mid), sb - sa,
-                                     r.slice(sa, sb)))
+            own = r.width_at(mid)
+            _lo, _hi, width, pad = next((p for p in r.pads if p[0] <= mid <= p[1]),
+                                        (0.0, 0.0, own, ""))
+            g.lines.append(LinePiece(na, nb, r.net, r.layer_id, width, sb - sa,
+                                     r.slice(sa, sb), pad, own))
 
     # --- unreached pins: join to the nearest node -------------------------------------
     for key, pin_lab in g.pins.items():
@@ -695,8 +869,8 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
     # --- canonical names ------------------------------------------------------------
     def c(lab: str) -> str:
         return uf.find(lab)
-    g.lines = [LinePiece(c(p.a), c(p.b), p.net, p.layer_id, p.width_mm, p.length_mm, p.path)
-               for p in g.lines if c(p.a) != c(p.b)]
+    g.lines = [replace(p, a=c(p.a), b=c(p.b)) for p in g.lines if c(p.a) != c(p.b)]
+    g.pad_stubs = [replace(p, a=c(p.a)) for p in g.pad_stubs]
     g.coupled = [CoupledPiece((c(p.near[0]), c(p.near[1])), (c(p.far[0]), c(p.far[1])),
                               p.nets, p.layers, p.widths_mm, p.length_mm, p.k_l, p.k_c)
                  for p in g.coupled]

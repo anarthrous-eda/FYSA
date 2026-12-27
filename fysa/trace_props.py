@@ -12,6 +12,8 @@ the net clicked, without Qt:
   Inductance is that of the loop the trace makes with its planes.
 * **Vias** apart from the totals, as the coaxial barrels of
   :mod:`fysa.sim.netgraph`: a reduced model, good to about 25 %.
+* **Pads** apart from the totals too: what their copper adds, as
+  :mod:`fysa.sim.netgraph` models it.
 * **The path** from one end to the other, section by section
   (:func:`fysa.sim.tdr.path_sections`): the transmitter to the receiver
   where the net has both, else out to the furthest pin
@@ -39,7 +41,7 @@ from fysa.impedance import FAIL, PASS, UNCHECKED, WIDTH_ROUND
 from fysa.sim.loss import NP_TO_DB, dc_resistance
 from fysa.sim.models import ModelSet
 from fysa.sim.settings import SimSettings
-from fysa.sim.tdr import VIA, PathProfile, PathSection, path_pins, path_sections, reach
+from fysa.sim.tdr import PAD, VIA, PathProfile, PathSection, path_pins, path_sections, reach
 from fysa.solver2d.board_xsec import TraceImpedance, trace_impedance
 from fysa.targets import Target, net_targets
 from fysa.traces import Segment
@@ -180,6 +182,15 @@ class ViaTotals:
 
 
 @dataclass(frozen=True)
+class PadTotals:
+    count: int
+    #: What the pads add to the trace's own capacitance.
+    c_pf: float
+    #: Lowest and highest impedance in a pad on the path (None: none on it).
+    z: tuple[float, float] | None
+
+
+@dataclass(frozen=True)
 class PairProps:
     name: str
     partner: str
@@ -205,6 +216,7 @@ class NetBase:
     partner_path: PathProfile | None = None
     edge_s: float = 1e-9
     notes: list[str] = field(default_factory=list)
+    pads: PadTotals | None = None
 
 
 @dataclass
@@ -258,7 +270,7 @@ class TraceProps:
         change of trace impedance."""
         if self.base.path is None:
             return None
-        z = [s.z for s in self.base.path.sections if s.kind != VIA]
+        z = [s.z for s in self.base.path.sections if s.kind not in (VIA, PAD)]
         steps = [(a, b, abs(b - a) / (a + b)) for a, b in zip(z, z[1:], strict=False)]
         best = max(steps, key=lambda s: s[2], default=None)
         return best if best is not None and best[2] > 1e-3 else None
@@ -282,11 +294,12 @@ def _open_ends(pins: dict, adj: dict) -> tuple[str, str] | None:
 
 
 def net_path(board: Board, project, net: str, models: ModelSet | None = None
-             ) -> tuple[PathProfile | None, ViaTotals | None, list[str]]:
-    """The net's path from end to end, its vias, and notes."""
+             ) -> tuple[PathProfile | None, ViaTotals | None, PadTotals | None, list[str]]:
+    """The net's path from end to end, its vias, its pads, and notes."""
     from fysa.sim.netgraph import build_graph
     from fysa.sim.tdr import _edges
-    g = build_graph(board, [net])
+    s = SimSettings.from_dict(project.sim_settings if project else None)
+    g = build_graph(board, [net], pads=s.pads)
     adj = _edges(board, g, net)
     pins = {k: n for k, n in g.pins.items() if n in adj}
     found = path_pins(board, project, net, models or ModelSet(), pins, adj)
@@ -309,7 +322,15 @@ def net_path(board: Board, project, net: str, models: ModelSet | None = None
         vias = ViaTotals(count=len(g.vias), height_mm=sum(s.length_mm for s in on), c_pf=c * 1e12,
                          l_nh=sum(s.delay_s * s.z for s in on) * 1e9,
                          delay_ps=sum(s.delay_s for s in on) * 1e12)
-    return path, vias, list(g.notes)
+    pads = None
+    if g.pads:
+        def c_per_mm(layer: int, w: float) -> float:
+            return trace_impedance(board.stackup, layer, round(w, WIDTH_ROUND)).c_pf_per_mm
+        extra = sum((c_per_mm(p.layer_id, p.width_mm) - c_per_mm(p.layer_id, p.trace_width_mm))
+                    * p.length_mm for p in g.lines if p.pad)
+        extra += sum(c_per_mm(p.layer_id, p.width_mm) * p.length_mm for p in g.pad_stubs)
+        pads = PadTotals(len(g.pads), extra, path.pad_range if path is not None else None)
+    return path, vias, pads, list(g.notes)
 
 
 def net_base(board: Board, project, net: str) -> NetBase:
@@ -318,8 +339,8 @@ def net_base(board: Board, project, net: str) -> NetBase:
     models = ModelSet.from_dict(project.models if project else None)
     if board.net_role(net) != NET_SIGNAL:
         return NetBase(net, None, None)      # no path through a supply's planes
-    path, vias, notes = net_path(board, project, net, models)
-    base = NetBase(net, path, vias, edge_s=s.rise_s, notes=notes)
+    path, vias, pads, notes = net_path(board, project, net, models)
+    base = NetBase(net, path, vias, edge_s=s.rise_s, notes=notes, pads=pads)
     if path is not None and "." in path.tx:
         base.edge_s = models.rise_s(*path.tx.split(".", 1)) or s.rise_s
     try:
@@ -502,7 +523,7 @@ def trace_props(board: Board, project, net: str, segs: Sequence[SegRef] = (),
         series = {}
         for p in base.path.sections:
             if p.kind != VIA and p.layer_id is not None:
-                key = (p.layer_id, round(p.width_mm, WIDTH_ROUND))
+                key = (p.layer_id, round(p.trace_width_mm or p.width_mm, WIDTH_ROUND))
                 series[key] = series.get(key, 0.0) + p.length_mm
     l_nh = delay = r_ohm = 0.0
     loss = np.zeros(len(LOSS_HZ))

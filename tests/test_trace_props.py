@@ -226,7 +226,9 @@ def test_click_opens_the_panel_and_keeps_the_board_still(window):
     assert w.selected == "SPI_MOSI" and w.trace_panel.net == "SPI_MOSI"
     text = w.trace_panel.body.text()
     assert "3.784 pF" in text and "8.907 nH" in text
-    assert w.trace_panel.plot.isHidden()          # one width: nothing to draw
+    # One width, and a pad at each end.
+    assert not w.trace_panel.plot.isHidden() and "Largest step" not in text
+    assert "In&nbsp;its&nbsp;pads" in text and "Pads, not in the totals" in text
     w.trace_panel._on_copy()
     from PySide6.QtWidgets import QApplication
     assert "Capacitance\t3.784 pF" in QApplication.clipboard().text()
@@ -316,14 +318,16 @@ def test_stepped_trace_shows_its_widths(window):
     _click(w, net_segments(w.board, "STEPPED")[0])
     assert panel.wait() and not panel.plot.isHidden()
     p = panel.props
-    assert [s.z for s in p.base.path.sections] == pytest.approx([50, 70, 60, 50], abs=0.5)
+    kinds = [s.kind for s in p.base.path.sections]
+    assert kinds == ["pad", *["trace"] * 4, "pad"]
+    assert [s.z for s in p.base.path.sections[1:-1]] == pytest.approx([50, 70, 60, 50], abs=0.5)
     assert len({s.layer_id for s in p.base.path.sections}) == 1 and p.base.vias is None
     panel._on_open_impedance()
     assert tab.wait() and tab.wait_path()
     q = tab.profile
     assert (q.tx, q.rx) == ("J4.1", "J5.1")
     # The TDR settles on each level, a little high from series loss.
-    for s in q.sections:
+    for s in q.sections[1:-1]:
         at = float(q.tdr_z[np.searchsorted(q.tdr_d, (s.start_mm + s.end_mm) / 2)])
         assert at == pytest.approx(s.z, rel=0.05)
 

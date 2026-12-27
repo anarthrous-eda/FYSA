@@ -20,8 +20,8 @@
   through it, and the rise time blurs anything shorter than the edge.
 
 The model is FYSA's quasi-static lines with losses and coaxial via barrels,
-not a 3D solution: pads, via pads and plane cut-outs show only as far as
-those models carry them.
+not a 3D solution. A surface pad is a stretch of line as wide as the pad
+(:mod:`fysa.sim.netgraph`); via pads and plane cut-outs are not in it.
 """
 from __future__ import annotations
 
@@ -51,6 +51,7 @@ F_MAX_HZ = 40e9
 LINE = "trace"
 COUPLED = "coupled"
 VIA = "via"
+PAD = "pad"
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,10 @@ class PathSection:
     delay_s: float
     #: The section's polyline on the board, start to end.
     path: tuple[tuple[float, float], ...]
+    #: Inside a pad (``kind`` PAD, ``width_mm`` the pad's): the trace's own
+    #: width, and which pad.
+    trace_width_mm: float = 0.0
+    pad: str = ""
 
     @property
     def end_mm(self) -> float:
@@ -100,7 +105,14 @@ class PathProfile:
 
     @property
     def z_range(self) -> tuple[float, float] | None:
-        z = [s.z for s in self.sections if s.kind != VIA]
+        """Lowest and highest impedance of the trace itself."""
+        z = [s.z for s in self.sections if s.kind not in (VIA, PAD)]
+        return (min(z), max(z)) if z else None
+
+    @property
+    def pad_range(self) -> tuple[float, float] | None:
+        """Lowest and highest impedance inside a pad."""
+        z = [s.z for s in self.sections if s.kind == PAD]
         return (min(z), max(z)) if z else None
 
     @property
@@ -169,8 +181,8 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
             continue
         z0, d = line(p.layer_id, p.width_mm)
         link(p.a, p.b, p.length_mm * d,
-             (LINE, names.get(p.layer_id, str(p.layer_id)), p.layer_id, p.width_mm,
-              p.length_mm, z0, None, p.path))
+             (PAD if p.pad else LINE, names.get(p.layer_id, str(p.layer_id)), p.layer_id,
+              p.width_mm, p.length_mm, z0, None, p.path, p.trace_width_mm, p.pad))
     for p in g.coupled:
         for i in (0, 1):
             if p.nets[i] != leg:
@@ -180,7 +192,7 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
             z_odd = z0 * math.sqrt(max(1.0 - p.k_l, 1e-6) / (1.0 + p.k_c))
             link(p.near[i], p.far[i], p.length_mm * d,
                  (COUPLED, names.get(p.layers[i], str(p.layers[i])), p.layers[i],
-                  p.widths_mm[i], p.length_mm, z0, z_odd, ()))
+                  p.widths_mm[i], p.length_mm, z0, z_odd, (), p.widths_mm[i], ""))
     for b in g.bundles:
         for i, n in enumerate(b.nets):
             if n != leg:
@@ -188,12 +200,12 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
             z0, d = line(b.layers[i], b.widths_mm[i])
             link(b.near[i], b.far[i], b.length_mm * d,
                  (LINE, names.get(b.layers[i], str(b.layers[i])), b.layers[i],
-                  b.widths_mm[i], b.length_mm, z0, None, ()))
+                  b.widths_mm[i], b.length_mm, z0, None, (), b.widths_mm[i], ""))
     for p in g.barrels:
         if p.net != leg or p.stub:
             continue
         link(p.a, p.b, p.length_mm * 1e-3 * math.sqrt(p.dk) / C0,
-             (VIA, "via", None, 0.0, p.length_mm, p.z0, None, ()))
+             (VIA, "via", None, 0.0, p.length_mm, p.z0, None, (), 0.0, ""))
     return adj
 
 
@@ -275,7 +287,7 @@ def path_sections(board, g: NetGraph, leg: str, start: str, end: str, *,
     out: list[PathSection] = []
     pos = 0.0
     for u, v, delay, info in steps:
-        kind, layer, lid, width, length, z0, z_odd, path, a, _b = info
+        kind, layer, lid, width, length, z0, z_odd, path, own, pad, a, _b = info
         pts = tuple(path)
         if not pts:
             xa, xb = g.node_xy.get(u), g.node_xy.get(v)
@@ -288,7 +300,8 @@ def path_sections(board, g: NetGraph, leg: str, start: str, end: str, *,
             z = z0
         # A via barrel has height, not length along the board.
         out.append(PathSection(kind=kind, layer=layer, layer_id=lid, width_mm=width,
-                               length_mm=length, z=z, start_mm=pos, delay_s=delay, path=pts))
+                               length_mm=length, z=z, start_mm=pos, delay_s=delay, path=pts,
+                               trace_width_mm=own, pad=pad))
         pos += length
     return out
 
