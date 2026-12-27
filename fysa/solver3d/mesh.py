@@ -150,7 +150,9 @@ def build_grid(m: Model3D, s: MeshSettings | None = None) -> Grid:
     near = [b - a for a, b in gaps if a in signal_z or b in signal_z]
     thin = min(near) if near else min(b - a for a, b in gaps)
     sig = [b for b in m.barrels if b.signal]
-    limits = [thin / s.cells]
+    # Across the board the cells follow the barrel and the traces; only up and
+    # down must they resolve the thin dielectric itself.
+    limits = [1.5 * thin / s.cells]
     if sig:                               # at least four cells across a barrel at 3 cells
         limits.append(min(b.radius for b in sig) * 1.5 / s.cells)
     lines = [p for p in m.ports if isinstance(p, LinePort)]
@@ -190,7 +192,7 @@ def build_grid(m: Model3D, s: MeshSettings | None = None) -> Grid:
         az.line(z, 0.0, 9)
     for a, b in gaps:
         n = s.cells if a in signal_z or b in signal_z else 1.0
-        az.size(a, b, max(min((b - a) / n, 3 * fine), 1e-3))
+        az.size(a, b, max(min((b - a) / n, 2 * fine), 1e-3))
     for z in (zb, zt):
         az.size(z, z, 1.5 * fine)
     return Grid(_pad_out(ax[0].lines(), coarse), _pad_out(ax[1].lines(), coarse),

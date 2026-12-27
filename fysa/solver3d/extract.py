@@ -75,7 +75,7 @@ def _heights(board, signal_layers: set[int]) -> tuple[dict[int, float], list[Sla
     t[grow] += inner
     z = {cu[-1].layer_id: 0.0}
     for i in range(len(t) - 1, -1, -1):
-        z[cu[i].layer_id] = z[cu[i + 1].layer_id] + t[i]
+        z[cu[i].layer_id] = round(z[cu[i + 1].layer_id] + t[i], 6)
     slabs = []
     for i, g in enumerate(gaps):
         h = sum(p.thickness_mm for p in g.plies)
@@ -383,7 +383,7 @@ def _build(board, title: str, posts: Sequence[_Post], exits: Sequence[_Exit], ne
         rl = [r for r in rl if abs(z[r] - z[e.layer_id]) <= 8 * near]
         ports.append(LinePort(f"{e.net} {st.layer(e.layer_id).name} #{k + 1}", e.net, e.layer_id,
                               round(x, 6), round(y, 6), d[0], d[1], e.width,
-                              z[e.layer_id], tuple(z[r] for r in rl)))
+                              z[e.layer_id], tuple(z[r] for r in rl), e.angle))
     for name, net, lid, lx, ly in lumped:
         rl = refs_at(lid, lx, ly) or sorted(
             (n for n in order if n != lid and ref_cu[n].distance(Point(lx, ly)) < 1.5),
@@ -512,8 +512,13 @@ def via_model(board, vias: Sequence[dict], *, f_max_hz: float = 30e9,
     exits: list[_Exit] = []
     for i, (v, p) in enumerate(zip(vias, posts, strict=True)):
         for lid in sorted(v["layers"], key=order.index):
-            exits += sorted(_exits(board, v["net"], i, lid, p.x, p.y, p.pad / 2),
-                            key=lambda e: round(e.angle, 4))
+            found = _exits(board, v["net"], i, lid, p.x, p.y, p.pad / 2)
+            if not found:
+                name = board.stackup.layer(lid).name
+                raise ModelError(f"The via of {v['net']} at ({p.x:.2f}, {p.y:.2f}) joins a pin "
+                                 f"on {name} with no trace between; such a via-in-pad is not "
+                                 "modelled in 3D yet.")
+            exits += sorted(found, key=lambda e: round(e.angle, 4))
     if not exits:
         raise ModelError("No trace joins this via.")
     if len(vias) == 1:

@@ -63,6 +63,7 @@ class LinePort:
     width: float
     z: float
     refs: tuple[float, ...]        # heights of the reference planes (1 or 2)
+    leaves: float = 0.0            # the real trace's direction (rad, board frame)
 
 
 @dataclass(frozen=True)

@@ -39,6 +39,8 @@ class Result3D:
     #: Largest |S| change against a coarser mesh; None: not checked.
     mesh_change: float | None = None
     notes: list[str] = field(default_factory=list)
+    #: Direction each line port's trace really leaves in (rad, board frame).
+    port_angles: tuple[float, ...] = ()
     z_ref: float = Z_REF
 
 
@@ -103,7 +105,8 @@ def solve(m: Model3D, exe: Path, *, mesh: MeshSettings | None = None,
                     tuple(p.layer_id for p in m.ports), m.title, m.key(), g.cells, g.fine_mm,
                     max(s.wall_s for s in stats),
                     tuple(float(r.lines[k].z0[mid]) if isinstance(p, LinePort) else 0.0
-                          for k, p in enumerate(m.ports)), r.reciprocity, None, notes)
+                          for k, p in enumerate(m.ports)), r.reciprocity, None, notes,
+                    port_angles=tuple(getattr(p, "leaves", 0.0) for p in m.ports))
 
 
 def grid_of(m: Model3D, mesh: MeshSettings | None = None) -> Grid:

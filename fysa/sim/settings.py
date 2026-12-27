@@ -209,6 +209,11 @@ class SimSettings:
                           "line: an inductance for a closed opening, the plane pair beyond "
                           "and the capacitors across for a split (needs the board's "
                           "copper). Off: every trace is solved over a solid plane.")
+    use_3d: bool = _f(True, "Use 3D results", "", CHAN,
+                      "Where a via or a plane crossing has been solved in 3D (Simulate > Solve "
+                      "in 3D) and the board has not changed since, simulations use that result "
+                      "in place of the via and plane-gap models. Off: the fast models "
+                      "everywhere.")
     # --- channel: receive DFE, jitter, noise and the BER eye ----------------------------
     dfe_taps: int = _f(0, "Receive DFE taps", "", BER,
                        "Decision-feedback equaliser taps on the post-cursors next to the "

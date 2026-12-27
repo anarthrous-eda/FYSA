@@ -153,6 +153,24 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
     c = Circuit()
     notes = list(g.notes)
 
+    # Results of 3D solves stand in for their vias and plane crossings (first,
+    # because that may give the traces at a via nodes of their own).
+    in_3d: set[int] = set()
+    gaps_3d: set[int] = set()
+    if s.use_3d and (g.vias or g.gaps):
+        from fysa.solver3d.block import y_function
+        from fysa.solver3d.store import place_results
+        placed, stale = place_results(board, g, s)
+        notes += stale
+        for q in placed:
+            r = q.result
+            c.add_block(q.nodes, y_function(r.freqs_hz, r.s, r.port_nets, r.z_ref, q.ports),
+                        label=f"3D: {r.title}")
+            in_3d.update(q.vias)
+            if q.gap is not None:
+                gaps_3d.add(q.gap)
+            notes.append(f"{r.title}: solved in 3D (to {r.freqs_hz[-1] / 1e9:.0f} GHz).")
+
     imp_cache: dict[tuple[int, float], tuple[float, float, float]] = {}
 
     def imp(layer: int, width: float) -> tuple[float, float, float]:
@@ -216,11 +234,17 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
         c.add_mtl(list(p.near), list(p.far), L, C, p.length_mm * 1e-3, r_per_m=rf_b,
                   g_per_m=gf_b, label=f"bundle {'/'.join(p.nets)}")
     for p in g.barrels:
+        if p.via in in_3d:
+            continue
         c.add_tline(p.a, p.b, p.z0, p.length_mm * 1e-3 * math.sqrt(p.dk) / C0,
                     label=f"{p.net} via")
     for pc in g.pad_caps:                      # each via pad, at its layer of the barrel
+        if pc.via in in_3d:
+            continue
         c.add_c(pc.node, GROUND, pc.c_pf * 1e-12)
-    for p in g.gaps:
+    for k, p in enumerate(g.gaps):
+        if k in gaps_3d:
+            continue
         # A plane gap: its series impedance between the run's two halves.
         c.add_impedance(p.a, p.b, p.model.impedance)
         notes.append(f"{p.net} at ({p.x:.2f}, {p.y:.2f}) crosses "
