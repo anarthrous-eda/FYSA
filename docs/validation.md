@@ -514,3 +514,38 @@ The Checklist reports defaults in force; it computes nothing. Its tests
 `test_gaps_close_as_the_setup_is_filled_in`) check that each item appears
 when its default is in use and goes when the value is set. It does not know
 whether a value that was typed in is right.
+
+## Comparison with measured hardware (open data)
+
+Three example folders compare FYSA with measurements other people published
+under open licences. [open-measured-data.md](open-measured-data.md) lists
+every dataset that was looked at, used or not. The opening of this file
+predates these comparisons.
+
+Regenerate: `python ExampleDesigns/<folder>/reference/compare.py` (the two
+new folders); pinned in `tests/test_validation_open_data.py`.
+
+| Example folder | Data | What is compared | Result |
+|---|---|---|---|
+| `Validation_FR4_Microstrip` | Z. Hatab, MIT | 90 ohm line between 50 ohm lines, launches calibrated out, Dk fitted on the 50 ohm line | By hand from FYSA's impedances: first S11 null 4.135 against 4.147 GHz, peak 0.525 against 0.523 (its README) |
+| `Validation_FR4_Stepped_Line` | scikit-rf, BSD 3-Clause | 8 mm and 1 mm sections, connectors de-embedded, Dk and loss tangent fitted on the plain 3 mm line; FYSA's S-parameter export | Complex RMS error S11 0.023, S21 0.011 (0.01 - 2 GHz); 0.067, 0.064 (0.01 - 5 GHz). First \|S21\| minimum 2.03 against 1.93 GHz |
+| same | same | Impedance of the 3 mm line (not fitted) | 47.7 against 48.6 ohm, and 48.8 against 48.8 ohm on a second board |
+| same | same | Coplanar line with ground, 1.7 mm wide, 0.5 mm gaps | **66.3 against 51.4 ohm (+29 %)**, effective Dk 3.18 against 2.82: FYSA solves it as a microstrip |
+| `Validation_Thin_Microstrip_Stubs` | Antmicro, Apache-2.0 | Open stubs on 0.185 mm microstrip over 0.12 mm, the KiCad board as published, nothing fitted, connectors in the data | Resonances 1.924 against 1.994 GHz (-3.5 %) and 4.850 against 5.147 GHz (-5.8 %); \|S11\| RMS error 0.078 and 0.067 (0.2 - 6 GHz) |
+
+### What these comparisons leave out
+
+- **Stripline, differential pairs, vias and crosstalk.** No open measured
+  data with geometry was found for any of them. Everything above is
+  single-ended microstrip.
+- **Ground copper beside a trace** is not modelled; the coplanar row is the
+  size of that on one geometry.
+- **Width steps, tees and open ends** have no model; the stepped line's 5 %
+  shift and the stubs' 4 to 6 % are consistent with that but do not prove it.
+- **Connectors and launches.** Removed from two of the three datasets by
+  calibration or de-embedding; left in the third, where only the size of S11
+  is compared.
+- **Uncertainty.** None of the datasets comes with one, and no board was
+  cross-sectioned. Dk is fitted (on a different line) or nominal.
+- A "DNP" field on a part is not read as do-not-populate; only KiCad's own
+  mark is. On Antmicro's board that turns two open stubs into shorts.
