@@ -72,7 +72,7 @@ def _polygons(geom) -> list:
 
 
 def _pslg(free, sig, gnd, slabs: Sequence[DielectricSlab], r_max: float, feat: float) -> dict:
-    """Vertices, segments and holes for Triangle: the free region's outline,
+    """Vertices and segments for Triangle: the free region's outline,
     the dielectric interfaces inside it, and grading points at the corners."""
     import shapely
     from shapely.ops import unary_union
@@ -118,11 +118,12 @@ def _pslg(free, sig, gnd, slabs: Sequence[DielectricSlab], r_max: float, feat: f
         inside = shapely.contains_xy(free.buffer(-feat * GRADING_DEPTH / 4), pts[:, 0], pts[:, 1])
         for x, y in pts[inside]:
             vid(float(x), float(y))
-    out: dict = {"vertices": np.array(xy, float), "segments": np.array(sorted(segs), int)}
-    holes = [p.representative_point().coords[0] for body in (sig, gnd) for p in _polygons(body)]
-    if holes:
-        out["holes"] = np.array(holes, float)
-    return out
+    # No hole points: a conductor that reaches the box's edge is a concavity
+    # of the outline, which Triangle leaves out by itself, and a hole point
+    # there lies outside the mesh, which can crash it. Any triangles left
+    # inside a conductor have all their nodes held at its voltage and take
+    # no part in the answer.
+    return {"vertices": np.array(xy, float), "segments": np.array(sorted(segs), int)}
 
 
 def axisym_capacitance_pf(signal: Sequence[Box], ground: Sequence[Box], *, r_max: float,

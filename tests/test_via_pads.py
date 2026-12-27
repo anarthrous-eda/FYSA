@@ -120,6 +120,20 @@ def test_the_open_cut_and_the_mesh_tolerance_do_not_move_the_answer():
     assert pad_capacitance_pf(g, tol=5e-4) == pytest.approx(ref, rel=0.01)
 
 
+def test_awkward_pads_still_solve():
+    # A plane almost touching the pad with a hole of the pad's size and
+    # copper on the pad's own layer (this one crashed the mesher while hole
+    # points were passed to it), and a pad between a solid plane and a holed
+    # one with nothing of the barrel either side.
+    a = PadGeometry(0.1, 0.3, 0.07, 4.3, True, True, plane_above=(0.03, 0.3),
+                    plane_below=(1.5, 0.3), coplanar_mm=0.6, face_below_mm=0.3)
+    b = PadGeometry(0.3, 0.5, 0.012, 3.0, False, False, plane_above=(0.1, 0.7),
+                    plane_below=(0.05, 0.0), coplanar_mm=0.501, face_above_mm=0.3,
+                    face_below_mm=0.3)
+    for g in (a, b):
+        assert 0.0 < pad_capacitance_pf(g) < 1.0
+
+
 def _whole_via_pf(pads: list[float]) -> float:
     """The static capacitance of the whole reference via to its two planes,
     with pads at the mid-heights *pads* (mm from the top copper's top)."""

@@ -67,12 +67,15 @@ and a note says so.
 from __future__ import annotations
 
 import fnmatch
+import logging
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 #: Points closer than this are one node (mm).
 JOIN_MM = 0.01
@@ -959,7 +962,11 @@ def _via_pad_caps(board, v, net: str, span: Sequence[int], used: dict[int, str],
             plane_above=plane(lid, -1), plane_below=plane(lid, 1),
             coplanar_mm=2.0 * c_own if c_own is not None and c_own > v.diameter_mm / 2 else None,
             face_above_mm=z - face_top, face_below_mm=face_bot - z)
-        c_pf = pad_capacitance_pf(geom)
+        try:
+            c_pf = pad_capacitance_pf(geom)
+        except Exception:  # noqa: BLE001 - a pad that cannot be solved adds nothing
+            log.exception("Via pad solve failed for %s", geom)
+            continue
         if c_pf > 0:
             out[lid] = c_pf
     return out
