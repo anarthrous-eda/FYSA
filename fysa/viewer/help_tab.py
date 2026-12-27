@@ -42,7 +42,7 @@ SECTIONS: tuple[tuple[str, str], ...] = (
     ("Getting started", """
 <ol>
 <li><b>File &gt; Open Design</b> (<kbd>Ctrl</kbd>+<kbd>O</kbd>): an Altium <i>.PrjPcb</i>
-or <i>.PcbDoc</i>, a KiCad <i>.kicad_pcb</i> or an Allegro <i>.brd</i>. No board to hand? <b>File &gt; Open
+or <i>.PcbDoc</i>, a KiCad <i>.kicad_pcb</i>, an Allegro <i>.brd</i> or an ODB++ job. No board to hand? <b>File &gt; Open
 Example</b> opens one that ships with FYSA: the demo board gives every results tab something to show.</li>
 <li>Read the <b>Checklist</b> tab: what the design does not say and FYSA has filled
 with a default, most important first, each with a button to the tab that sets it.</li>
@@ -280,6 +280,25 @@ other design.</p>
 <p>FYSA was tested with one real file (revision C, written by Allegro) and with
 hand-written revision B and C files. Revision A was not tested. Compare a board you
 depend on with its source.</p>
+"""),
+    ("ODB++ jobs", """
+<p><b>File &gt; Open Design…</b> also opens an ODB++ job: its archive (<i>.tgz</i>,
+<i>.tar.gz</i>, <i>.tar</i> or <i>.zip</i>), or, for a job already unpacked, the file
+<i>matrix/matrix</i> in its folder. An archive is read as it is; nothing is unpacked to
+disk. From the command line the job's folder itself can be given.</p>
+<p><b>What is read.</b> The copper layers in the matrix's order, their lines, arcs, pads
+and surfaces; the drill layers with their spans (blind and buried vias keep theirs, a
+back-drill shortens the barrel under it); the nets and the parts with their pins; the board
+outline; and the stackup where the job has one (layer thickness, copper weight, Dk and Df
+from the layers' attributes or from <i>matrix/stackup.xml</i>).</p>
+<p><b>Stackup.</b> Many jobs carry no thicknesses. Those layers open with a default (a
+1.6 mm board evenly divided) and the Checklist names them until you type the real ones on
+the <i>Stackup</i> tab.</p>
+<p><b>Not read:</b> text on copper, solder mask openings, rout layers, the netlist files
+beside <i>eda/data</i>, panels (one step is read) and component variants. A job is
+manufacturing data: there is no schematic, and copper that the job links to no net has
+none. Tested on ODB++ version 8.1 jobs only. Not affiliated with or endorsed by Siemens.
+ODB++ is a trademark of Siemens.</p>
 """),
     ("Simulation", """
 <p>The setup every simulation uses, on three pages:</p>

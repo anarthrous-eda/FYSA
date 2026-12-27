@@ -115,6 +115,21 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
             "height over the reference plane.",
             ANALYSES, TAB_STACKUP, "Type each layer's thickness from the fabricator's "
             "stackup, or export the file again with its stack-up.", _few(default_h)))
+    from fysa.importers.design_source import ODBPP
+    if board.kind == ODBPP:
+        # An ODB++ job may carry its stackup; only the layers it gives no
+        # thickness for are asked about (fysa.importers.odbpp.stack).
+        from fysa.importers.odbpp.stack import default_thickness_plies
+        missing = [n for n in default_thickness_plies(board.extract) if n not in typed]
+        if missing:
+            gaps.append(Gap(
+                "stackup-thickness", HIGH, "Layer thicknesses not in the ODB++ job",
+                "The job stores no thickness for these layers (no .layer_dielectric attribute "
+                "and no matrix/stackup.xml entry), so they have a default thickness (a 1.6 mm "
+                "board, evenly divided). Impedance and coupling depend directly on the height "
+                "over the reference plane.",
+                ANALYSES, TAB_STACKUP, "Type each layer's thickness from the fabricator's "
+                "stackup.", _few(missing)))
     assumed = [p.name for p in st.plies if p.dk_assumed]
     if assumed:
         gaps.append(Gap(

@@ -143,11 +143,14 @@ log = logging.getLogger(__name__)
 #: Each tag's row in the board's key, in the key's order.
 _TAG_KEYS = {TAG_AGGRESSOR: (bk.AGGRESSOR, "Aggressor"), TAG_VICTIM: (bk.VICTIM, "Victim")}
 
-DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.xml *.cvg *.fysa);;"
+DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.xml *.cvg *.fysa "
+                 "*.tgz *.tar.gz *.zip matrix);;"
                  "Altium project or board (*.PrjPcb *.PcbDoc);;"
                  "KiCad board or project (*.kicad_pcb *.kicad_pro);;"
                  "Allegro board (*.brd);;"
                  "IPC-2581 file (*.xml *.cvg);;"
+                 "ODB++ job: its archive, or matrix/matrix in its folder "
+                 "(*.tgz *.tar.gz *.tar *.zip matrix);;"
                  "FYSA project (*.fysa *.tysa)")
 TAG_LABEL = {TAG_AGGRESSOR: "Aggressor", TAG_VICTIM: "Victim", "": ""}
 #: A layer whose copper covers more of the board than this is drawn faint.
@@ -1317,8 +1320,8 @@ class FysaWindow(TitledWindow):
 
     def _show_empty_state(self) -> None:
         self.canvas.message = ("No design open.\n\nFile > Open Design… (Ctrl+O) opens an "
-                               "Altium .PrjPcb / .PcbDoc, a KiCad .kicad_pcb, an Allegro .brd or an "
-                               "IPC-2581 .xml.")
+                               "Altium .PrjPcb / .PcbDoc, a KiCad .kicad_pcb, an Allegro .brd,\nan IPC-2581 .xml "
+                               "or an ODB++ job (.tgz / .zip, or matrix/matrix in its folder).")
         self.canvas.update()
 
     def _on_open(self) -> None:
@@ -1404,6 +1407,8 @@ class FysaWindow(TitledWindow):
             from fysa.viewer.prelayout.window import open_whatif_window
             open_whatif_window(path)
             return
+        from fysa.importers.odbpp import odbpp_job_path
+        path = odbpp_job_path(path)      # an ODB++ job's matrix file stands for its folder
         if self._thread is not None:
             self.statusBar().showMessage("Still loading the previous design…", 4000)
             return

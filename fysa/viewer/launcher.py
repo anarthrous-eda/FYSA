@@ -40,11 +40,14 @@ from fysa.viewer.viewer_icons import tab_icon
 from fysa.viewer.plain_text import plain
 from fysa.viewer.recent_panel import RecentDialog, RecentPanel
 
-DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.xml *.cvg *.fysa);;"
+DESIGN_FILTER = ("Designs (*.PrjPcb *.PcbDoc *.kicad_pcb *.kicad_pro *.brd *.xml *.cvg *.fysa "
+                 "*.tgz *.tar.gz *.zip matrix);;"
                  "Altium project or board (*.PrjPcb *.PcbDoc);;"
                  "KiCad board or project (*.kicad_pcb *.kicad_pro);;"
                  "Allegro board (*.brd);;"
                  "IPC-2581 file (*.xml *.cvg);;"
+                 "ODB++ job: its archive, or matrix/matrix in its folder "
+                 "(*.tgz *.tar.gz *.tar *.zip matrix);;"
                  "FYSA project (*.fysa *.tysa)")
 
 

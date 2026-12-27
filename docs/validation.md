@@ -1859,6 +1859,36 @@ data and a file with 33 copper layers each give an error message.
 - **Compressed files**: an IPC-2581 file inside a `.zip` must be unpacked.
 - More than 32 copper layers are refused.
 
+## ODB++ import (`fysa/importers/odbpp`)
+
+An importer, not a model: it computes nothing electrical. What it reads,
+what it was written from and what it was tested on are in
+[`odbpp-import.md`](odbpp-import.md). In short, from
+`tests/test_import_odbpp.py`:
+
+- A 4-layer job **written by hand in the test file** (not the output of a
+  CAD tool) gives back every value written into it, and the same board in
+  mm and inch, as a folder, `.tgz`, `.tar.gz`, `.zip` and with `.Z` files.
+- 26 standard symbols match their closed-form areas to 1 part in 10^9
+  (`test_standard_symbol_areas`).
+- Two real ODB++ 8.1 jobs saved by Valor NPI (not shipped: no licence; the
+  tests run only when `ODBPP_TESTDATA` is set) open with the counts listed
+  in `odbpp-import.md`. On the 8-layer job no copper of two different nets
+  overlaps in 1 443 layer-and-net shapes; on the 10-layer rigid-flex job 35
+  overlaps remain, all on the top layer and not explained in full.
+
+### What it leaves out
+
+The full list is in `odbpp-import.md`. The ones that matter most for a
+result: solder mask openings, text on copper, net classes and panels are
+not read; a via has one pad diameter; negative features are cut only from
+surfaces; a back-drill with no stop layer named keeps the barrel to the
+inner end of its span; layers with no thickness in the job get FYSA's
+default (a 1.6 mm board evenly divided - FYSA's own default, not from a
+standard) and are listed on the Checklist. No job written by KiCad, Altium
+or Allegro, no real job in mm, with a negative layer, a back-drill or a
+`stackup.xml`, and no version other than 8.1 has been tested.
+
 ## Checklist (`fysa/readiness.py`)
 
 The Checklist reports defaults in force; it computes nothing. Its tests

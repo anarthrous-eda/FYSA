@@ -27,7 +27,8 @@ bad arguments exit with 2. ``report --json`` without an output file prints the
 report's numbers the same way and writes no report.
 
 DESIGN is an Altium .PrjPcb / .PcbDoc, a KiCad .kicad_pcb / .kicad_pro, an
-Allegro .brd or an IPC-2581 .xml.
+Allegro .brd, an IPC-2581 .xml or an ODB++ job (its folder, or a .tgz /
+.tar.gz / .zip of it).
 """
 from __future__ import annotations
 
@@ -52,7 +53,7 @@ from fysa.xnets import (
 )
 
 _DESIGN_HELP = ("Altium .PrjPcb / .PcbDoc, KiCad .kicad_pcb / .kicad_pro, Allegro .brd, "
-                "or IPC-2581 .xml")
+                "IPC-2581 .xml, or an ODB++ job (folder, .tgz, .tar.gz or .zip)")
 
 
 def _layer_name(board: Board, layer_id: int) -> str:
@@ -548,6 +549,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.design.exists():
         print(f"FYSA: design not found: {args.design}", file=sys.stderr)
         return 2
+    from fysa.importers.odbpp import odbpp_job_path
+    args.design = odbpp_job_path(args.design)    # an ODB++ job's matrix file: its folder
     if args.command == "report" and args.output is None and not args.json:
         print("FYSA: give a report file to write, or --json to print the numbers.",
               file=sys.stderr)
