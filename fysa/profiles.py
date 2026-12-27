@@ -11,6 +11,10 @@ to it or replaces entries by id.
 standard's compliance limit: the standards budget a whole channel
 (connectors, cables, the far board) and often an equalising receiver, which
 FYSA's board-only, unequalised check does not reproduce. The verdict says so.
+Where the standard's receiver equalises, a profile may carry its reference
+equaliser and the eye limits after it (:class:`RxEq`, ``rx_eq`` in the
+file); the statistical eye at the BER is then judged. No built-in profile
+has one, because none could be traced to a source (``docs/validation.md``).
 Each profile's ``basis`` records which of its numbers were checked against
 published sources and which are FYSA's own (``docs/validation.md`` has the
 table).
@@ -42,6 +46,87 @@ MARGIN = 0.10
 
 
 @dataclass(frozen=True)
+class RxEq:
+    """The reference receive equaliser a standard judges a channel through,
+    and the eye it must leave (``rx_eq`` in a profile).
+
+    A CTLE of one zero and two poles tried at each of ``ctle_dc_gain_db``
+    (:func:`fysa.sim.chanstat.reference_ctle`; no gains: no CTLE), then a DFE
+    of ``dfe_taps`` taps, each limited to ``dfe_tap_limit_v`` volts of
+    feedback or to ``dfe_tap_limit`` of the main cursor (one value for all
+    taps or one per tap; empty: no limit). The eye is read at
+    ``target_ber`` and judged against ``min_eye_height_v`` (volts, the
+    tallest opening) and ``min_eye_width_ui``; a limit left out is not
+    judged. ``basis`` names the source of every number: a profile only gets
+    an ``rx_eq`` whose numbers can be traced.
+    """
+    ctle_dc_gain_db: tuple[float, ...] = ()
+    ctle_f_zero_hz: float | None = None
+    ctle_f_pole1_hz: float | None = None
+    ctle_f_pole2_hz: float | None = None
+    dfe_taps: int = 0
+    dfe_tap_limit_v: tuple[float, ...] = ()
+    dfe_tap_limit: tuple[float, ...] = ()
+    target_ber: float = 1e-12
+    min_eye_height_v: float | None = None
+    min_eye_width_ui: float | None = None
+    basis: str = ""
+
+    @property
+    def has_ctle(self) -> bool:
+        return bool(self.ctle_dc_gain_db) and bool(self.ctle_f_pole1_hz) \
+            and bool(self.ctle_f_pole2_hz)
+
+    @property
+    def judged(self) -> bool:
+        return self.min_eye_height_v is not None or self.min_eye_width_ui is not None
+
+    def describe(self) -> str:
+        parts = []
+        if self.has_ctle:
+            g = self.ctle_dc_gain_db
+            parts.append(f"CTLE {min(g):g} to {max(g):g} dB" if len(g) > 1 else f"CTLE {g[0]:g} dB")
+        if self.dfe_taps:
+            parts.append(f"{self.dfe_taps}-tap DFE")
+        return " and ".join(parts) or "no equaliser"
+
+
+def _rx_eq(d: Any) -> RxEq | None:
+    """``rx_eq`` of a profile, or ``None`` when it is missing or unusable."""
+    if not isinstance(d, dict):
+        return None
+
+    def nums(key: str) -> tuple[float, ...]:
+        v = d.get(key)
+        if v is None:
+            return ()
+        try:
+            return tuple(float(x) for x in (v if isinstance(v, (list, tuple)) else [v]))
+        except (TypeError, ValueError):
+            return ()
+
+    def num(key: str) -> float | None:
+        v = nums(key)
+        return v[0] if v else None
+    try:
+        taps = max(int(d.get("dfe_taps") or 0), 0)
+    except (TypeError, ValueError):
+        taps = 0
+    ber = num("target_ber")
+    rx = RxEq(ctle_dc_gain_db=nums("ctle_dc_gain_db"), ctle_f_zero_hz=num("ctle_f_zero_hz"),
+              ctle_f_pole1_hz=num("ctle_f_pole1_hz"), ctle_f_pole2_hz=num("ctle_f_pole2_hz"),
+              dfe_taps=taps, dfe_tap_limit_v=nums("dfe_tap_limit_v"),
+              dfe_tap_limit=nums("dfe_tap_limit"),
+              target_ber=ber if ber is not None and 0.0 < ber < 0.5 else 1e-12,
+              min_eye_height_v=num("min_eye_height_v"),
+              min_eye_width_ui=num("min_eye_width_ui"), basis=str(d.get("basis") or ""))
+    if rx.ctle_dc_gain_db and not rx.has_ctle:
+        log.warning("A profile's rx_eq gives CTLE gains without both poles; it is ignored.")
+        return None
+    return rx if rx.has_ctle or rx.dfe_taps or rx.judged else None
+
+
+@dataclass(frozen=True)
 class Profile:
     id: str
     label: str
@@ -62,6 +147,9 @@ class Profile:
     #: Which of the numbers were checked against published sources, and
     #: which are FYSA's own.
     basis: str = ""
+    #: The standard's reference receive equaliser and the eye after it, where
+    #: its numbers could be traced (else ``None``: the eye is not judged).
+    rx_eq: RxEq | None = None
 
     @property
     def has_channel(self) -> bool:
@@ -94,7 +182,8 @@ def _profile(pid: str, d: dict[str, Any]) -> Profile | None:
         tx_swing_v=num("tx_swing_v"), max_il_db=num("max_il_db"), min_rl_db=num("min_rl_db"),
         max_skew_s=num("max_skew_s"), min_eye_height=num("min_eye_height"),
         min_eye_width_ui=num("min_eye_width_ui"), equalised=bool(d.get("equalised", False)),
-        note=str(d.get("note") or ""), basis=str(d.get("basis") or ""))
+        note=str(d.get("note") or ""), basis=str(d.get("basis") or ""),
+        rx_eq=_rx_eq(d.get("rx_eq")))
 
 
 def _read(path: Path) -> dict[str, Profile]:
@@ -201,10 +290,20 @@ def _lower(value: float, limit: float) -> str:
 def judge(*, profile: Profile | None, z_range: tuple[float, float] | None,
           z_target: float | None, z_tol_pct: float, il_db: float, rl_db: float,
           skew_s: float, max_skew_s: float, eye_height_v: float | None,
-          eye_width_ui: float | None, swing_v: float, is_pair: bool) -> Verdict:
+          eye_width_ui: float | None, swing_v: float, is_pair: bool,
+          ber_eye_height_v: float | None = None, ber_eye_width_ui: float | None = None,
+          ber: float | None = None, equaliser: str = "",
+          reference_equaliser: bool = False) -> Verdict:
     """One channel against *profile* (or, with none, the simulation
     settings' limits: an open eye, the skew limit and the impedance window).
-    One function for the viewer, the CLI and the report."""
+    One function for the viewer, the CLI and the report.
+
+    ``ber_eye_height_v`` and ``ber_eye_width_ui`` are the statistical eye at
+    ``ber`` (:mod:`fysa.sim.stateye`) after the receive ``equaliser`` (in
+    words). Where the profile's receiver equalises, that eye is judged only
+    when it was made with the profile's own reference equaliser
+    (``reference_equaliser``) and the profile carries limits for it
+    (:class:`RxEq`); otherwise it is listed and not judged."""
     v = Verdict()
     if z_range is not None and z_target:
         lo, hi = z_target * (1 - z_tol_pct / 100), z_target * (1 + z_tol_pct / 100)
@@ -223,11 +322,38 @@ def judge(*, profile: Profile | None, z_range: tuple[float, float] | None,
               _upper(skew_s, lim) if p is not None and p.max_skew_s is not None
               else (WARN if skew_s > lim else PASS))
     frac = None if eye_height_v is None or swing_v <= 0 else eye_height_v / swing_v
-    if p is not None and p.equalised:
+    has_ber = ber_eye_height_v is not None and ber_eye_width_ui is not None and ber
+    rx = p.rx_eq if p is not None else None
+    if p is not None and p.equalised and rx is not None and rx.judged and has_ber \
+            and reference_equaliser:
+        assert ber_eye_height_v is not None and ber_eye_width_ui is not None
+        if rx.min_eye_height_v is not None:
+            v.add(f"eye height at BER {ber:g}", f"{ber_eye_height_v * 1e3:.1f} mV",
+                  f"≥ {rx.min_eye_height_v * 1e3:g} mV",
+                  _lower(ber_eye_height_v, rx.min_eye_height_v))
+        if rx.min_eye_width_ui is not None:
+            v.add(f"eye width at BER {ber:g}", f"{ber_eye_width_ui:.2f} UI",
+                  f"≥ {rx.min_eye_width_ui:g} UI", _lower(ber_eye_width_ui, rx.min_eye_width_ui))
+        v.notes.append(f"The eye is judged after the profile's reference equaliser "
+                       f"({equaliser or rx.describe()}), for random data at a BER of {ber:g}. "
+                       "It holds this board's inter-symbol interference and only the jitter "
+                       "and noise set in the simulation settings (none unless set); no "
+                       "crosstalk, no error propagation.")
+    elif p is not None and p.equalised:
         if frac is not None:
-            v.add("eye (unequalised)", f"{frac:.0%} of swing", "not judged", INFO)
-        v.notes.append("The interface's receiver equalises; FYSA's eye is without it and "
-                       "is not judged.")
+            v.add("eye (equalised as set)" if equaliser else "eye (unequalised)",
+                  f"{frac:.0%} of swing", "not judged", INFO)
+        if has_ber:
+            assert ber_eye_height_v is not None and ber_eye_width_ui is not None
+            v.add(f"eye at BER {ber:g}", f"{ber_eye_height_v * 1e3:.1f} mV, "
+                  f"{ber_eye_width_ui:.2f} UI", "not judged", INFO)
+        if equaliser:
+            v.notes.append(f"The interface's receiver equalises; FYSA's eye is with the "
+                           f"equaliser set in the simulation settings ({equaliser}), which "
+                           "is not the standard's, and is not judged.")
+        else:
+            v.notes.append("The interface's receiver equalises; FYSA's eye is without it and "
+                           "is not judged.")
     elif p is not None and (p.min_eye_height is not None or p.min_eye_width_ui is not None):
         if frac is None:
             v.add("eye", "not measurable", "open", FAIL)

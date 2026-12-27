@@ -184,13 +184,23 @@ def channel_doc(board, res) -> dict:
     out["settings"] = s.changed() | {
         "data_rate_bps": s.data_rate_bps, "tx_swing_v": s.tx_swing_v, "tx_r_ohm": s.tx_r_ohm,
         "tx_rise_s": s.tx_rise_s, "prbs_order": s.prbs_order, "ffe_taps": s.ffe_taps,
-        "ctle_db": s.ctle_db}
+        "ctle_db": s.ctle_db, "dfe_taps": s.dfe_taps, "dfe_tap_limit": s.dfe_tap_limit,
+        "dfe_floating_taps": s.dfe_floating_taps, "stat_eye": s.stat_eye,
+        "target_ber": s.target_ber, "rx_noise_v": s.rx_noise_v, "rj_rms_ui": s.rj_rms_ui,
+        "dj_pp_ui": s.dj_pp_ui, "sj_pp_ui": s.sj_pp_ui}
     out["assumptions"] = [
         "A channel whose net class has an interface profile runs at the profile's rate, "
         "edge, swing and impedance instead of the settings above.",
         "Profile limits are guide values, not a standard's compliance limits.",
-        "Linear transmitter and receiver; no jitter or noise. Mode conversion is "
-        "information and is not judged."]
+        "Linear transmitter and receiver. The PRBS eye (eye_height_v, eye_width_ui) has "
+        "no jitter or noise. Mode conversion is information and is not judged.",
+        "ber_eye is the statistical eye: random data at target_ber, from the pulse "
+        "response after the transmit FFE, the receive CTLE and the DFE. It holds "
+        "inter-symbol interference and the jitter and noise of the settings (none unless "
+        "set); no crosstalk, no clock recovery, no DFE error propagation. Its contour "
+        "gives, at each t_ui (sampling time in UI from the eye's centre), the eye's "
+        "upper_v and lower_v boundary in volts (null where closed). A profile's "
+        "reference equaliser, where it has one, replaces the settings' CTLE and DFE."]
     out["channels"] = [{
         "channel": c.name, "kind": c.kind, "nets": list(c.nets), "tx": c.tx, "rx": c.rx,
         "profile": c.profile or None, "profile_label": c.profile_label or None,
@@ -204,6 +214,9 @@ def channel_doc(board, res) -> dict:
         "eye_height_v": c.eye.height_v if c.eye else None,
         "eye_width_ui": c.eye.width_ui if c.eye else None,
         "pda_height_v": c.pda.height_v if c.pda else None,
+        "equaliser": c.equaliser or None,
+        "dfe": c.dfe.to_dict() if c.dfe is not None else None,
+        "ber_eye": c.stat_eye.to_dict() if c.stat_eye is not None else None,
         "status": c.verdict,
         "checks": [{"name": k.name, "value": k.value, "limit": k.limit, "status": k.status}
                    for k in c.checks],

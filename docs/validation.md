@@ -230,7 +230,8 @@ The other modules are checked the same way:
   eye runs to plus and minus the swing of a leg, the |VOD| of a datasheet
   (TI's SN65LVDS31 data sheet, 10.2.1.2.3: 340 mV is 680 mV peak to peak),
   and agrees within 5 % with the same pair sent to the pre-layout editor
-  (`tests/test_sim_channel.py`).
+  (`tests/test_sim_channel.py`). The eye at a BER, jitter and the receive
+  DFE have [their own section](#statistical-eye-jitter-and-dfe-fysasimstateyepy-jitterpy-dfepy).
 - **Coupled bundles** (`tests/test_bundles.py`): two identical aggressors
   either side of a victim each add 211 mV and together give 1.99× one alone
   (they are 0.45 mm apart, so their own coupling is weak); with bundles off
@@ -515,6 +516,157 @@ more so as frequency rises:
 - The width steps and microstrip dispersion are not modelled (above).
 - Above 14 GHz the data's author calls the data unreliable.
 
+## Statistical eye, jitter and DFE (`fysa/sim/stateye.py`, `jitter.py`, `dfe.py`)
+
+A channel's PRBS eye shows the few hundred bits that were simulated. The
+**statistical eye** gives the eye for random data at a bit error ratio
+(BER, 1e-12 unless set) from the same pulse response, with its contour,
+height and width at that BER, bathtub curves (BER against sampling time and
+against threshold) and a jitter budget. A **receive DFE** can be added
+after the transmit FFE and the receive CTLE. NRZ only.
+
+**Method.** The signal at a sampling phase is the sum of the pulse
+response's cursors (its samples one unit interval apart), each times a
+symbol of plus or minus half the swing. Given the symbol being decided,
+every other cursor adds or subtracts with probability 1/2, independently,
+so the probability density of the inter-symbol interference is the
+convolution of the cursors' two-point densities. Gaussian noise convolves
+that with a Gaussian; a crosstalk aggressor adds its own cursors (or, with
+no fixed phase to the victim, the average of its density over a unit
+interval); jitter averages the BER over the phases the sampler visits. The
+DFE takes each of its taps from the post-cursor it cancels, held to its
+limit, and holds the feedback for the unit interval around the sample.
+
+**Sources, and what could be opened** (27 Dec 2026, by web search):
+
+| Source | Used for | Opened? |
+|---|---|---|
+| Sanders, Resso, D'Ambrosia, "Channel compliance testing utilizing novel statistical eye methodology", DesignCon 2004 | Cursors, densities by convolution, crosstalk as further cursor sets, the average over a sampling-jitter distribution, contours of equal probability, the bathtub; "a DFE cancels the post-cursors, so its coefficients are set equal to them" | Yes (the copy on ieee802.org) |
+| Casper, Haycock, Mooney, "An accurate and efficient analysis method for multi-Gb/s chip-to-chip signaling schemes", Symp. VLSI Circuits 2002 | Peak distortion (the worst case the statistical eye must approach) and the statistical treatment of cursors | No (paywall). Cited for the method; no number is taken from it |
+| IBIS 7.x, section 10 (AMI), statistical simulation | The same flow as the industry states it | No. MathWorks' "Understanding IBIS-AMI simulations" and "Model jitter and noise" were read instead: the statistical eye "is constructed based solely on the impulse response of the channel and the principle of superposition", jitter and noise are added in post-processing |
+| Stephens, "Jitter analysis: the dual-Dirac model, RJ/DJ, and Q-scale", Agilent 5989-3206EN, 2004; INCITS MJSQ (TR-35-2004) | The dual-Dirac model and TJ = DJ + 2 Q RJ | No (Keysight shows only the abstract without a form; MJSQ is sold). The formulas are **derived in `fysa/sim/jitter.py`** and checked by numerical integration, below |
+| A. Ran, "Suggested changes to COM", IEEE P802.3bj, May 2013 | That IEEE 802.3 Annex 93A's reference DFE has a limited coefficient range | Yes (slides 2 and 8). The annex itself was not opened; no number is taken from it |
+
+**The jitter formula, derived.** An edge's time is Gaussian (RJ, standard
+deviation σ) about one of two equally likely positions DJ apart (the
+dual-Dirac model). A sampler a time x inside the eye from the edge's mean
+position is wrong when the edge lands beyond it and the neighbouring bit
+differs (probability ρ = 1/2 for random data):
+BER(x) = ρ [½ Qf((x - DJ/2)/σ) + ½ Qf((x + DJ/2)/σ)], with
+Qf(q) = ½ erfc(q/√2). Far down the tail the nearer position dominates:
+BER ≈ (ρ/2) Qf((x - DJ/2)/σ). The budget's convention drops the ρ/2 and asks
+Qf(Q) = BER, so Q = √2 erfcinv(2 BER), each edge closes the eye by
+DJ/2 + Q σ, and with an edge either side **TJ = DJ + 2 Q(BER) RJ**. Keeping
+the ρ/2 gives DJ + 2 Q(4 BER) RJ, which is what the model itself closes the
+eye by; the convention is 2.9 % larger in its RJ term at 1e-12. The
+statistical eye follows the model; the reported TJ follows the convention.
+
+All numbers below are printed by `scripts/validate_stateye.py` and asserted
+in `tests/test_stateye.py`, `tests/test_jitter.py`, `tests/test_dfe.py` and
+`tests/test_channel_ber.py`.
+
+| Case | Expected | Result |
+|---|---|---|
+| Q at BER 1e-6 / 1e-9 / 1e-12 / 1e-15 | the normal distribution's tail (scipy, an independent route) | 4.7534 / 5.9978 / 7.0345 / 7.9413 (2 Q = 14.069 at 1e-12), to 1e-9 |
+| Dual-Dirac BER(x), RJ 0.015, DJ 0.2 | numerical integral of the two-Gaussian density beyond x | within 1e-6 |
+| The model's eye closure, solved numerically for 1e-6 and 1e-12 | DJ + 2 Q(4 BER) RJ | within 1e-9 UI; TJ larger by 2 RJ (Q(BER) - Q(4 BER)) |
+| Jitter densities (Gaussian, two Diracs, sine, all three) | variance RJ² + (DJ/2)² + SJ²/8, mass 1, bounded part within DJ + SJ | within 0.2 % |
+| ISI-free channel, levels ±0.5 V, noise 70 / 80 / 100 / 150 mV: BER at the mid threshold | Qf(A/σ) = ½ erfc(A/(σ√2)): 4.5705e-13 / 2.0523e-10 / 2.8665e-07 / 4.2906e-04 | 4.5983e-13 / 2.0618e-10 / 2.8667e-07 / 4.2939e-04 (+0.61 / +0.47 / +0.01 / +0.08 %) |
+| Same, BER against threshold v | ½ Qf((A - v)/σ) + ½ Qf((A + v)/σ) | within 2 % for \|v\| < 0.45 V |
+| Same with 30 mV noise: eye height at 1e-6 / 1e-12 / 1e-15 | 2 (A - σ Q(2 BER)): 723.32 / 583.77 / 528.70 mV | 723.28 / 583.72 / 528.65 mV |
+| Two-tap channel (main cursor 1, post-cursor 0.25): density of a one | 1/2 at 0.375 V and 1/2 at 0.625 V | 0.5 within a bin (1.25 mV) of each, to 1e-12; mean 0.5 V |
+| Three cursors (0.1, 1, 0.25) | four masses of 1/4; variance 0.25 (0.25² + 0.1²) | 1/4 each to 1e-12; variance within 1 % |
+| 12 random cursors within ±0.06 of a main cursor 1: eye at 1e-15 | the peak-distortion eye, 647.80 mV | 647.79 mV |
+| RC channel (time constant 0.6 UI): eye at 1e-15 | the peak-distortion eye, 622.25 mV, at the same sampling phase | 620.78 mV (1.5 bins of 1.00 mV under) |
+| Synchronous aggressor, flat pulse of 0.2 on an ISI-free victim | eye 0.8 V; a one at 0.4 or 0.6 V | 0.8 V within 2 bins; BER 1/4 with the threshold between them |
+| Asynchronous aggressor, 0.2 for half a unit interval | masses 1/4, 1/2, 1/4 at 0.4, 0.5, 0.6 V | BER 0.125 and 0.375 at thresholds 0.45 and 0.55 V, to 1e-6 |
+| ISI-free channel, RJ 0.02 UI rms and dual-Dirac DJ 0.2 UI, 128 samples a unit interval: eye closure at 1e-12 | DJ + 2 Q(4 BER) RJ = 0.4735 UI | 0.4752 UI (a sample is 0.0078 UI) |
+| Same: RJ and DJ fitted to the bathtub, and TJ | 0.02 UI, 0.2 UI, TJ 0.4814 UI | 0.02012 UI, 0.2001 UI, 0.4831 UI |
+| Sinusoidal jitter 0.3 UI peak to peak alone | closure 0.3 UI | 0.3125 UI |
+| DFE on cursors 0.05, **1**, 0.3, -0.2, 0.1, 0.04: two taps | taps 0.3 and -0.2; cursors after: 0.05, 1, 0, 0, 0.1, 0.04; peak-distortion eye 0.31 V to 0.81 V | exact; statistical eye 0.307 V to 0.809 V |
+| Same, three taps limited to 0.25 of the main cursor | taps 0.25, -0.2, 0.1; 0.05 of the first post-cursor left | exact |
+| Bit-by-bit DFE fed the true bits, RC channel 0.9 UI, PRBS9 | the superposition of the equalised pulse | within 1e-9; its own decisions give the same when none is wrong |
+| Bit-by-bit DFE, post-cursor 0.9, one sample forced wrong | the wrong decision is fed back and the next bits that alternate are wrong too | four errors in a row; an ideal DFE has the one |
+
+**Against a long bit-by-bit run.** 1.2 million PRBS23 bits through an RC
+channel (time constant 0.8 UI, 16 samples a unit interval) with 50 mV rms
+Gaussian noise added to the samples (the eye is shut at 1e-12; the run
+resolves 1e-2 to 6e-5). Errors are counted at sampling phases either side
+of the centre and at thresholds off the middle:
+
+| Sampling point | Statistical BER | Errors expected | Errors counted | Difference (standard deviations) |
+|---|---|---|---|---|
+| phase -0.2500 UI, threshold 0 | 1.948e-03 | 2337 | 2374 | +0.8 |
+| phase -0.1250 UI, threshold 0 | 5.723e-05 | 69 | 70 | +0.2 |
+| phase +0.1250 UI, threshold 0 | 1.156e-03 | 1387 | 1380 | -0.2 |
+| phase +0.1875 UI, threshold 0 | 1.002e-02 | 12023 | 12277 | +2.3 |
+| centre, threshold -120 mV | 2.444e-03 | 2933 | 2827 | -2.0 |
+| centre, threshold +100 mV | 8.634e-04 | 1036 | 1045 | +0.3 |
+| centre, threshold +140 mV | 6.056e-03 | 7267 | 7329 | +0.7 |
+
+The run samples once a unit interval (the cursors convolved with the bits);
+the test checks that against the full waveform on the first 4000 bits. It
+has noise but no jitter: the statistical eye's jitter is checked only
+against the closed forms above. BER below about 5e-5 is beyond the run and
+rests on the method.
+
+**On a board** (a 200 mm pair on the four-layer test stackup at 10 Gb/s,
+30 ps edge, 6.1 dB at Nyquist; `tests/test_channel_ber.py`):
+
+| Receiver | PRBS7 eye (508 bits) | Peak distortion | Eye at BER 1e-12 | Width at 1e-12 | TJ at 1e-12 |
+|---|---|---|---|---|---|
+| no equaliser | 798 mV | 721 mV | 718 mV | 0.83 UI | 0.17 UI |
+| 2-tap DFE | 1024 mV | 964 mV | 964 mV | 0.93 UI | 0.07 UI |
+| 2-tap DFE, RJ 0.01 UI, DJ 0.1 UI, 3 mV noise | 1024 mV | 964 mV | 881 mV | 0.69 UI | 0.32 UI |
+
+With no jitter or noise set, the eye at 1e-12 is within a few millivolts
+of the worst case here (the cursors that matter are few, so their worst
+pattern is not rare), and the PRBS eye, with its few hundred bits, is the
+optimistic one. The eye at BER is tested to lie between the two.
+
+### What it leaves out
+
+- **Linear, time-invariant channel**: one pulse response stands for every
+  bit. A driver whose rising and falling edges differ is given the mean of
+  the two.
+- **Random, independent symbols**: no coding or scrambler statistics.
+- **No clock recovery**: the sampling phase is the middle of the eye at the
+  target BER, not where a loop would settle; no jitter is tracked.
+- **Jitter is jitter of the sampling instant**, independent of the data:
+  exact for the receiver's clock, an approximation for the transmitter's,
+  whose effect through a band-limited channel it gives only to first order.
+- **RJ, DJ, SJ and noise are numbers the user gives** (Simulation > Settings,
+  *Channel equalisation and BER*; all 0 by default, so the eye then holds
+  inter-symbol interference only and is optimistic). Nothing is read from an
+  IBIS-AMI model; What-if mode's AMI support is separate and unchanged.
+- **Crosstalk is in the method, not in the channel run**: `statistical_eye`
+  takes aggressor pulse responses, but a board's channel is simulated alone,
+  so its BER eye has none.
+- **DFE**: taps are set from the pulse response, not adapted on data; the
+  feedback is ideal (instant, a full unit interval). The statistical eye and
+  peak distortion take every earlier decision as right, so **error
+  propagation is not in them**. The bit-by-bit eye uses the DFE's own
+  decisions and would propagate an error, but a few hundred bits rarely show
+  one. Its width is read on a waveform that steps where the feedback
+  changes; the BER eye's width is the one to use with a DFE.
+- **The dual-Dirac fit** is to the bathtub's tails on a Q scale that takes
+  the model literally (ρ/2 = 1/4); that scale is FYSA's choice. It needs a
+  Gaussian tail: with RJ at 0 nothing is fitted and DJ is the eye's closure.
+  Data-dependent jitter is not two Diracs, so the fitted DJ is the value
+  that matches the tails, as on an oscilloscope, not the peak-to-peak.
+- **The dual-Dirac TJ convention** is the conservative one (2.9 % more RJ
+  term at 1e-12 than the model gives).
+- **PAM4 is not done.** FYSA's eye code is NRZ throughout (there was no
+  working PAM4 code to extend), so the statistical eye is NRZ only.
+- **The grid**: 1024 voltage bins; a cursor moves the density by whole
+  bins with the rounding carried on, so the worst case is right to a bin
+  and other patterns within half a bin a cursor. Gaussians are cut off at
+  10 σ: a BER under about 1e-22 means nothing. The pulse response is 64
+  unit intervals long; later reflections are not in it.
+- **Not compared with another tool** (PyBERT, an oscilloscope's jitter
+  package, a vendor's statistical simulator). An export to PyBERT was
+  planned and is not built.
+
 ## What-if mode (`fysa/prelayout`)
 
 What-if mode simulates a topology drawn on its schematic (no board) with two
@@ -615,6 +767,16 @@ on (Live 239 mV, Accurate 163 mV). That run is the optional test
   linear transmitter and receiver. Where the interface's receiver equalises,
   the eye is listed and not judged. Edit `fysa/data/profiles.json`, or add
   `~/.fysa/profiles.json`.
+- **Judging an equalised eye.** A profile can carry the standard's
+  reference receive equaliser and the eye it must leave (`rx_eq`: CTLE DC
+  gains and its two poles, DFE taps and tap limits, target BER, minimum eye
+  height and width, and a `basis`). The channel is then run with that
+  equaliser in place of the settings' CTLE and DFE (each CTLE gain is tried
+  and the one with the tallest peak-distortion eye is kept, which is FYSA's
+  own rule), and the statistical eye at the BER is judged against the
+  limits like any other check. **No built-in profile has one**: see below.
+  Until one does, an equalised interface's eye at BER is listed and not
+  judged, with or without a CTLE and DFE of the user's own.
 
 ### What the profile numbers were checked against
 
@@ -639,6 +801,29 @@ same in more detail.
 | SGMII | Edge 100 to 200 ps | - | Swing (sources disagree), loss, return loss, skew, eye |
 | DDR3 / DDR4 | 50 Ω single-ended and 100 Ω strobes (TI's guidance; JEDEC sets no trace impedance) | - | Skew (vendor rules run from about 2 ps to ±100 ps), loss, return loss, eye |
 | Ethernet MDI | 100 Ω to match the cable | - | Return loss (IEEE 802.3 40.8.3.1 could not be read online), loss, skew |
+
+**Reference equalisers** (searched 27 Dec 2026 for USB 3.2, PCIe 3.0 to 5.0
+and HDMI 2.0). A reference equaliser is only useful with all of its numbers:
+the CTLE's poles and gains, the DFE's taps and limits, the BER, and the eye
+height and width the standard asks for after it. None of the standards is
+public, and no source that could be opened gave a full set:
+
+| Interface | What was found | Source | Missing |
+|---|---|---|---|
+| USB 3.2 Gen 2 | The reference receiver is a CTLE with an AC gain parameter and a 1-tap DFE; Gen 1's is a passive pole-zero model | Tektronix (R. White), "Overcoming USB 3.1 compliance testing challenges", EPT, June 2015 | Poles, zero, gains, tap limit, eye limits |
+| USB 3.2 Gen 2 | A USB-IF change notice adds 3 dB to the Gen 2 reference CTLE | USB-IF, "USB 3.1 CTLE" ECN (the transfer function is a figure, not reproduced) | The transfer function itself |
+| PCIe 3.0 (8 GT/s) | The long calibration channel uses CTLE and DFE; the DFE is one tap of at most 30 mV; the stressed eye's height is set to the specification's VRX-SV-8G, and the receiver must then reach a BER under 1e-12 | Granite River Labs, "PCIe3-BASE and PCIe4-BASE (8 GT/s) Rx MOI", rev 1.2, 2019 | The CTLE's poles and gains, and the eye height and width, which the document names (VRX-SV-8G) but does not state |
+| PCIe 3.0 | "A specific RX equalization algorithm/method is not required"; a reference algorithm is applied at the die pad | D. Froelich (Intel), "PCI Express 3.0 PHY Electrical Layer Requirements", PCI-SIG 2008 | Every number |
+| PCIe 4.0, 5.0; HDMI 2.0 | Nothing usable | - | Everything |
+
+So the mechanism is there and tested (with made-up values that are marked
+as such, `tests/test_channel_ber.py`), and the built-in profiles are
+unchanged: USB 3, PCIe 2 and up and HDMI 2.0 stay "listed, not judged". A
+user with the standard in hand can add its `rx_eq` in
+`~/.fysa/profiles.json`. Even then the verdict is a guide: the standard's
+eye is at the end of a whole channel with its own jitter and crosstalk
+budget, FYSA's is this board's inter-symbol interference with the jitter
+and noise the user sets.
 
 Two things the check did not settle: the transmitter edge and swing of USB 3
 and PCIe (they set how the eye looks, not the verdict, because those eyes are

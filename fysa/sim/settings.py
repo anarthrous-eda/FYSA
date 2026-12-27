@@ -43,6 +43,7 @@ SUP = "Supply path"
 TIM = "Timing"
 CHAN = "Channel"
 SIM = "Simulation"
+BER = "Channel equalisation and BER"
 
 
 @dataclass(frozen=True)
@@ -208,6 +209,37 @@ class SimSettings:
                           "line: an inductance for a closed opening, the plane pair beyond "
                           "and the capacitors across for a split (needs the board's "
                           "copper). Off: every trace is solved over a solid plane.")
+    # --- channel: receive DFE, jitter, noise and the BER eye ----------------------------
+    dfe_taps: int = _f(0, "Receive DFE taps", "", BER,
+                       "Decision-feedback equaliser taps on the post-cursors next to the "
+                       "main one, each set to cancel its cursor (0: no DFE). Applied after "
+                       "the TX FFE and the CTLE.", 1.0, 0)
+    dfe_tap_limit: float = _f(0.0, "DFE tap limit", "of main", BER,
+                              "Largest DFE tap as a share of the main cursor; a cursor "
+                              "beyond it is only partly cancelled (0: no limit).", 1.0, 0.0)
+    dfe_floating_taps: int = _f(0, "Floating DFE taps", "", BER,
+                                "Further DFE taps placed on the largest post-cursors beyond "
+                                "the fixed ones.", 1.0, 0)
+    dfe_floating_span_ui: int = _f(32, "Floating tap reach", "UI", BER,
+                                   "The furthest post-cursor a floating tap may sit on.",
+                                   1.0, 1)
+    stat_eye: bool = _f(True, "Statistical (BER) eye", "", BER,
+                        "Work out each channel's eye for random data at the target BER "
+                        "from its pulse response: eye contour, height and width, bathtub "
+                        "curves and a jitter budget.")
+    target_ber: float = _f(1e-12, "Target BER", "", BER,
+                           "The bit error ratio the statistical eye is read at.", 1.0, 1e-22)
+    rx_noise_v: float = _f(0.0, "Receiver noise (rms)", "mV", BER,
+                           "Gaussian voltage noise at the sampler, for the statistical eye "
+                           "(0: none).", 1e-3, 0.0)
+    rj_rms_ui: float = _f(0.0, "Random jitter (rms)", "UI", BER,
+                          "Gaussian jitter between the data and the sampling clock, for "
+                          "the statistical eye (0: none).", 1.0, 0.0)
+    dj_pp_ui: float = _f(0.0, "Deterministic jitter (pk-pk)", "UI", BER,
+                         "Dual-Dirac deterministic jitter, for the statistical eye.",
+                         1.0, 0.0)
+    sj_pp_ui: float = _f(0.0, "Sinusoidal jitter (pk-pk)", "UI", BER,
+                         "Sinusoidal jitter, for the statistical eye.", 1.0, 0.0)
     # --- simulation -------------------------------------------------------------------
     f_max_hz: float = _f(0.0, "Highest frequency", "GHz", SIM,
                          "0 picks it from the fastest edge (5 / rise time).", 1e9, 0.0)

@@ -316,10 +316,12 @@ def cmd_channel(board, project: ProjectFile, args) -> tuple[str, bool]:
              f"(PRBS{s.prbs_order}, TX {s.tx_swing_v:g} V / {s.tx_r_ohm:g} Ω / "
              f"{s.tx_rise_s * 1e12:g} ps"
              + (f", FFE {s.ffe_taps}" if s.ffe() else "")
-             + (f", CTLE {s.ctle_db:g} dB" if s.ctle_db else "") + ")",
+             + (f", CTLE {s.ctle_db:g} dB" if s.ctle_db else "")
+             + (f", DFE {s.dfe_taps + s.dfe_floating_taps} taps"
+                if s.dfe_taps + s.dfe_floating_taps else "") + ")",
              f"  {'Channel':<22} {'Zdiff':>13} {'Length':>8} {'Uncoupled':>9} {'Skew':>8} "
              f"{'IL@Nyq':>7} {'RL@Nyq':>7} {'Scd21':>7} {'Eye H':>9} {'Eye W':>6} "
-             f"{'PDA H':>9}  Verdict"]
+             f"{'PDA H':>9} {'BER eye H':>9} {'BER W':>6}  Verdict"]
     for c in res.channels[: args.top]:
         zr = c.zdiff_range
         z = f"{zr[0]:.0f}-{zr[1]:.0f} Ω" if zr else "-"
@@ -329,9 +331,31 @@ def cmd_channel(board, project: ProjectFile, args) -> tuple[str, bool]:
                         else f"{c.mode_conv_db_nyquist:5.0f}dB")
                      + f" {eng(c.eye.height_v if c.eye else None, 'V'):>9} "
                      f"{(c.eye.width_ui if c.eye else 0):6.2f} "
-                     f"{eng(c.pda.height_v if c.pda else None, 'V'):>9}  {c.verdict}"
+                     f"{eng(c.pda.height_v if c.pda else None, 'V'):>9} "
+                     f"{eng(c.stat_eye.height_v if c.stat_eye else None, 'V'):>9} "
+                     + (f"{c.stat_eye.width_ui:6.2f}" if c.stat_eye else "     -")
+                     + f"  {c.verdict}"
                      + (f" [{c.profile_label}]" if c.profile_label else "")
                      + (f": {c.reasons}" if c.reasons else ""))
+    stat = [c for c in res.channels[: args.top] if c.stat_eye is not None]
+    if stat:
+        jit = (f"RJ {s.rj_rms_ui:g} UI rms, DJ {s.dj_pp_ui:g} UI, SJ {s.sj_pp_ui:g} UI, "
+               f"noise {eng(s.rx_noise_v, 'V')} rms"
+               if s.rj_rms_ui or s.dj_pp_ui or s.sj_pp_ui or s.rx_noise_v
+               else "no jitter or noise set: inter-symbol interference only")
+        lines.append(f"BER eye: random data ({jit}); no crosstalk, no clock recovery, no DFE "
+                     "error propagation.")
+        for c in stat:
+            j, se = c.jitter, c.stat_eye
+            if se is None:
+                continue
+            lines.append(
+                f"  {c.name:<22} at BER {se.target_ber:g}: height "
+                f"{eng(se.height_v, 'V')}, width {se.width_ui:.3f} UI"
+                + ("" if j is None else
+                   f"; jitter RJ {j.rj_rms_ui:.4f} UI rms, DJ {j.dj_pp_ui:.3f} UI, "
+                   f"TJ {j.tj_ui:.3f} UI" + ("" if j.fitted else " (no Gaussian tail to fit)"))
+                + (f"; {c.equaliser}" if c.equaliser else ""))
     if any(c.profile for c in res.channels):
         lines.append("Profile limits are guide values, not a standard's compliance limits.")
     for sk in res.skipped:
