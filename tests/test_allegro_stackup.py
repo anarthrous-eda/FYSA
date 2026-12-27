@@ -168,7 +168,7 @@ def test_v16_record_fields():
     assert (d.dk, d.df) == (3.42, 0.002)
     c = parse_layer_record_v16(
         v16_record(3, "PLANE", "COPPER", "0.6 MIL", etch=1, sigma="595900 mho/cm"))
-    assert (c.kind, c.etch_index, c.dk, c.df) == (PLANE, 1, None, None)
+    assert (c.kind, c.etch_index, c.dk, c.df) == (PLANE, 1, 4.5, 0.035)
     assert c.thickness_mm == pytest.approx(0.6 * MIL)
     assert c.conductivity_s_per_m == pytest.approx(5.959e7)       # mho/cm -> S/m
     c2 = parse_layer_record_v16(
@@ -194,7 +194,7 @@ def test_v17_item_fields():
     assert (d.dk, d.df) == (4.4, 0.019)
     c = parse_layer_item_v17(
         v17_item(4, 3, 0x11EE, 3.302e-5, etch=1, dk=4.5, sigma=5.959e7), strings)
-    assert (c.kind, c.etch_index, c.dk, c.df) == (PLANE, 1, None, None)
+    assert (c.kind, c.etch_index, c.dk, c.df) == (PLANE, 1, 4.5, 0.035)
     assert c.thickness_mm == pytest.approx(1.3 * MIL)
     assert c.conductivity_s_per_m == 5.959e7
     assert allegro_double(_adouble(0.035), 0) == 0.035
@@ -423,8 +423,8 @@ def _checker():
     ("BeagleBone-AI/BeagleBone-AI.brd", "17.2", 23, 61.905906),
 ])
 def test_public_board_matches_cadence_extract(rel, version, layers, board_mil):
-    """Every layer's thickness, material, conductor flag and name, and every
-    dielectric's Dk, against the report Cadence's extracta wrote. The report
+    """Every layer's thickness, material, Dk, conductor flag and name against
+    the report Cadence's extracta wrote (it has no Df column). The report
     rounds a thickness to 0.001 um, hence the 1 nm allowance."""
     check = _checker()
     path = _public(rel)

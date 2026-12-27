@@ -14,8 +14,9 @@ written up, with what each field was checked against, in
   cross-section layers. The values are Allegro doubles (two little-endian
   32-bit words, high word first) in metres.
 
-Thicknesses, Dk and Df were checked against Cadence's own ASCII extract of two
-public boards (one 16.6, one 17.2); the other versions are read with the same
+Thickness, material and Dk were checked against Cadence's own ASCII extract of
+two public boards (one 16.6, one 17.2); that extract has no Df column, so Df
+is identified by its values only. The other versions are read with the same
 layout and checked only for plausibility. Neither KiCad's Allegro importer nor
 any other public project the author found decodes these records; KiCad's
 ``allegro_pcb_structs.h`` only gives the two blocks' framing (``BLK_0x21_BLOB``,
@@ -102,7 +103,9 @@ class StackupNotDecoded(ValueError):
 class AllegroLayer:
     """One cross-section layer. ``etch_index`` is the copper layer's index
     (0 = top) for a conductor or plane and ``None`` otherwise. ``dk`` /
-    ``df`` are ``None`` when the file's value is absent or out of range."""
+    ``df`` are ``None`` when the file's value is absent or out of range.
+    Allegro stores a Dk and Df on a copper layer too (for the resin between
+    its traces); they are kept here but FYSA's importer does not use them."""
     ordinal: int
     kind: str
     etch_index: int | None
@@ -225,10 +228,8 @@ def parse_layer_record_v16(payload: bytes) -> AllegroLayer:
         etch_index=payload[_V16_OFF_SUBCLASS] if copper else None,
         material=_text(payload, _V16_OFF_MATERIAL, _V16_TEXT),
         thickness_mm=thickness,
-        dk=None if copper else _in_range(
-            _plain_number(_text(payload, _V16_OFF_DK, _V16_TEXT)), DK_RANGE),
-        df=None if copper else _in_range(
-            _plain_number(_text(payload, _V16_OFF_DF, _V16_TEXT)), DF_RANGE),
+        dk=_in_range(_plain_number(_text(payload, _V16_OFF_DK, _V16_TEXT)), DK_RANGE),
+        df=_in_range(_plain_number(_text(payload, _V16_OFF_DF, _V16_TEXT)), DF_RANGE),
         conductivity_s_per_m=_conductivity_text(
             _text(payload, _V16_OFF_CONDUCTIVITY, _V16_TEXT)) if copper else None)
 
@@ -255,8 +256,8 @@ def parse_layer_item_v17(item: bytes, strings) -> AllegroLayer:
         etch_index=item[_V17_OFF_SUBCLASS] if copper else None,
         material=str(strings.get(material_id, "") or "").strip(),
         thickness_mm=thickness_m * 1000.0,
-        dk=None if copper else _in_range(allegro_double(item, _V17_OFF_DK), DK_RANGE),
-        df=None if copper else _in_range(allegro_double(item, _V17_OFF_DF), DF_RANGE),
+        dk=_in_range(allegro_double(item, _V17_OFF_DK), DK_RANGE),
+        df=_in_range(allegro_double(item, _V17_OFF_DF), DF_RANGE),
         conductivity_s_per_m=sigma if copper and math.isfinite(sigma) and sigma > 0 else None)
 
 

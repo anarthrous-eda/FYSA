@@ -536,6 +536,55 @@ overshoot either way, to 1 part in 10⁶.
   from the gap on each side. Pairs that would touch are named and not valued.
 - **Pads, vias and pours** keep their size.
 
+## Allegro stackup (`fysa/importers/allegro/stackup.py`)
+
+An Allegro `.brd` stores its cross-section in records the decoder package
+does not read. FYSA reads them itself; the byte layouts, and what each field
+was checked against, are in [allegro-stackup-notes.md](allegro-stackup-notes.md).
+This is a reading of an undocumented format, not a model, so the reference is
+Cadence's own ASCII report (`extracta`) of the same board, which KiCad's test
+data has for two public boards. `scripts/check_allegro_stackup.py --public DIR`
+prints the comparison; `test_public_board_matches_cadence_extract` asserts it
+when the boards are downloaded.
+
+| Board (format) | Layers compared | Mismatches (material, Dk, conductor, name) | Largest thickness difference | Board thickness, report / FYSA (mil) |
+| --- | --- | --- | --- | --- |
+| CutiePi_V2_3 (16.6) | 11 | 0 | 0.000 nm | 47.200000 / 47.200000 |
+| BeagleBone-AI (17.2) | 23 | 0 | 0.406 nm | 61.905906 / 61.906000 |
+
+The report rounds each thickness to 0.001 um, which accounts for the 0.406 nm.
+
+Fourteen more public boards (16.6, 17.2, 17.4, 17.5) and one private 14-layer
+16.6 board decode to plausible stacks (0.264 to 2.823 mm; the private board
+1.838 mm over 27 layers) with nothing independent to compare against;
+`test_public_board_stackup_is_read` pins seven of the totals. The record
+layouts themselves are tested on records built byte by byte
+(`tests/test_allegro_stackup.py`), without any board file.
+
+### What it leaves out
+
+- **Df has no reference.** The report has no Df column. The field is
+  identified by its values (0.035 on FR-4, 0.002 on a low-loss laminate,
+  0.019 and 0.022 elsewhere) and by sitting beside Dk.
+- **Versions.** Only 16.6 and 17.2 are checked against a report. 17.4 and
+  17.5 are read with the 17.2 layout and 16.0 to 16.5 with the 16.6 layout
+  (no sample of those exists here); the Checklist marks such a stackup to be
+  checked. 18.0 and later are not read at all.
+- **The 16.6 reference is a weak one.** That board's stackup was never
+  filled in: it has two distinct thicknesses and one Dk.
+- **Units.** A 16.x thickness is read when it is a bare number (metres) or
+  ends in `MIL`. Any other suffix sends the board to the default stackup.
+- **Solder mask** is inferred from position: a dielectric outside the outer
+  copper. The file has no mask type.
+- **The values are the designer's.** Allegro's cross-section is often left
+  at its defaults (8 mil FR-4, Dk 4.5, Df 0.035) or given real thicknesses
+  with default Dk and Df. FYSA flags two such patterns by rules of thumb of
+  its own, not from a standard; it cannot know that a typed value is right.
+- **Not used:** copper conductivity, the Dk and Df Allegro stores on copper
+  layers, thermal conductivity, and several fields whose meaning is unknown.
+- **Plausibility limits** (copper 0.002 to 0.6 mm, board up to 20 mm, Dk 1
+  to 30, Df up to 0.5) are FYSA's own, there only to reject a misread.
+
 ## Checklist (`fysa/readiness.py`)
 
 The Checklist reports defaults in force; it computes nothing. Its tests

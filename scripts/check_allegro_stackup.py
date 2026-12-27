@@ -103,7 +103,7 @@ def compare(stack: AllegroStackup, names: list[str], extract: list[ExtractLayer]
             problems.append(f"layer {row.sort}: material {la.material!r} != {row.material!r}")
         if la.is_copper and names[la.etch_index or 0] != row.subclass:
             problems.append(f"layer {row.sort}: name differs")
-        if not la.is_copper and la.dk is not None and abs(la.dk - row.dk) > 5e-7:
+        if la.dk is None or abs(la.dk - row.dk) > 5e-7:
             problems.append(f"layer {row.sort}: Dk {la.dk} != {row.dk}")
     return len(rows), worst, problems
 
