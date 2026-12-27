@@ -120,6 +120,8 @@ class _Builder:
                 segments=[list(k) for k in p.segments],
                 spans=[list(span) for span in p.spans],
                 selected=not self.selected.isdisjoint(p.segments))
+            if block.origin["selected"]:
+                block.origin["picked_nets"] = sorted({k[0] for k in p.segments if k in self.selected})
         attach_geometry(block, self.board, p, self.s)
         if warning := block.origin["geometry"].get("warning"):
             self.notes.append(f"{block.id}: {warning}")

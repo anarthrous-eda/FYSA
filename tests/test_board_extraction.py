@@ -167,6 +167,7 @@ def test_explicit_neighbours_and_selected_coupled_segments():
     selected = [b for b in topo.blocks if b.origin.get("selected")]
     assert selected and all(b.type == "coupled" for b in selected)
     assert all(set(b.origin["nets"]) == {"AIN", "SCLKB"} for b in selected)
+    assert all(b.origin["picked_nets"] == ["AIN"] for b in selected)
     assert all(len(b.origin["spans"]) >= 2 for b in selected)
     together = topology_from_selection(board, None, ["AIN", "SCLKB"], segments=[segs[1]],
                                        aggressors=1)

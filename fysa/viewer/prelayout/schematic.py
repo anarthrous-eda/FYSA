@@ -483,6 +483,9 @@ class BlockItem(QGraphicsObject):
         if self._hover_pin:
             lines = [f"{self.block.id}.{self._hover_pin}", "Click to probe · Shift-click to add",
                      "Drag to another pin to wire"]
+        nets = self.block.board_nets(self._hover_pin or "")
+        if nets:
+            lines.insert(1, "Original board · " + " / ".join(nets))
         self.setToolTip(plain("\n".join(filter(None, lines))))
 
     @property
@@ -879,8 +882,18 @@ class SchematicScene(QGraphicsScene):
             self.blocks[b.id] = item
             if b.id in selected:
                 item.setSelected(True)
+
+        def pin_nets(ref: str) -> tuple[str, ...]:
+            name, _, pin = ref.partition(".")
+            item = self.blocks.get(name)
+            return item.block.board_nets(pin) if item else ()
+
         for a, c in topo.wires:
             w = WireItem(a, c, *self._wire_kind(a, c))
+            nets = pin_nets(a)
+            if nets and nets == pin_nets(c):
+                # An edited connection may no longer join the same source net.
+                w.setToolTip(plain(f"{a} — {c}\nOriginal board · {' / '.join(nets)}"))
             self.addItem(w)
             self.wires.append(w)
             if (a, c) in sel_wires:

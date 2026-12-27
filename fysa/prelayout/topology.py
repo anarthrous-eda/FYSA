@@ -482,6 +482,23 @@ class Block:
     # electrical parameters so a rename or a length change keeps its link.
     origin: dict[str, Any] = field(default_factory=dict)
 
+    def board_nets(self, pin: str = "") -> tuple[str, ...]:
+        """Original board net names, in electrical pin order, even on a mirrored block."""
+        nets = self.origin.get("nets")
+        if not isinstance(nets, list) or not all(isinstance(n, str) for n in nets):
+            return ()
+        if pin and len(nets) > 1:
+            if self.type == "coupled":
+                for i in range(len(nets)):
+                    if pin in (f"a{i + 1}", f"b{i + 1}"):
+                        return (nets[i],)
+                return ()
+            if self.type in ("resistor", "capacitor", "inductor") and pin in ("a", "b"):
+                return (nets[0 if pin == "a" else 1],)
+            if pin.endswith((".p", ".n")):
+                return (nets[0 if pin.endswith(".p") else 1],)
+        return tuple(nets)
+
     def p(self, key: str) -> Any:
         """A parameter's stored value (default when unset)."""
         if key in self.params:

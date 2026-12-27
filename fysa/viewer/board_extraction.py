@@ -35,7 +35,7 @@ def summary(topo: Topology) -> str:
              f"    {count['coupled']} coupled sections    {n_vias} via sections"]
     if problems := topo.problems():
         lines += ["", "Resolve before simulation", *problems]
-    picked = [f"  {b.id}   ·   {', '.join(b.origin['nets'])}   ·   {b.p('length_mm'):g} mm"
+    picked = [f"  {b.id}   ·   {', '.join(b.origin['picked_nets'])}   ·   {b.p('length_mm'):g} mm"
               for b in topo.blocks if b.origin.get("selected")]
     if picked:
         lines += ["", "Picked sections", *picked]

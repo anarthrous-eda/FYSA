@@ -264,6 +264,14 @@ class Inspector(QWidget):
             grid.addRow(w)
 
         form.addRow(group)
+        nets = b.board_nets()
+        if nets and b.type == "coupled":
+            picked = b.origin.get("picked_nets", [])
+            for i, net in enumerate(nets, 1):
+                marker = " (picked)" if net in picked else ""
+                note(f"Line {i}  ·  {net}{marker}")
+        elif nets:
+            note(" / ".join(nets))
         if geo.get("warning"):
             note(geo["warning"])
             return

@@ -62,7 +62,9 @@ stays unchanged. **Messages** keeps the extraction notes.
    Reopening a saved extraction links it again when the same routing is open.
 2. Double-click a line. Change its length directly, or choose **Edit board
    geometry** for a field solve with editable dimensions. Extracted electrical
-   values remain the starting point. Some coupled cross-sections require
+   values remain the starting point. For a coupled section, the Inspector
+   lists the board net for each line and marks your picks. Hover over a wire
+   or pin to see its original net. Some coupled cross-sections require
    matrix values and cannot be edited as side-by-side traces.
 3. Try a shorter section or different termination and choose **Compare**.
    **Simulate > Compare with Original Board** restores the extracted circuit as

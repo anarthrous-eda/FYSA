@@ -72,6 +72,10 @@ def test_spi_cs_and_opposite_direction_aggressor(app, tmp_path, demo):
     # The MISO receiver and driver face left while CS travels to the right.
     assert scene.blocks["U1_3"].pin_scene_pos("in").x() > scene.blocks["U1_3"].pos().x()
     assert scene.blocks["U2_5"].pin_scene_pos("out").x() < scene.blocks["U2_5"].pos().x()
+    for w in scene.wires:
+        expected = "SPI_MISO" if any(ref.endswith(("a1", "b1")) for ref in (w.a, w.b)) else "SPI_CS"
+        assert expected in w.toolTip()
+    assert "SPI_MISO" in scene.blocks["U2_5"].toolTip()
     # The first via starts at a, the returning barrel at b. Both symbols
     # retain the measured geometry and their electrical pin identities.
     down, up = sorted((i for i in scene.blocks.values() if i.block.type == "via"),
