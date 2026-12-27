@@ -25,8 +25,25 @@ and D is twice the distance to it (to :data:`RETURN_VIA_MAX_MM`). With
 neither, or with no copper attached, D is the via's pad plus
 :data:`ANTIPAD_EXTRA_MM` each side, as an estimate. Each via records which
 it used (``antipad_source``). This is a reduced model, not a 3D solution:
-pads, the barrel's fringing at each plane and coupling to neighbouring
-signal vias are not in it.
+the barrel's fringing at each plane and coupling to neighbouring signal
+vias are not in it.
+
+**Via pads** (:class:`ViaOptions`, off by default): each pad of the via is
+a capacitance to ground at its layer's node of the barrel
+(:class:`PadCap`), solved from the pad, the barrel and the planes round it
+(:mod:`fysa.sim.viapad`). A pad exists on every layer of the via's span
+that the importer does not mark as cleared (``unconnected_layer_ids``) and
+that is not drilled away; with ``unused_pads`` off, only on the layers the
+net uses and at the via's two ends. It needs the board's copper: with none
+attached, or no reference copper near the via, a pad adds nothing.
+
+**Back-drilling** shortens the barrel from its top or bottom end. A via
+whose file records it (``backdrill_top_layer`` / ``backdrill_bottom_layer``,
+the last layer the drill cuts) ends at that layer, with no pad there: the
+drill stops somewhere between that layer and the next, so this is the
+longest stub it can leave. Nets named in ``ViaOptions.backdrill_nets`` are
+drilled from both ends to ``backdrill_stub_mm`` past the last layer the net
+uses. A drill that would cut a layer the net uses is ignored, with a note.
 
 **Coupled stretches** (:class:`fysa.coupling.Stretch`) are spliced in: the
 victim's and the aggressor's runs are split at the stretch ends, and the
@@ -49,6 +66,7 @@ and a note says so.
 """
 from __future__ import annotations
 
+import fnmatch
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
@@ -73,6 +91,33 @@ RETURN_VIA_MAX_MM = 5.0
 ANTIPAD_MEASURED = "measured"
 ANTIPAD_RETURN_VIA = "return via"
 ANTIPAD_ASSUMED = "assumed"
+
+#: Where a via's back-drill came from.
+BACKDRILL_FILE = "file"
+BACKDRILL_SETTING = "setting"
+C0 = 299_792_458.0
+
+
+@dataclass(frozen=True, slots=True)
+class ViaOptions:
+    """How vias are modelled (see the module docstring). The defaults are
+    the barrel-only model with measured antipads."""
+    measure: bool = True
+    pads: bool = False
+    unused_pads: bool = True
+    backdrill_nets: tuple[str, ...] = ()
+    backdrill_stub_mm: float = 0.25
+
+    @classmethod
+    def from_settings(cls, s) -> ViaOptions:
+        """From :class:`fysa.sim.settings.SimSettings`."""
+        names = tuple(x.strip() for x in s.backdrill_nets.replace(";", ",").split(",")
+                      if x.strip())
+        return cls(measure=s.via_measured, pads=s.via_pads, unused_pads=s.via_unused_pads,
+                   backdrill_nets=names, backdrill_stub_mm=max(s.backdrill_stub_mm, 0.0))
+
+    def backdrilled(self, net: str) -> bool:
+        return any(fnmatch.fnmatchcase(net.upper(), pat.upper()) for pat in self.backdrill_nets)
 
 
 @dataclass
@@ -174,6 +219,41 @@ class BarrelPiece:
     z0: float
     dk: float
     stub: bool                 # ends open (past the last used layer)
+    #: The share of the via's pad capacitance counted with this piece (pF),
+    #: for its apparent impedance and delay. The circuit does not use it:
+    #: there the pads are lumped at their nodes (:attr:`NetGraph.pad_caps`).
+    pad_c_pf: float = 0.0
+
+    @property
+    def barrel_delay_s(self) -> float:
+        return self.length_mm * 1e-3 * math.sqrt(self.dk) / C0
+
+    @property
+    def _load(self) -> float:
+        """sqrt(1 + pad capacitance / the barrel's own)."""
+        own_pf = self.barrel_delay_s / self.z0 * 1e12
+        return math.sqrt(1.0 + self.pad_c_pf / own_pf) if own_pf > 0 else 1.0
+
+    @property
+    def z_apparent(self) -> float:
+        """The piece as one short line carrying its pads: sqrt(L / (C + C
+        pads)). Equal to ``z0`` with no pads."""
+        return self.z0 / self._load
+
+    @property
+    def delay_s(self) -> float:
+        """sqrt(L (C + C pads)): the barrel's delay with its pads' added."""
+        return self.barrel_delay_s * self._load
+
+
+@dataclass(frozen=True, slots=True)
+class PadCap:
+    """A via pad's capacitance to ground at node ``node``."""
+    node: str
+    net: str
+    layer_id: int
+    c_pf: float
+    via: int
 
 
 @dataclass
@@ -182,6 +262,7 @@ class NetGraph:
     coupled: list[CoupledPiece] = field(default_factory=list)
     bundles: list[BundlePiece] = field(default_factory=list)
     barrels: list[BarrelPiece] = field(default_factory=list)
+    pad_caps: list[PadCap] = field(default_factory=list)
     pins: dict[tuple[str, str], str] = field(default_factory=dict)
     pin_nets: dict[tuple[str, str], str] = field(default_factory=dict)
     node_xy: dict[str, tuple[float, float, int]] = field(default_factory=dict)
@@ -358,13 +439,18 @@ def via_antipad(board, v, net: str, span: Sequence[int], index: _CopperIndex | N
 
 def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 via_dk: float | None = None, agg_stretches: Sequence = (),
-                bundle: bool = False, measure_vias: bool = True) -> NetGraph:
+                bundle: bool = False, measure_vias: bool = True,
+                via_options: ViaOptions | None = None) -> NetGraph:
     """The graph of *nets* (their routed copper, pins and vias), with
     *stretches* (aggressor-victim coupled stretches between these nets)
     spliced in; with *bundle*, aggressors sharing the victim's stretch form
     multi-line sections, coupled to each other by *agg_stretches*. With
     *measure_vias* (and the board's copper attached) each via's antipad is
-    read from the copper; otherwise it is assumed."""
+    read from the copper; otherwise it is assumed. *via_options* sets the
+    whole via model (pads, back-drilling) and then stands in for
+    *measure_vias*."""
+    vo = via_options or ViaOptions(measure=measure_vias)
+    measure_vias = vo.measure
     nets = list(dict.fromkeys(nets))
     g = NetGraph(nets=tuple(nets))
     uf = _UF()
@@ -545,29 +631,96 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 uf.union(lab, g.pins[(des, p.designator)])
         if not used or not span:
             continue
-        # Barrel from top to bottom of its span; the used layers split it.
-        stops = [span[0], *[lid for lid in span if lid in used], span[-1]]
-        stops = list(dict.fromkeys(stops))
-        lab_of = {lid: used.get(lid, f"{net}|via{vi}|{lid}") for lid in stops}
-        for lid in stops:
-            g.node_xy[lab_of[lid]] = (v.center.x, v.center.y, lid)
         used_ids = [lid for lid in span if lid in used]
         antipad, ap_source, ret_mm = via_antipad(board, v, net, span, cu_index, ret_vias)
         z0 = 60.0 / math.sqrt(dk_default) * math.log(
             max(antipad, v.hole_diameter_mm + 0.05) / max(v.hole_diameter_mm, 0.05))
-        for a, b in zip(stops, stops[1:], strict=False):
-            ln = abs(z_of[b] - z_of[a])
-            stub = (a not in used and z_of[a] < z_of[used_ids[0]]) or (
-                b not in used and z_of[b] > z_of[used_ids[-1]])
-            g.barrels.append(BarrelPiece(lab_of[a], lab_of[b], net, ln, max(z0, 10.0),
-                                         dk_default, stub))
-        top_stub = z_of[used_ids[0]] - z_of[span[0]]
-        bot_stub = z_of[span[-1]] - z_of[used_ids[-1]]
+        # The barrel's ends: its span, less what back-drilling removes.
+        z_first, z_last = z_of[used_ids[0]], z_of[used_ids[-1]]
+        ends = [z_of[span[0]], z_of[span[-1]]]
+        full_stub = max(z_first - ends[0], ends[1] - z_last)
+        cut = ["", ""]
+        for side, lid, sign in ((0, getattr(v, "backdrill_top_layer", None), 1.0),
+                                (1, getattr(v, "backdrill_bottom_layer", None), -1.0)):
+            if lid is None or lid not in span:
+                continue
+            edge = z_first if side == 0 else z_last
+            if sign * (edge - z_of[lid]) <= 1e-9:
+                g.notes.append(f"{net}: the via at ({v.center.x:.2f}, {v.center.y:.2f}) is "
+                               "back-drilled through a layer the net uses there; that "
+                               "back-drill is ignored.")
+            elif sign * (z_of[lid] - ends[side]) > 1e-9:
+                ends[side], cut[side] = z_of[lid], BACKDRILL_FILE
+        if vo.backdrilled(net):
+            if z_first - ends[0] > vo.backdrill_stub_mm + 1e-9:
+                ends[0], cut[0] = z_first - vo.backdrill_stub_mm, BACKDRILL_SETTING
+            if ends[1] - z_last > vo.backdrill_stub_mm + 1e-9:
+                ends[1], cut[1] = z_last + vo.backdrill_stub_mm, BACKDRILL_SETTING
+        # Pads: on the layers the barrel still reaches, where the design has one.
+        pad_pf: dict[int, float] = {}
+        if vo.pads and cu_index is not None:
+            pad_pf = _via_pad_caps(board, v, net, span, used, ends, cut, z_of, dk_default,
+                                   cu_index, vo.unused_pads)
+        # Barrel from end to end; the used layers and the pads split it.
+        stops: list[tuple[float, str, int]] = []
+        for side in (0, 1):
+            if cut[side] and abs(ends[side] - (z_first, z_last)[side]) > 1e-9:
+                near = min(span, key=lambda k, z=ends[side]: abs(z_of[k] - z))
+                stops.append((ends[side], f"{net}|via{vi}|cut{side}", near))
+        for lid in span:
+            z = z_of[lid]
+            if z < ends[0] - 1e-9 or z > ends[1] + 1e-9:
+                continue
+            if lid not in used and any(cut[side] and abs(z - ends[side]) <= 1e-9
+                                       for side in (0, 1)):
+                continue                                   # drilled away
+            if lid in used or lid in pad_pf or lid in (span[0], span[-1]):
+                stops.append((z, used.get(lid, f"{net}|via{vi}|{lid}"), lid))
+        stops.sort(key=lambda t: t[0])
+        for _z, lab, lid in stops:
+            g.node_xy[lab] = (v.center.x, v.center.y, lid)
+        # (from, to, length, stub) of each piece, and its share of the pads.
+        pieces: list[tuple[str, str, float, bool]] = [
+            (la, lb, zb - za, zb <= z_first + 1e-9 or za >= z_last - 1e-9)
+            for (za, la, _a), (zb, lb, _b) in zip(stops, stops[1:], strict=False)]
+        share = [0.0] * len(pieces)
+        for z, lab, lid in stops:
+            c_pf = pad_pf.get(lid, 0.0) if abs(z - z_of[lid]) <= 1e-9 else 0.0
+            if c_pf <= 0:
+                continue
+            g.pad_caps.append(PadCap(lab, net, lid, c_pf, vi))
+            # Its share goes to the pieces that carry the signal past it,
+            # else (on a stub) to the stub's.
+            touch = [i for i, p in enumerate(pieces) if lab in (p[0], p[1])]
+            carry = [i for i in touch if not pieces[i][3]] or touch
+            for i in carry:
+                share[i] += c_pf / len(carry)
+        for (la, lb, ln, stub), c_pf in zip(pieces, share, strict=True):
+            g.barrels.append(BarrelPiece(la, lb, net, ln, max(z0, 10.0), dk_default, stub,
+                                         c_pf))
+        # Each stub's first resonance, with the pads on it.
+        f_res = None
+        for outward in ([t for t in reversed(stops) if t[0] <= z_first + 1e-9],
+                        [t for t in stops if t[0] >= z_last - 1e-9]):
+            secs = [(abs(b[0] - a[0]) * 1e-3 * math.sqrt(dk_default) / C0, max(z0, 10.0),
+                     (pad_pf.get(b[2], 0.0) if abs(b[0] - z_of[b[2]]) <= 1e-9 else 0.0))
+                    for a, b in zip(outward, outward[1:], strict=False)]
+            f = stub_resonance_hz(secs)
+            if f is not None and (f_res is None or f < f_res):
+                f_res = f
+        through = [p for p in g.barrels[-len(pieces):] if not p.stub] if pieces else []
+        l_h = sum(p.z0 * p.barrel_delay_s for p in through)
+        c_f = sum(p.barrel_delay_s / p.z0 + p.pad_c_pf * 1e-12 for p in through)
         g.vias.append({"index": vi, "net": net, "x": v.center.x, "y": v.center.y,
                        "layers": used_ids, "span": (span[0], span[-1]),
-                       "stub_mm": max(top_stub, bot_stub), "z0": z0, "dk": dk_default,
+                       "stub_mm": max(z_first - ends[0], ends[1] - z_last), "z0": z0,
+                       "dk": dk_default,
                        "drill_mm": v.hole_diameter_mm, "antipad_mm": antipad,
-                       "antipad_source": ap_source, "return_via_mm": ret_mm})
+                       "antipad_source": ap_source, "return_via_mm": ret_mm,
+                       "stub_full_mm": full_stub, "backdrill": (cut[0], cut[1]),
+                       "stub_res_hz": f_res,
+                       "pads": sorted(pad_pf.items()), "pad_c_pf": sum(pad_pf.values()),
+                       "z0_pads": math.sqrt(l_h / c_f) if c_f > 0 and l_h > 0 else z0})
 
     # --- pieces ---------------------------------------------------------------------
     def node_at(r: _Run, s: float) -> str:
@@ -703,14 +856,112 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
     g.bundles = [BundlePiece(tuple(c(x) for x in p.near), tuple(c(x) for x in p.far), p.nets,
                              p.layers, p.widths_mm, p.length_mm, p.k_l, p.k_c)
                  for p in g.bundles]
-    g.barrels = [BarrelPiece(c(p.a), c(p.b), p.net, p.length_mm, p.z0, p.dk, p.stub)
+    g.barrels = [BarrelPiece(c(p.a), c(p.b), p.net, p.length_mm, p.z0, p.dk, p.stub,
+                             p.pad_c_pf)
                  for p in g.barrels if c(p.a) != c(p.b)]
+    g.pad_caps = [PadCap(c(p.node), p.net, p.layer_id, p.c_pf, p.via) for p in g.pad_caps]
     g.pins = {k: c(v) for k, v in g.pins.items()}
     xy: dict[str, tuple[float, float, int]] = {}
     for lab, v in g.node_xy.items():
         xy.setdefault(c(lab), v)
     g.node_xy = xy
     return g
+
+
+def stub_resonance_hz(sections: Sequence[tuple[float, float, float]]) -> float | None:
+    """The first series resonance (Hz) of an open stub: where its input
+    impedance is zero and it shorts the line it hangs from. *sections* run
+    from the junction outwards, each ``(delay s, Z0 ohm, capacitance pF at
+    its far end)``; ``None`` with no length.
+
+    One section with no capacitance is the quarter-wave stub, f = 1 / (4
+    delay) = c / (4 L sqrt(Dk)). A capacitance C on the open end lowers it
+    to the first root of ``cot(2 pi f delay) = 2 pi f C Z0`` (the input
+    admittance of a line, e.g. D. M. Pozar, *Microwave Engineering*, 4th
+    ed., Wiley 2012, eq. 2.44, with a capacitor as the load). The general
+    case is that formula applied section by section, from the open end in:
+    the susceptance is kept as a ratio N / D, and the resonance is the
+    first zero of D at the junction."""
+    secs = [x for x in sections if x[0] > 0]
+    if not secs:
+        return None
+
+    def denom(f: float) -> float:
+        w = 2.0 * math.pi * f
+        n, d = 0.0, 1.0
+        for delay, z0, c_pf in reversed(secs):
+            n += w * c_pf * 1e-12 * d                     # the pad on the far end
+            y0, th = 1.0 / z0, w * delay
+            n, d = y0 * (n * math.cos(th) + y0 * d * math.sin(th)), \
+                y0 * d * math.cos(th) - n * math.sin(th)
+        return d
+
+    f_hi = 1.0 / (4.0 * sum(x[0] for x in secs))          # no capacitance: the upper bound
+    if denom(f_hi) > 0:                                   # only rounding can do this
+        return f_hi
+    from scipy.optimize import brentq
+    lo, steps = 0.0, 400
+    for i in range(1, steps + 1):
+        f = f_hi * i / steps
+        if denom(f) <= 0:
+            return float(brentq(denom, lo, f))
+        lo = f
+    return f_hi
+
+
+def _via_pad_caps(board, v, net: str, span: Sequence[int], used: dict[int, str],
+                  ends: Sequence[float], cut: Sequence[str], z_of: dict[int, float],
+                  dk: float, index: _CopperIndex, unused_pads: bool) -> dict[int, float]:
+    """``{layer id: pF}`` of the pads of via *v* (see the module docstring
+    and :mod:`fysa.sim.viapad`)."""
+    from fysa.sim.viapad import PLANE_REACH_MM, PadGeometry, pad_capacitance_pf
+    st = board.stackup
+    order = sorted(z_of, key=lambda k: z_of[k])
+    thick = {c.layer_id: c.thickness_mm for c in st.copper}
+    refs = _reference_nets(board, {net})
+    x, y = v.center.x, v.center.y
+    a = v.hole_diameter_mm / 2
+    clear = {lid: index.clearance(lid, x, y, refs, ANTIPAD_SEARCH_MM) for lid in order}
+    face_top = z_of[order[0]] + thick[order[0]] / 2      # the dielectric's two faces
+    face_bot = z_of[order[-1]] - thick[order[-1]] / 2
+    gone = set(getattr(v, "unconnected_layer_ids", ()) or ())
+
+    def plane(lid: int, step: int) -> tuple[float, float] | None:
+        i = order.index(lid) + step
+        while 0 <= i < len(order):
+            other = order[i]
+            dz = abs(z_of[other] - z_of[lid])
+            if dz > PLANE_REACH_MM:
+                return None
+            c = clear[other]
+            through = ends[0] - 1e-9 <= z_of[other] <= ends[1] + 1e-9
+            # Reference copper touching the barrel where it passes is not a plane.
+            if c is not None and not (through and c <= a + 0.02):
+                return max(dz - thick[other] / 2, 0.0), 2.0 * c
+            i += step
+        return None
+
+    out: dict[int, float] = {}
+    for lid in span:
+        z = z_of[lid]
+        if z < ends[0] - 1e-9 or z > ends[1] + 1e-9:
+            continue
+        if lid not in used:
+            if any(cut[side] and abs(z - ends[side]) <= 1e-9 for side in (0, 1)):
+                continue                                   # drilled away
+            if lid in gone or (not unused_pads and lid not in (span[0], span[-1])):
+                continue
+        c_own = clear[lid]
+        geom = PadGeometry(
+            drill_mm=v.hole_diameter_mm, pad_mm=v.diameter_mm, thickness_mm=thick[lid], dk=dk,
+            barrel_up=z > ends[0] + 1e-9, barrel_down=z < ends[1] - 1e-9,
+            plane_above=plane(lid, -1), plane_below=plane(lid, 1),
+            coplanar_mm=2.0 * c_own if c_own is not None and c_own > v.diameter_mm / 2 else None,
+            face_above_mm=z - face_top, face_below_mm=face_bot - z)
+        c_pf = pad_capacitance_pf(geom)
+        if c_pf > 0:
+            out[lid] = c_pf
+    return out
 
 
 def _between(lid: int, v, z_of: dict[int, float]) -> bool:

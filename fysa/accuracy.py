@@ -29,7 +29,11 @@ THICK_RATIO = 0.02
 #: Extra spread when a dielectric's Dk is a default: Z0 goes as 1/sqrt(Dk),
 #: and FR-4 grades span about 3.8 to 4.8 around the 4.5 default.
 ASSUMED_DK_PCT = 5.0
-#: A via's impedance is a reduced model, not a field solve.
+#: A via's impedance is a reduced model, not a field solve: a coaxial
+#: barrel, with the pads' capacitance added when *Via pad capacitance* is
+#: on. The figure is the order of a coaxial model's spread against 3D
+#: results in published comparisons, not one FYSA has measured, and the pad
+#: model does not narrow it (docs/validation.md, "Via pads").
 VIA_PCT = 25.0
 
 

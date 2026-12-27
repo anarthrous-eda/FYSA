@@ -539,6 +539,37 @@ def _via_tented(via: SNode, board: tuple[bool, bool], side: int) -> bool:
     return own if own is not None else board[side]
 
 
+def via_backdrill(via: SNode) -> tuple[int | None, int | None]:
+    """FYSA: ``(top, bottom)`` must-cut layer ids of a via's back-drills,
+    ``None`` for a side that is not drilled.
+
+    KiCad 10 (board file version 20251101, "Backdrill and tertiary drill
+    support") writes ``(backdrill (size S) (layers "START" "END"))`` and,
+    for a second drill from the other side, ``(tertiary_drill (size S)
+    (layers "START" "END"))`` inside ``(via ...)``. START is the outer layer
+    the drill enters from and END its "must-cut" layer: copper is removed
+    on every layer from START to END inclusive (KiCad source,
+    ``pcb_io_kicad_sexpr.cpp`` and ``PADSTACK::MachiningKnockout``). A drill
+    with no size or no END does not exist, as KiCad reads it."""
+    top = bottom = None
+    for tag in ("backdrill", "tertiary_drill"):
+        n = via.node(tag)
+        if n is None or n.f("size") <= 0:
+            continue
+        layers = n.node("layers")
+        names = layers.atoms if layers is not None else []
+        if len(names) < 2:
+            continue
+        start, end = (kicad_layer_to_fypa_id(x) for x in names[:2])
+        if start is None or end is None:
+            continue
+        if start == LAYER_ID_TOP:
+            top = end
+        elif start == LAYER_ID_BOTTOM:
+            bottom = end
+    return top, bottom
+
+
 # How a via treats copper layers it doesn't connect to (KiCad's padstack
 # "unconnected layer mode").
 VIA_KEEP_ALL = "keep_all"
@@ -1725,6 +1756,7 @@ def extract_kicad_project(
         lnames = layers.atoms if layers else []
         ls = kicad_layer_to_fypa_id(lnames[0]) if lnames else LAYER_ID_TOP
         le = kicad_layer_to_fypa_id(lnames[-1]) if lnames else LAYER_ID_BOTTOM
+        bd_top, bd_bottom = via_backdrill(via)
         vias.append(RawVia(
             center=_xy(via.node("at")),
             diameter_mm=via.f("size"),
@@ -1736,6 +1768,8 @@ def extract_kicad_project(
             mask_open_top=not _via_tented(via, board_tent, 0),
             mask_open_bottom=not _via_tented(via, board_tent, 1),
             mask_expansion_mm=float(mask_margin),
+            backdrill_top_layer=bd_top,
+            backdrill_bottom_layer=bd_bottom,
         ))
         via_modes.append(via_layer_mode(via))
 

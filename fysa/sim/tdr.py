@@ -190,8 +190,8 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
     for p in g.barrels:
         if p.net != leg or p.stub:
             continue
-        link(p.a, p.b, p.length_mm * 1e-3 * math.sqrt(p.dk) / C0,
-             (VIA, "via", None, 0.0, p.length_mm, p.z0, None, ()))
+        # With via pads modelled: the barrel as one short line carrying them.
+        link(p.a, p.b, p.delay_s, (VIA, "via", None, 0.0, p.length_mm, p.z_apparent, None, ()))
     return adj
 
 

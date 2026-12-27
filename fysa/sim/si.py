@@ -48,7 +48,7 @@ from fysa.sim import eye as eyemod
 from fysa.sim import waveform as wf
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet, part_kind
 from fysa.sim.netcircuit import NetCircuit, active_pins, build_net_circuit
-from fysa.sim.netgraph import NetGraph
+from fysa.sim.netgraph import NetGraph, ViaOptions
 from fysa.sim.settings import SimSettings
 from fysa.solver2d.board_xsec import trace_impedance
 
@@ -139,6 +139,10 @@ class ViaStub:
     stub_mm: float
     f_res_hz: float
     flagged: bool
+    #: "" (not back-drilled), "file" (the design records it) or "setting"
+    #: (the Back-drilled nets setting); ``full_stub_mm`` is the stub before.
+    backdrill: str = ""
+    full_stub_mm: float = 0.0
 
 
 @dataclass
@@ -175,7 +179,7 @@ def _piece_delays(board, g: NetGraph) -> dict[str, list[tuple[str, float]]]:
         for i in range(len(b.nets)):
             link(b.near[i], b.far[i], b.length_mm * d_per_mm(b.layers[i], b.widths_mm[i]))
     for p in g.barrels:
-        link(p.a, p.b, p.length_mm * 1e-3 * math.sqrt(p.dk) / C0)
+        link(p.a, p.b, p.delay_s)              # with its pads' capacitance, if modelled
     return adj
 
 
@@ -454,9 +458,13 @@ def via_stubs(g: NetGraph, s: SimSettings, rise_s: float) -> list[ViaStub]:
     for v in g.vias:
         if v["stub_mm"] <= 0.01:
             continue
-        f_res = C0 / (4 * v["stub_mm"] * 1e-3 * math.sqrt(v["dk"]))
+        # Quarter-wave, c / (4 L sqrt(Dk)); lower where the stub carries pads.
+        f_res = v.get("stub_res_hz") or C0 / (4 * v["stub_mm"] * 1e-3 * math.sqrt(v["dk"]))
         out.append(ViaStub(v["net"], v["x"], v["y"], v["stub_mm"], f_res,
-                           f_res < s.via_stub_factor * knee))
+                           f_res < s.via_stub_factor * knee,
+                           backdrill=", ".join(dict.fromkeys(x for x in v.get(
+                               "backdrill", ()) if x)),
+                           full_stub_mm=v.get("stub_full_mm", v["stub_mm"])))
     return out
 
 
@@ -499,7 +507,7 @@ def run_si(board, project, xnets, names: Sequence[str], *,
     # Stubs.
     from fysa.sim.netgraph import build_graph
     for n in results:
-        g = build_graph(board, _xnet(xnets, n).nets)
+        g = build_graph(board, _xnet(xnets, n).nets, via_options=ViaOptions.from_settings(s))
         stubs += via_stubs(g, s, s.rise_s)
     buses = [bus_timing(board, xnets, k, v, results, s)
              for k, v in group_buses(board, xnets, list(results)).items()]

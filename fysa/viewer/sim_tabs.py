@@ -500,7 +500,7 @@ SI_COLUMNS = ["Net", "Driver", "Z0 (Ω)", "Length (mm)", "Delay (ps)", "Overshoo
               "Overshoot with R (%)", "Eye height (V)", "Accurate eye height (V)"]
 SI_NUMERIC = (2, 3, 4, 5, 7, 9, 10, 11, 12)
 BUS_COLUMNS = ["Bus", "Nets", "Skew (ps)", "Round-trip margin (ns)", "Detail"]
-STUB_COLUMNS = ["Net", "X (mm)", "Y (mm)", "Stub (mm)", "Resonance (GHz)"]
+STUB_COLUMNS = ["Net", "X (mm)", "Y (mm)", "Stub (mm)", "Resonance (GHz)", "Back-drilled"]
 
 
 class SITab(_SimTab):
@@ -687,7 +687,8 @@ class SITab(_SimTab):
         for i, v in enumerate(res.stubs):
             rows.append([_item(v.net, flag=v.flagged), _item(f"{v.x:.2f}", v.x),
                          _item(f"{v.y:.2f}", v.y), _item(f"{v.stub_mm:.2f}", v.stub_mm),
-                         _item(f"{v.f_res_hz / 1e9:.1f}", v.f_res_hz / 1e9)])
+                         _item(f"{v.f_res_hz / 1e9:.1f}", v.f_res_hz / 1e9),
+                         _item(v.backdrill)])
             keys.append(str(i))
         self.stubs.fill(rows, keys)
         flagged = sum(r.needs_attention for r in res.nets)

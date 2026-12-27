@@ -44,7 +44,15 @@ from fysa.prelayout.topology import Topology, auto_layout
 from fysa.sim.circuit import coupled_lc, coupled_lc_n
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet, part_kind
 from fysa.sim.netcircuit import _far_plane_m, _layer_loss_params, active_pins
-from fysa.sim.netgraph import BarrelPiece, BundlePiece, CoupledPiece, LinePiece, build_graph
+from fysa.sim.netgraph import (
+    BarrelPiece,
+    BundlePiece,
+    CoupledPiece,
+    LinePiece,
+    PadCap,
+    ViaOptions,
+    build_graph,
+)
 from fysa.sim.settings import SimSettings
 from fysa.solver2d.board_xsec import trace_impedance
 from fysa.xnets import build_extended_nets, part_value, two_terminal_elements
@@ -67,6 +75,7 @@ class _Builder:
         self.node_pins: dict[str, list[str]] = defaultdict(list)
         self.notes: list[str] = []
         self._supplies: dict[str, str | None] = {}
+        self._gnd: str | None = None
 
     def unique(self, base: str) -> str:
         bid = _ident(base)
@@ -114,6 +123,21 @@ class _Builder:
                                                                      else "VIA"))
         self.attach(p.a, f"{b.id}.a")
         self.attach(p.b, f"{b.id}.b")
+
+    def ground(self) -> str:
+        """The topology's ground block (made when first needed)."""
+        if self._gnd is None:
+            self._gnd = self.topo.add_block("ground", block_id="GND").id
+        return self._gnd
+
+    def add_pad_cap(self, pc: PadCap) -> None:
+        """A via pad's capacitance, as a capacitor to ground at its layer of
+        the barrel."""
+        b = self.topo.add_block("capacitor", params={
+            "c_pf": round(pc.c_pf, 5), "esr_ohm": 0.0, "esl_nh": 0.0},
+            block_id=self.unique("C_VIA_PAD"))
+        self.attach(pc.node, f"{b.id}.a")
+        self.topo.connect(f"{b.id}.b", f"{self.ground()}.g")
 
     def add_coupled(self, p: CoupledPiece) -> None:
         st = self.board.stackup
@@ -233,7 +257,6 @@ class _Builder:
         """The parts on *nets*. *supplies*: a resistor to a supply goes to
         that supply's voltage, not to (AC) ground."""
         done: set[str] = set()
-        gnd_id: str | None = None
         for comp in self.board.components:
             if not comp.fitted or comp.designator in done:
                 continue
@@ -279,9 +302,7 @@ class _Builder:
                     elif rail is not None:
                         self.topo.connect(f"{b.id}.{pin}", f"{rail}.out")
                     elif kind == "gnd":
-                        if gnd_id is None:
-                            gnd_id = self.topo.add_block("ground", block_id="GND").id
-                        self.topo.connect(f"{b.id}.{pin}", f"{gnd_id}.g")
+                        self.topo.connect(f"{b.id}.{pin}", f"{self.ground()}.g")
                 done.add(comp.designator)
 
     @staticmethod
@@ -362,7 +383,8 @@ def net_topology(board, project, net: str, *, settings: SimSettings | None = Non
             signals.append((ax, adrv, "other"))
     nets = [n for sx, _d, _k in signals for n in sx.nets]
     stretches = [st for p in pairs for st in p.stretches]
-    g = build_graph(board, nets, stretches, agg_stretches=between, bundle=len(pairs) > 1)
+    g = build_graph(board, nets, stretches, agg_stretches=between, bundle=len(pairs) > 1,
+                    via_options=ViaOptions.from_settings(s))
     bld = _Builder(board, project, s, mset)
     bld.topo.name = f"{x.name} from {board.path.name}"
     bld.topo.notes = (f"Sent from board mode: {board.path.name}, signal {x.name} "
@@ -414,7 +436,8 @@ def topology_from_pair(board, project, positive: str, negative: str, *,
     tx, rx = _ends(board, project, [positive, negative], mset)
     if len(tx) != 2 or len(rx) != 2:
         raise ValueError(f"{positive} / {negative}: no driver and receiver on both legs")
-    g = build_graph(board, [positive, negative], pair_stretches(board, positive, negative))
+    g = build_graph(board, [positive, negative], pair_stretches(board, positive, negative),
+                    via_options=ViaOptions.from_settings(s))
     bld = _Builder(board, project, s, mset)
     bld.topo.name = f"{positive}/{negative} from {board.path.name}"
     bld.topo.notes = f"Sent from board mode: {board.path.name}, pair {positive} / {negative}."
@@ -463,6 +486,8 @@ def _build_pieces(bld: _Builder, g) -> None:
         bld.add_line(p)
     for p in g.barrels:
         bld.add_barrel(p)
+    for pc in g.pad_caps:
+        bld.add_pad_cap(pc)
     for p in g.coupled:
         bld.add_coupled(p)
     for p in g.bundles:

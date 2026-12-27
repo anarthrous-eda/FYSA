@@ -175,6 +175,14 @@ class RawVia:
     mask_open_top: bool = False
     mask_open_bottom: bool = False
     mask_expansion_mm: float = 0.0
+    # FYSA: back-drilling. The layer id of the last copper layer a back-drill
+    # from the top (bottom) side cuts through, its "must-cut" layer: the
+    # barrel and its pads are gone from that side's outer layer to this one.
+    # ``None``: not drilled from that side. Read from KiCad 10 boards
+    # (:func:`fysa.importers.kicad.extract.via_backdrill`); the Altium and
+    # Allegro readers leave it empty.
+    backdrill_top_layer: int | None = None
+    backdrill_bottom_layer: int | None = None
 
 
 def via_connected_layers(v, span) -> list[int]:

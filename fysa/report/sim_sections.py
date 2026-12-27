@@ -102,7 +102,9 @@ def si_sections(si) -> tuple[list[SimSection], list[Finding]]:
         statuses=bstat)
     srows, sstat = [], []
     for v in [x for x in si.stubs if x.flagged][:MAX_ROWS]:
-        srows.append([v.net, f"{v.x:.2f}, {v.y:.2f}", f"{v.stub_mm:.2f} mm",
+        srows.append([v.net, f"{v.x:.2f}, {v.y:.2f}",
+                      f"{v.stub_mm:.2f} mm" + (f" (back-drilled, {v.backdrill})"
+                                               if v.backdrill else ""),
                       eng(v.f_res_hz, "Hz")])
         sstat.append(WARN)
     stubs = SimSection(
