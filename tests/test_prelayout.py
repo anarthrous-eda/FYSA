@@ -343,6 +343,32 @@ def test_lossless_part_passes_dc(synth, engine, middle, ibis):
         assert np.median(near[part]) == pytest.approx(np.median(far[part]), abs=0.01)
 
 
+@pytest.mark.parametrize(("kind", "params"), [
+    ("tline", {"length_mm": 0.4}), ("tline", {"length_mm": 1.6}), ("tline", {"length_mm": 10}),
+    ("tline", {"length_mm": 100}), ("inductor", {"l_nh": 0.3, "r_ohm": 0.0}),
+    ("via", {"stub_b_mm": 1.0})])
+def test_accurate_settles_to_the_dc_level(synth, kind, params):
+    """However short the part, and at the default time step: a part shorter
+    than a sample used to leave the load up to 27 mV off."""
+    def run(per_edge: int):
+        t = Topology.from_dict({
+            "settings": {"stimulus": {"kind": "step", "window_ns": 40},
+                         "samples_per_edge": per_edge},
+            "blocks": [{"id": "U1", "type": "driver", "params": _ibis(synth, "drv", invert=True)},
+                       {"id": "X", "type": kind, "params": params},
+                       {"id": "RT", "type": "termination", "params": {"r_ohm": 50}}],
+            "wires": [["U1.out", "X.a"], ["X.b", "RT.a"]]})
+        c = simulate(t, engine="accurate").cases[0]
+        assert not c.error
+        return c.t, c.probes
+    t, p = run(12)
+    tf, pf = run(96)
+    low = slice(len(t) * 2 // 5, len(t) // 2)
+    for pin in ("U1.out", "RT.a"):
+        assert np.max(np.abs(p[pin].v[low])) < 1e-4
+        assert np.max(np.abs(p[pin].v - np.interp(t, tf, pf[pin].v))) < 3e-3
+
+
 @pytest.mark.parametrize("engine", ["live", "accurate"])
 @pytest.mark.parametrize("line", [
     {}, {"length_mm": 1.0}, {"length_mm": 37.0}, {"n_lines": 4}, {"loss_db_per_mm": 0.01}])
