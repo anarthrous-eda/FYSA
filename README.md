@@ -53,6 +53,8 @@ and whether your fast signals arrive cleanly and on time.
   PRBS eyes, with transmit FFE and receive CTLE; a pass / warning / fail
   **verdict** against an interface profile (USB, PCIe, DDR, HDMI, LVDS, MIPI
   and others, as guide values); Touchstone S-parameter export.
+- **Eye masks** on every eye: built-in (USB 2.0, PCIe 1.x, QSGMII, HDMI 1.3) or
+  typed in, with the margin in %, mV and UI.
 - A design report (HTML or PDF), usable in CI.
 
 **Finding your way**
@@ -211,7 +213,8 @@ with `python FYSA.py gui --whatif multidrop` or `FYSA-WhatIf.cmd` on Windows.
    allowance flags any violation. Select a stackup line for its computed
    impedance and delay, plus per-unit-length C and L for a single trace.
    *Table* shows receiver verdicts and margins. Click a row to select
-   the run. *Eye* shows one receiver at a time. Use *File > Export Report*
+   the run. *Eye* shows one receiver at a time, against an eye mask if you
+   pick one. Use *File > Export Report*
    (Ctrl+P) to save the schematic, setup, table, waveforms and eyes as PDF or
    HTML.
 5. **Compare.** Pin a completed simulation as A. Edit the design and compare
@@ -314,6 +317,18 @@ impedance outside its window) or fail.
 > The profiles are in
 > [`fysa/data/profiles.json`](fysa/data/profiles.json); add your own in
 > `~/.fysa/profiles.json`.
+
+## Eye masks
+
+Pick a mask above any eye, or type one in under *Mask settings*. FYSA tests
+every simulated bit and gives the margin: how far the shape can grow before a
+bit touches it, and the smallest distance in mV and UI. A built-in mask
+belongs to one test point and bit rate; on any other eye it is drawn dashed
+and not judged. `python FYSA.py whatif masks` lists them with their sources.
+
+> **Clearing a mask is not a compliance result.** The eyes have no random
+> jitter or noise. The masks and where each figure was read are in
+> [docs/validation.md](docs/validation.md#eye-masks-fysasimeye_maskpy).
 
 ## Setting up signals by rule
 
@@ -459,6 +474,8 @@ python FYSA.py coupling  YourBoard.PrjPcb            # coupling scan and return 
 python FYSA.py noise     YourBoard.PrjPcb            # crosstalk + supply noise per victim; --pdn FILE
 python FYSA.py si        YourBoard.PrjPcb            # reflections, termination, timing, via stubs
 python FYSA.py channel   YourBoard.PrjPcb            # differential pairs and channel eyes
+python FYSA.py channel   YourBoard.PrjPcb --set eye_mask=usb2_hs_rx --set mask_point=rx_connector
+python FYSA.py whatif    run LINK.whatif --mask custom --mask-set mask_inner_v=0.1   # an eye mask
 python FYSA.py sparams   YourBoard.PrjPcb out.s2p --net N --port U1.1 --port U2.1
 python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels
 ```

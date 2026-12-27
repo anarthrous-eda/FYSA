@@ -510,6 +510,8 @@ class Sweep:
         return self.target.split(".", 1)[1] if "." in self.target else ""
 
 
+#: A file may also hold ``eye_mask`` (fysa.sim.eye_mask.MaskChoice.to_dict): the
+#: mask its eyes are held to. Without it there is none.
 DEFAULT_SETTINGS: dict[str, Any] = {
     "corner": "typ",              # typ | min | max | all
     "engine": "live",             # live | accurate

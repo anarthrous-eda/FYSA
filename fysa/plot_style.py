@@ -117,6 +117,34 @@ def draw_eye(ax, eye, thresholds=()):
     return image, levels
 
 
+#: A mask's outline by its result (fysa.sim.eye_mask); dashed when not judged.
+MASK_COLOURS = {"PASS": "#58d68d", "WARN": "#f5b041", "FAIL": "#ff5a4f"}
+
+
+def draw_mask(ax, result) -> list:
+    """The mask of *result* (:class:`fysa.sim.eye_mask.MaskResult`) over an eye:
+    its shape, its outer limits, and a cross where a bit comes nearest or gets
+    furthest in. The view grows to show the limits."""
+    from matplotlib.patches import Polygon
+    colour = MASK_COLOURS.get(result.status, "#ffffff")
+    style = "-" if result.judged else "--"
+    shape = Polygon(result.polygon(), closed=True, facecolor=(1.0, 0.85, 0.3, 0.32),
+                    edgecolor=colour, lw=1.4, ls=style, zorder=4)
+    ax.add_patch(shape)
+    artists: list = [shape]
+    levels = result.outer_levels()
+    artists += [ax.axhline(y, color=colour, lw=1.4, ls=style, zorder=4) for y in levels]
+    lo, hi = ax.get_ylim()
+    if levels:
+        room = 0.05 * (max(hi, *levels) - min(lo, *levels))
+        ax.set_ylim(min(lo, min(levels) - room), max(hi, max(levels) + room))
+    if result.judged:
+        x = result.x0_ui + result.at_ui - 0.5
+        artists += ax.plot([x], [result.at_v], ls="", marker="x", ms=7, mew=1.6, color=colour,
+                           zorder=5)
+    return artists
+
+
 def print_style(ax, *, eye: bool = False) -> None:
     """Keep identities outside the data, including when the plot is printed."""
     style_axes(ax, LIGHT, image=eye)

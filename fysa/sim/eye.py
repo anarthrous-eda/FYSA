@@ -296,7 +296,7 @@ def _crossing_centre(wave: np.ndarray, spu: int, start: int, thr: float) -> floa
 
 def eye_diagram(wave: np.ndarray, samples_per_ui: int, *, skip_ui: int = 16,
                 ui_span: int = 2, n_v_bins: int = 320, max_traces: int = 200,
-                centre: bool = True) -> EyeData:
+                centre: bool = True, periodic: bool = False) -> EyeData:
     """Fold *wave* into ``ui_span``-UI traces (one per UI) and draw their
     density as lines (:func:`_line_density`), ``EYE_COLS_PER_UI`` columns a
     UI, aligned with the traces' own sample times.
@@ -308,10 +308,16 @@ def eye_diagram(wave: np.ndarray, samples_per_ui: int, *, skip_ui: int = 16,
     left over; the density covers 0 to *ui_span* UI exactly.
     The fold starts at least 4 UI after the signal first arrives, so the
     quiet lead-in of a long channel (its flight time) is not drawn as a flat
-    trace through the eye.
+    trace through the eye. *periodic*: the wave is whole periods of a repeating
+    one, so it is carried on past its end and every bit of it is folded once.
     """
     w = np.asarray(wave, dtype=float)
     spu = samples_per_ui
+    n_period = len(w) // spu
+    if periodic and n_period:
+        # The skip, the shift to the middle and the span itself, all before
+        # and after one more period.
+        w = np.tile(w, 2 + (max(skip_ui, 4) + ui_span + 4) // n_period)
     n_t = ui_span * spu + 1          # both ends: the span is a full ui_span UI
     dev = np.abs(w - w[0])
     if dev.size and dev.max() > 0:
@@ -333,6 +339,8 @@ def eye_diagram(wave: np.ndarray, samples_per_ui: int, *, skip_ui: int = 16,
     n_tr = (len(w) - start - n_t - 1) // spu + 1
     if n_tr < 1:
         raise ValueError("waveform too short for the requested skip and span")
+    if periodic:
+        n_tr = min(n_tr, n_period)
     idx = start + np.arange(n_tr)[:, None] * spu + np.arange(-1, n_t + 1)[None, :]
     folds = w[idx]
     traces = folds[:, 1:-1]

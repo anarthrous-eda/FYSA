@@ -46,6 +46,7 @@ from fysa.prelayout.run import Case, CaseResult, Probe, RunResult
 from fysa.viewer import prefs
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import themed_style
+from fysa.viewer.mask_bar import MaskBar
 from fysa.viewer.plain_text import plain
 from fysa.viewer.plot_controls import swatch
 from fysa.viewer.plot_data import Trace, quantity
@@ -360,7 +361,10 @@ class ResultsPanel(QWidget):
         self.eye_case = QComboBox()
         self.eye_case.currentIndexChanged.connect(lambda _i: self.draw_eye())
         row.addWidget(self.eye_case, 1)
+        self.mask_bar = MaskBar(auto=False, inline=True)
+        row.addWidget(self.mask_bar, 1)
         v.addLayout(row)
+        v.addWidget(self.mask_bar.verdict)
         self.eye_plot = PlotCanvas(whatif=True)
         v.addWidget(self.eye_plot, 1)
         return w
@@ -412,6 +416,7 @@ class ResultsPanel(QWidget):
         self._sync_browser()
         self.wave_plot.clear(message)
         self.eye_plot.clear(message)
+        self.mask_bar.show_result(None)
         with QSignalBlocker(self.table):
             self.table.setRowCount(0)
             self.table.setColumnCount(0)
@@ -602,6 +607,7 @@ class ResultsPanel(QWidget):
     def draw_eye(self) -> None:
         res = self.result
         self.eye_plot.clear()
+        self.mask_bar.show_result(None)
         if res is None:
             return
         if res.kind == "step":
@@ -617,21 +623,32 @@ class ResultsPanel(QWidget):
         if pr is None or cr.error or cr.spu < 2:
             self.eye_plot.clear(cr.error or "no waveform for this receiver")
             return
-        from fysa.sim.eye import eye_diagram
+        from fysa.prelayout.run import eye_of
         try:
-            skip = 0 if res.engine == "live" else min(16, len(pr.v) // cr.spu // 4)
-            ed = eye_diagram(pr.v, cr.spu, skip_ui=skip, ui_span=2, max_traces=400)
+            ed = eye_of(res, cr, rx, max_traces=400)
         except ValueError as e:
             self.eye_plot.clear(str(e))
             return
+        assert ed is not None
         thresholds = self.thresholds.get(rx)
         m = next((m for m in cr.metrics if m.probe == rx), None)
         metrics = []
         if m is not None:
             metrics = [f"Height {quantity(m.eye_height_v, 'V')}",
                        f"Width {quantity(m.eye_width_ui, 'UI')}"]
+        mask = m.mask if m is not None else None
+        if mask is not None:
+            metrics.append(f"Mask {mask.margin_text}")
+        self.mask_bar.show_result(mask)
         self.eye_plot.set_eye(f"{rx} · {cr.case.label}", ed, differential=pr.diff,
-                               thresholds=thresholds[:2] if thresholds else (), metrics=metrics)
+                               thresholds=thresholds[:2] if thresholds else (), metrics=metrics,
+                              mask=mask)
+
+    def masks_changed(self) -> None:
+        """The eyes were held to another mask."""
+        if self.result is not None:
+            self._fill_table()
+            self.draw_eye()
 
     # --- results table ---------------------------------------------------------
 

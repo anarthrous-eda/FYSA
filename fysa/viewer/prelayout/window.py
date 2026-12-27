@@ -56,7 +56,15 @@ from PySide6.QtWidgets import (
 
 from fysa.viewer.title_bar import TitledWindow
 from fysa.prelayout.report import block_summary
-from fysa.prelayout.run import Cancelled, Case, CaseResult, RunResult, apply_case, simulate
+from fysa.prelayout.run import (
+    Cancelled,
+    Case,
+    CaseResult,
+    RunResult,
+    apply_case,
+    judge_masks,
+    simulate,
+)
 from fysa.prelayout.templates import TEMPLATES
 from fysa.prelayout.templates import make as make_template
 from fysa.prelayout.topology import (
@@ -72,6 +80,7 @@ from fysa.prelayout.topology import (
 )
 from fysa.viewer.assets import apply_window_icon
 from fysa.safe_paths import OtherComputerError
+from fysa.sim.eye_mask import MaskChoice
 from fysa.viewer.about import add_website_actions, show_about
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import themed_style
@@ -404,6 +413,16 @@ height and width, levels, overshoot, flight time (from a quarter of the way
 into the driver's edge, or a pair's zero crossing) and 20-80 % rise. Click a row to pick that run out
 on the plots. <b>Waveforms</b>: tick any pin or die pad.
 <b>Eye</b>: one receiver, one run.</p>
+<p><b>Eye mask</b> (Eye tab): a shape the signal must stay out of, and outer
+limits. Pick a built-in one or type your own under <i>Mask settings</i>; it is
+saved with the design, and every receiver and run is held to it without a new
+simulation. The result gives how far the shape can grow before a bit touches it
+(negative: must shrink) and the smallest distance in mV and UI. A cross marks
+the tightest place. The <i>Mask</i> button above the plot shows or hides it. A
+built-in mask is judged only at its own bit rate and test point: say where the
+eye is under <i>The eye is at</i>. Elsewhere it is drawn dashed and not judged.
+The eyes have no random jitter or noise, so clearing a mask is not a compliance
+result; <i>Transmitter jitter</i> widens the mask to allow for some.</p>
 <p><b>File &gt; Export Report</b> (Ctrl+P): the schematic, setup, table,
 waveforms and eyes of the last run, as PDF or HTML.</p>
 <p>From board mode, <b>Signals &gt; Send to What-if</b> (Ctrl+Shift+W) opens a
@@ -537,6 +556,7 @@ class PrelayoutWindow(TitledWindow):
         self.workspace.case.currentIndexChanged.connect(self._select_case)
         self.results.case_picked.connect(self.workspace.case.setCurrentIndex)
         self.results.eye_case.currentIndexChanged.connect(self._eye_case_changed)
+        self.results.mask_bar.changed.connect(self._on_mask)
         self.receiver_panel = ReceiverPanel()
         self.receiver_panel.picked.connect(self._locate_receiver)
         self.receiver_panel.pin.clicked.connect(self.pin_baseline)
@@ -922,6 +942,7 @@ class PrelayoutWindow(TitledWindow):
         self.stim_btn.setText(f"{txt}…")
         n = sum(1 for s in self.topo.sweeps if s.values)
         self.sweep_btn.setText(f"Sweeps ({n})…" if n else "Sweeps…")
+        self.results.mask_bar.set_choice(MaskChoice.from_dict(self.topo.setting("eye_mask")))
         if hasattr(self, "settings_tab"):
             self.settings_tab.load(self.topo)
             self._sync_auto_run()
@@ -1473,6 +1494,14 @@ class PrelayoutWindow(TitledWindow):
         self._sync_controls()
         self.refresh(rerun=True)
 
+    def _on_mask(self, choice: MaskChoice) -> None:
+        """Another eye mask: the eyes simulated already are held to it."""
+        self.commit("Eye mask", lambda t: t.settings.update(eye_mask=choice.to_dict()),
+                    rerun=False)
+        if self.result is not None:
+            judge_masks(self.result, self.topo)
+            self.results.masks_changed()
+
     def _mark_dirty(self) -> None:
         self.setWindowModified(True)
         self._dirty_settings = True
@@ -1567,6 +1596,8 @@ class PrelayoutWindow(TitledWindow):
         if gen != self._running_gen:
             return
         self.result = res
+        if res.mask_choice != MaskChoice.from_dict(self.topo.setting("eye_mask")):
+            judge_masks(res, self.topo)            # changed while this ran
         thresholds, defaults = result_probes(self.topo, res)
         self.results.set_result(res, thresholds, defaults)
         self.summaries = {b.id: block_summary(b, res) for b in self.topo.blocks}

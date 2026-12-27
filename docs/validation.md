@@ -438,6 +438,58 @@ not judged), and every return-loss figure, none of which is a standard's.
   (fail beyond a limit, warning within 10 % of it or with the impedance
   outside its window, and with no profile a failure only on a closed eye).
 
+## Eye masks (`fysa/sim/eye_mask.py`)
+
+- **The shape test** treats a bit as the straight lines between its points
+  (at least 128 a UI, on the curve the eye is drawn with). The size at which
+  the shape touches a line is worked out exactly, so a line that clips a corner
+  between two points counts. `test_segment_minimum_matches_a_dense_search`
+  compares it, and the distances in volts and UI, with a search over 40,000
+  points a line; `test_margin_against_an_edge_by_hand` has a margin worked out
+  on paper.
+- **Every bit is tested**, not the traces drawn. A Live What-if waveform is one
+  period of a repeating pattern, so it is carried on to use each bit once.
+- **Placement** is midway between the crossings. *Best position* moves the mask
+  up to a quarter of a UI and reports the move, because it can hide a timing error.
+- **The jitter allowance** widens the shape by half the peak-to-peak figure on
+  each side. It is a stand-in for simulated jitter: FYSA's own, not a standard's.
+- **A mask that is not for this eye is not judged**: another bit rate or test
+  point, a single line against a pair's mask, or an IBIS-AMI model's output.
+
+### Where the built-in masks are from
+
+Read in December 2026. *Standard*: read in the document that sets the figure.
+*Quoted*: read in another document that quotes it, with the standard itself not
+opened. Check a quoted figure against the standard before relying on it.
+
+| Mask | Inner shape | Outer | Test point | Source |
+|---|---|---|---|---|
+| USB 2.0 receive, 480 Mb/s | 0 V at 0.15 UI; ±150 mV from 0.35 | ±575 mV | Receiving connector (TP2 hub, TP3 device) | Quoted: SMSC USB3280 datasheet, figure 6.5 (USB 2.0 Template 4) |
+| USB 2.0 transmit, 480 Mb/s | 0 V at 0.075 UI; ±300 mV from 0.375 | ±475 mV; ±525 mV in a bit after a transition | Transmitting connector | Quoted: the same, figure 6.4 (Template 1) |
+| PCIe 1.x receiver, 2.5 Gb/s | 175 mV p-p, 0.4 UI wide | 1200 mV p-p | Receiver pins | Quoted: PCI Express System Architecture, table 12-2; diamond is FYSA's reading |
+| QSGMII receiver, 5 Gb/s | 0 V at 0.30 UI; ±50 mV at 0.5 | ±450 mV | Receiver pins | Standard: Cisco EDCS-540123 rev 1.3, table 8; diamond is FYSA's reading |
+| HDMI 1.3 sink, to 1.65 Gb/s | 0 V at 0.25 UI; ±75 mV from 0.30 | ±780 mV | Sink connector (TP2) | Standard: HDMI 1.3a, figure 4-20; which time goes with which voltage is FYSA's reading |
+
+These are drawn and never judged, because FYSA does not simulate what they are
+defined with:
+
+| Mask | Shape | Needs | Source |
+|---|---|---|---|
+| USB 3 Gen 1 | 100 to 1200 mV p-p, 132 ps total jitter | Reference equaliser, jitter at 1e-12 | Quoted: TI TIDUBB8 |
+| USB 3 Gen 2 | 70 to 1200 mV p-p, 0.671 UI total jitter | The same | Standard: USB 3.1 jitter budget change notice |
+| HDMI 2.0, 6 Gb/s | 150 mV p-p, 0.4 UI wide | Reference cable and equaliser | Quoted: ST AN5121, whose table prints 0.6 UI; its own formula gives 0.40 UI at 5.94 Gb/s, so 0.6 is read as the jitter |
+| LPDDR4 write, 3200 and 4266 | 0.25 UI by 140 and 120 mV | Strobe timing | Quoted: TI SPRACN9F, table 3-3 |
+
+DDR4 has no built-in mask: no source that could be opened gave its size at each
+speed. Type it in from the memory maker's datasheet.
+
+### What the eye masks leave out
+
+- Random jitter, noise and any bit error ratio. Clearing a mask is not a
+  compliance result.
+- The test fixture, reference cable and reference equaliser of a compliance test.
+- A mask that follows a data strobe instead of the eye's own crossings.
+
 ## Impedance along the path and TDR (`fysa/sim/tdr.py`)
 
 - **Profile.** Each section on the shortest-delay path from transmitter to

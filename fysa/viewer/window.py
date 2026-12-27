@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import html
 import logging
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -92,6 +93,8 @@ from fysa.viewer.checklist_tab import ChecklistTab
 from fysa.viewer.copper import BoardCopper, load_or_build_copper
 from fysa.viewer.features import BoardFeatures, load_or_build_features
 from fysa.viewer.panels import FeaturesPanel, LayersPanel, RealisticFeaturesPanel, style_list
+from fysa.sim.eye_mask import MaskChoice
+from fysa.sim.settings import SimSettings
 from fysa.viewer.driver_panel import DriverPanel
 from fysa.viewer.models_panel import ModelsPanel
 from fysa.viewer.viewer_icons import swatch
@@ -639,9 +642,11 @@ class FysaWindow(TitledWindow):
         self._tab_noise = self.tabs.addTab(self.noise_tab, "Noise")
         self.si_tab = SITab(self, *tab_args)
         self.si_tab.netPicked.connect(self._on_impedance_pick)
+        self.si_tab.maskChanged.connect(self._on_mask)
         self._tab_si = self.tabs.addTab(self.si_tab, "SI")
         self.channel_tab = ChannelTab(self, *tab_args)
         self.channel_tab.netPicked.connect(self._on_impedance_pick)
+        self.channel_tab.maskChanged.connect(self._on_mask)
         self._tab_channels = self.tabs.addTab(self.channel_tab, "Channels")
         from fysa.viewer.messages_tab import MessagesTab
         self.messages = MessagesTab(
@@ -1087,6 +1092,32 @@ class FysaWindow(TitledWindow):
         self._queue_checklist()
         self._refresh_canvas()
         self.trace_panel.refresh()
+
+    def show_mask_choice(self) -> None:
+        """The project's eye mask on the bars beside the board's eyes."""
+        s = SimSettings.from_dict(self.project.sim_settings if self.project else None)
+        for tab in (self.si_tab, self.channel_tab):
+            tab.mask_bar.set_choice(MaskChoice.from_dict(vars(s)))
+
+    def _on_mask(self, choice: MaskChoice) -> None:
+        """Another eye mask picked beside an eye: one setting for the project."""
+        if self.project is None:
+            self.show_mask_choice()
+            return
+        s = SimSettings.from_dict(self.project.sim_settings)
+        self.project.sim_settings = replace(s, **vars(choice)).changed()
+        self.sim_setup.show_settings()
+        self.mask_changed()
+
+    def mask_changed(self) -> None:
+        """Save the project's new eye mask and hold the eyes on show to it. No
+        result goes out of date: a mask only judges them."""
+        self._save_project()
+        self.show_mask_choice()
+        for tab in (self.si_tab, self.channel_tab):
+            tab.refresh_mask()
+        self._refresh_tab_strip_state()
+        self._refresh_canvas()
 
     def _on_probe(self, x: float, y: float, _layer: int) -> None:
         """The Impedance tab's path cursor: mark that point on the board."""
@@ -1546,6 +1577,7 @@ class FysaWindow(TitledWindow):
         for tab in (self.noise_tab, self.si_tab, self.channel_tab):
             tab.clear()
         self.sim_setup.set_board(board, project)
+        self.show_mask_choice()
         self._results_state = {}
         self._run_queue.cancel()
         self._refresh_tab_strip_state()

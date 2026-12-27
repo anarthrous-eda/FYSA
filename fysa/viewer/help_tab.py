@@ -452,6 +452,31 @@ and up, HDMI 2.0) the eye is listed and not judged. Edit them in
 common mode through the pair: skew and asymmetry raise it. It is plotted and listed at
 Nyquist as information, and is not judged.</p>
 """),
+    ("Eye masks", """
+<p>An eye mask is a shape in the middle of the eye that the signal must stay out of, with
+outer limits it must not pass. Pick one above any eye (SI, Channels, and What-if's Eye
+tab). The choice is saved with the project, and both board tabs share it. Changing it
+judges the eyes again without a new simulation.</p>
+<ul>
+<li><b>From the interface profile</b>: a channel takes its interface's own mask, where
+FYSA has one (USB 2.0 and PCIe 1.x);</li>
+<li><b>Typed-in mask</b>: under <i>Mask settings</i>, for a figure from a chip's datasheet.
+Equal times give a rectangle, full height at 0.5 UI a diamond, anything between a hexagon;</li>
+<li><b>built-in masks</b>: point at one for its document, table, test point and bit rate.</li>
+</ul>
+<p>Every simulated bit is tested. The margin is how far the shape can grow before a bit
+touches it (negative: how far it must shrink), with the smallest distance in mV and in UI.
+A cross marks the tightest place, and the <i>Mask</i> button above the plot shows or hides
+the shape. On a channel the mask is one of the checks behind its verdict; on the SI tab it
+is shown beside the net's verdict, which stays the one on its edges.</p>
+<p>A built-in mask applies at one test point and bit rate. On any other eye it is drawn
+dashed and <b>not judged</b>. FYSA's board eyes are at the receiver's pins; if your net ends
+at a connector, set <i>The eye is at</i>. USB 3, HDMI 2.0 and LPDDR4 masks are drawn only:
+they need a receive equaliser, or the data strobe's timing, that FYSA does not simulate.</p>
+<p class='muted'>The eyes have no random jitter or noise, so clearing a mask is not a
+compliance result. <i>Transmitter jitter</i> widens the mask by half of the figure on each
+side. <i>Best position</i> moves it in time to where it fits best, and says by how much.</p>
+"""),
     ("Result tiles and colours", """
 <p>Each results tab starts with a row of tiles: how many nets, pairs or channels were
 checked and how many passed, were flagged or failed. Green with &#10003; is a pass,

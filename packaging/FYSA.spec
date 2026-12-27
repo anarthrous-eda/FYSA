@@ -44,6 +44,8 @@ _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
 ] + [
     # Interface profiles (fysa/profiles.py reads fysa/data/profiles.json).
     (os.path.join(_REPO_ROOT, 'fysa', 'data', 'profiles.json'), os.path.join('fysa', 'data')),
+    # Built-in eye masks (fysa/sim/eye_mask.py reads fysa/data/eye_masks.json).
+    (os.path.join(_REPO_ROOT, 'fysa', 'data', 'eye_masks.json'), os.path.join('fysa', 'data')),
 ] + [
     # The example designs the launcher opens (fysa/examples.py): the shipped
     # source files only, never a project file or cache left beside them.

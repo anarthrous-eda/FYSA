@@ -43,6 +43,7 @@ from fysa.sim import eye as eyemod
 from fysa.sim import waveform as wf
 from fysa.sim.circuit import GROUND
 from fysa.sim.driver_setup import LegDrive
+from fysa.sim.eye_mask import FAIL, NOT_JUDGED, MaskChoice, MaskResult, judge_choice
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet
 from fysa.sim.netcircuit import active_pins, build_net_circuit
 from fysa.sim.netparams import single_to_mixed, z_to_s
@@ -99,6 +100,8 @@ class ChannelResult:
     verdict: str = "PASS"
     checks: list = field(default_factory=list)
     verdict_notes: list[str] = field(default_factory=list)
+    #: The eye against its eye mask, if it has one (:func:`judge_mask`).
+    mask: MaskResult | None = None
     #: The transmitter swing it was run with. A pair's Vp - Vn is +/- this.
     swing_v: float = 0.0
     #: The driver setup it was run with, in words ("" without one).
@@ -364,8 +367,39 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
     res.verdict, res.checks, res.verdict_notes = v.status, v.checks, v.notes
     if profile is not None:
         res.profile, res.profile_label = profile.id, profile.label
-    res.flagged = v.status != prof.PASS
+    judge_mask(res, s)
     return res
+
+
+#: The name of the eye mask's line in a channel's checks.
+MASK_CHECK = "eye mask"
+
+
+def judge_mask(res: ChannelResult, s: SimSettings) -> None:
+    """Hold the eye of *res* to the mask *s* sets, as one of the checks behind
+    its verdict (again, when the mask changes, without a new run)."""
+    from fysa import profiles as prof
+    choice = MaskChoice.from_dict(vars(s))
+    res.mask = None
+    if res.eye_wave.size and choice.mask(res.profile) is not None:
+        try:
+            eye = eyemod.eye_diagram(res.eye_wave, res.eye_spu, max_traces=0)
+        except ValueError as e:
+            log.debug("no eye to hold to a mask: %s", e)
+        else:
+            res.mask = judge_choice(eye, choice, diff=res.kind == "pair",
+                                    rate_bps=res.data_rate, profile=res.profile)
+    v = prof.Verdict()
+    for c in res.checks:
+        if c.name != MASK_CHECK:
+            v.add(c.name, c.value, c.limit, c.status)
+    m = res.mask
+    if m is not None:
+        outer = m.status == FAIL and m.margin_pct >= 0
+        v.add(MASK_CHECK, "past its outer limit" if outer else m.margin_text,
+              f"clear of {m.mask.label}", prof.INFO if m.status == NOT_JUDGED else m.status)
+    res.verdict, res.checks = v.status, v.checks
+    res.flagged = v.status != prof.PASS
 
 
 def export_sparams(board, nets: Sequence[str], ports: Sequence[tuple[str, str]],
@@ -441,9 +475,13 @@ def run_channels(board, project, *, pairs: Sequence | None = None,
             skipped.append(f"{name}: no transmitter and receiver found")
             continue
         out.append(r)
+    return ChannelSetResult(worst_first(out), s, skipped)
+
+
+def worst_first(channels: Sequence[ChannelResult]) -> list[ChannelResult]:
     rank = {"FAIL": 0, "WARN": 1, "PASS": 2}
-    out.sort(key=lambda r: (rank.get(r.verdict, 3), r.eye.height_v if r.eye else 0.0))
-    return ChannelSetResult(out, s, skipped)
+    return sorted(channels, key=lambda r: (rank.get(r.verdict, 3),
+                                           r.eye.height_v if r.eye else 0.0))
 
 
 def single_impedance(board, layer_id: int, width_mm: float) -> float:

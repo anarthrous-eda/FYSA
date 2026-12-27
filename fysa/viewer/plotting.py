@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.atomic_write import replacing
-from fysa.plot_style import DARK, LIGHT, draw_eye, style_axes
+from fysa.plot_style import DARK, LIGHT, draw_eye, draw_mask, style_axes
 from fysa.spreadsheet import excel_text
 from fysa.viewer import prefs
 from fysa.viewer.fypa_copies.theme import _T, current_theme_mode
@@ -625,7 +625,8 @@ class PlotCanvas(QWidget):
             self._build_key()
             self.canvas.draw_idle()
 
-    def set_eye(self, title, eye, *, differential=False, thresholds=(), metrics=()) -> None:
+    def set_eye(self, title, eye, *, differential=False, thresholds=(), metrics=(),
+                mask=None) -> None:
         self._begin(title, "Time", "UI", "Voltage", "V", metrics, ())
         self._new_axes()
         ax = self.axes()
@@ -633,7 +634,8 @@ class PlotCanvas(QWidget):
         ax.set_xlabel("Time (UI)")
         ax.set_ylabel("Vp − Vn (V)" if differential else "Voltage (V)")
         centre = ax.axvline(eye.centre_ui, color="#ffcb70", lw=0.9, ls="--", alpha=0.86)
-        self.layers = {"Centre": [centre], "VIL / VIH": levels}
+        self.layers = {"Centre": [centre], "VIL / VIH": levels,
+                       "Mask": draw_mask(ax, mask) if mask is not None else []}
         self.grids = [Grid("Bin count", (eye.t_edges[1:] + eye.t_edges[:-1]) / 2,
                            (eye.v_edges[1:] + eye.v_edges[:-1]) / 2, eye.counts, "")]
         self._image_key = f"Density · log · {eye.n_traces_total} folds"

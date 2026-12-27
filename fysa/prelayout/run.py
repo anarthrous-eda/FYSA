@@ -25,6 +25,8 @@ from fysa.prelayout.metrics import Launch, ReceiverMetrics, check_input_limits, 
 from fysa.prelayout.netlist import build
 from fysa.prelayout.stimulus import bits_for, make_pattern, time_step
 from fysa.prelayout.topology import CORNER_LABELS, CORNERS, Topology, spec
+from fysa.sim.eye import EyeData, eye_diagram
+from fysa.sim.eye_mask import MaskChoice, judge_choice
 from fysa.solver2d.lines import LineParams
 
 log = logging.getLogger(__name__)
@@ -98,6 +100,8 @@ class RunResult:
     cases: list[CaseResult] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     elapsed_s: float = 0.0
+    #: the eye mask the receivers' eyes were last held to
+    mask_choice: MaskChoice = field(default_factory=MaskChoice)
 
     def rows(self) -> list[dict]:
         """One row per case and receiver, for the results table and CSV."""
@@ -118,6 +122,13 @@ class RunResult:
                     limits["Longest above max ps"] = _excursion_ps(m.above_max_s)
                 if limits:
                     limits["Allowed per excursion ps"] = f"{m.vin_allow_s * 1e12:g}"
+                mask, notes = {}, list(m.notes)
+                if m.mask is not None:
+                    mask = {"Eye mask": m.mask.margin_text}
+                    if m.mask.judged:
+                        mask |= {"Mask distance mV": _mv(m.mask.margin_v),
+                                 "Mask distance UI": _num(m.mask.margin_ui, 3)}
+                    notes.append(m.mask.verdict())
                 out.append({
                     "Case": cr.case.label, "Receiver": m.block + (" (pair)" if m.diff else ""),
                     "Result": verdict,
@@ -133,10 +144,14 @@ class RunResult:
                     "Rise 20-80 ps": _num(m.rise_s * 1e12, 4),
                     "Vcm V": _num(m.vcm_v, 4),
                     "Noise p-p mV": _mv(m.noise_pp_v) if m.quiet else "",
-                    **limits,
-                    "Notes": "; ".join(m.notes),
+                    **mask, **limits,
+                    "Notes": "; ".join(notes),
                 })
         return out
+
+    def masks(self) -> list[tuple[CaseResult, ReceiverMetrics]]:
+        """Every eye held to a mask."""
+        return [(cr, m) for cr in self.cases for m in cr.metrics if m.mask is not None]
 
     def to_csv(self) -> str:
         rows = self.rows()
@@ -217,10 +232,43 @@ def simulate(topo: Topology, *, engine: str | None = None, corner: str | None = 
         for n in cr.notes:
             if n not in res.notes:
                 res.notes.append(n)
+    judge_masks(res, topo)
     res.elapsed_s = time.perf_counter() - t0
     if progress is not None:
         progress("done", 1.0)
     return res
+
+
+def eye_of(res: RunResult, cr: CaseResult, probe: str, max_traces: int = 0) -> EyeData | None:
+    """The eye at *probe* in run *cr* (``None``: no data pattern or waveform).
+    Raises ``ValueError`` where the waveform is too short for one."""
+    pr = cr.probes.get(probe)
+    if res.kind == "step" or pr is None or cr.error or cr.spu < 2:
+        return None
+    live = res.engine == "live"
+    # Live gives one period of the settled pattern; Accurate starts from rest.
+    skip = 0 if live else min(16, len(pr.v) // cr.spu // 4)
+    return eye_diagram(pr.v, cr.spu, skip_ui=skip, ui_span=2, max_traces=max_traces,
+                       periodic=live)
+
+
+def judge_masks(res: RunResult, topo: Topology) -> None:
+    """Hold every receiver's eye to *topo*'s mask (again, when the mask changes,
+    without a new run)."""
+    choice = res.mask_choice = MaskChoice.from_dict(topo.setting("eye_mask"))
+    for cr in res.cases:
+        for m in cr.metrics:
+            m.mask = None
+            if choice.mask() is None or m.quiet or not m.probe or cr.ui_s <= 0:
+                continue
+            try:
+                eye = eye_of(res, cr, m.probe)
+            except ValueError as e:
+                log.debug("no eye to hold to a mask: %s", e)
+                continue
+            if eye is not None:
+                m.mask = judge_choice(eye, choice, diff=m.diff, rate_bps=1.0 / cr.ui_s,
+                                      model_units=m.model_units)
 
 
 CLAMP_WARN_A = 2e-3
@@ -288,6 +336,7 @@ def _run_ami(cr: CaseResult, net, r, pattern, dt: float, spu: int, engine: str,
                          spu=spu, ui=pattern.ui_s, vinh=vinh, vinl=vinl, drv=None,
                          skip_ui=skip)
     m.probe = label
+    m.model_units = bool(res.rx)
     names = [x for x in ((tx_ref.lib.name if tx_ref else None),
                          (r.ami_lib.name if r.ami_lib is not None else None)) if x]
     m.notes.append(f"after {' and '.join(names)} ({res.mode}); {how}")

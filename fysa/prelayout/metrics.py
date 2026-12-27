@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from fysa.sim.eye import eye_metrics
+from fysa.sim.eye_mask import FAIL as MASK_FAIL
+from fysa.sim.eye_mask import MaskResult
 
 
 @dataclass
@@ -52,6 +54,10 @@ class ReceiverMetrics:
     #: the probe measured (an IBIS receiver's die pad, else its pin)
     probe: str = ""
     noise_pp_v: float = float("nan")
+    #: the eye against the topology's eye mask (:func:`fysa.prelayout.run.judge_masks`)
+    mask: MaskResult | None = None
+    #: the signal is an IBIS-AMI model's output, in its own units
+    model_units: bool = False
     #: the line never crossed the threshold (judged as a quiet victim)
     quiet: bool = False
     notes: list[str] = field(default_factory=list)
@@ -70,11 +76,13 @@ class ReceiverMetrics:
 
     @property
     def passed(self) -> bool | None:
-        if self.vin_failed:
+        mask = self.mask
+        judged = mask is not None and mask.judged
+        if self.vin_failed or (mask is not None and mask.status == MASK_FAIL):
             return False
         m = [x for x in (self.high_margin_v, self.low_margin_v) if np.isfinite(x)]
         if not m:
-            return None
+            return True if judged else None
         return min(m) >= 0.0
 
     @property
