@@ -264,7 +264,7 @@ class _Builder:
                 for (kind, node), pin in zip(ends, ("a", "b"), strict=True):
                     rail = self.supply(node) if (
                         supplies and kind == "gnd" and btype == "resistor"
-                        and self.board.net_role(node) == "power") else None
+                        and node is not None and self.board.net_role(node) == "power") else None
                     if kind == "node" and node is not None:
                         self.attach(node, f"{b.id}.{pin}")
                     elif rail is not None:

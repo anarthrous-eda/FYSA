@@ -124,7 +124,8 @@ class _Table:
                  | QItemSelectionModel.SelectionFlag.Rows)
         self.table.clearSelection()
         for r in range(self.table.rowCount()):
-            if self.table.item(r, 0).data(Qt.ItemDataRole.UserRole + 1) in keys:
+            item = self.table.item(r, 0)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole + 1) in keys:
                 self.table.selectionModel().select(self.table.model().index(r, 0), flags)
 
 
@@ -647,6 +648,8 @@ class SITab(_SimTab):
     def _show_result(self) -> None:
         """The tables, status line and tiles of the result held."""
         res = self.result
+        if res is None:
+            return
         rows, keys = [], []
         if not res.nets:
             self.wave_plot.clear("No nets in this run.")
