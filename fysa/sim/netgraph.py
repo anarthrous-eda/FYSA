@@ -982,6 +982,11 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                        "antipad_source": ap_source, "return_via_mm": ret_mm,
                        "stub_full_mm": full_stub, "backdrill": (cut[0], cut[1]),
                        "stub_res_hz": f_res,
+                       # For the 3D solve (fysa.solver3d): the raw via, the node of
+                       # each used layer and the layers the barrel still reaches.
+                       "raw": v, "nodes": dict(used), "unused_pads": vo.unused_pads,
+                       "kept_layers": tuple(lid for lid in span if ends[0] - 1e-9 <= z_of[lid]
+                                            <= ends[1] + 1e-9),
                        "pads": sorted(pad_pf.items()), "pad_c_pf": sum(pad_pf.values()),
                        "z0_pads": math.sqrt(l_h / c_f) if c_f > 0 and l_h > 0 else z0})
 
@@ -1139,6 +1144,8 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                  for p in g.bundles]
     g.barrels = [replace(p, a=c(p.a), b=c(p.b)) for p in g.barrels if c(p.a) != c(p.b)]
     g.pad_caps = [replace(p, node=c(p.node)) for p in g.pad_caps]
+    for rec in g.vias:
+        rec["nodes"] = {lid: c(lab) for lid, lab in rec["nodes"].items()}
     g.pins = {k: c(v) for k, v in g.pins.items()}
     xy: dict[str, tuple[float, float, int]] = {}
     for lab, v in g.node_xy.items():
