@@ -9,9 +9,10 @@ and whether your fast signals arrive cleanly and on time.
 
 > **Disclaimer:** FYSA is a design-aid tool. Treat its results as guidance
 > and validate against measurement. See [Validation](docs/validation.md) for
-> how its solvers compare with closed-form answers and with one measured
-> microstrip (it agrees to about 5 GHz and falls short above, having no
-> microstrip dispersion), and what each model leaves out.
+> how its solvers compare with closed-form answers and with measurements of
+> three microstrip boards (on the one measured to 14 GHz it agrees to about
+> 5 GHz and falls short above, having no microstrip dispersion), and what
+> each model leaves out.
 
 ## What it does
 
@@ -171,6 +172,7 @@ tested on. The **Help** tab (`F1`) has every shortcut and what each tab does.
 | [Similarity score](docs/validation.md#s-parameter-comparisons-fysavalidationsimilaritypy) | One number for how alike two sets of S-parameters are: `python -m fysa.validation.similarity a.s2p b.s2p` |
 | [Cross-check](docs/validation-crosscheck.md) | FYSA against independent free solvers: two 2D field solvers and openEMS in 3D, with every gap found |
 | [openEMS trial](docs/3d-solver-trial.md) | What a 3D solver took to install, set up and run: effort, run times, licences |
+| [Open measured data](docs/open-measured-data.md) | The public measurements FYSA is compared with, the ones that were not usable, and what no open data covers |
 | Help tab (`F1`) | Shortcuts, mouse controls and every tab, in the app |
 | [Graph workbench](docs/graph-redesign.md#using-the-workbench) | Split traces, compare A/B cursors and jump to a trace's maximum or minimum |
 | [Developer guide](docs/developer-guide.md) | Building the executable, releases |

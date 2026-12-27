@@ -1,0 +1,68 @@
+{
+  "source": {
+    "repository": "https://github.com/scikit-rf/scikit-rf",
+    "commit": "2f22cb27d9b3b4b7cbdd0aa6d65b2924672184d9",
+    "licence": "BSD-3-Clause",
+    "instrument": "Anritsu MS46524B",
+    "measured": {
+      "msl_2018 and stepped": "2018-02-19",
+      "msl_2017 and gcpw_2017": "2017-03-21"
+    },
+    "files_sha256": {
+      "doc/source/examples/networktheory/CPWG100.s2p": "a9101bbce48c95e559e01a2999da302f4103161a5bd453485ba5cb9c7b836908",
+      "doc/source/examples/networktheory/CPWG200.s2p": "d15b10fe49547de7800357431402d36b5aadcda2e70664ae20d64f6764d1671b",
+      "doc/source/examples/networktheory/MSL100.s2p": "fc894669ab6f673d54da9260f25675ceb8c73e35c46731f7f1e30ebdbafce062",
+      "doc/source/examples/networktheory/MSL200.s2p": "aa86657c89e622c797f7ab602d4e63b3d44207b4f3c53d87ccea26d0130910e4",
+      "doc/source/examples/networktheory/tdr_measurement_vs_simulation/measurement/P1-MSL_Stepped_140-P2.s2p": "32f46906525a48971a2776d31602a73cbff81fdfa37c79c411de2250da494a58",
+      "doc/source/examples/networktheory/tdr_measurement_vs_simulation/measurement/P1-MSL_Thru_100-P2.s2p": "d6cde91d1abc82e8e00d636548e3d437ad7172964bae269fed87f308340213c4",
+      "doc/source/examples/networktheory/tdr_measurement_vs_simulation/measurement/P1-MSL_Thru_200-P2.s2p": "a8c54021cf07de643908e3c2516cccdcce8daad6414c9a8035b489ee149cd414"
+    }
+  },
+  "geometry_mm_as_stated_by_the_examples": {
+    "stepped_2018": {
+      "height": 1.5,
+      "copper": 0.05,
+      "feed_width": 3.0,
+      "sections_length_width": [
+        [
+          20.0,
+          8.0
+        ],
+        [
+          20.0,
+          1.0
+        ]
+      ]
+    },
+    "msl_2017": {
+      "height": 1.55,
+      "copper": 0.05,
+      "width": 3.0
+    },
+    "gcpw_2017": {
+      "height": 1.55,
+      "copper": 0.05,
+      "width": 1.7,
+      "gap_to_top_ground": 0.5
+    }
+  },
+  "stepped_dut": {
+    "frequency_GHz": [
+      0.01,
+      5.0
+    ],
+    "points": 500,
+    "largest_singular_value": 1.0013,
+    "max_abs_S21_minus_S12": 0.0218,
+    "least_power_kept": {
+      "0.01-5 GHz": {
+        "into_8mm_end": 0.776,
+        "into_1mm_end": 0.735
+      },
+      "5-7 GHz": {
+        "into_8mm_end": 0.308,
+        "into_1mm_end": 0.101
+      }
+    }
+  }
+}
