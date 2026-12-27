@@ -41,6 +41,8 @@ class Result3D:
     notes: list[str] = field(default_factory=list)
     #: Direction each line port's trace really leaves in (rad, board frame).
     port_angles: tuple[float, ...] = ()
+    steps: int = 0
+    speed_mcells: float = 0.0
     z_ref: float = Z_REF
 
 
@@ -106,7 +108,9 @@ def solve(m: Model3D, exe: Path, *, mesh: MeshSettings | None = None,
                     max(s.wall_s for s in stats),
                     tuple(float(r.lines[k].z0[mid]) if isinstance(p, LinePort) else 0.0
                           for k, p in enumerate(m.ports)), r.reciprocity, None, notes,
-                    port_angles=tuple(getattr(p, "leaves", 0.0) for p in m.ports))
+                    port_angles=tuple(getattr(p, "leaves", 0.0) for p in m.ports),
+                    steps=max(s.steps for s in stats),
+                    speed_mcells=min(s.speed_mcells for s in stats))
 
 
 def grid_of(m: Model3D, mesh: MeshSettings | None = None) -> Grid:

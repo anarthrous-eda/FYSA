@@ -214,6 +214,36 @@ class RunStats:
 _STEP = re.compile(r"Timestep:\s*(\d+).*?Speed:\s*([\d.eE+-]+)\s*MC/s.*?\(-?\s*([\d.]+)\s*dB\)")
 
 
+#: A run is over when every port's voltage has stayed below this share of the
+#: largest one for ``QUIET_S``. openEMS's own test, the energy left in the box,
+#: can hang: charge left on a plane that nothing discharges is energy that
+#: never decays, though no port sees it.
+QUIET = 1e-3
+QUIET_S = 60e-12
+
+
+def ports_quiet(folder: Path) -> bool:
+    """Whether the voltage records written so far have died away."""
+    peak, late, t_end = 0.0, 0.0, 0.0
+    for p in folder.glob("u*"):
+        try:
+            a = np.loadtxt(p, comments="%", ndmin=2)
+        except (OSError, ValueError):               # being written just now
+            return False
+        if a.shape[0] < 20 or a.shape[1] < 2:
+            return False
+        t, v = a[:, 0], np.abs(a[:, 1])
+        k = int(np.argmax(v))
+        if v[k] > peak:
+            peak, t_end = float(v[k]), float(t[k])
+        if t[-1] - t[0] < 3 * QUIET_S:
+            return False
+        late = max(late, float(np.max(v[t > t[-1] - QUIET_S])))
+        if t[-1] < t_end + 2 * QUIET_S:
+            return False
+    return peak > 0 and late < QUIET * peak
+
+
 def _spawn_kwargs() -> dict:
     if sys.platform == "win32":                     # no console window, below normal priority
         return {"creationflags": 0x08000000 | 0x00004000}
@@ -226,6 +256,7 @@ def run_openems(exe: Path, folder: Path, xml: str, *, threads: int = 0, end_db: 
     """Run *xml* in *folder*. *progress* gets 0..1, from how far the energy
     in the box has decayed towards *end_db*."""
     folder.mkdir(parents=True, exist_ok=True)
+    (folder / "ABORT").unlink(missing_ok=True)
     (folder / MODEL_FILE).write_text(xml, encoding="utf-8")
     cmd = [str(exe), MODEL_FILE, "--disable-dumps", "--engine=multithreaded",
            "--exact-endcriteria"]
@@ -243,7 +274,15 @@ def run_openems(exe: Path, folder: Path, xml: str, *, threads: int = 0, end_db: 
     stop_reason: list[str] = []
 
     def watch() -> None:
+        looked = time.monotonic()
+        told = False
         while not done.wait(0.2):
+            if not told and time.monotonic() - looked > 1.0:
+                looked = time.monotonic()
+                if ports_quiet(folder):
+                    # openEMS ends a run in good order when it finds this file.
+                    (folder / "ABORT").write_text("", encoding="utf-8")
+                    told = True
             if cancel is not None and cancel.is_set():
                 stop_reason.append("cancel")
             elif time.monotonic() - t0 > timeout_s:
@@ -281,7 +320,7 @@ def run_openems(exe: Path, folder: Path, xml: str, *, threads: int = 0, end_db: 
         st.steps = int(k[1])
     if (k := re.search(r"Speed:\s*([\d.eE+-]+)\s*MCells/s", text)):
         st.speed_mcells = float(k[1])
-    st.converged = "Max. number of timesteps was reached" not in text
+    st.converged = "Max. number of timesteps was reached" not in text or 'file "ABORT"' in text
     st.wall_s = time.monotonic() - t0
     if progress is not None:
         progress(1.0)

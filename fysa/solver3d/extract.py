@@ -258,12 +258,16 @@ def _build(board, title: str, posts: Sequence[_Post], exits: Sequence[_Exit], ne
 
     def refs_at(lid: int, px: float, py: float) -> list[int]:
         """The layers a trace at the point refers to: the first copper met
-        going up and going down."""
+        going up and going down, there or over half of the ground around it (a
+        trace over a field of antipads still belongs to that plane)."""
         i = order.index(lid)
+        around = Point(px, py).buffer(1.5)
         found = []
         for seq in (range(i - 1, -1, -1), range(i + 1, len(order))):
             for j in seq:
-                if ref_cu[order[j]].distance(Point(px, py)) <= 1e-3:
+                cu_j = ref_cu[order[j]]
+                if cu_j.distance(Point(px, py)) <= 1e-3 or (
+                        cu_j.intersection(around).area > 0.5 * around.area):
                     found.append(order[j])
                     break
         return found
@@ -276,7 +280,7 @@ def _build(board, title: str, posts: Sequence[_Post], exits: Sequence[_Exit], ne
     for p in posts:
         for lid in order:
             d = ref_cu[lid].distance(Point(p.x, p.y))
-            if 0 < d < 3.0:
+            if 0 < d < 1.5:
                 r_post = max(r_post, d)
     ref_mm = max(1.5, r_post + 2.0 * h_sig, reach_mm)
     margin = max(2.0, 4.0 * h_sig, 1.2 * w_max)
@@ -368,6 +372,10 @@ def _build(board, title: str, posts: Sequence[_Post], exits: Sequence[_Exit], ne
 
     # --- ports and their reference planes
     ports: list = []
+    # Under a feed line, from just inside its measuring plane outwards, the
+    # reference is made solid: the line is the model's own and must be uniform.
+    solid: dict[int, list] = {lid: [] for lid in order}
+    straps: list = []
     for k, (e, d) in enumerate(zip(exits, dirs, strict=True)):
         x, y = turned(e.x, e.y, phi)
         m = [x, y]
@@ -381,6 +389,11 @@ def _build(board, title: str, posts: Sequence[_Post], exits: Sequence[_Exit], ne
                              f"{ref_mm:.1f} mm from the structure to refer to.")
         near = min(abs(z[r] - z[e.layer_id]) for r in rl)
         rl = [r for r in rl if abs(z[r] - z[e.layer_id]) <= 8 * near]
+        p0, p1 = [x, y], [x, y]
+        p0[d[0]] += d[1] * (ref_mm - 0.4)
+        p1[d[0]] += d[1] * (ref_mm + margin + 3.0)
+        for r in rl:
+            solid[r].append(LineString([p0, p1]).buffer(e.width / 2 + 3 * near, cap_style="flat"))
         ports.append(LinePort(f"{e.net} {st.layer(e.layer_id).name} #{k + 1}", e.net, e.layer_id,
                               round(x, 6), round(y, 6), d[0], d[1], e.width,
                               z[e.layer_id], tuple(z[r] for r in rl), e.angle))
@@ -392,6 +405,31 @@ def _build(board, title: str, posts: Sequence[_Post], exits: Sequence[_Exit], ne
             raise ModelError(f"There is no ground copper near {name} to refer to.")
         r = min(rl, key=lambda n: abs(z[n] - z[lid]))
         x, y = turned(lx, ly, phi)
+        hole = next((q for q in posts if (q.x, q.y) == (lx, ly)), None)
+        if hole is not None:
+            # The barrel is in the way at the pad's centre: the port stands on
+            # the pad's ring, and a short strap on the plane's layer brings the
+            # plane under it, on the side away from the traces.
+            away = [(a, sg) for a in (0, 1) for sg in (1, -1)]
+            taken = [d for e, d in zip(exits, dirs, strict=True) if (e.x, e.y) == (lx, ly)]
+            crowd = [turned(q.x, q.y, phi) for q in posts if q is not hole]
+
+            def room(d: tuple[int, int], x=x, y=y, crowd=crowd, taken=taken) -> float:
+                c = (x + d[1] * (1 - d[0]), y + d[1] * d[0])
+                near = min((math.hypot(c[0] - a, c[1] - b_) for a, b_ in crowd), default=9.0)
+                return near - (100.0 if d in taken else 0.0)
+            d = max(away, key=room)
+            ring = 0.485 * hole.pad                     # as far from the barrel as the pad goes
+            gap = ref_cu[r].distance(Point(lx, ly))
+            a, c = [x, y], [x, y]
+            a[d[0]] += d[1] * (ring - 0.01)
+            c[d[0]] += d[1] * (max(gap, ring) + 0.3)
+            w = max(hole.pad - hole.drill, 0.2) / 2
+            solid[r].append(LineString([a, c]).buffer(w / 2, cap_style="flat"))
+            straps.append(solid[r][-1])
+            pos = [x, y]
+            pos[d[0]] += d[1] * ring
+            x, y = pos
         ports.append(LumpedPort(name, net, lid, round(x, 6), round(y, 6), z[lid], z[r]))
 
     # --- copper of each layer
@@ -401,6 +439,11 @@ def _build(board, title: str, posts: Sequence[_Post], exits: Sequence[_Exit], ne
     for c in st.copper:
         lid = c.layer_id
         g = _to_model(ref_cu[lid], (ox, oy), deg)
+        if solid[lid]:
+            under = shapely.union_all(solid[lid])
+            for q in posts:
+                under = under.difference(Point(turned(q.x, q.y, phi)).buffer(q.pad / 2 + 0.15))
+            g = shapely.union_all([g, under, *(t for t in straps if t in solid[lid])])
         h = min(abs(z[lid] - z[n]) for n in neighbours(lid))
         if feeds[lid]:
             g = g.difference(shapely.union_all([q.buffer(3 * h) for q in feeds[lid]]))
@@ -574,7 +617,9 @@ def footprint_model(board, designator: str, nets: Sequence[str], *, f_max_hz: fl
             found = [e for lid in order for e in _exits(board, net, len(posts), lid, x, y,
                                                         min(pad.width_mm, pad.height_mm) / 2)]
             posts.append(_Post(net, x, y, pad.hole_mm, min(pad.width_mm, pad.height_mm),
-                               order[0], order[-1], tuple(order)))
+                               order[0], order[-1],
+                               tuple(lid for lid in order if lid in (order[0], order[-1])
+                                     or any(e.layer_id == lid for e in found))))
         else:
             side = pad.layer_id
             found = _exits(board, net, len(smd), side, x, y,
