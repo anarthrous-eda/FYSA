@@ -14,6 +14,10 @@ built (and are listed in the report's assumptions):
   maintainer's instruction for victims whose source and load cannot be
   read from the design);
 * conductor and dielectric losses on, 1 um rms copper roughness;
+* a trace crossing a slot, void or split in its reference plane gets the
+  opening's series impedance (:mod:`fysa.sim.planegap`; on because it is
+  within a few percent of a 3D solver for a slot at low frequency, and an
+  estimate on the pessimistic side for a split: docs/validation.md);
 * in-band noise is measured up to the victim's own filter corner
   (found from the circuit), unless a band is set;
 * a rail's estimated PDN models its plane pair as a cavity, each part at
@@ -198,6 +202,12 @@ class SimSettings:
                                   "past the last layer the net uses. Your fabricator's "
                                   "figure; the default is FYSA's placeholder, not from a "
                                   "standard.", 1.0, 0.0)
+    plane_gaps: bool = _f(True, "Model plane gaps", "", CHAN,
+                          "Where a trace crosses a slot, a void or a split in its "
+                          "reference plane, put the opening's series impedance into the "
+                          "line: an inductance for a closed opening, the plane pair beyond "
+                          "and the capacitors across for a split (needs the board's "
+                          "copper). Off: every trace is solved over a solid plane.")
     # --- simulation -------------------------------------------------------------------
     f_max_hz: float = _f(0.0, "Highest frequency", "GHz", SIM,
                          "0 picks it from the fastest edge (5 / rise time).", 1e9, 0.0)

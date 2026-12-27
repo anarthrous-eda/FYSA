@@ -21,7 +21,10 @@
 
 The model is FYSA's quasi-static lines with losses and coaxial via barrels,
 not a 3D solution. A surface pad is a stretch of line as wide as the pad
-(:mod:`fysa.sim.netgraph`); via pads and plane cut-outs are not in it.
+(:mod:`fysa.sim.netgraph`); a crossing of a slot, void or split in the
+reference plane is the series element of :mod:`fysa.sim.planegap` (in the
+TDR, and named in the profile's notes; it has no length, so it is not a
+section). Via pads are not in it.
 """
 from __future__ import annotations
 
@@ -52,6 +55,9 @@ LINE = "trace"
 COUPLED = "coupled"
 VIA = "via"
 PAD = "pad"
+#: A plane-gap crossing: on the path (so the route goes through it) but not
+#: a section of it; it is in the TDR and in the profile's notes.
+GAP = "plane gap"
 
 
 @dataclass(frozen=True)
@@ -207,6 +213,12 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
         # With via pads modelled: the barrel as one short line carrying them.
         link(p.a, p.b, p.delay_s,
              (VIA, "via", None, 0.0, p.length_mm, p.z_apparent, None, (), 0.0, ""))
+    for p in g.gaps:
+        if p.net != leg:
+            continue
+        z0, _d = line(p.layer_id, p.width_mm)
+        link(p.a, p.b, 0.0, (GAP, names.get(p.layer_id, str(p.layer_id)), p.layer_id,
+                             p.width_mm, 0.0, z0, None, (), p.width_mm, ""))
     return adj
 
 
@@ -289,6 +301,8 @@ def path_sections(board, g: NetGraph, leg: str, start: str, end: str, *,
     pos = 0.0
     for u, v, delay, info in steps:
         kind, layer, lid, width, length, z0, z_odd, path, own, pad, a, _b = info
+        if kind == GAP:
+            continue
         pts = tuple(path)
         if not pts:
             xa, xb = g.node_xy.get(u), g.node_xy.get(v)

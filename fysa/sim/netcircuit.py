@@ -9,6 +9,9 @@ attached:
   with losses on, skin-effect and rough-copper resistance and wideband
   dielectric loss (:mod:`fysa.sim.loss`). Coupled sections are two-line
   MTLs built from each line's own Z0 and the stretch's kL and kC.
+* **Plane gaps** (setting *Model plane gaps*): a crossing of a slot, void
+  or split in the reference plane is its series impedance
+  (:mod:`fysa.sim.planegap`) between the two halves of the trace.
 * **Passive parts** come from their values (R; C with ESR and ESL; L; a
   ferrite bead's ``600R@100MHz`` as an inductor in parallel with its
   resistance). A part leading to a net that is not distributed brings that
@@ -145,7 +148,8 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
     nets = list(dict.fromkeys(nets))
     st = board.stackup
     g = build_graph(board, nets, stretches, agg_stretches=agg_stretches, bundle=bundle,
-                    pads=s.pads, via_options=ViaOptions.from_settings(s))
+                    pads=s.pads, via_options=ViaOptions.from_settings(s), gaps=s.plane_gaps,
+                    cap_esr_ohm=s.cap_esr_ohm, cap_esl_h=s.cap_esl_h)
     c = Circuit()
     notes = list(g.notes)
 
@@ -216,6 +220,12 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
                     label=f"{p.net} via")
     for pc in g.pad_caps:                      # each via pad, at its layer of the barrel
         c.add_c(pc.node, GROUND, pc.c_pf * 1e-12)
+    for p in g.gaps:
+        # A plane gap: its series impedance between the run's two halves.
+        c.add_impedance(p.a, p.b, p.model.impedance)
+        notes.append(f"{p.net} at ({p.x:.2f}, {p.y:.2f}) crosses "
+                     f"{'a split' if p.geometry.is_open else 'an opening'} in its reference "
+                     f"plane: {p.model.describe(imp(p.layer_id, p.width_mm)[0])}.")
 
     # --- parts --------------------------------------------------------------------
     pin_nodes: dict[tuple[str, str], str] = dict(g.pins)
