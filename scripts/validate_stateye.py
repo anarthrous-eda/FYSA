@@ -12,6 +12,7 @@ tests/test_dfe.py and tests/test_channel_ber.py. Takes about a minute.
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -172,11 +173,11 @@ def channel() -> None:
     print("### A 200 mm pair at 10 Gb/s (tests/test_channel_ber.py)\n")
     board = pair_board(length=200.0).board()
     rows = []
-    for name, kw in (("no equaliser", {}), ("2-tap DFE", {"dfe_taps": 2}),
-                     ("2-tap DFE, RJ 0.01 UI, DJ 0.1 UI, 3 mV noise",
-                      {"dfe_taps": 2, "rj_rms_ui": 0.01, "dj_pp_ui": 0.1, "rx_noise_v": 3e-3})):
-        r = simulate_channel(board, ProjectFile(), ["LNK_P", "LNK_N"],
-                             settings=SimSettings(data_rate_bps=10e9, tx_rise_s=30e-12, **kw))
+    fast = SimSettings(data_rate_bps=10e9, tx_rise_s=30e-12)
+    for name, s in (("no equaliser", fast), ("2-tap DFE", replace(fast, dfe_taps=2)),
+                    ("2-tap DFE, RJ 0.01 UI, DJ 0.1 UI, 3 mV noise",
+                     replace(fast, dfe_taps=2, rj_rms_ui=0.01, dj_pp_ui=0.1, rx_noise_v=3e-3))):
+        r = simulate_channel(board, ProjectFile(), ["LNK_P", "LNK_N"], settings=s)
         assert r is not None and r.eye is not None and r.pda is not None
         assert r.stat_eye is not None and r.jitter is not None
         rows.append([name, f"{r.il_db_nyquist:.1f} dB", f"{r.eye.height_v * 1e3:.0f} mV",
