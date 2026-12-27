@@ -104,6 +104,10 @@ a = Analysis(
         'fysa.importers.kicad.extract',
         'fysa.importers.kicad.sexpr',
         'fysa.importers.design_source',
+        # IPC-2581 import: reached the same way.
+        'fysa.importers.ipc2581',
+        'fysa.importers.ipc2581.extract',
+        'fysa.importers.ipc2581.reader',
         # ODB++ import: reached the same way.
         'fysa.importers.odbpp',
         'fysa.importers.odbpp.extract',
