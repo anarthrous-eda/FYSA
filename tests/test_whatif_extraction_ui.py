@@ -103,6 +103,33 @@ def test_multiple_signals_open_together(demo):
         _close(win)
 
 
+def test_differential_pin_probes_follow_individual_board_conductors(demo):
+    demo.select("LINK_P", "LINK_P")
+    w = demo.send_to_whatif(ask=False)
+    try:
+        assert w.wait_idle()
+        driver = next(b for b in w.topo.blocks if b.type == "driver" and b.is_diff)
+        pair = next(b for b in w.topo.blocks if b.type == "coupled")
+        assert show_on_board(w.topo, [driver.id])
+        pads = demo.canvas.link_points
+        assert len(pads) == 2
+        w._probe_pin(f"{driver.id}.out.p", False)
+        assert demo.canvas.link_points == pads[:1]
+        w._probe_pin(f"{driver.id}.out.n", False)
+        assert demo.canvas.link_points == pads[1:]
+        w._probe_pin(f"{driver.id}.out.p", True)
+        assert sorted(demo.canvas.link_points) == sorted(pads)
+        assert show_on_board(w.topo, [pair.id])
+        total = sum(map(len, demo.canvas.link_tris.values()))
+        w._probe_pin(f"{pair.id}.a1", False)
+        first = sum(map(len, demo.canvas.link_tris.values()))
+        assert 0 < first < total
+        w._probe_pin(f"{pair.id}.a2", False)
+        assert sum(map(len, demo.canvas.link_tris.values())) == total - first
+    finally:
+        _close(w)
+
+
 def test_picked_copper_survives_edit_and_reopen(demo, tmp_path):
     seg = net_segments(demo.board, "SPI_CS")[0]
     demo._pick_segment(seg, "SPI_CS", 1)

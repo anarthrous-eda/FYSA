@@ -68,14 +68,19 @@ class Router:
         return cost
 
     def route(self, a: Point, start: Point, end: Point, b: Point, *,
-              preview: bool = False) -> list[Point]:
+              offset: float = 0.0) -> list[Point]:
         mid = (start[0] + end[0]) / 2
+        if offset and start[1] != end[1]:
+            # Upper conductors turn later when descending, earlier when
+            # ascending. Reversing the stored wire must give the same bend.
+            descending = (end[0] - start[0]) * (end[1] - start[1]) > 0
+            lo, hi = sorted((start[0], end[0]))
+            mid = min(hi, max(lo, mid + (offset if descending else -offset)))
         simple = _tidy([start, (mid, start[1]), (mid, end[1]), end])
         if any(self._cost(p, q) != 0 for p, q in pairwise(simple)):
             simple = self._search(start, end) or simple
         result = _tidy([a, *simple, b])
-        if not preview:
-            self.tracks.extend(pairwise(result))
+        self.tracks.extend(pairwise(result))
         return result
 
     def _search(self, start: Point, end: Point) -> list[Point]:

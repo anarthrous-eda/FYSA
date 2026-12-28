@@ -198,18 +198,19 @@ def test_recent_chip_for_whatif():
     assert _chip_kind({"path": "C:/x/b.kicad_pcb"}) == "kicad"
 
 
-def _drag(qapp, view, a, b) -> None:
+def _drag(qapp, view, a, b, *, shift=False) -> None:
     """Press at scene point *a*, move in steps, release at *b*."""
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
     vp = view.viewport()
     pa, pb = view.mapFromScene(a), view.mapFromScene(b)
-    QTest.mousePress(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pa)
+    modifier = Qt.KeyboardModifier.ShiftModifier if shift else Qt.KeyboardModifier.NoModifier
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, modifier, pa)
     for i in range(1, 6):
         p = QPoint(pa.x() + (pb.x() - pa.x()) * i // 5, pa.y() + (pb.y() - pa.y()) * i // 5)
         QTest.mouseMove(vp, p)
         qapp.processEvents()
-    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pb)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, modifier, pb)
     for _ in range(5):
         qapp.processEvents()
 
@@ -233,10 +234,11 @@ def test_mouse_move_and_wire(win, qapp):
                     {"mode": "diff", "r_ohm": 100.0}, "RT9")
     win.commit("add", add)
     qapp.processEvents()
-    pin = win.scene.blocks["RT9"].pin_scene_pos("a")
-    end = win.scene.blocks["T1"].pin_scene_pos("b")
-    _drag(qapp, win.view, pin, end)
+    pin = win.scene.blocks["RT9"].pin_scene_pos("a.p")
+    end = win.scene.blocks["T1"].pin_scene_pos("b.p")
+    _drag(qapp, win.view, pin, end, shift=True)
     assert ("RT9.a", "T1.b") in win.topo.wires
+    assert {w.a for w in win.scene.wires if w.a.startswith("RT9.")} == {"RT9.a.p", "RT9.a.n"}
 
 
 def test_box_dragged_up_takes_enclosed_and_down_takes_touched(win, qapp):

@@ -67,22 +67,29 @@ def _highlight(window, blocks, zoom):
     board = window.board
     points = []
     strips = defaultdict(list)
-    for block in blocks:
+    for block, port in blocks:
         origin = block.origin
+        # The symbol represents the whole pair or bundle. A physical pin
+        # identifies just its own leg, even when the symbol is mirrored.
+        nets = block.board_nets(port) if port else ()
         if via := origin.get("via"):
             points.append(tuple(via))
         for designator, pin in origin.get("pins", ()):
             comp = board.component(designator)
-            points.extend((p.center.x, p.center.y) for p in comp.pins if p.designator == pin)
+            points.extend((p.center.x, p.center.y) for p in comp.pins
+                          if p.designator == pin and (not nets or p.net in nets))
         if origin.get("part") and not origin.get("pins"):
             comp = board.component(origin["part"])
             points.extend((p.center.x, p.center.y) for p in comp.pins)
         if spans := origin.get("spans"):
-            for _, lid, x0, y0, x1, y1, width in spans:
-                strips[lid].append(band_tris([(x0, y0), (x1, y1)], width))
+            for net, lid, x0, y0, x1, y1, width in spans:
+                if not nets or net in nets:
+                    strips[lid].append(band_tris([(x0, y0), (x1, y1)], width))
         else:
             for raw in origin.get("segments", ()):
                 ref = SegRef(*raw)
+                if nets and ref.net not in nets:
+                    continue
                 s = segment(board, ref)
                 strips[ref.layer_id].append(band_tris([(p.x, p.y) for p in s.points()], s.width_mm))
     tris = {lid: np.concatenate(v) for lid, v in strips.items()}
@@ -118,7 +125,11 @@ def show_on_board(topo, ids, *, zoom=False) -> bool:
     if not topo.board_key:
         return False
     from fysa.viewer.window import FysaWindow
-    blocks = [topo.block(bid) for bid in ids if topo.has_block(bid)]
+    blocks = []
+    for ref in ids:
+        bid, _, port = ref.partition(".")
+        if topo.has_block(bid):
+            blocks.append((topo.block(bid), port))
     for win in QApplication.topLevelWidgets():
         if (isinstance(win, FysaWindow) and win.isVisible() and win.board is not None
                 and win.board.routing_key == topo.board_key):

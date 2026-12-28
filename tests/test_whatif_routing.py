@@ -33,7 +33,7 @@ def _check_routes(scene, *, crossings=False):
         if not crossings:
             assert not wire.crossings
         for pt, ref in ((points[0], wire.a), (points[-1], wire.b)):
-            bid, pin = ref.split(".")
+            bid, pin = ref.split(".", 1)
             assert pt == scene.blocks[bid].pin_scene_pos(pin).toTuple()
         for (x, y), (u, v) in pairwise(points):
             assert (x == u) != (y == v)
@@ -129,6 +129,7 @@ def test_differential_legs_do_not_look_like_a_junction(app, demo):
     topo = topology_from_pair(*demo, "LINK_P", "LINK_N")
     scene = SchematicScene()
     scene.sync(topo)
+    _check_routes(scene)
     ends = {}
     for wire in scene.wires:
         assert not wire.crossings
@@ -137,6 +138,25 @@ def test_differential_legs_do_not_look_like_a_junction(app, demo):
                 ends[pin] = pt
     assert len(ends) == len(set(ends.values())) == 4
     assert not scene._dots and not scene._junctions
+
+
+@pytest.mark.parametrize("dy", [-200, 200])
+def test_pair_elbows_keep_their_pin_order_in_both_directions(app, dy):
+    topo = Topology()
+    topo.add_block("driver", (0, 0), {"diff": True}, "TX")
+    topo.add_block("via", (400, dy), {"diff": True}, "V")
+    topo.add_block("receiver", (800, 0), {"diff": True}, "RX")
+    topo.connect("TX.out", "V.a")
+    topo.connect("RX.in", "V.b")
+    scene = SchematicScene()
+    scene.sync(topo)
+    assert len(scene.wires) == 4
+    _check_routes(scene)
+    original = {wire.a: _points(wire) for wire in scene.wires}
+    topo.wires = [(b, a) for a, b in topo.physical_wires()]
+    scene.sync(topo)
+    _check_routes(scene)
+    assert {wire.b: _points(wire)[::-1] for wire in scene.wires} == original
 
 
 def test_manual_move_onto_unrelated_wire_and_back(app):

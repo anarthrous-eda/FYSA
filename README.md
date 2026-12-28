@@ -174,7 +174,7 @@ tested on. The **Help** tab (`F1`) has every shortcut and what each tab does.
 ## What-if mode
 
 On the launcher, the **What-if** card starts a new topology from a template
-(LVDS, single-ended, multi-drop bus, crosstalk or blank) or opens a
+(LVDS, LVDS with breakouts, single-ended, multi-drop bus, crosstalk or blank) or opens a
 `.whatif` file. No board is required. Try the [What-if walkthrough](docs/whatif-workspace.md)
 with `python FYSA.py gui --whatif multidrop` or `FYSA-WhatIf.cmd` on Windows.
 
@@ -182,6 +182,9 @@ with `python FYSA.py gui --whatif multidrop` or `FYSA-WhatIf.cmd` on Windows.
    Open *Blocks* to drag symbols onto the canvas. Wire pins by
    dragging from pin to pin. Three or more pins form a multi-drop junction.
    Drop a series component on a highlighted single-ended wire to insert it.
+   For differential links, wire P (+) and N (−) separately or Shift-drag
+   between matching pins to connect both. Try `python FYSA.py gui --whatif split`
+   to edit the two 50 Ω breakouts independently on either side of a 100 Ω pair.
 2. **Set it up.** Select a symbol to edit its values above the canvas.
    Drag a number horizontally or type a value with units and press Enter.
    The Inspector keeps your chosen tab across selections. Double-click a

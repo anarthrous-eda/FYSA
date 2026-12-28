@@ -1,6 +1,6 @@
 """``FYSA whatif ...``: What-if topologies from the command line.
 
-    python FYSA.py whatif new  LINK.whatif [--template lvds|cmos|multidrop|blank]
+    python FYSA.py whatif new  LINK.whatif [--template lvds|split|cmos|multidrop|crosstalk|blank]
     python FYSA.py whatif check LINK.whatif
     python FYSA.py whatif run  LINK.whatif [--engine live|accurate] [--corner typ|min|max|all]
                                [--set BLOCK.key=VALUE ...] [--csv OUT.csv] [--plot OUT.png]

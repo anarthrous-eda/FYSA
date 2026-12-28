@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -125,6 +125,55 @@ class _Builder:
         attach_geometry(block, self.board, p, self.s)
         if warning := block.origin["geometry"].get("warning"):
             self.notes.append(f"{block.id}: {warning}")
+
+    def orient_pair_lines(self, sources: list[str]) -> None:
+        """Face generated lines away from the driver regardless of PCB drawing order.
+
+        A uniform coupled section can only be reversed as a whole. Leave it
+        alone if the conductors disagree or their direction is ambiguous.
+        """
+        nodes = {pin: node for node, pins in self.node_pins.items() for pin in pins}
+        # Traverse series parts on an extended net without renaming their
+        # physical terminals. Shunts have only one end on the signal.
+        lines = {b.id for b in self.topo.blocks if b.type in ("tline", "via", "coupled")}
+        neighbours: dict[str, list[str]] = defaultdict(list)
+        sections: dict[str, list[tuple[str, str]]] = defaultdict(list)
+        for pin, a in nodes.items():
+            bid, _, name = pin.partition(".")
+            if name.startswith("a"):
+                other = f"{bid}.b{name[1:]}"
+                if other not in nodes:
+                    continue
+                b = nodes[other]
+                if bid in lines:
+                    sections[bid].append((pin, other))
+                neighbours[a].append(b)
+                neighbours[b].append(a)
+        depth = dict.fromkeys(sources, 0)
+        queue = deque(sources)
+        while queue:
+            node = queue.popleft()
+            for nxt in neighbours[node]:
+                if nxt not in depth:
+                    depth[nxt] = depth[node] + 1
+                    queue.append(nxt)
+        swap = {}
+        for ends in sections.values():
+            if all(depth.get(nodes[a], -1) > depth.get(nodes[b], -1) >= 0 for a, b in ends):
+                for a, b in ends:
+                    swap[a], swap[b] = b, a
+        for pins in self.node_pins.values():
+            pins[:] = [swap.get(pin, pin) for pin in pins]
+        # An open via stub must stay on the same physical layer after
+        # reversing the pin names on its barrel.
+        for block in self.topo.blocks:
+            if block.type == "via" and f"{block.id}.a" in swap:
+                for key in ("layers", "layer_names"):
+                    if key in block.origin:
+                        block.origin[key].reverse()
+                pa, pb = block.p("stub_a_mm"), block.p("stub_b_mm")
+                if pa != pb:
+                    block.params.update(stub_a_mm=pb, stub_b_mm=pa)
 
     def rlgc_params(self, layer: int, width: float) -> dict:
         from fysa.sim import loss as lossmod
@@ -571,6 +620,8 @@ def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str
             if name == main:
                 blocks[pin] = bid
     bld.add_parts(set(nets), lambda d, p: g.pins.get((d, p)), supplies)
+    if paired:
+        bld.orient_pair_lines([g.pins[drivers[n]] for n in paired if drivers[n] in g.pins])
     return _finish(bld, g), blocks
 
 

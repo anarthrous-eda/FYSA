@@ -192,7 +192,8 @@ def test_two_unrelated_channels_keep_independent_sources_and_loads():
     assert not simulate(t).cases[0].error
 
 
-def test_differential_pair_follows_both_series_capacitors():
+@pytest.mark.parametrize("reverse_output", [False, True])
+def test_differential_pair_follows_both_series_capacitors(reverse_output):
     b = DesignBuilder(stackup=four_layer_stackup())
     b.part("U1", "TX", {"1": "D_P", "2": "D_N"}, at=(0, 0))
     b.part("U2", "RX", {"1": "OUT_P", "2": "OUT_N"}, at=(50, 0))
@@ -201,12 +202,29 @@ def test_differential_pair_follows_both_series_capacitors():
         y = 3.0 + i * 0.35
         b.part(f"C{i + 1}", "100n", {"1": net, "2": out}, at=(20, y))
         b.track(net, (i, 0), (i, y)).track(net, (i, y), (20, y))
-        b.track(out, (21, y), (50 + i, y)).track(out, (50 + i, y), (50 + i, 0))
-    topo = topology_from_pair(b.board(), ProjectFile(), "D_P", "D_N")
+        if reverse_output:
+            b.track(out, (50 + i, 0), (50 + i, y)).track(out, (50 + i, y), (21, y))
+        else:
+            b.track(out, (21, y), (50 + i, y)).track(out, (50 + i, y), (50 + i, 0))
+    board = b.board()
+    if reverse_output:
+        topo = topology_from_selection(board, ProjectFile(), ["D_P", "D_N"],
+                                       pairs=[("D_P", "D_N")], segments=net_segments(board, "OUT_N"))
+        picked = [b for b in topo.blocks if b.origin.get("selected")]
+        assert picked and all(b.origin["picked_nets"] == ["OUT_N"] for b in picked)
+    else:
+        topo = topology_from_pair(board, ProjectFile(), "D_P", "D_N")
     assert not topo.problems()
     assert {b.id for b in topo.blocks if b.type == "capacitor"} == {"C1", "C2"}
     assert topo.block("U1_TX").origin["pins"] == [["U1", "1"], ["U1", "2"]]
     assert topo.block("U2_RX").origin["pins"] == [["U2", "1"], ["U2", "2"]]
     assert {n for b in topo.blocks if b.type == "coupled" for n in b.origin["nets"]} == {
         "D_P", "D_N", "OUT_P", "OUT_N"}
+    # Both sides of the series capacitors face forward in electrical order.
+    # Each schematic pin must still identify its own original board net.
+    for a, b in topo.physical_wires():
+        first, _, pin_a = a.partition(".")
+        second, _, pin_b = b.partition(".")
+        assert pin_a.startswith(("out.", "b")) != pin_b.startswith(("out.", "b"))
+        assert topo.block(first).board_nets(pin_a) == topo.block(second).board_nets(pin_b)
     assert not simulate(topo).cases[0].error

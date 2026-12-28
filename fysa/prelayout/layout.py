@@ -19,21 +19,24 @@ def _through_wires(topo: Topology) -> tuple[list[tuple[str, str]], dict[str, str
     Treating the stub as a series link reverses the entire remaining path.
     If its open end has since been wired by the user, it is no longer a stub.
     """
+    # A saved pair connection and two explicit leg connections have the
+    # same through paths, including when one leg has a separate tap.
+    physical = topo.physical_wires()
     stubs = {b.id for b in topo.blocks if b.type == "tline" and b.origin.get("stub")}
     if not stubs:
-        return topo.wires, {}
-    for a, b in topo.wires:
+        return physical, {}
+    for a, b in physical:
         for ref in (a, b):
-            if ref.endswith(".b"):
+            if ref.partition(".")[2].partition(".")[0] == "b":
                 stubs.discard(ref.partition(".")[0])
     hosts = {}
-    for a, b in topo.wires:
+    for a, b in physical:
         for ref, other in ((a, b), (b, a)):
             name = ref.partition(".")[0]
             if name in stubs and other.partition(".")[0] not in stubs:
                 hosts.setdefault(name, other)
     wires = []
-    for a, b in topo.wires:
+    for a, b in physical:
         a = hosts.get(a.partition(".")[0], a)
         b = hosts.get(b.partition(".")[0], b)
         if a != b:
@@ -85,7 +88,7 @@ def channel_positions(topo: Topology) -> dict[str, tuple[float, float]]:
     through a coupled symbol to keep neighbouring runs in the same vertical
     order as its pins. Fall back to the tree layout for cycles.
     """
-    from fysa.prelayout.topology import GRID
+    from fysa.prelayout.topology import GRID, bundle_pitch
 
     blocks = {b.id: b for b in topo.blocks}
     coupled = {b.id: len(b.pins()) // 2 for b in topo.blocks if b.type == "coupled"}
@@ -176,17 +179,18 @@ def channel_positions(topo: Topology) -> dict[str, tuple[float, float]]:
     pos = {}
     bottom = {}
     pitch = 400 if stubs else 200
+    col_pitch = max(240.0, bundle_pitch(max(coupled.values(), default=2)))
     top_count = Counter(ranks[k] for k in ranks if rows[k] == [0])
     for k in sorted(ranks, key=lambda k: (ranks[k], min(rows[k], default=row), k)):
         col = ranks[k]
         # The centre of a coupled symbol sits between the conductors it serves.
         centre = (min(rows[k]) + max(rows[k])) * 0.5 if rows[k] else row
-        height = 30 * coupled.get(k, 2)
+        height = 60 + (coupled.get(k, 2) - 2) * 2 * GRID
         y = round((centre * pitch + 30 - height / 2) / GRID) * GRID
         if rows[k] == [0]:
             y -= (top_count[col] - 1) * 200
         y = max(y, bottom.get(col, y))
-        pos[k] = (col * 240.0, y)
+        pos[k] = (col * col_pitch, y)
         bottom[col] = y + ((height + 140 + GRID - 1) // GRID) * GRID
     hosts.update(stubs)
     for k in sorted(stubs) + sorted(shunts) + sorted(grounds):
@@ -198,7 +202,7 @@ def channel_positions(topo: Topology) -> dict[str, tuple[float, float]]:
             x += side * 180
             y += 40
         else:
-            x += side * 240
+            x += side * col_pitch
         step = 0 if k in grounds else 1
         direction = 1
         if k in stubs and host in coupled:

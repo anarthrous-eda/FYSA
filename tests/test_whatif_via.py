@@ -68,6 +68,18 @@ def test_summary_gives_impedance_stub_resonance_and_delay():
     assert typed.impedance == 42 and "stub" not in typed.summary
 
 
+def test_reversing_a_via_in_a_pair_keeps_each_stub_on_its_layer():
+    bld = _Builder(None, None, SimSettings(), ModelSet())
+    via = bld.topo.add_block("via", block_id="V1", params=VIA.copy())
+    bld.attach("load", "V1.a")
+    bld.attach("source", "V1.b")
+    bld.orient_pair_lines(["source"])
+    assert bld.node_pins["source"] == ["V1.a"]
+    assert bld.node_pins["load"] == ["V1.b"]
+    assert via.p("stub_a_mm") == VIA["stub_b_mm"]
+    assert via.p("stub_b_mm") == VIA["stub_a_mm"]
+
+
 def test_a_pair_is_two_uncoupled_barrels():
     lm = via_line(Block("V1", "via", {**VIA, "diff": True}))
     assert lm.n == 2 and lm.L[0, 1] == 0 and lm.C[0, 1] == 0
