@@ -2115,11 +2115,10 @@ new folders); pinned in `tests/test_validation_open_data.py`.
 - A "DNP" field on a part is not read as do-not-populate; only KiCad's own
   mark is. On Antmicro's board that turns two open stubs into shorts.
 - **Surface pads.** The stubs comparison is run with *Model surface pads*
-  off (the setting is on by default). With it on, each SMA connector's
-  2.3 mm wide signal pad becomes 2.1 mm of line that wide over the plane,
-  and FYSA moves away from the measurement: below 0.5 GHz the matched stubs
-  read \|S11\| 0.27 and 0.33 against 0.06 and 0.13 measured, and the
-  meanders' delay goes from 243 to 276 ps (measured with the connector: 247
-  and 242 ps). Pinned in `tests/test_validation_open_data.py`. Whether the
-  pad model or the connector's real launch is the cause has not been looked
-  into.
+  off (the setting is on by default). With it on, the connectors' signal pads
+  stay at the trace's width, because the plane is cut away under them, and
+  \|S11\| below 0.5 GHz is 0.05 and 0.14 against 0.06 and 0.13 measured. The
+  resonances fall by another 2 to 5 %. Earlier versions of this page gave
+  0.27 and 0.33: that script did not load the board's copper, so FYSA could
+  not see the cut-outs. It now notes when that is so. Pinned in
+  `tests/test_validation_open_data.py`.

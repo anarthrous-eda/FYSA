@@ -141,23 +141,21 @@ def test_meander_data_is_not_a_clean_reference(stubs):
         assert m["fysa_delay_ps"] == pytest.approx(243.0, abs=2.0)
 
 
-def test_surface_pad_model_moves_the_stub_board_away_from_the_measurement(stubs):
-    """The comparison is run with *Model surface pads* off. With it on FYSA
-    takes each SMA connector's signal pad as a wide line over the plane: the
-    matched stubs then reflect a quarter to a third of the wave below
-    0.5 GHz where 6 and 13 % was measured, and the meanders gain 33 ps. Kept
-    here so the documents' statement stays a reproduced one."""
+def test_connector_pads_over_a_cut_out_plane_stay_at_the_trace_width(stubs):
+    """The plane is cut away under the SMA connectors' signal pads. With the
+    copper loaded FYSA sees that, and the matched stubs still reflect what was
+    measured at low frequency with *Model surface pads* on. Without the copper
+    the pads become wide lines over a plane that is not there; FYSA says so."""
+    from fysa.board import load_board
+    from fysa.sim.netgraph import build_graph
     compare, off = stubs
     on = compare.results(compare.curves(pads=True))
-    for case, low_on in (("stub_short", 0.27), ("stub_long", 0.33)):
+    for case in ("stub_short", "stub_long"):
         low = on["stubs"][case]["abs_S11_below_0.5GHz"]
-        assert low["fysa"] == pytest.approx(low_on, abs=0.02)
-        assert low["fysa"] > low["measured"] + 0.15
-        assert off["stubs"][case]["abs_S11_below_0.5GHz"]["fysa"] == \
-            pytest.approx(low["measured"], abs=0.02)
+        assert low["fysa"] == pytest.approx(low["measured"], abs=0.02)
     for name, m in on["meanders"].items():
-        assert m["fysa_delay_ps"] == pytest.approx(276.0, abs=2.0)
-        assert m["fysa_delay_ps"] - off["meanders"][name]["fysa_delay_ps"] == \
-            pytest.approx(33.0, abs=2.0)
-        assert m["fysa_abs_S11_min"] < 0.15
-
+        assert m["fysa_delay_ps"] == off["meanders"][name]["fysa_delay_ps"]
+    bare = compare.results(compare.curves(pads=True, copper=False))
+    assert bare["stubs"]["stub_long"]["abs_S11_below_0.5GHz"]["fysa"] > 0.3
+    g = build_graph(load_board(compare.BOARD, use_cache=False), ["Net-(J7-Pad1)"], pads=True)
+    assert any("copper shapes are not loaded" in n for n in g.notes)

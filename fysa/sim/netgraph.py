@@ -725,6 +725,10 @@ def _add_pads(board, g: NetGraph, by_net_layer, node_at) -> None:
             r.splits.add(s)
             g.pad_stubs.append(LinePiece(node_at(r, s), f"{net}|pad{i}|open", net,
                                          pad.layer_id, wide, rest, (), name))
+    if index is None and g.pads:
+        g.notes.append("The copper shapes are not loaded: every surface pad is taken as over a "
+                       "plane, which reads far too low in impedance where the plane is cut away "
+                       "under a pad.")
     if unplaned:
         g.notes.append(f"No plane beside {', '.join(unplaned[:6])}"
                        + (f" and {len(unplaned) - 6} more" if len(unplaned) > 6 else "")

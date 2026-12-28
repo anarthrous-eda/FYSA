@@ -13,12 +13,12 @@ SMA connector, 0.2 - 6 GHz. The connector and its launch are in them and not
 in FYSA's result, so magnitudes and resonance frequencies are compared, and
 the complex error is given for the record only.
 
-*Model surface pads* is off for this comparison (`pads=False` below). With it
-on, FYSA takes each SMA connector's 2.3 mm wide signal pad as 2.1 mm of line
-that wide, 0.12 mm over the plane, and the results move a long way from the
-measurement (`curves(pads=True)`; `tests/test_validation_open_data.py` pins
-by how much). Whether that pad model is right for an edge-launch connector
-has not been settled; this script keeps to what was compared.
+The board's copper is loaded, as it is in the FYSA window and the command
+line. FYSA needs it to see that the plane is cut away under each SMA
+connector's signal pad: without it the pad becomes a wide line 0.12 mm over a
+plane that is not there. *Model surface pads* is off in the tables, because
+the connector's own launch is not modelled; `curves(pads=True)` gives the
+result with it on.
 """
 from __future__ import annotations
 
@@ -60,13 +60,16 @@ def delay_ps(f: np.ndarray, s: np.ndarray, f_max: float = 3e9) -> float:
     return float(-slope / (2 * np.pi) / 2 * 1e12)
 
 
-def curves(board_path: Path = BOARD, pads: bool = False) -> dict:
+def curves(board_path: Path = BOARD, pads: bool = False, copper: bool = True) -> dict:
     """FYSA's and the measured curves, as arrays, for any other metric.
     *pads*: with the surface-pad model (see the top of this file)."""
     from fysa.board import load_board
     from fysa.sim.channel import export_sparams
     from fysa.sim.settings import SimSettings
+    from fysa.viewer.copper import build_copper
     board = load_board(board_path, use_cache=False)
+    if copper:
+        board.attach_copper(build_copper(board).shapes)
     out = {}
     for case, (net, ports, *_) in {**STUBS, **MEANDERS}.items():
         f, m = measured(case)
