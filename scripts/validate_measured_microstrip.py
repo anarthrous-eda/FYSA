@@ -33,8 +33,8 @@ What is computed
   and S21 (mean of S21 and S12). The similarity score is
   ``fysa.validation.similarity``.
 
-FYSA has no model of the two width steps, and nothing is patched in here. The
-row without dispersion turns the setting *Microstrip dispersion* off.
+The two width steps are in the section, as the setting *Width steps and open
+ends* puts them into any simulation. The row without dispersion turns the setting *Microstrip dispersion* off.
 """
 from __future__ import annotations
 
@@ -51,6 +51,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from fysa.board import load_board  # noqa: E402
+from fysa.sim.discontinuity import open_end_m, step_cl  # noqa: E402
 from fysa.sim.netcircuit import build_net_circuit  # noqa: E402
 from fysa.sim.settings import SimSettings  # noqa: E402
 from fysa.sim.touchstone import Network, read_touchstone, write_touchstone  # noqa: E402
@@ -140,11 +141,23 @@ def fysa_section(freqs_hz: np.ndarray, settings: SimSettings | None = None, *,
                                      ti_wide.eps_eff)
     z_narrow, g_narrow = _line_constants(y_narrow, LENGTH_MM * 1e-3, f, ti_narrow.eps_eff)
     z_ref = np.full(f.size, ti_wide.z0, complex) if real_reference else z_wide
+    if (settings or SimSettings()).steps:
+        y_narrow = with_steps(y_narrow, f, board.stackup.layer(layer), ti_wide)
     eye = np.eye(2)
     zy = z_ref[:, None, None] * y_narrow
     # (I - Zr Y)(I + Zr Y)^-1; the two factors commute.
     s = np.linalg.solve(eye + zy, eye - zy)
     return Section(f, s, z_ref, z_narrow, g_wide, g_narrow)
+
+
+def with_steps(y: np.ndarray, freqs_hz: np.ndarray, layer, wide) -> np.ndarray:
+    """The narrow section's admittance *y* with FYSA's model of the width
+    step at each end: C on the wide side, then L in series."""
+    h, dk = layer.below.thickness_mm * 1e-3, layer.below.dk
+    c_open = open_end_m(WIDE_MM * 1e-3, h, dk, wide.eps_eff) * wide.c_pf_per_mm * 1e-9
+    c_f, l_h = step_cl(WIDE_MM * 1e-3, NARROW_MM * 1e-3, h, dk, c_open)
+    jw, eye = 2j * np.pi * freqs_hz[:, None, None], np.eye(2)
+    return np.linalg.inv(np.linalg.inv(y) + jw * l_h * eye) + jw * c_f * eye
 
 
 def band_errors(freqs_hz: np.ndarray, s: np.ndarray, measured: np.ndarray
@@ -267,6 +280,7 @@ def report(with_closed_form: bool = False) -> str:
     out.append(_row("Closed-form baseline (with dispersion)", baseline()))
     out.append(_row("**FYSA, default settings**", band_errors(f, default.s, meas)))
     variants = (
+        ("FYSA, no width steps", fysa_section(f, SimSettings(steps=False), board=board)),
         ("FYSA, smooth copper", fysa_section(f, SimSettings(roughness_um=0.0), board=board)),
         ("FYSA, dispersion off", fysa_section(f, SimSettings(dispersion=False), board=board)),
         ("FYSA, lossless", fysa_section(f, SimSettings(losses=False), board=board)),
@@ -315,11 +329,11 @@ def report(with_closed_form: bool = False) -> str:
     i1 = int(np.argmin(abs(f - 1e9)))
     out += ["", f"FYSA at 1 GHz: wide line {default.z_ref[i1].real:.2f} ohm, narrow line "
                 f"{default.z_narrow[i1].real:.2f} ohm."]
-    smooth = variants[0][1]
+    smooth = variants[1][1]
     out.append(f"FYSA loss of the wide line at 1 GHz with smooth copper: "
                f"{smooth.gamma_wide.real[i1] * NP_TO_DB / 100.0:.3f} dB/cm.")
     out.append(f"Share of the wide line's field in the dielectric, as the loss tangent "
-               f"should be weighted: {filling_factor(board):.3f} (FYSA uses 1).")
+               f"should be weighted: {filling_factor(board):.3f}.")
     return "\n".join(out)
 
 

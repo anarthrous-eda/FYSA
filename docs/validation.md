@@ -7,7 +7,7 @@ in its section, and update this file when a solver changes.
 The references are exact results and published formulas, and measurements
 of three boards published by other people: a microstrip on FR-4 measured to
 14 GHz (see *Measured microstrip* below, where FYSA is within the stated
-bands to 10 GHz and inconclusive to 14 GHz), and a stepped line and a board of
+bands to 14 GHz), and a stepped line and a board of
 open stubs (see *Comparison with measured hardware (open data)* below).
 Those are the only comparisons with hardware, and all are single-ended
 microstrip. FYSA has not been compared with a commercial solver.
@@ -24,18 +24,14 @@ effort the 3D solver took in [openEMS trial](3d-solver-trial.md). In short
 
 | What | FYSA against the reference | Reference settled to |
 |---|---|---|
-| Z0 of microstrip, stripline and pairs | within 0.4 % of js-2d-fields, 0.6 % of MMTL | 0.1 to 0.7 % |
-| Effective Dk | -0.6 to +1.1 % | 1.7 % between the references |
-| Resistance, 1 to 10 GHz | within 2.3 %; offset stripline +6.8 % | up to 6 % between the reference's two solvers |
-| Dielectric conductance G as the simulations use it | +12 to +18 % on microstrip and unlike-ply stripline | 0.1 % |
-| Soldermask drawn flat against a mask that follows the copper | Z0 -2.9 %, effective Dk +4.7 % | 0.1 % |
-| Through via, effective impedance | 40.1 against 56.5 ohm (FYSA 28 % low); 35.2 against 65.0 ohm with no ground via | 3 % (three meshes) |
-| Via stub null | 26.0 against 20.2 to 20.8 GHz (FYSA 25 to 29 % high) | 3 % (three meshes) |
-| Trace over a 1 mm x 8 mm slot in its plane, *Model plane gaps* off | FYSA no effect; openEMS S21 -1.5 dB at 5 GHz, -5.5 dB at 10 GHz | 0.02 dB (three meshes) |
-| The same with *Model plane gaps* on (the default; see *Plane gaps* below) | FYSA S21 -0.62 dB at 5 GHz, -2.08 dB at 10 GHz | 0.02 dB (three meshes) |
-
-The via rows are the barrel alone, without *Via pad capacitance* (off by
-default; see *Via pads* below).
+| Z0 of microstrip, stripline and pairs, soldermask included | within 0.5 % of js-2d-fields, 0.6 % of MMTL | 0.1 to 0.7 % |
+| Effective Dk | -0.6 to +0.7 % | 1.7 % between the references |
+| Resistance, 1 to 10 GHz, a pair's odd and even modes included | within 2.4 % | up to 6 % between the reference's two solvers |
+| Dielectric conductance G as the simulations use it | within 0.2 % | 0.1 % |
+| Through via, effective impedance | 53.2 against 56.5 ohm; 62.2 against 65.0 ohm with no ground via | 3 % (three meshes) |
+| Via stub null | 19.1 against 20.2 to 20.8 GHz (FYSA 5 to 8 % low) | 3 % (three meshes) |
+| Trace over a 1 mm x 8 mm slot in its plane | S21 the same at 5 GHz (-1.50 dB), -5.71 against -5.53 dB at 10 GHz | 0.02 dB (three meshes) |
+| Trace over a 1 mm split in its plane | S21 -2.64 against -2.65 dB at 5 GHz, -4.05 against -4.00 dB at 10 GHz | 0.02 dB (three meshes) |
 
 ## 2D field solver (`fysa/solver2d`)
 
@@ -145,16 +141,18 @@ whose Dk is taken as exact.
 
 - **Conductor loss (R).** An electrostatic solve doesn't give the current
   distribution directly, so the solver itself gives no skin or proximity
-  effect (the simulations add skin effect: see Losses below). G (dielectric
-  loss) is included, from each slab's loss tangent.
+  effect. The simulations get R from a second solve with the copper's surface
+  drawn in by a hair (Wheeler's rule: see Losses below). G (dielectric loss) is
+  included, from each slab's loss tangent and the field in it.
 - **Frequency dependence** of Dk and Df, and copper roughness.
 - **Non-TEM behaviour.** The quasi-static (quasi-TEM) model holds while the
   cross-section is small against a wavelength, so the solver gives a
   microstrip's low-frequency values. The simulations add the rise with
   frequency for a single trace: see [Microstrip
   dispersion](#microstrip-dispersion-fysasimdispersionpy).
-- **Dielectric shape.** Dielectrics are horizontal slabs. Soldermask is
-  modelled as conformal (mask Dk beside the trace, mask thickness over it);
+- **Dielectric shape.** Dielectrics are horizontal slabs, but for soldermask,
+  which follows the copper (its thickness on the board, over the trace and on
+  the trace's sides);
   an inner trace sits in the resin of the ply above it. See
   `fysa/solver2d/board_xsec.py`.
 - **Reference planes** for board traces are the adjacent copper layers, taken
@@ -215,10 +213,12 @@ The other modules are checked the same way:
   staying causal; dielectric attenuation against Pozar's π f √εr tanδ / c to
   0.1 %; conductor loss growing as √f and dielectric loss as f. The skin-effect
   resistance of trace and planes comes from Wheeler's incremental inductance
-  rule on published impedance formulas. Against the same rule applied to
-  FYSA's own field solver it is within 3 % on microstrips and centred
-  striplines, and 7 % high on a stripline five times nearer one plane. Extra
-  loss from the proximity of a neighbouring trace is left out.
+  rule on the field-solved section, and a coupled pair gets its full resistance
+  matrix, so the odd and even modes differ. Dielectric loss counts only the
+  field that is in each dielectric. Against another solver: resistance within
+  2.4 % from 1 GHz, G within 0.2 %
+  ([cross-check](validation-crosscheck.md#resistance-and-loss)). Three or more
+  traces coupled at once get no resistance between them.
 - **Touchstone and network parameters** (`tests/test_touchstone.py`): round
   trips of 1- to 4-port files in every format to 1e-12; a series 50 Ω
   resistor reading S11 = 1/3, S21 = 2/3; mixed-mode conversion of an ideal
@@ -407,8 +407,10 @@ Regenerate: `uv run python scripts/validate_measured_microstrip.py`
 FYSA's own simulation circuit at the default settings: field-solved Z0 and
 effective Dk for each width, skin-effect loss with 1 µm rms Hammerstad
 roughness (FYSA's default; the foil was not measured, and smooth copper
-changes no figure below by more than 0.002), and the wideband dielectric.
-The narrow section's two-port is referenced to FYSA's own complex
+changes no figure below by more than 0.001), and the wideband dielectric.
+Each end of the narrow section has FYSA's width step
+([below](#width-steps-and-open-ends-fysasimdiscontinuitypy)).
+The section's two-port is referenced to FYSA's own complex
 characteristic impedance of the 2.941 mm line, which is what a TRL
 calibration references a measurement to (Marks, IEEE Trans. MTT 39(7),
 1991). **Nothing is fitted to the measured section**: Dk 4.849 and Df 0.0213
@@ -424,16 +426,17 @@ S21 the mean of S21 and S12, as the baseline takes them):
 | Model | S11, 0.1 - 5 GHz | S21, 0.1 - 5 GHz | S11, 0.1 - 10 GHz | S21, 0.1 - 10 GHz | S11, 0.1 - 14 GHz | S21, 0.1 - 14 GHz |
 |---|---|---|---|---|---|---|
 | Closed-form baseline (with dispersion) | 0.022 | 0.058 | 0.056 | 0.114 | 0.067 | 0.147 |
-| **FYSA, default settings** | 0.022 | 0.056 | 0.056 | 0.114 | 0.067 | 0.147 |
-| FYSA, smooth copper | 0.022 | 0.057 | 0.056 | 0.116 | 0.068 | 0.149 |
-| FYSA, lossless | 0.027 | 0.045 | 0.057 | 0.080 | 0.069 | 0.095 |
-| FYSA, dispersion off | 0.025 | 0.077 | 0.088 | 0.207 | 0.139 | 0.337 |
-| FYSA, real reference impedance (47.61 Ω) | 0.027 | 0.055 | 0.063 | 0.111 | 0.082 | 0.144 |
+| **FYSA, default settings** | 0.015 | 0.006 | 0.030 | 0.013 | 0.034 | 0.018 |
+| FYSA, no width steps | 0.022 | 0.054 | 0.054 | 0.108 | 0.065 | 0.137 |
+| FYSA, smooth copper | 0.014 | 0.006 | 0.030 | 0.014 | 0.034 | 0.019 |
+| FYSA, dispersion off | 0.011 | 0.021 | 0.051 | 0.102 | 0.094 | 0.196 |
+| FYSA, lossless | 0.026 | 0.028 | 0.051 | 0.061 | 0.071 | 0.102 |
+| FYSA, real reference impedance | 0.018 | 0.006 | 0.039 | 0.015 | 0.056 | 0.026 |
 
-**FYSA and the baseline score the same**, within 0.002 in every band. Both
-have Kirschning and Jansen's dispersion, so this says FYSA's field solver and
-losses do as well as the closed forms here, not that either is right. The row
-with dispersion off is what FYSA gave before it had the model.
+**With the width steps in, FYSA is well ahead of the baseline**, which has none:
+the S21 error is a tenth to an eighth of it. Without them the two score the same.
+Both have Kirschning and Jansen's dispersion. The step formula is a published one
+and nothing in it was adjusted to this board.
 
 Similarity of the same curves (f_norm 1 GHz, 50 MHz steps, both directions),
 and of the whole 2 × 2 matrix (worst element), which is what the command
@@ -441,65 +444,50 @@ line gives for `fysa_line_90ohm_step.s2p` against `line_90ohm_step.s2p`:
 
 | Band | S11 | S21 | Whole matrix | Verdict |
 |---|---|---|---|---|
-| 0.1 - 5 GHz | 98.0 | 95.7 | 95.6 | pass (acceptable) |
-| 0.1 - 10 GHz | 95.3 | 91.6 | 91.6 | pass (acceptable) |
-| 0.1 - 14 GHz | 94.2 | 89.0 | 89.0 | inconclusive |
+| 0.1 - 5 GHz | 99.0 | 99.5 | 98.0 | pass (acceptable) |
+| 0.1 - 10 GHz | 97.9 | 98.9 | 96.4 | pass (acceptable) |
+| 0.1 - 14 GHz | 97.4 | 98.5 | 94.9 | pass (acceptable) |
 
 ![FYSA and the measurement](../ExampleDesigns/Validation_FR4_Microstrip/reference/fysa_vs_measured.png)
 
 ### Where the rest of the error is
 
-The error is in phase, not magnitude. The RMS difference of the magnitudes
-alone is 0.011 (S11) and 0.005 (S21) to 5 GHz, 0.024 and 0.011 to 10 GHz,
-0.025 and 0.010 to 14 GHz. FYSA's section is electrically too short, by much
-the same share at every frequency:
+What is left is mostly in S11: the RMS difference of the magnitudes alone is
+0.014 (S11) and 0.004 (S21) to 5 GHz, 0.026 and 0.010 to 10 GHz, 0.029 and
+0.010 to 14 GHz. The phase of S21 now follows the measurement:
 
-| Frequency | Phase lag of S21, measured | FYSA | FYSA short by |
+| Frequency | Phase lag of S21, measured | FYSA | FYSA, no width steps |
 |---|---|---|---|
-| 1 GHz | 49.4° | 48.2° | 1.2° (2.5 %) |
-| 2 GHz | 90.3° | 87.5° | 2.8° (3.1 %) |
-| 5 GHz | 229.0° | 222.5° | 6.5° (2.8 %) |
-| 10 GHz | 457.5° | 444.3° | 13.2° (2.9 %) |
-| 14 GHz | 645.9° | 630.1° | 15.8° (2.4 %) |
+| 1 GHz | 49.4° | 49.3° | 2.5 % short |
+| 2 GHz | 90.3° | 89.8° | 3 % short |
+| 5 GHz | 229.0° | 228.7° | 3 % short |
+| 10 GHz | 457.5° | 456.7° | 2.7 % short |
+| 14 GHz | 645.9° | 648.0° | 2.2 % short |
 
-1. **Dispersion was most of it.** On the 2.941 mm line itself the measured
-   effective Dk rises with frequency, and FYSA's now does too. With
-   dispersion off it falls, because the wideband dielectric lowers Dk:
+1. **The width steps were the missing delay.** Without them FYSA and the
+   closed-form baseline are both 2 to 3 % short at every frequency from 1 GHz up.
+   The step's capacitance on the wide side and its inductance make that up
+   within 0.6 %.
+2. **Dispersion.** On the 2.941 mm line itself the measured effective Dk rises
+   with frequency, and FYSA's does too:
 
-   | Frequency | Effective Dk, measured | FYSA | FYSA, dispersion off | Loss, measured (dB/cm) | FYSA |
-   |---|---|---|---|---|---|
-   | 1 GHz | 3.623 | 3.630 | 3.611 | 0.032 | 0.041 |
-   | 2 GHz | 3.625 | 3.623 | 3.576 | 0.064 | 0.080 |
-   | 5 GHz | 3.689 | 3.682 | 3.530 | 0.174 | 0.201 |
-   | 10 GHz | 3.840 | 3.841 | 3.495 | 0.370 | 0.406 |
-   | 14 GHz | 3.946 | 3.963 | 3.478 | 0.571 | 0.575 |
+   | Frequency | Effective Dk, measured | FYSA | Loss dB/cm, measured | FYSA |
+   |---|---|---|---|---|
+   | 1 GHz | 3.623 | 3.630 | 0.032 | 0.037 |
+   | 2 GHz | 3.625 | 3.626 | 0.064 | 0.073 |
+   | 5 GHz | 3.689 | 3.690 | 0.174 | 0.182 |
+   | 10 GHz | 3.840 | 3.853 | 0.370 | 0.367 |
+   | 14 GHz | 3.946 | 3.978 | 0.571 | 0.519 |
 
-   The baseline's model recomputed (`--closed-form`, needs scikit-rf: `uv run
-   --with scikit-rf python scripts/validate_measured_microstrip.py
-   --closed-form`) gives 0.022 / 0.056 / 0.067 on S11 and 0.057 / 0.114 /
-   0.146 on S21, which confirms the error definition used here is the
-   baseline's. With its dispersion switched off it gives 0.026 / 0.089 /
-   0.140 and 0.079 / 0.207 / 0.336: FYSA's own figures with dispersion off,
-   to within 0.004. The lossless row is better than the default one because
-   without the wideband dielectric Dk does not fall, which offsets part of
-   item 2.
-2. **A delay neither model explains.** At 1 GHz, where dispersion is
-   negligible, the measured section is already 2.5 % longer electrically
-   than FYSA's, and the gap stays near that to 14 GHz. Dispersion does not
-   remove it and was not adjusted to. The baseline's error is mostly phase too (13° in 457° at
-   10 GHz, from the example's README). The two width steps, which FYSA does not
-   model, and the section being on a different board from the lines Dk was
-   fitted on are both candidates. Neither is proven.
-3. **Loss is overstated at low frequency**: by about a quarter at 1 GHz on
-   the 2.941 mm line and 10 % at 10 GHz, and right to 1 % at 14 GHz (the
-   table above). It matters little here (magnitude
-   errors are small) but two causes are known. FYSA applies the substrate's
-   loss tangent to the line's whole capacitance, including the part of the
-   field in air; for a microstrip the factor should be εr (εeff - 1) /
-   (εeff (εr - 1)) (Pozar, *Microwave Engineering*, 4th ed., eq. 3.198),
-   0.910 for this line, and the Df used was fitted with a model that
-   applies it. The default 1 µm roughness adds little (0.040 dB/cm at 1 GHz
-   with smooth copper, 0.041 with it). The rest is not explained.
+   With dispersion off it falls (3.478 at 14 GHz), because the wideband
+   dielectric lowers Dk. The baseline's model recomputed (`--closed-form`, needs
+   scikit-rf: `uv run --with scikit-rf python
+   scripts/validate_measured_microstrip.py --closed-form`) reproduces the
+   baseline's errors within 0.001, which confirms the error definition is the
+   same.
+3. **Loss** on the 2.941 mm line is 16 % high at 1 GHz (0.005 dB/cm), right at
+   10 GHz and 9 % low at 14 GHz. The Df was fitted with another model. Roughness
+   adds little (0.036 dB/cm at 1 GHz with smooth copper, 0.037 with it).
 
 ### What it leaves out
 
@@ -515,7 +503,6 @@ the same share at every frequency:
   calibration variants (`reference.json`) is up to 0.033 in S to 5 GHz and
   0.085 to 14 GHz (largest values, not RMS), so differences of a few
   hundredths are not resolved by this data.
-- The width steps are not modelled (above).
 - Above 14 GHz the data's author calls the data unreliable.
 
 ## Microstrip dispersion (`fysa/sim/dispersion.py`)
@@ -539,7 +526,7 @@ DC and grows smoothly; there is no switch-over frequency. The effective Dk at
 |---|---|---|
 | L and C at 10 GHz, 1.5 mm on 0.8 mm, Dk 4.4, js-2d-fields full-wave | 311.5 nH/m, 119.06 pF/m | 310.1 and 119.08 (without dispersion 3.4 % and 1.0 % low) |
 | Rise in effective Dk from 2 GHz, 0.4 mm on 0.2 mm, openEMS finest mesh | +0.48 % at 10 GHz, +1.57 % at 20, +2.98 % at 30 | +0.55 %, +1.49 %, +2.56 % |
-| Measured microstrip to 14 GHz | above | error down in every band |
+| Measured microstrip to 14 GHz | above | S21 error down in every band, S11 above 5 GHz |
 
 - **Not counted twice.** The wideband dielectric makes the material's Dk
   fall with frequency. That is a different effect: it scales the board's Dk
@@ -561,14 +548,60 @@ DC and grows smoothly; there is no switch-over frequency. The effective Dk at
 - **Coupled traces**, pairs included, are solved without it. A result's notes
   say so where a single trace there would change by more than 1 % at the
   signal's fastest edge.
-- **Ground copper beside a trace.** FYSA solves a coplanar line as plain
-  microstrip, and so gives it a microstrip's dispersion, which is likely too
-  much.
+- **Ground copper beside a trace.** The line is solved with it, but gets a
+  plain microstrip's dispersion, which is likely too much.
 - **Soldermask** counts only through the low-frequency effective Dk, and
   several plies through their combined Dk. The stored full-wave masked trace is
   too thin to show dispersion, so the masked case is unchecked where it matters.
 - **Stripline** gets none. Between unlike plies it has a little.
 - The Impedance tab and the 2D solver show low-frequency values.
+
+## Width steps and open ends (`fysa/sim/discontinuity.py`)
+
+Where a trace on an outer layer changes width, a pad included, or ends open, the
+simulation adds the capacitance and inductance of the field there. Step: Gupta,
+Garg, Bahl and Bhartia, *Microstrip Lines and Slotlines*, 2nd ed., 1996. Open
+end: Kirschning, Jansen and Koster, Electronics Letters 17(3), 1981. Neither was
+opened; both are as printed in the [Qucs technical
+papers](https://qucs.sourceforge.net/tech/node75.html). On by default
+(Simulation > Settings, *Width steps and open ends*).
+
+Against FYSA's own 3D solves of a 0.2 mm board (`scripts/validate_steps.py`, runs
+stored in `tests/data/crosscheck/steps_3d.json`):
+
+| Widths (mm) | C, 3D (fF) | C, FYSA | L, 3D (pH) | L, FYSA |
+|---|---|---|---|---|
+| 0.4 to 0.2 | 2.1 | 1.8 | 0.3 | 3.6 |
+| 0.8 to 0.4 | 5.2 | 3.5 | 3.5 | 3.6 |
+| 0.8 to 0.2 | 8.9 | 9.4 | 12.4 | 15.6 |
+| 1.6 to 0.4 | 21.2 | 18.8 | 22.3 | 15.6 |
+| 1.2 to 0.15 | 18.6 | 24.2 | 25.5 | 22.6 |
+| 0.4, open end | 10.5 | 9.9 | | |
+| 1.6, open end | 38.4 | 36.4 | | |
+
+- **Measured boards.** The 90 ohm section [above](#measured-microstrip-01---14-ghz-exampledesignsvalidation_fr4_microstrip):
+  S21 error to 14 GHz 0.137 to 0.018. The stepped line: the first transmission
+  minimum 2.04 to 2.00 GHz (1.93 measured). Open stubs: 2.9 to 3.5 % low on one,
+  0 % on the other.
+- **Published ranges.** Steps of 1.5 to 3.5 in width, Dk to 10 (C, 10 %); to 5
+  (L, 5 %). Below 1.5 C goes to 0 at equal widths; above 5 L is held.
+
+**What it leaves out**: coupled traces, junctions of three traces, inner layers,
+a trace's end at a via, traces with ground copper beside them, bends, and What-if.
+
+## Ground copper beside a trace (`fysa/sim/netgraph.py`)
+
+With *Ground copper beside traces* on (the default) and the board's copper read,
+ground or supply copper poured close beside a single trace is measured from the
+board (up to 2.5 times the height over the plane away) and the trace is solved
+with it, taken to be at the plane's potential.
+
+- **Checked** against one measured coplanar line, 1.7 mm wide with 0.5 mm gaps
+  on 1.55 mm FR-4: 52.9 ohm against 51.4 measured, effective Dk 2.77 against
+  2.82. As a microstrip it read 67.0 ohm and 3.17.
+- **Left out**: coupled traces, copper that is not tied to the plane by vias
+  nearby (it is taken as tied), and the **Impedance tab's table**, which still
+  shows the trace without it.
 
 ## Statistical eye, jitter and DFE (`fysa/sim/stateye.py`, `jitter.py`, `dfe.py`)
 
@@ -1409,8 +1442,8 @@ judged.
   in it ([below](#surface-pads-fysasimnetgraphpy)), and a slot, void or split
   under the trace as its series element
   ([Plane gaps](#plane-gaps-fysasimplanegappy): named in the notes, not a
-  section of the profile); via pads only with *Via pad capacitance* on
-  ([Via pads](#via-pads-fysasimviapadpy-fysasolver2daxisympy)).
+  section of the profile), and a via with its pads
+  ([Vias from their fields](#vias-from-their-fields-fysasimviafieldspy)).
 - As on an instrument, everything behind a large discontinuity reads through
   it, and features shorter than half the edge (about 3 mm at 35 ps) blur.
 - Frequencies are capped at 40 GHz whatever the edge.
@@ -1427,8 +1460,9 @@ line of that width. The two have the pad's area.
   half way along a line reflects what a shunt capacitor of its size does,
   C Z0 / 2T, within 15 %.
 - **Not checked against a 3D solver or a measurement.**
-- The fringing field at the pad's two ends is left out, so its capacitance
-  reads low, by up to about 20 % for an 0603 pad 0.12 mm over its plane.
+- The fringing field at the pad's two ends comes from *Width steps and open
+  ends*. With that off, the pad's capacitance reads low, by up to about 20 % for
+  an 0603 pad 0.12 mm over its plane.
 - A pad with less than half of its area over ground or supply copper on the
   next layer (a cut-out made to raise its impedance) is left at the trace's
   width, with a note.
@@ -1438,7 +1472,62 @@ line of that width. The two have the pad's area.
   pads in a signal sent to What-if.
 - The impedance table and the targets judge the trace alone, not its pads.
 
+## Vias from their fields (`fysa/sim/viafields.py`)
+
+With *Vias from their fields* on (the default), the board's copper read and a
+plane round the via, a via is:
+
+- **between two planes**, the impedance of the plane pair seen from the barrel,
+  (omega mu0 h / 4) H0(2)(k d), with the vias that join the two planes shorted.
+  So its inductance follows the return current, signal vias near each other
+  couple, and power leaves between the planes. This is the parallel-plate part of
+  the "physics-based" via models (Rimolo-Donadio, Gu, Kwark et al., IEEE Trans.
+  MTT 57(8), 2009; the text was not opened);
+- **outside the planes**, a short post (Goldfarb and Pucel, IEEE Microwave and
+  Guided Wave Letters 1(6), 1991, as printed in the Qucs technical papers);
+- **its capacitance**, a field solution of the barrel, its pads and every plane
+  with its measured hole.
+
+Against FYSA's own 3D solves at Fine of six shapes and two pairs, lossless, RMS
+error to 20 GHz (`scripts/validate_via_fields.py`, runs stored in
+`tests/data/crosscheck/via_shapes`):
+
+| Via | Coaxial line, S11 | S21 | From its fields, S11 | S21 |
+|---|---|---|---|---|
+| base, through | 0.180 | 0.032 | 0.044 | 0.016 |
+| base, stub | 0.228 | 0.123 | 0.107 | 0.126 |
+| small, through | 0.166 | 0.093 | 0.013 | 0.021 |
+| small, stub | 0.230 | 0.181 | 0.052 | 0.071 |
+| wide antipad, through | 0.224 | 0.044 | 0.091 | 0.069 |
+| wide antipad, stub | 0.180 | 0.091 | 0.052 | 0.046 |
+| far returns, through | 0.166 | 0.171 | 0.035 | 0.051 |
+| far returns, stub | 0.330 | 0.203 | 0.122 | 0.108 |
+| thin core, through | 0.107 | 0.021 | 0.032 | 0.037 |
+| thin core, stub | 0.137 | 0.073 | 0.145 | 0.067 |
+| thick core, through | 0.276 | 0.095 | 0.013 | 0.033 |
+| thick core, stub | 0.390 | 0.307 | 0.081 | 0.085 |
+| pair, through | 0.023 | 0.048 | 0.025 | 0.006 |
+| pair, no return, through | 0.198 | 0.060 | 0.026 | 0.006 |
+
+- **Reflection through a via** is two to twenty times nearer. The pair with
+  ground vias was right already.
+- **Stubs gain less**, and the 0.4 mm core's not at all. On the
+  [cross-check](validation-crosscheck.md#via_stub)'s stub FYSA has 214 fF against
+  133, and its null 5 to 8 % low.
+- S21 is worse in three rows (wide antipad and thin core through, base stub).
+- One constant was chosen on these runs: how far a trace is taken to reach over
+  the antipad (`TRACE_OVER`, half way between pad and hole).
+
+**What it leaves out**: the planes' edges (no plane resonances), planes of
+different nets (no path between them unless the design's vias make one), loss in
+the via, capacitance between two barrels, anything not round, and any measured
+via. What-if gets one line with the same impedance and delay at 1 GHz.
+
 ## Via barrels (`fysa/sim/netgraph.py`)
+
+What a via is with *Vias from their fields* off, or with no plane or copper to
+solve.
+
 
 A via is a coaxial line, 60 / sqrt(Dk) ln(D / d), with d the drilled hole.
 With *Via antipads from the copper* on (the default) D is measured from the
@@ -1455,7 +1544,7 @@ was the only model before.
   `test_via_falls_back_to_the_return_via_then_to_the_assumed_antipad`).
 - **Not checked against a measurement.** One via has been compared with a 3D
   solver ([cross-check](validation-crosscheck.md#via_through)): the coaxial
-  form came out 28 % low there. The coaxial form is a reduced model. The antipad it uses is now the board's own rather than a
+  form came out 28 % low there, which is why it is no longer the default. The coaxial form is a reduced model. The antipad it uses is now the board's own rather than a
   guess, which is the improvement; the model itself is unchanged, and a
   via's impedance should be read as an estimate (the same order as the
   ±25 % a coaxial fallback shows against 3D results in published
@@ -1479,14 +1568,16 @@ was the only model before.
 A via or plane crossing solved with *Simulate > Solve in 3D* replaces the
 models of this page's via and plane-gap sections. Against stored fine-mesh
 openEMS runs the error to 20 GHz is 0.01 to 0.04 (RMS, complex) at the Normal
-mesh, where the fast models give 0.07 to 0.34. The solver is the same on both
+mesh, where the fast models give 0.02 to 0.11 (0.07 to 0.34 before *Vias from
+their fields* and the slot line). The solver is the same on both
 sides and nothing has been measured: the table, the limits and what is left out
 are in [Solve in 3D](solver-3d.md).
 
 ## Via pads (`fysa/sim/viapad.py`, `fysa/solver2d/axisym.py`)
 
 A setting, *Via pad capacitance*, **off by default** (the reason is under
-"What the checks show"). With it on, each pad of a via is a capacitor to
+"What the checks show"). It applies only with *Vias from their fields* off:
+that model has the pads in it. With it on, each pad of a via is a capacitor to
 ground on the barrel at that pad's layer: in the circuit (reflections, eyes,
 channels, TDR, exported S-parameters), as a capacitor block in *Send to
 What-if*, and in the path's impedance and delay, where each piece of barrel
@@ -1654,49 +1745,38 @@ that crosses an opening in its reference plane gets the opening's impedance in
 series at the crossing. It reaches reflections, channels and eyes, S-parameter
 export, the TDR and a signal sent to What-if (as an inductor), and the
 return-path issue list shows the value ("modelled as 1.23 nH in series,
-+12.5 ps"). The geometry comes from the copper polygons
-(`fysa/return_path.py`, `plane_gaps`): the opening's outline, how far it runs
-either side of the trace, the nets either side, whether a solid plane lies on
-the next layer beyond it, and the capacitors across it.
++12.5 ps at low frequency, and a resonant slot near 9.1 GHz"). The geometry
+comes from the copper polygons (`fysa/return_path.py`, `plane_gaps`): the
+opening's outline, how far it runs either side of the trace, the nets either
+side, whether a solid plane lies on the next layer beyond it, and the capacitors
+across it.
 
-**A closed opening (slot, void, cut-out): a series inductance.** The
-low-frequency problem is magnetostatic: with the plane closed the trace's
-current puts a known tangential field on it (the return-current density
-I d / (pi (d^2 + y^2)) under a line current, Johnson and Graham, *High-Speed
-Digital Design*, 1993, eq. 5.1); opening the plane lets flux through, and the
-flux that makes the tangential field continuous across the opening, with no
-net flux through it, gives the added inductance. It is an integral equation
-with the kernel 1 / (2 pi R) for a half space and its image series between
-two planes, solved by the method of moments with square patches and point
-matching (R. F. Harrington, *Field Computation by Moment Methods*, 1968,
-section 2-2, the charged plate, which has the same kernel; the aperture as a
-source radiating into each side with the opening closed is Harrington and
-Mautz, IEEE Trans. Antennas Propag. 24 (6), 1976, 870-873; the static
-small-hole limit is Bethe, Phys. Rev. 66, 1944, 163). No constant in it is
-fitted, and dielectrics do not enter. The side away from the trace is a half
-space or, with a solid plane on the next layer, the space between two planes;
-the trace's side is a half space (microstrip) or the space between its two
-reference planes (stripline).
+**The opening is a slot line** (`fysa/sim/slotline.py`). A slot guides a wave
+along itself, resonates where it is about half a wavelength long and radiates
+into what lies each side: air, or the space between two planes. The voltage
+across it is a magnetic current in front of a wall on each side (the dual of a
+thin wire; Harrington, *Time-Harmonic Electromagnetic Fields*, 1961, chapter 3),
+solved in the spectral domain along the slot. The trace drives it with the
+magnetic field its current makes on the closed plane, d / (pi (d^2 + y^2)) per
+ampere, and feels its voltage weighed the same way.
 
-**A split with a solid plane beyond it: the plane pair.** No current gets
-round a plane cut right across. With a continuous plane on the next layer it
-goes from the cut plane's edge into the space between the two planes and out
-again on the far side: each is a current fed into an endless pair of planes
-at an open edge, Z = 2 (j eta h / (2 pi r0)) H0(k r0) / H1(k r0) (the radial
-transmission line, Ramo, Whinnery and Van Duzer, *Fields and Waves in
-Communication Electronics*, 3rd ed., section 9.3; the open edge as a magnetic
-wall, as in the cavity model above), twice for the two sides. Its real part
-is w mu h at low frequency: power that leaves between the planes. r0 is the
-geometric mean distance of the return current's spread from itself (Grover,
-*Inductance Calculations*, 1946, chapter 3), 0.43 mm for the test trace.
-**Capacitors across the split** (between its two nets, within 20 mm, the four
-nearest) are parallel branches: C, ESR and ESL from the settings, plus the
-inductance of the stretch of gap between the trace and the capacitor.
+- **A split** has no ends: the wave runs off both ways for ever.
+- **A closed opening** is solved in sines that are 0 at its ends. Its inductance
+  at low frequency comes from its true outline, by the magnetostatic aperture
+  integral equation with the method of moments (Harrington, *Field Computation by
+  Moment Methods*, 1968, section 2-2; Harrington and Mautz, IEEE Trans. Antennas
+  Propag. 24(6), 1976; Bethe, Phys. Rev. 66, 1944), and the slot line is scaled
+  to it.
+- **Capacitors across it** (within 20 mm, the four nearest) are further ports on
+  the slot line, closed with their C, ESR and ESL.
+- **Several traces over one opening** act on each other through it, a pair's two
+  among them, inside a coupled stretch as well.
+- **The capacitance the trace loses** over the opening is taken off (derived, not
+  published: 0.040 pF against 0.039 in the 3D result).
 
-Of these references, the Bethe paper's abstract and the 4 a^3 / 3
-polarisability, and the titles and years of Harrington and Mautz and of
-Booker (below), were confirmed online; the books and the page numbers are
-cited from memory and were not opened.
+Nothing in it is fitted. Of these references, the Bethe paper's abstract and the
+4 a^3 / 3 polarisability, and the title and year of Harrington and Mautz, were
+confirmed online; the books are cited from memory and were not opened.
 
 ### Checked against closed forms (`tests/test_plane_gap.py`)
 
@@ -1709,8 +1789,8 @@ cited from memory and were not opened.
   changes a slot's inductance by under 2 %; halving the patch size of the
   1 mm x 8 mm slot twice converges, the middle size within 1.5 % of the
   finest.
-- The plane pair's resistance at an open edge is w mu h / 2 at low
-  frequency, within 2 %.
+- The slot line against an independent solution in patches of the same slot,
+  within 1 to 6 %.
 
 ### Checked against openEMS (3D FDTD)
 
@@ -1725,108 +1805,91 @@ cross-check at three meshes (67, 50 and 33 um cells), which agree with each
 other to 0.01 nH, 0.05 ps and 0.02 dB at 10 GHz. The 1 mm x 4 mm and
 0.5 mm x 12 mm slots were solved afterwards (`scripts/plane_gap_openems.py`,
 medium mesh only) to see that the model is not right for one case only.
-Nothing in the model was fitted to any of the four; the one change made
-after the first extra result was in was a finer patch grid across the
-opening, which is a matter of convergence (the 4 mm slot read 0.79 nH before
-it, as noted at the time, not reproduced by a script now).
+Nothing in the model was fitted to any of the four.
 
 "Series L" is the mean of the inductance read from S11 and from the phase of
 S21 up to 2 GHz. The two differ because the trace also loses a little
 capacitance over the opening, which adds to one and subtracts from the other
 (openEMS, 1 mm x 8 mm slot: 1.34 nH from S11, 1.15 nH from S21); FYSA's own
-figure is read the same way, which makes it 0.03 nH lower than the
-inductance it put in.
+two are 1.34 and 1.15.
 
-| Slot | Series L openEMS (nH) | Series L FYSA (nH) | Added delay openEMS (ps) | Added delay FYSA (ps) | FYSA's inductance (nH) | Half wave at or above (GHz) |
-|---|---|---|---|---|---|---|
-| 1 mm x 8 mm | 1.25 | 1.20 (-4 %) | 12.24 | 11.86 (-3 %) | 1.23 | 9.1 |
-| 1 mm x 4 mm | 0.80 | 0.80 (0 %) | 7.41 | 7.97 (+8 %) | 0.81 | 18.3 |
-| 0.5 mm x 12 mm | 1.30 | 1.20 (-8 %) | 13.63 | 11.85 (-13 %) | 1.23 | 6.1 |
+| Opening | Series L openEMS (nH) | FYSA | Added delay openEMS (ps) | FYSA | Half wave at or above (GHz) |
+|---|---|---|---|---|---|
+| 1 mm x 8 mm slot | 1.25 | 1.25 | 12.24 | 12.31 | 9.1 |
+| 1 mm x 4 mm slot | 0.80 | 0.81 | 7.41 | 7.40 | 18.3 |
+| 0.5 mm x 12 mm slot | 1.30 | 1.29 | 13.63 | 13.35 | 6.1 |
+| 1 mm split | 1.07 | 1.06 | 4.39 | 4.36 | - |
 
 S21 in dB, openEMS then FYSA:
 
 | f (GHz) | 1 x 8 slot | 1 x 4 slot | 0.5 x 12 slot | Split |
 |---|---|---|---|---|
-| 1 | -0.05 / -0.03 | -0.02 / -0.01 | -0.05 / -0.03 | -0.70 / -0.83 |
-| 2 | -0.17 / -0.11 | -0.07 / -0.05 | -0.21 / -0.11 | -1.31 / -1.65 |
-| 3 | -0.43 / -0.23 | -0.16 / -0.10 | -0.60 / -0.23 | -1.83 / -2.40 |
-| 5 | -1.50 / -0.62 | -0.47 / -0.28 | -2.62 / -0.62 | -2.65 / -3.66 |
-| 10 | -5.53 / -2.08 | -2.16 / -1.01 | -4.22 / -2.08 | -4.00 / -5.82 |
+| 1 | -0.05 / -0.03 | -0.02 / -0.01 | -0.05 / -0.04 | -0.70 / -0.69 |
+| 2 | -0.17 / -0.16 | -0.07 / -0.06 | -0.21 / -0.19 | -1.31 / -1.29 |
+| 3 | -0.43 / -0.41 | -0.16 / -0.15 | -0.60 / -0.58 | -1.83 / -1.80 |
+| 5 | -1.50 / -1.50 | -0.47 / -0.45 | -2.62 / -2.57 | -2.65 / -2.64 |
+| 10 | -5.53 / -5.71 | -2.16 / -2.30 | -4.22 / -3.95 | -4.00 / -4.05 |
 
-How to read it:
+Within 0.05 dB to 5 GHz and 0.3 dB at 10 GHz, resonance and radiated power
+included. (The lumped model before this read the 8 mm slot 0.9 dB short at 5 GHz
+and 3.5 dB at 10, and the split 1.0 and 1.8 dB over.)
 
-- **Slots, low frequency.** The inductance and the delay it adds are right
-  to a few percent (8 % and 13 % on the longest slot, which is already
-  resonating inside the range they are read over), and S21 is within
-  0.1 dB to 2 GHz.
-- **Slots, higher up.** A slot resonates where it is half a wavelength long
-  (Booker, J. IEE 93 part IIIA, 1946), and well before that it starts to
-  send power into the board between the planes: openEMS has 11 % of the
-  power reaching neither port at 5 GHz and 40 % at 10 GHz on the
-  1 mm x 8 mm slot. FYSA has the reflection but none of that, so it shows
-  too little loss, never too much: at a third of the half-wave frequency it
-  has about half the loss in dB (-0.23 against -0.43 dB at 3 GHz, -0.40
-  against -0.73 dB at 6.1 GHz, -0.11 against -0.21 dB at 2 GHz), and at
-  10 GHz on the 8 mm slot -2.1 dB against -5.5 dB. The issue text names
-  the half-wave frequency ("holds well below 9.1 GHz"); it is worked out
-  with the highest Dk beside the plane, so it is the lowest the resonance
-  can be (in the openEMS result the 8 mm slot's S21 is lowest at
-  12.3 GHz).
-- **Split.** The resistance is right at low frequency (7.9 ohm at 1 GHz
-  against 7.4 ohm in the 3D result) and S21 is within 0.12 dB at
-  1 GHz, but FYSA shows too much loss above: 0.6 dB too much at 3 GHz,
-  1.0 dB at 5 GHz, 1.8 dB at 10 GHz. Its reactance is about half as large
-  again as the 3D result's at 1 GHz (20.6 against 13.4 to 14.6 ohm), so the
-  delay it adds reads 10.1 ps against 4.4 ps. The 3D result has what the
-  model leaves out: the wave along the gap, which carries current past the
-  crossing, and the field in the gap itself. Read a split's figures as the
-  right size and on the pessimistic side, not as a prediction.
+**Pairs.** Two 0.2 mm traces, 1.2 mm between centres, on the same board, against
+FYSA's own 3D solves at Fine (`--solve` runs them again; stored in
+`tests/data/crosscheck/pair_gaps`). 3D then FYSA, dB:
 
-Why it is on by default: before it, every one of these read 0 dB and 0 ps.
-With it the slots' low-frequency figures are right to a few percent and
-their loss is understated above; the split's loss is overstated by the
-amounts above.
+Over the 1 mm x 8 mm slot, RMS difference of all S-parameters to 20 GHz 0.019:
+
+| f (GHz) | differential S21 | differential S11 | common S21 | crosstalk |
+|---|---|---|---|---|
+| 1 | -0.00 / -0.00 | -32.26 / -31.36 | -0.12 / -0.10 | -23.56 / -24.37 |
+| 2 | -0.01 / -0.01 | -26.56 / -25.67 | -0.48 / -0.42 | -17.93 / -18.66 |
+| 3 | -0.02 / -0.03 | -23.13 / -22.24 | -1.12 / -1.02 | -14.73 / -15.35 |
+| 5 | -0.06 / -0.07 | -18.72 / -17.84 | -3.30 / -3.14 | -11.48 / -11.84 |
+| 10 | -0.28 / -0.33 | -12.38 / -11.56 | -8.50 / -8.75 | -10.35 / -10.42 |
+
+Over the 1 mm split, 0.020:
+
+| f (GHz) | differential S21 | differential S11 | common S21 | crosstalk |
+|---|---|---|---|---|
+| 1 | -0.00 / -0.00 | -31.76 / -30.91 | -1.35 / -1.49 | -18.54 / -18.24 |
+| 2 | -0.01 / -0.02 | -26.05 / -25.20 | -2.60 / -2.56 | -15.16 / -15.60 |
+| 3 | -0.03 / -0.04 | -22.61 / -21.76 | -3.52 / -3.40 | -14.05 / -14.39 |
+| 5 | -0.10 / -0.11 | -18.23 / -17.38 | -4.64 / -4.64 | -13.07 / -13.27 |
+| 10 | -0.48 / -0.53 | -12.42 / -11.56 | -6.37 / -6.45 | -12.53 / -12.65 |
+
+Over the slot 2 mm off its middle, 0.023.
 
 FYSA only, with no 3D result to hold them to: the 1 mm x 8 mm slot with no
 plane beyond reads 1.56 nH; crossed 2 mm off its middle, 1.05 nH; a 0.2 mm
 split between two nets with no plane beyond and a 100 nF capacitor 3 mm
-along it reads j12.1 ohm at 1 GHz (1.93 nH, 0.60 nH of it the capacitor's
-ESL), and with the plane 1 mm beyond as well 0.94 + j7.5 ohm.
+along it reads 2.33 + j11.3 ohm at 1 GHz (1.80 nH, 0.60 nH of it the
+capacitor's ESL), and with the plane 1 mm beyond as well 1.49 + j7.4 ohm; a 1 mm
+split with nothing beyond and no capacitor, 49 + j14 ohm.
 
 ### What it leaves out
 
-- **Radiation and resonance of a slot.** The inductance is the
-  low-frequency value at every frequency. See above for how far off that is.
-- **The capacitance the trace loses over the opening** (about 0.04 pF on
-  the 1 mm slot, from the 3D result's S11 and S21), and the trace's own
-  impedance there, which stays that of a solid plane.
-- **Finite planes at a split.** The plane pair is endless, as in the 3D
-  runs: the resonances of the real planes either side, the capacitance of a
-  small copper island at low frequency, and the wave along the gap are not
-  in it. Not checked on a finite board.
-- **A split with no solid plane on the next layer and no capacitor across
-  it** has no modelled return path: it is flagged, with the reason, and the
-  line is solved as before. So is a split under a stripline, an opening
-  where the plane beyond covers it only partly (between 10 % and 90 %), and
-  an opening in both of a stripline's planes at once.
-- **Capacitors across a split** are not checked against 3D: the branch is
-  the capacitor in series with one side of a slot as long as the distance to
-  it. Stitching vias beside a slot (joining the plane to the one beyond) are
-  not in it.
-- **Traces that share an opening.** A crossing inside a coupled stretch (a
-  differential pair, or a neighbour running beside the trace there) is not
-  modelled, with a note that counts them: the two currents share the
-  opening, and for a pair largely cancel. Crosstalk through a shared slot is
-  not modelled either.
-- The trace is taken as straight over the opening, its current as uniform
-  across its width, the planes as thin and lossless. Openings shorter than
-  0.3 mm along the trace with the same net either side, antipads of the
-  net's own vias, and an opening the trace ends over are skipped. An
-  opening more than 25 mm from the crossing in any direction is taken as a
-  split.
-- The stripline case (the opening in one of two planes) and the case with no
-  plane beyond are solved by the same code but were not run in 3D.
-- A split sent to What-if is its resistance and reactance at 1 GHz, fixed.
+- **Finite planes.** A split and the space between two planes go on for ever, as
+  in the 3D runs: the resonances of real planes and the capacitance of a small
+  copper island are not in it. Not checked on a finite board.
+- **The trace's own copper** in the opening's field problem, and the trace's
+  impedance over it beyond the capacitance it loses.
+- **Capacitors across a split** are not checked against 3D. Stitching vias beside
+  a slot (joining the plane to the one beyond) are not in it.
+- **Traces on opposite sides of a plane** do not couple through its opening.
+- **Shape.** An L-shaped slot has its true inductance but the resonance of a
+  straight one. An opening longer along the trace than across is an inductance
+  only.
+- The planes are thin and lossless. Openings shorter than 0.3 mm along the trace
+  with the same net either side, antipads of the net's own vias, and an opening
+  the trace ends over are skipped. An opening more than 25 mm from the crossing
+  in any direction is taken as a split.
+- The stripline case and the case with no plane beyond are solved by the same
+  code but were not run in 3D.
+- **What-if** gets a closed opening as its low-frequency inductance and a split as
+  its resistance and reactance at 1 GHz, without the coupling between traces.
+- **Solve in 3D** solves one net's crossing at a time, so a pair's coupling
+  through the opening is in the fast model only.
 - The noise a victim picks up from an aggressor crossing a void or split
   still uses the detour estimate of the circuit simulation section.
 
@@ -2092,21 +2155,20 @@ new folders); pinned in `tests/test_validation_open_data.py`.
 
 | Example folder | Data | What is compared | Result |
 |---|---|---|---|
-| `Validation_FR4_Microstrip` | Z. Hatab, MIT | 90 ohm line between 50 ohm lines, launches calibrated out, Dk fitted on the 50 ohm line | By hand from FYSA's impedances: first S11 null 4.135 against 4.147 GHz, peak 0.525 against 0.523 (its README) |
-| `Validation_FR4_Stepped_Line` | scikit-rf, BSD 3-Clause | 8 mm and 1 mm sections, connectors de-embedded, Dk and loss tangent fitted on the plain 3 mm line; FYSA's S-parameter export | Complex RMS error S11 0.028, S21 0.015 (0.01 - 2 GHz); 0.057, 0.043 (0.01 - 5 GHz). First \|S21\| minimum 2.04 against 1.93 GHz |
+| `Validation_FR4_Microstrip` | Z. Hatab, MIT | 90 ohm line between 50 ohm lines, launches calibrated out, Dk fitted on the 50 ohm line | Complex RMS error S11 0.034, S21 0.018 to 14 GHz ([above](#measured-microstrip-01---14-ghz-exampledesignsvalidation_fr4_microstrip)) |
+| `Validation_FR4_Stepped_Line` | scikit-rf, BSD 3-Clause | 8 mm and 1 mm sections, connectors de-embedded, Dk and loss tangent fitted on the plain 3 mm line; FYSA's S-parameter export | Complex RMS error S11 0.023, S21 0.014 (0.01 - 2 GHz); 0.058, 0.053 (0.01 - 5 GHz). First \|S21\| minimum 2.00 against 1.93 GHz |
 | same | same | Impedance of the 3 mm line (not fitted) | 48.2 against 48.6 ohm, and 49.3 against 48.8 ohm on a second board |
-| same | same | Coplanar line with ground, 1.7 mm wide, 0.5 mm gaps | **67.0 against 51.4 ohm (+30 %)**, effective Dk 3.17 against 2.82: FYSA solves it as a microstrip |
-| `Validation_Thin_Microstrip_Stubs` | Antmicro, Apache-2.0 | Open stubs on 0.185 mm microstrip over 0.12 mm, the KiCad board as published, nothing fitted, connectors in the data | Resonances 1.924 against 1.994 GHz (-3.5 %) and 4.850 against 5.147 GHz (-5.8 %); \|S11\| RMS error 0.078 and 0.067 (0.2 - 6 GHz) |
+| same | same | Coplanar line with ground, 1.7 mm wide, 0.5 mm gaps | 52.9 against 51.4 ohm (+2.8 %), effective Dk 2.77 against 2.82 |
+| `Validation_Thin_Microstrip_Stubs` | Antmicro, Apache-2.0 | Open stubs on 0.185 mm microstrip over 0.12 mm, the KiCad board as published, nothing fitted, connectors in the data | Resonances 1.994 against 1.994 GHz (0.0 %) and 4.967 against 5.147 GHz (-3.5 %); \|S11\| RMS error 0.087 and 0.068 (0.2 - 6 GHz) |
 
 ### What these comparisons leave out
 
 - **Stripline, differential pairs, vias and crosstalk.** No open measured
   data with geometry was found for any of them. Everything above is
   single-ended microstrip.
-- **Ground copper beside a trace** is not modelled; the coplanar row is the
-  size of that on one geometry.
-- **Width steps, tees and open ends** have no model; the stepped line's 6 %
-  shift and the stubs' 4 to 6 % are consistent with that but do not prove it.
+- **Ground copper beside a trace** is checked on one geometry only.
+- **Tees** have no model. The stepped line's minimum is still 4 % high with the
+  width steps in: its 8 to 1 mm step is outside the published formula's range.
 - **Connectors and launches.** Removed from two of the three datasets by
   calibration or de-embedding; left in the third, where only the size of S11
   is compared.
@@ -2117,8 +2179,9 @@ new folders); pinned in `tests/test_validation_open_data.py`.
 - **Surface pads.** The stubs comparison is run with *Model surface pads*
   off (the setting is on by default). With it on, the connectors' signal pads
   stay at the trace's width, because the plane is cut away under them, and
-  \|S11\| below 0.5 GHz is 0.05 and 0.14 against 0.06 and 0.13 measured. The
-  resonances fall by another 2 to 5 %. Earlier versions of this page gave
+  \|S11\| below 0.5 GHz is 0.03 and 0.11 against 0.06 and 0.13 measured. The
+  resonances fall by another 3 to 6 %, so the default setting reads the short
+  stub 10 % low and the long one 3 % low. Earlier versions of this page gave
   0.27 and 0.33: that script did not load the board's copper, so FYSA could
   not see the cut-outs. It now notes when that is so. Pinned in
   `tests/test_validation_open_data.py`.

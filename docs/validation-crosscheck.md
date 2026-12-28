@@ -4,7 +4,10 @@
 page is the first comparison with other people's solvers: two free 2D field
 solvers for the line parameters, and a free 3D full-wave solver (openEMS) for
 a via and for a trace crossing a gap in its reference plane. It measures
-FYSA's models as they are; nothing in FYSA was changed for it.
+FYSA's models as they are now. The first run of it found nine gaps; the models
+behind them have since been changed, and the figures here are with the changes.
+One constant was chosen on 3D runs of vias, these among them (how far a trace
+reaches over a via's antipad, `TRACE_OVER`); nothing else was fitted.
 
 The reference programs are not part of FYSA, are not shipped with it and are
 not needed to run it or its tests. Their output is stored in
@@ -25,35 +28,28 @@ points to. Nothing here is a measurement of a real board.
 
 ## Summary: the gaps, largest first
 
-Two of these have had a model added since this cross-check was made, and the
-numbers on this page are without them (`scripts/crosscheck_3d.py` turns both
-off, and the surface-pad model too, since the structures have no pad at
-their ports, and microstrip dispersion, since the results are normalised to
-the trace's low-frequency impedance):
+`scripts/crosscheck_3d.py` turns three settings off, because the openEMS
+structures are made that way: surface pads (none at the ports), unused via pads
+(none on the inner layers) and microstrip dispersion (the results are
+normalised to the trace's low-frequency impedance). Everything else is at its
+default.
 
-- Row 1, the slot and the split: *Model plane gaps* (on by default) now puts
-  the opening's impedance in series. How it does against the same openEMS
-  runs is in [validation.md](validation.md), *Plane gaps*.
-- Row 2, the pad at a stub's open end: *Via pad capacitance* (off by
-  default) adds the via's pads. See [validation.md](validation.md), *Via
-  pads*.
-
-| # | What | FYSA against the reference | Reference settled to | Cause, in our view |
+| # | What | FYSA against the reference | Reference settled to | What is left, in our view |
 |---|---|---|---|---|
-| 1 | Trace over a slot or a split in its reference plane | FYSA: no effect at all. openEMS: S21 -1.5 dB at 5 GHz and -5.5 dB at 10 GHz for a 1 mm x 8 mm slot; -0.7 dB at 1 GHz and -4.0 dB at 10 GHz for a split | 0.02 dB across three meshes | Not modelled: the line is solved as if the plane were solid (already listed under "What the solver leaves out"). The return-path check is there to flag such a trace (not run here), but nothing reaches the S-parameters, eye or TDR. |
-| 2 | Via stub resonance | FYSA 26.0 GHz, openEMS 20.2 to 20.8 GHz (FYSA 25 to 29 % high) | 3 % across three meshes | The barrel is not a coaxial line of the antipad's diameter (gap 3), and the pad at the stub's open end adds capacitance FYSA leaves out: removing that pad in openEMS moves the null from 20.2 to 22.7 GHz. |
-| 3 | Via impedance | FYSA 40.1 ohm (coaxial formula), openEMS effective 56.5 ohm: FYSA 28 % low. With no ground via nearby 35.2 against 65.0 ohm | 3 % across three meshes | Between the planes the return current is not on a cylinder of the antipad's diameter: it runs on the ground vias 1 mm away (or, with none, spreads into the plane pair), so the barrel is more inductive than the coaxial form says. FYSA therefore shows this via as a capacitive dip where the 3D result is slightly inductive. The +-25 % in validation.md was the right size; its sign here is "FYSA low". |
-| 4 | Power a via puts into the plane pair | FYSA: none (lossless two-port). openEMS: 14 % of the power at 20 GHz reaches neither port with two ground vias, 25 % at 10 GHz with none | as 3 | Not modelled in the signal path (the return-path cavity model covers it for an aggressor's noise only). In openEMS the planes run into an absorbing boundary, so this is the power launched into the plane pair, not what a finite board with its resonances would do. |
-| 5 | Dielectric loss (G) of microstrip and of stripline between unlike plies | +12 to +18 % high; total loss +8 to +14 % high at 1 to 10 GHz | 0.1 % (the two js-2d-fields solvers agree, and so does FYSA's own field solver) | The simulations take G as the layer's Df times the whole capacitance (`netcircuit._loss_fns`), as if all the field were in the lossy dielectric. FYSA's field solver already computes the field-weighted G, within 0.1 % of the reference, but the simulations do not use it. |
-| 6 | Resistance of a pair in its odd mode | +14 % (tight microstrip pair), +5 % (stripline pair) | not quantified (one solver) | Each line of a pair gets its single-line resistance (proximity effect is left out, as validation.md says). It matches the pair's self term R11 within 1.3 %. |
-| 7 | Resistance at 100 MHz | +2 to +9 % high | reference's two solvers differ by up to 6 % on R | The sqrt(Rdc^2 + Rac^2) blend where the skin depth (6.6 um) is comparable with the copper thickness. |
-| 8 | Resistance of an offset stripline | +6.8 % high at 1 to 10 GHz | as 7 | Wheeler's rule on closed-form impedances of two unequal half-striplines; the same 7 % validation.md already reports against FYSA's own solver. |
-| 9 | Soldermask shape | Z0 2.9 % low, effective Dk 4.7 % high against a mask that follows the copper | 0.1 % | FYSA fills mask from the board surface to the mask's top over the trace, right across the section. A real mask is thinner beside the trace. On FYSA's own flat-topped shape FYSA and js-2d-fields agree to 0.6 %. |
-| 10 | Microstrip Z0 and effective Dk | Z0 0.2 to 0.5 % low, effective Dk between -0.6 and +1.1 % | references differ from each other by up to 0.7 % on Z0 and 1.7 % on effective Dk | Within the spread of the references and within the +-0.5 % / +-1 % FYSA shows. Not a gap. |
-| 11 | Stripline Z0, pair impedances, kL, kC | within 0.1 % of js-2d-fields, 0.6 % of MMTL; coupled microstrip kL 2 % below js-2d-fields and equal to MMTL | as 10 | Agreement. |
+| 1 | Capacitance of a via stub | 214 against 133 fF, so the reflection below resonance is 2 to 4 dB too large | 7 % across three meshes | Likely the trace passing over the barrel. Not resolved. |
+| 2 | Via stub resonance | 19.1 against 20.2 to 20.8 GHz (5 to 8 % low; it was 25 to 29 % high) | 3 % across three meshes | The same extra capacitance. A stub now reads worse than it is, not better. |
+| 3 | A via above 15 GHz | S21 -0.99 against -0.69 dB at 20 GHz with ground vias, -3.04 against -2.13 dB without | 0.05 to 0.1 dB | Not traced. |
+| 4 | Via impedance | 53.2 against 56.5 ohm (it was 40.5); with no ground via 62.2 against 65.0 (it was 36.1) | 3 % across three meshes | About twice the reference's own uncertainty. |
+| 5 | A slot above 10 GHz | S21 within 0.2 dB to 10 GHz and 0.35 dB to 20 GHz (it was not modelled) | 0.02 dB across three meshes | Likely the trace's own copper, which is not in the slot's field problem. |
+| 6 | A split | S21 within 0.05 dB to 20 GHz | 0.02 dB across three meshes | Phase up to 3 degrees at 20 GHz. |
+| 7 | Resistance at 100 MHz | +0.6 to +8.6 % | the reference's two solvers differ by up to 6 % on R | The sqrt(Rdc^2 + Rac^2) blend where the skin depth (6.6 um) is comparable with the copper thickness. |
+| 8 | Resistance from 1 GHz | within 1.7 %; -2.4 % on ms_wide at 10 GHz; a pair's odd and even modes within 1.9 % (one solver) | as 7 | Agreement. |
+| 9 | Dielectric loss (G) | within 0.2 % (it was +12 to +18 % on microstrip) | 0.1 % | Agreement. |
+| 10 | Total loss from 1 GHz | within 2 %, except -4.9 % on ms_wide at 10 GHz (it was +8 to +14 %) | the two js-2d-fields solvers differ by up to 7 % on ms_wide, 3 % elsewhere | Agreement. |
+| 11 | Microstrip Z0 and effective Dk, soldermask included | Z0 0.2 to 0.4 % low, effective Dk between -0.6 and +0.7 % | references differ from each other by up to 0.7 % on Z0 and 1.7 % on effective Dk | Not a gap. |
+| 12 | Stripline Z0, pair impedances, kL, kC | within 0.1 % of js-2d-fields, 0.6 % of MMTL; coupled microstrip kL 2 % below js-2d-fields and equal to MMTL | as 11 | Agreement. |
 
-Rows 1 to 4 are what a 3D solver adds. Rows 5 to 9 are 2D and could be
-closed inside FYSA's present models.
+Rows 1 to 6 are against the 3D solver, 7 to 12 against the 2D ones.
 
 ## Part A: 2D line parameters
 
@@ -73,7 +69,7 @@ All FR-4 style, lengths in mm, reference planes 35 um copper, conductivity
 | ms_thin | microstrip | 0.30 | 0.018 | 0.16 | - | 4.2 / 0.02 | t/h = 0.11 |
 | ms_thick | microstrip | 0.15 | 0.035 | 0.10 | - | 4.2 / 0.02 | t/h = 0.35 |
 | ms_wide | microstrip | 1.50 | 0.035 | 0.80 | - | 4.4 / 0.02 | two-layer board style |
-| ms_mask | microstrip | 0.15 | 0.035 | 0.10 | - | 4.2 / 0.02 | ms_thick under 20 um mask, Dk 3.5, Df 0.025 |
+| ms_mask | microstrip | 0.15 | 0.035 | 0.10 | - | 4.2 / 0.02 | ms_thick under 20 um mask that follows the copper, Dk 3.5, Df 0.025 |
 | sl_centred | stripline | 0.15 | 0.018 | 0.20 | 0.20 | 4.2 / 0.02 | midway between planes |
 | sl_offset | stripline | 0.12 | 0.035 | 0.10 | 0.40 | 4.5 / 0.015 below, 3.9 / 0.022 above | 4x nearer one plane, two plies |
 | ms_pair | microstrip pair | 0.15, gap 0.15 | 0.035 | 0.10 | - | 4.2 / 0.02 | edge-coupled |
@@ -82,8 +78,7 @@ All FR-4 style, lengths in mm, reference planes 35 um copper, conductivity
 FYSA's numbers are what its simulations use: `fysa.solver2d.board_xsec` for
 Z0, effective Dk, L and C at the default tolerance, and
 `fysa.sim.netcircuit.line_fns` for R(f), the internal inductance, G(f) and
-dispersion,
-with the roughness setting at 0. Roughness is not compared: FYSA uses
+dispersion, with the roughness setting at 0. Roughness is not compared: FYSA uses
 Hammerstad's factor and js-2d-fields a gradient model, so a difference there
 would be a difference of chosen model, not of solver.
 
@@ -115,25 +110,27 @@ would be a difference of chosen model, not of solver.
 | Case | Quantity | FYSA | js-2d-fields QS | js-2d-fields full-wave | MMTL bem | FYSA vs QS | FYSA vs full-wave | FYSA vs MMTL |
 |---|---|---|---|---|---|---|---|---|
 | ms_thin | Z0 (ohm) | 49.91 | 50.11 | 50.11 | 50.00 | -0.4 % | -0.4 % | -0.2 % |
-| ms_thin | eff. Dk | 3.108 | 3.125 | 3.126 | 3.098 | -0.5 % | -0.6 % | +0.3 % |
+| ms_thin | eff. Dk | 3.109 | 3.125 | 3.126 | 3.098 | -0.5 % | -0.6 % | +0.3 % |
 | ms_thick | Z0 (ohm) | 53.76 | 53.96 | 53.98 | 53.95 | -0.4 % | -0.4 % | -0.4 % |
 | ms_thick | eff. Dk | 2.933 | 2.950 | 2.952 | 2.914 | -0.6 % | -0.6 % | +0.7 % |
-| ms_wide | Z0 (ohm) | 49.76 | 49.94 | 49.93 | 49.84 | -0.4 % | -0.3 % | -0.2 % |
+| ms_wide | Z0 (ohm) | 49.75 | 49.94 | 49.93 | 49.84 | -0.4 % | -0.4 % | -0.2 % |
 | ms_wide | eff. Dk | 3.282 | 3.299 | 3.302 | 3.273 | -0.5 % | -0.6 % | +0.3 % |
-| ms_mask | Z0 (ohm) | 49.71 | 49.91 | 49.89 | 49.98 | -0.4 % | -0.4 % | -0.5 % |
-| ms_mask | eff. Dk | 3.434 | 3.452 | 3.453 | 3.396 | -0.5 % | -0.6 % | +1.1 % |
+| ms_mask | Z0 (ohm) | 50.99 | 51.21 | 51.18 | - | -0.4 % | -0.4 % | - |
+| ms_mask | eff. Dk | 3.262 | 3.279 | 3.280 | - | -0.5 % | -0.5 % | - |
 | sl_centred | Z0 (ohm) | 52.26 | 52.22 | 52.21 | 52.56 | +0.1 % | +0.1 % | -0.6 % |
 | sl_centred | eff. Dk | 4.200 | 4.200 | 4.200 | 4.194 | -0.0 % | -0.0 % | +0.1 % |
 | sl_offset | Z0 (ohm) | 46.92 | 46.92 | 46.89 | 47.19 | -0.0 % | +0.1 % | -0.6 % |
 | sl_offset | eff. Dk | 4.247 | 4.247 | 4.248 | 4.235 | -0.0 % | -0.0 % | +0.3 % |
-| ms_pair | Z even (ohm) | 59.77 | 60.03 | 60.06 | 59.80 | -0.4 % | -0.5 % | -0.1 % |
-| ms_pair | Z odd (ohm) | 46.97 | 46.97 | 46.99 | 47.00 | -0.0 % | -0.0 % | -0.1 % |
-| ms_pair | kL | 0.1689 | 0.1723 | 0.1724 | 0.1690 | -2.0 % | -2.1 % | -0.1 % |
+| ms_pair | Z even (ohm) | 59.76 | 60.03 | 60.06 | 59.80 | -0.5 % | -0.5 % | -0.1 % |
+| ms_pair | Z odd (ohm) | 46.96 | 46.97 | 46.99 | 47.00 | -0.0 % | -0.1 % | -0.1 % |
+| ms_pair | kL | 0.1688 | 0.1723 | 0.1724 | 0.1690 | -2.0 % | -2.1 % | -0.1 % |
 | ms_pair | kC | 0.0703 | 0.0711 | 0.0711 | 0.0703 | -1.1 % | -1.1 % | +0.0 % |
 | sl_pair | Z even (ohm) | 54.53 | 54.50 | 54.52 | 54.52 | +0.1 % | +0.0 % | +0.0 % |
 | sl_pair | Z odd (ohm) | 44.63 | 44.59 | 44.61 | 44.62 | +0.1 % | +0.0 % | +0.0 % |
 | sl_pair | kL | 0.0999 | 0.1000 | 0.0999 | 0.0998 | -0.2 % | -0.1 % | +0.0 % |
 | sl_pair | kC | 0.0999 | 0.1000 | 0.0999 | 0.0998 | -0.2 % | -0.1 % | +0.0 % |
+
+MMTL was not run with a mask that follows the copper.
 
 - FYSA's microstrip Z0 is 0.3 to 0.4 % below js-2d-fields and 0.2 to 0.5 %
   below MMTL; its effective Dk sits between the two. validation.md already
@@ -142,7 +139,7 @@ would be a difference of chosen model, not of solver.
 - Stripline and the stripline pair: within 0.1 % of js-2d-fields. Microstrip
   pair: the odd mode within 0.1 % of all three; the even mode 0.4 to 0.5 %
   below js-2d-fields and 0.1 % below MMTL.
-- Coupled microstrip kL: FYSA 0.1689, MMTL 0.1690, js-2d-fields 0.1723 with
+- Coupled microstrip kL: FYSA 0.1688, MMTL 0.1690, js-2d-fields 0.1723 with
   both of its solvers. The references disagree by 2 %; FYSA is with MMTL.
   We did not find out why js-2d-fields differs (its ground plane has
   thickness and a finite box, which may matter for the even mode: its Z even
@@ -152,99 +149,91 @@ would be a difference of chosen model, not of solver.
 
 | Case | f (GHz) | R FYSA (ohm/m) | R full-wave | R diff | loss FYSA (dB/m) | loss full-wave | loss diff | loss QS | loss diff to QS |
 |---|---|---|---|---|---|---|---|---|---|
-| ms_thin | 0.1 | 9.38 | 8.75 | +7.2 % | 1.14 | 1.04 | +9.4 % | 1.05 | +8.5 % |
-| ms_thin | 1 | 28.07 | 27.48 | +2.2 % | 5.66 | 5.21 | +8.5 % | 5.21 | +8.6 % |
-| ms_thin | 5 | 62.44 | 61.31 | +1.9 % | 21.60 | 19.55 | +10.5 % | 19.49 | +10.8 % |
-| ms_thin | 10 | 88.25 | 86.82 | +1.6 % | 40.09 | 36.12 | +11.0 % | 35.90 | +11.7 % |
-| ms_thick | 0.1 | 13.81 | 13.54 | +2.0 % | 1.42 | 1.34 | +6.2 % | 1.34 | +6.2 % |
-| ms_thick | 1 | 42.56 | 41.87 | +1.6 % | 6.55 | 6.01 | +9.0 % | 5.97 | +9.8 % |
-| ms_thick | 5 | 94.93 | 93.41 | +1.6 % | 23.35 | 20.81 | +12.2 % | 20.70 | +12.8 % |
-| ms_thick | 10 | 134.21 | 132.19 | +1.5 % | 42.26 | 37.29 | +13.3 % | 37.06 | +14.0 % |
-| ms_wide | 0.1 | 1.99 | 1.93 | +3.1 % | 0.50 | 0.46 | +8.8 % | 0.46 | +9.2 % |
-| ms_wide | 1 | 6.23 | 6.11 | +2.0 % | 3.85 | 3.49 | +10.4 % | 3.47 | +10.8 % |
-| ms_wide | 5 | 13.91 | 13.78 | +0.9 % | 17.97 | 16.40 | +9.5 % | 15.99 | +12.4 % |
-| ms_wide | 10 | 19.67 | 19.93 | -1.3 % | 35.64 | 33.45 | +6.5 % | 31.31 | +13.8 % |
-| ms_mask | 0.1 | 13.81 | 13.53 | +2.1 % | 1.54 | 1.49 | +3.0 % | 1.49 | +3.3 % |
-| ms_mask | 1 | 42.56 | 41.84 | +1.7 % | 7.09 | 6.94 | +2.2 % | 6.92 | +2.5 % |
-| ms_mask | 5 | 94.93 | 93.36 | +1.7 % | 25.25 | 24.71 | +2.2 % | 24.65 | +2.5 % |
-| ms_mask | 10 | 134.21 | 132.10 | +1.6 % | 45.69 | 44.75 | +2.1 % | 44.59 | +2.5 % |
-| sl_centred | 0.1 | 14.82 | 13.65 | +8.6 % | 1.60 | 1.50 | +6.7 % | 1.47 | +8.9 % |
-| sl_centred | 1 | 42.77 | 41.82 | +2.3 % | 7.29 | 7.21 | +1.1 % | 7.01 | +3.9 % |
-| sl_centred | 5 | 94.78 | 92.89 | +2.0 % | 26.64 | 26.48 | +0.6 % | 26.00 | +2.5 % |
-| sl_centred | 10 | 133.89 | 131.29 | +2.0 % | 48.69 | 48.46 | +0.5 % | 47.76 | +1.9 % |
-| sl_offset | 0.1 | 15.87 | 14.86 | +6.8 % | 1.84 | 1.69 | +9.4 % | 1.66 | +11.3 % |
-| sl_offset | 1 | 48.66 | 45.60 | +6.7 % | 8.36 | 7.54 | +10.9 % | 7.46 | +12.1 % |
-| sl_offset | 5 | 108.49 | 101.55 | +6.8 % | 29.46 | 26.08 | +13.0 % | 25.84 | +14.0 % |
-| sl_offset | 10 | 153.38 | 143.67 | +6.8 % | 53.09 | 46.67 | +13.7 % | 46.33 | +14.6 % |
+| ms_thin | 0.1 | 9.29 | 8.75 | +6.2 % | 1.09 | 1.04 | +4.8 % | 1.05 | +3.9 % |
+| ms_thin | 1 | 27.78 | 27.48 | +1.1 % | 5.24 | 5.21 | +0.4 % | 5.21 | +0.5 % |
+| ms_thin | 5 | 61.80 | 61.31 | +0.8 % | 19.54 | 19.55 | -0.0 % | 19.49 | +0.3 % |
+| ms_thin | 10 | 87.34 | 86.82 | +0.6 % | 35.99 | 36.12 | -0.4 % | 35.90 | +0.2 % |
+| ms_thick | 0.1 | 13.62 | 13.54 | +0.6 % | 1.35 | 1.34 | +1.3 % | 1.34 | +1.3 % |
+| ms_thick | 1 | 41.92 | 41.87 | +0.1 % | 6.01 | 6.01 | +0.1 % | 5.97 | +0.7 % |
+| ms_thick | 5 | 93.51 | 93.41 | +0.1 % | 20.78 | 20.81 | -0.2 % | 20.70 | +0.4 % |
+| ms_thick | 10 | 132.20 | 132.19 | +0.0 % | 37.16 | 37.29 | -0.4 % | 37.06 | +0.3 % |
+| ms_wide | 0.1 | 1.97 | 1.93 | +2.0 % | 0.46 | 0.46 | +0.6 % | 0.46 | +1.0 % |
+| ms_wide | 1 | 6.16 | 6.11 | +0.9 % | 3.48 | 3.49 | -0.2 % | 3.47 | +0.1 % |
+| ms_wide | 5 | 13.76 | 13.78 | -0.2 % | 16.09 | 16.40 | -1.9 % | 15.99 | +0.6 % |
+| ms_wide | 10 | 19.46 | 19.93 | -2.4 % | 31.82 | 33.45 | -4.9 % | 31.31 | +1.6 % |
+| ms_mask | 0.1 | 13.68 | 13.53 | +1.1 % | 1.46 | 1.44 | +1.6 % | 1.43 | +1.9 % |
+| ms_mask | 1 | 42.11 | 41.83 | +0.7 % | 6.62 | 6.59 | +0.4 % | 6.57 | +0.7 % |
+| ms_mask | 5 | 93.93 | 93.34 | +0.6 % | 23.24 | 23.23 | +0.0 % | 23.10 | +0.6 % |
+| ms_mask | 10 | 132.79 | 132.08 | +0.5 % | 41.83 | 41.91 | -0.2 % | 41.77 | +0.2 % |
+| sl_centred | 0.1 | 14.75 | 13.65 | +8.1 % | 1.59 | 1.50 | +6.3 % | 1.47 | +8.6 % |
+| sl_centred | 1 | 42.55 | 41.82 | +1.7 % | 7.27 | 7.21 | +0.8 % | 7.01 | +3.7 % |
+| sl_centred | 5 | 94.27 | 92.89 | +1.5 % | 26.60 | 26.48 | +0.4 % | 26.00 | +2.3 % |
+| sl_centred | 10 | 133.17 | 131.29 | +1.4 % | 48.63 | 48.46 | +0.3 % | 47.76 | +1.8 % |
+| sl_offset | 0.1 | 15.12 | 14.86 | +1.7 % | 1.72 | 1.69 | +2.0 % | 1.66 | +3.8 % |
+| sl_offset | 1 | 46.20 | 45.60 | +1.3 % | 7.59 | 7.54 | +0.7 % | 7.46 | +1.8 % |
+| sl_offset | 5 | 102.97 | 101.55 | +1.4 % | 26.22 | 26.08 | +0.5 % | 25.84 | +1.5 % |
+| sl_offset | 10 | 145.56 | 143.67 | +1.3 % | 46.88 | 46.67 | +0.4 % | 46.33 | +1.2 % |
 
-- **R from 1 GHz up** is within 2.3 % of the full-wave reference on every
-  microstrip and on the centred stripline, and 6.7 to 6.8 % high on the
-  offset stripline. This is the first check of FYSA's skin-effect
-  resistance against a solver that is not FYSA's own. Given that the
-  reference's two solvers differ by up to 6 % on R, 2 % is agreement; the
-  offset-stripline figure repeats the 7 % validation.md reports and is the
-  one real conductor-loss gap.
-- **R at 100 MHz** is 2 to 9 % high: the skin depth is 6.6 um, comparable
+- **R from 1 GHz up** is within 1.7 % of the full-wave reference on every
+  line but ms_wide at 10 GHz (-2.4 %, where the reference has dispersion).
+  The reference's two solvers differ by up to 6 % on R, so this is agreement.
+  FYSA takes R from its own field solver (the current each surface carries,
+  Wheeler's incremental inductance rule); before that it came from closed-form
+  impedances, which read the offset stripline 6.8 % high.
+- **R at 100 MHz** is 1 to 8 % high: the skin depth is 6.6 um, comparable
   with the 18 and 35 um copper, and FYSA's sqrt(Rdc^2 + Rac^2) blend
   overshoots in that transition.
-- **Total loss from 1 GHz is 8 to 14 % high on bare microstrip and on the
-  two-ply stripline, and never low.** Almost all of that is G (next table).
+- **Total loss from 1 GHz** is within 2 %, ms_wide at 10 GHz apart. It was 8 to
+  14 % high on bare microstrip and on the two-ply stripline.
 - ms_wide at 5 and 10 GHz: the full-wave reference shows dispersion on the
   0.8 mm substrate (its L and C are 3 % and 1 % above the quasi-static ones
-  at 10 GHz). FYSA's simulations have a model of it since (*Microstrip
-  dispersion*, see [validation.md](validation.md)) and the figures here are
-  with it: L and C are within 0.6 % of the full-wave ones at 10 GHz.
+  at 10 GHz). FYSA's *Microstrip dispersion* is in these figures: L and C are
+  within 0.6 % of the full-wave ones at 10 GHz.
 
-### Dielectric conductance, two ways
+### Dielectric conductance at 1 GHz
 
 | Case | G used by FYSA's simulations (mS/m) | G from FYSA's field solver | js-2d-fields QS | simulations vs QS | field solver vs QS |
 |---|---|---|---|---|---|
-| ms_thin | 14.808 | 12.991 | 12.984 | +14.1 % | +0.1 % |
-| ms_thick | 13.355 | 11.285 | 11.279 | +18.4 % | +0.0 % |
-| ms_wide | 15.278 | 13.576 | 13.568 | +12.6 % | +0.1 % |
-| ms_mask | 15.626 | 15.220 | 15.208 | +2.8 % | +0.1 % |
+| ms_thin | 12.992 | 12.991 | 12.984 | +0.1 % | +0.1 % |
+| ms_thick | 11.286 | 11.285 | 11.279 | +0.1 % | +0.0 % |
+| ms_wide | 13.592 | 13.577 | 13.568 | +0.2 % | +0.1 % |
+| ms_mask | 13.702 | 13.702 | 13.688 | +0.1 % | +0.1 % |
 | sl_centred | 16.437 | 16.437 | 16.422 | +0.1 % | +0.1 % |
-| sl_offset | 18.965 | 16.327 | 16.309 | +16.3 % | +0.1 % |
+| sl_offset | 16.327 | 16.327 | 16.309 | +0.1 % | +0.1 % |
 
 The reference weights each dielectric's loss tangent by the electric energy
-in it. FYSA's field solver does the same (`G_per_omega`) and agrees to
-0.1 %. The simulations instead use `2 pi f C tan(delta)` with the whole
-capacitance and the thickness-weighted Df of the plies next to the layer
-(Djordjevic-Sarkar in frequency, fitted at 1 GHz like the reference). That
-counts the field in the air above a microstrip as lossy (+12 to +18 %), and
-on sl_offset it weights the two plies by thickness where the field is mostly
-in the thin one (+16 %). Under soldermask most of the field is in lossy
-material and the gap is 2.7 %; in a homogeneous stripline it is zero.
+in it. FYSA's field solver does the same (`G_per_omega`), and the simulations
+now take that share (Djordjevic-Sarkar in frequency, fitted at 1 GHz like the
+reference). They used to apply the loss tangent to the whole capacitance, the
+field in the air included: +12 to +18 % on bare microstrip.
 
 ### Resistance of a pair
 
-| Pair | f (GHz) | FYSA R per line (ohm/m) | full-wave R11 | R odd | R even | FYSA vs R odd | FYSA vs R even |
+| Pair | f (GHz) | R odd FYSA (ohm/m) | full-wave | diff | R even FYSA | full-wave | diff |
 |---|---|---|---|---|---|---|---|
-| ms_pair | 0.1 | 13.81 | 13.71 | 12.08 | 15.35 | +14.4 % | -10.0 % |
-| ms_pair | 1 | 42.56 | 42.47 | 37.18 | 47.76 | +14.5 % | -10.9 % |
-| ms_pair | 5 | 94.93 | 94.81 | 82.91 | 106.71 | +14.5 % | -11.0 % |
-| ms_pair | 10 | 134.21 | 134.17 | 117.29 | 151.05 | +14.4 % | -11.1 % |
-| sl_pair | 0.1 | 17.90 | 16.65 | 16.05 | 17.25 | +11.6 % | +3.8 % |
-| sl_pair | 1 | 51.30 | 50.64 | 48.74 | 52.54 | +5.3 % | -2.4 % |
-| sl_pair | 5 | 113.59 | 112.27 | 108.09 | 116.45 | +5.1 % | -2.4 % |
-| sl_pair | 10 | 160.45 | 158.63 | 152.73 | 164.52 | +5.1 % | -2.5 % |
+| ms_pair | 0.1 | 12.29 | 12.08 | +1.7 % | 15.40 | 15.35 | +0.3 % |
+| ms_pair | 1 | 37.60 | 37.18 | +1.1 % | 47.70 | 47.76 | -0.1 % |
+| ms_pair | 5 | 83.82 | 82.91 | +1.1 % | 106.46 | 106.71 | -0.2 % |
+| ms_pair | 10 | 118.50 | 117.29 | +1.0 % | 150.53 | 151.05 | -0.3 % |
+| sl_pair | 0.1 | 17.43 | 16.05 | +8.6 % | 18.44 | 17.25 | +6.9 % |
+| sl_pair | 1 | 49.66 | 48.74 | +1.9 % | 53.19 | 52.54 | +1.2 % |
+| sl_pair | 5 | 109.89 | 108.09 | +1.7 % | 117.86 | 116.45 | +1.2 % |
+| sl_pair | 10 | 155.21 | 152.73 | +1.6 % | 166.49 | 164.52 | +1.2 % |
 
-FYSA's per-line resistance equals the pair's self term R11 within 1.3 % from
-1 GHz. The mutual term R12, which FYSA leaves out, makes the odd-mode
-(differential) resistance lower and the even-mode higher than R11 on these
-pairs: FYSA's figure for a differential pair's conductor loss is 14 % high
-on the tight microstrip pair and 5 % high on the stripline pair. Only the
+In the odd mode the current crowds to the facing edges and into less of the
+plane, in the even mode the reverse. FYSA solves each mode's R in its field
+solver. It used to give both lines their single-line R, which was 14 % high on
+the microstrip pair's odd mode and 11 % low on its even mode. Only the
 full-wave solver gives this, so there is no second reference for it.
 
 ### Soldermask shape
 
-js-2d-fields can draw a mask that follows the copper (20 um on the board, on
-the trace top and on its sides). FYSA's mask is flat-topped. On FYSA's shape
-FYSA and js-2d-fields agree (ms_mask above, within 0.6 %). Against the conformal shape
-(`ms_mask_conformal` in the stored file) FYSA's Z0 is 49.71 against
-51.18 ohm (-2.9 %) and its effective Dk 3.434 against 3.280 (+4.7 %). Which
-shape is nearer a real board depends on the mask process; this only sizes the
-difference between the two drawings.
+FYSA's mask follows the copper: the mask's thickness on the board, on the
+trace's top and on its sides. ms_mask compares that with the same drawing in
+js-2d-fields. It used to be flat-topped, filled from the board to the mask's top
+over the trace, which read Z0 2.9 % low and effective Dk 4.7 % high against
+this shape (the flat shape is `ms_mask` in the stored file, this one
+`ms_mask_conformal`). Which is nearer a real board depends on the mask process.
 
 ## Part B: 3D via, stub, slot and split
 
@@ -269,7 +258,7 @@ on the inner layers, and 1.0 mm round antipads in both planes.
 | via_through | L1 trace, the via, L4 trace; two ground vias 1.0 mm either side of it |
 | via_through_noreturn | the same with no ground via |
 | via_stub | L1 trace passing over the via and going on along L1; nothing attached on L4, so the whole 1.4 mm barrel is an open stub |
-| via_stub_nopad | via_stub with no pad on L4 (openEMS only; FYSA's model has no pads, so its result is the same) |
+| via_stub_nopad | via_stub with no pad on L4 |
 | slot | the L1 trace crossing a 1 mm wide, 8 mm long slot in L2 at right angles, centred; L3 solid below |
 | split | the same with the 1 mm gap right across the plane |
 
@@ -282,7 +271,7 @@ stays on the top layer, not a stub left by a layer change.
 thickness in openEMS and 2 um in FYSA. So what is compared is the
 discontinuity, not loss (Part A) or the strip-thickness correction. Both
 sets of S-parameters are normalised to the trace's own impedance as each
-tool finds it (FYSA 49.43 ohm, openEMS 49.3 to 49.6 ohm), with reference
+tool finds it (FYSA 49.42 ohm, openEMS 49.3 to 49.6 ohm), with reference
 planes 6 mm either side of the discontinuity. FYSA's board is built the way
 the tests build boards (`tests/design_builder.py`), with the planes as
 copper regions with the antipads or the slot cut out, so FYSA measures the
@@ -294,15 +283,15 @@ FDTD on a finite mesh is not ground truth either. Three checks:
 
 1. **Its plain line against FYSA's 2D solve** (and Hammerstad-Jensen):
 
-   FYSA 2D (2 um copper): Z0 49.43 ohm, effective Dk 3.194, 5.962 ps/mm. Hammerstad-Jensen, zero thickness: Z0 49.71 ohm, effective Dk 3.207, 5.974 ps/mm.
+   FYSA 2D (2 um copper): Z0 49.42 ohm, effective Dk 3.194, 5.962 ps/mm. Hammerstad-Jensen, zero thickness: Z0 49.71 ohm, effective Dk 3.207, 5.974 ps/mm.
 
    | Mesh | Cell (um) | Cells | Wall (s) | Z0 2.4 GHz | Z0 20.8 GHz | eff. Dk 2.4 GHz | eff. Dk 20.8 GHz | Delay (ps/mm, to 5 GHz) | Z0 vs FYSA | Delay vs FYSA | worst S11 to 20 GHz (dB) |
    |---|---|---|---|---|---|---|---|---|---|---|---|
    | coarse | 67 | 439520 | 39 | 49.34 | 50.16 | 3.213 | 3.253 | 5.977 | -0.2 % | +0.3 % | -48 |
    | medium | 50 | 715008 | 109 | 49.47 | 50.29 | 3.212 | 3.252 | 5.978 | +0.1 % | +0.3 % | -47 |
-   | fine | 33 | 1411280 | 318 | 49.55 | 50.38 | 3.210 | 3.251 | 5.978 | +0.2 % | +0.3 % | -47 |
+   | fine | 33 | 1411280 | 318 | 49.55 | 50.38 | 3.210 | 3.251 | 5.978 | +0.3 % | +0.3 % | -47 |
 
-   Impedance within 0.2 %, delay within 0.3 % at every mesh; the line's own
+   Impedance and delay within 0.3 % at every mesh; the line's own
    reflection is below -47 dB to 20 GHz. So the ports, the dielectric and the
    reference planes are right to a few tenths of a percent (0.3 % of the
    12 mm of line is 1.5 degrees at 20 GHz). The
@@ -330,122 +319,100 @@ is several times the 3 %.
 
 ### via_through
 
-FYSA's via: antipad 1.18 mm (measured), barrel Z0 40.1 ohm, Dk 4.20, stub 0.00 mm.
+FYSA solves the barrel's field with its planes, pads and ground vias, and adds
+the plane pair the return current crosses
+([Vias from their fields](validation.md#vias-from-their-fields-fysasimviafieldspy)).
 
 | f (GHz) | S11 openEMS (dB) | S11 FYSA (dB) | S21 openEMS (dB) | S21 FYSA (dB) | S21 phase over the plain line, openEMS (deg) | same, FYSA (deg) | power not reaching either port, openEMS |
 |---|---|---|---|---|---|---|---|
-| 1.0 | -41.9 | -38.0 | -0.01 | 0.00 | -3.7 | -3.5 | 0.2 % |
-| 5.0 | -26.7 | -24.1 | -0.06 | -0.02 | -18.3 | -17.7 | 1.2 % |
-| 10.0 | -22.9 | -18.6 | -0.19 | -0.06 | -36.4 | -35.2 | 3.7 % |
-| 15.0 | -20.8 | -15.8 | -0.39 | -0.12 | -54.5 | -52.5 | 7.7 % |
-| 20.0 | -20.8 | -14.3 | -0.69 | -0.16 | -73.0 | -69.6 | 13.9 % |
+| 1.0 | -41.9 | -46.3 | -0.01 | 0.00 | -3.7 | -3.5 | 0.2 % |
+| 5.0 | -26.7 | -32.3 | -0.06 | -0.05 | -18.3 | -17.3 | 1.2 % |
+| 10.0 | -22.9 | -24.7 | -0.19 | -0.17 | -36.4 | -34.9 | 3.7 % |
+| 15.0 | -20.8 | -19.1 | -0.39 | -0.44 | -54.5 | -53.5 | 7.7 % |
+| 20.0 | -20.8 | -14.7 | -0.69 | -0.99 | -73.0 | -73.3 | 13.9 % |
 
 | | Cells | Added delay (ps) | Net series L at low f (nH) | Effective Z (ohm) | S21 at 10 GHz (dB) | S21 at 20 GHz (dB) |
 |---|---|---|---|---|---|---|
 | openEMS coarse | 439520 | 10.43 | 0.11 | 54.8 | -0.18 | -0.72 |
 | openEMS medium | 715008 | 10.44 | 0.13 | 56.2 | -0.19 | -0.72 |
 | openEMS fine | 1411280 | 10.13 | 0.13 | 56.5 | -0.19 | -0.69 |
-| FYSA | - | 9.81 | -0.19 | 40.5 | -0.06 | -0.16 |
+| FYSA | - | 9.58 | 0.07 | 53.2 | -0.17 | -0.99 |
 
-- **Delay:** FYSA 9.81 ps, openEMS 10.1 to 10.4 ps. FYSA is 3 to 6 % short,
-  which is at the edge of openEMS's own 3 %. No clear gap.
-- **Impedance:** FYSA's coaxial barrel is 40.1 ohm (antipad read from the
-  copper as 1.18 mm: 1.0 mm in the planes, 1.4 mm to the ground vias' pads
-  on the outer layers, combined as FYSA does). The effective impedance of
-  the openEMS via, from its delay and its low-frequency reflection (see
-  `effective_impedance` in the script: a lumped view of our own, used only
-  to put one number on it), is 56.5 ohm. **FYSA is 28 % low**, nine times
-  openEMS's uncertainty. The sign matters: FYSA shows this via as a
-  capacitive dip (equivalent to 80 fF of excess capacitance), the 3D
-  result is slightly inductive (0.13 nH net). The reflection FYSA predicts
-  is therefore 2.6 to 6.5 dB too large (-14.3 dB against -20.8 dB at
-  20 GHz), on the pessimistic side.
-- **Insertion loss:** FYSA's |S21| is within 0.6 dB of openEMS to 20 GHz and
-  always higher. FYSA's via is a lossless two-port; in openEMS 3.7 % of the
-  power at 10 GHz and 13.9 % at 20 GHz reaches neither port. It goes into
-  the plane pair between L2 and L3 and out through the absorbing boundary.
+- **Impedance:** 53.2 against 56.5 ohm. The effective impedance is a lumped view
+  of our own (delay and low-frequency reflection, `effective_impedance` in the
+  script), used only to put one number on it. The coaxial formula gave 40.5.
+- **Delay:** 9.58 ps, openEMS 10.1 to 10.4 ps: 5 % short of the finest mesh.
+- **Reflection:** 4 to 6 dB too small to 5 GHz, where both are below -26 dB;
+  within 2 dB from 10 to 15 GHz; 6 dB too large at 20 GHz.
+- **Insertion loss:** within 0.05 dB to 15 GHz, 0.3 dB too much at 20 GHz. Part
+  of the power goes into the plane pair in both.
 
 ### via_through_noreturn
 
-FYSA's via: antipad 1.00 mm (measured), barrel Z0 35.2 ohm, Dk 4.20, stub 0.00 mm.
-
 | f (GHz) | S11 openEMS (dB) | S11 FYSA (dB) | S21 openEMS (dB) | S21 FYSA (dB) | S21 phase over the plain line, openEMS (deg) | same, FYSA (deg) | power not reaching either port, openEMS |
 |---|---|---|---|---|---|---|---|
-| 1.0 | -26.6 | -33.6 | -0.19 | 0.00 | -5.6 | -3.7 | 4.0 % |
-| 5.0 | -17.3 | -19.8 | -0.84 | -0.05 | -21.6 | -18.2 | 15.7 % |
-| 10.0 | -15.1 | -14.3 | -1.42 | -0.16 | -38.1 | -36.1 | 24.8 % |
-| 15.0 | -14.0 | -11.6 | -1.82 | -0.31 | -53.7 | -53.5 | 30.2 % |
-| 20.0 | -13.8 | -10.2 | -2.13 | -0.43 | -69.7 | -70.3 | 34.6 % |
+| 1.0 | -26.6 | -27.2 | -0.19 | -0.18 | -5.6 | -5.4 | 4.0 % |
+| 5.0 | -17.3 | -18.1 | -0.84 | -0.85 | -21.6 | -20.9 | 15.7 % |
+| 10.0 | -15.1 | -14.9 | -1.42 | -1.59 | -38.1 | -37.0 | 24.8 % |
+| 15.0 | -14.0 | -13.1 | -1.82 | -2.30 | -53.7 | -51.9 | 30.2 % |
+| 20.0 | -13.8 | -11.9 | -2.13 | -3.04 | -69.7 | -66.2 | 34.6 % |
 
 | | Cells | Added delay (ps) | Net series L at low f (nH) | Effective Z (ohm) | S21 at 10 GHz (dB) | S21 at 20 GHz (dB) |
 |---|---|---|---|---|---|---|
 | openEMS coarse | 439520 | 11.66 | 0.28 | 63.0 | -1.44 | -2.24 |
 | openEMS medium | 715008 | 11.60 | 0.30 | 64.2 | -1.42 | -2.15 |
 | openEMS fine | 1411280 | 11.32 | 0.31 | 65.0 | -1.42 | -2.13 |
-| FYSA | - | 10.13 | -0.32 | 36.1 | -0.16 | -0.43 |
+| FYSA | - | 10.94 | 0.25 | 62.2 | -1.59 | -3.04 |
 
 With no ground via the return current has to cross from L2 to L3 through
-the plane pair itself. openEMS: effective impedance 65 ohm, 4 % of the
-power lost at 1 GHz, 25 % at 10 GHz, S21 -1.4 dB at 10 GHz. FYSA: the
-antipad is read from the planes alone (1.0 mm), so its barrel is 35.2 ohm,
-**44 % low**, and its S21 at 10 GHz is -0.16 dB. FYSA's return-path check
-is there to flag a layer change with no stitching via, and the noise
-estimate models the cavity for a victim (neither was run here), but the
-signal's own S-parameters, eye and TDR do not see it. In a real board the plane pair is finite and resonant,
-so the openEMS figure is the loss into an endless plane pair, not a
-prediction for a board.
+the plane pair itself. S21 is within 0.02 dB to 5 GHz and 0.2 dB at 10 GHz; at
+20 GHz FYSA shows 0.9 dB too much. With the coaxial formula it was -0.16 dB at
+10 GHz against -1.42. In a real board the plane pair is finite and resonant, so
+both figures are the loss into an endless plane pair, not a prediction for a
+board.
 
 ### via_stub
 
-FYSA's via: antipad 1.18 mm (measured), barrel Z0 40.1 ohm, Dk 4.20, stub 1.41 mm.
-
 | f (GHz) | S11 openEMS (dB) | S11 FYSA (dB) | S21 openEMS (dB) | S21 FYSA (dB) | S21 phase over the plain line, openEMS (deg) | same, FYSA (deg) | power not reaching either port, openEMS |
 |---|---|---|---|---|---|---|---|
-| 1.0 | -33.4 | -28.6 | -0.01 | -0.01 | -2.0 | -2.1 | 0.2 % |
-| 5.0 | -19.7 | -14.5 | -0.06 | -0.16 | -10.5 | -10.9 | 0.2 % |
-| 10.0 | -11.3 | -8.2 | -0.39 | -0.72 | -24.4 | -23.0 | 1.3 % |
-| 15.0 | -5.0 | -4.2 | -2.38 | -2.09 | -47.6 | -38.1 | 10.2 % |
-| 20.0 | -2.0 | -1.4 | -12.74 | -5.60 | -43.9 | -58.3 | 31.6 % |
+| 1.0 | -33.4 | -29.6 | -0.01 | 0.00 | -2.0 | -1.9 | 0.2 % |
+| 5.0 | -19.7 | -15.3 | -0.06 | -0.13 | -10.5 | -9.9 | 0.2 % |
+| 10.0 | -11.3 | -8.3 | -0.39 | -0.75 | -24.4 | -22.6 | 1.3 % |
+| 15.0 | -5.0 | -3.3 | -2.38 | -3.63 | -47.6 | -42.8 | 10.2 % |
+| 20.0 | -2.0 | -2.4 | -12.74 | -11.64 | -43.9 | 18.8 | 31.6 % |
 
 | | Cells | Added delay (ps) | Shunt C at low f (fF) | S21 null (GHz) | S21 at 10 GHz (dB) | S21 at 20 GHz (dB) |
 |---|---|---|---|---|---|---|
 | openEMS coarse | 439520 | 6.16 | 142 | 20.3 | -0.45 | -13.84 |
 | openEMS medium | 715008 | 6.00 | 139 | 20.2 | -0.44 | -13.87 |
 | openEMS fine | 1411280 | 5.81 | 133 | 20.8 | -0.39 | -12.74 |
-| FYSA | - | 6.03 | 239 | 26.0 | -0.72 | -5.60 |
+| FYSA | - | 5.48 | 214 | 19.1 | -0.75 | -11.64 |
 
-- **Null frequency:** FYSA 26.0 GHz, which is c / (4 L sqrt(Dk)) for the
-  1.41 mm barrel, the same figure the SI tab reports for a via stub.
-  openEMS 20.2 to 20.8 GHz. **FYSA is 25 to 29 % high.** A stub FYSA places
-  safely above a signal's band may be inside it.
-- **Why, as far as the runs show:** the same stub with no pad at its open
-  end has its null at 22.7 GHz against 20.2 GHz with the pad (both at the
-  medium mesh), so the end pad's capacitance is 2.5 GHz of the 5.8 GHz.
-  The rest is the barrel: its low-frequency capacitance in openEMS is
-  133 fF against FYSA's 239 fF, yet it resonates lower, so its inductance
-  is well above the coaxial figure. That is the same finding as the via
-  impedance above.
-- **Below the null** FYSA is the pessimistic one at first (S21 -0.72 dB
-  against -0.39 dB at 10 GHz, because of its larger capacitance) and then
-  the optimistic one (-5.6 dB against -12.7 dB at 20 GHz).
-- The depth of the null (-14 dB in openEMS, bottomless in FYSA) is set by
-  loss; both are lossless here except for openEMS's power into the plane
-  pair, so the depth is not compared.
+- **Null frequency:** 19.1 GHz against 20.2 to 20.8 GHz. The coaxial formula
+  put it at 26.0 GHz, above where it is; now it is a little below.
+- **Below the null** FYSA is pessimistic (S21 -0.75 dB against -0.39 dB at
+  10 GHz, -3.63 against -2.38 dB at 15 GHz) because of its larger capacitance.
+- The depth of the null is set by loss; both are lossless here except for the
+  power into the plane pair, so the depth is not compared. Past it the phase
+  turns over, which is why the 20 GHz phases differ.
 
 The stub with no pad at its open end (openEMS at the medium mesh):
 
 | f (GHz) | S11 openEMS (dB) | S11 FYSA (dB) | S21 openEMS (dB) | S21 FYSA (dB) | S21 phase over the plain line, openEMS (deg) | same, FYSA (deg) | power not reaching either port, openEMS |
 |---|---|---|---|---|---|---|---|
-| 1.0 | -34.8 | -28.6 | -0.01 | -0.01 | -1.8 | -2.1 | 0.2 % |
-| 5.0 | -21.3 | -14.5 | -0.04 | -0.16 | -9.5 | -10.9 | 0.1 % |
-| 10.0 | -13.1 | -8.2 | -0.26 | -0.72 | -21.6 | -23.0 | 0.9 % |
-| 15.0 | -6.8 | -4.2 | -1.42 | -2.09 | -40.6 | -38.1 | 7.1 % |
-| 20.0 | -2.7 | -1.4 | -7.63 | -5.60 | -59.4 | -58.3 | 28.6 % |
+| 1.0 | -34.8 | -30.5 | -0.01 | 0.00 | -1.8 | -1.7 | 0.2 % |
+| 5.0 | -21.3 | -16.3 | -0.04 | -0.10 | -9.5 | -8.8 | 0.1 % |
+| 10.0 | -13.1 | -9.5 | -0.26 | -0.55 | -21.6 | -19.5 | 0.9 % |
+| 15.0 | -6.8 | -4.7 | -1.42 | -2.24 | -40.6 | -35.6 | 7.1 % |
+| 20.0 | -2.7 | -2.2 | -7.63 | -10.87 | -59.4 | -33.9 | 28.6 % |
 
 | | Cells | Added delay (ps) | Shunt C at low f (fF) | S21 null (GHz) | S21 at 10 GHz (dB) | S21 at 20 GHz (dB) |
 |---|---|---|---|---|---|---|
 | openEMS medium | 715008 | 5.28 | 113 | 22.7 | -0.26 | -7.63 |
-| FYSA | - | 6.03 | 239 | 26.0 | -0.72 | -5.60 |
+| FYSA | - | 4.88 | 192 | 20.9 | -0.55 | -10.87 |
+
+Taking the pad away moves the null up by 2.5 GHz in openEMS (same mesh) and
+1.8 GHz in FYSA.
 
 ### slot and split
 
@@ -453,63 +420,57 @@ Slot:
 
 | f (GHz) | S11 openEMS (dB) | S11 FYSA (dB) | S21 openEMS (dB) | S21 FYSA (dB) | S21 phase over the plain line, openEMS (deg) | same, FYSA (deg) | power not reaching either port, openEMS |
 |---|---|---|---|---|---|---|---|
-| 1.0 | -21.5 | none | -0.05 | 0.00 | -4.2 | 0.0 | 0.5 % |
-| 5.0 | -7.3 | none | -1.50 | 0.00 | -21.5 | 0.0 | 10.5 % |
-| 10.0 | -5.0 | none | -5.53 | 0.00 | -17.4 | 0.0 | 40.1 % |
-| 15.0 | -5.9 | none | -5.71 | 0.00 | -2.4 | 0.0 | 47.2 % |
-| 20.0 | -6.5 | none | -5.10 | 0.00 | 0.4 | 0.0 | 46.7 % |
+| 1.0 | -21.5 | -21.4 | -0.05 | -0.03 | -4.2 | -4.2 | 0.5 % |
+| 5.0 | -7.3 | -7.3 | -1.50 | -1.50 | -21.5 | -21.6 | 10.5 % |
+| 10.0 | -5.0 | -5.1 | -5.53 | -5.71 | -17.4 | -14.9 | 40.1 % |
+| 15.0 | -5.9 | -6.4 | -5.71 | -5.36 | -2.4 | 0.2 | 47.2 % |
+| 20.0 | -6.5 | -6.8 | -5.10 | -4.81 | 0.4 | 1.5 | 46.7 % |
 
 | | Cells | Added delay (ps) | Series L at low f (nH) | S21 at 10 GHz (dB) | S21 at 20 GHz (dB) |
 |---|---|---|---|---|---|
 | openEMS coarse | 602208 | 12.29 | 1.34 | -5.55 | -5.11 |
 | openEMS medium | 960960 | 12.27 | 1.34 | -5.54 | -5.10 |
 | openEMS fine | 1821684 | 12.24 | 1.34 | -5.53 | -5.10 |
-| FYSA | - | 0.00 | 0.00 | 0.00 | 0.00 |
+| FYSA | - | 12.31 | 1.33 | -5.71 | -4.81 |
 
 Split:
 
 | f (GHz) | S11 openEMS (dB) | S11 FYSA (dB) | S21 openEMS (dB) | S21 FYSA (dB) | S21 phase over the plain line, openEMS (deg) | same, FYSA (deg) | power not reaching either port, openEMS |
 |---|---|---|---|---|---|---|---|
-| 1.0 | -16.4 | none | -0.70 | 0.00 | -7.1 | 0.0 | 12.6 % |
-| 5.0 | -8.9 | none | -2.65 | 0.00 | -12.7 | 0.0 | 32.8 % |
-| 10.0 | -6.9 | none | -4.00 | 0.00 | -11.5 | 0.0 | 39.8 % |
-| 15.0 | -6.0 | none | -4.91 | 0.00 | -8.6 | 0.0 | 42.5 % |
-| 20.0 | -5.5 | none | -5.55 | 0.00 | -5.4 | 0.0 | 44.2 % |
+| 1.0 | -16.4 | -16.4 | -0.70 | -0.69 | -7.1 | -7.1 | 12.6 % |
+| 5.0 | -8.9 | -8.9 | -2.65 | -2.64 | -12.7 | -12.6 | 32.8 % |
+| 10.0 | -6.9 | -7.0 | -4.00 | -4.05 | -11.5 | -10.9 | 39.8 % |
+| 15.0 | -6.0 | -6.2 | -4.91 | -4.93 | -8.6 | -6.9 | 42.5 % |
+| 20.0 | -5.5 | -5.8 | -5.55 | -5.53 | -5.4 | -2.3 | 44.2 % |
 
 | | Cells | Added delay (ps) | Series L at low f (nH) | S21 at 10 GHz (dB) | S21 at 20 GHz (dB) |
 |---|---|---|---|---|---|
 | openEMS coarse | 535296 | 4.41 | 0.86 | -4.01 | -5.56 |
 | openEMS medium | 842688 | 4.41 | 0.85 | -4.00 | -5.56 |
 | openEMS fine | 1602204 | 4.39 | 0.86 | -4.00 | -5.55 |
-| FYSA | - | 0.00 | 0.00 | 0.00 | 0.00 |
+| FYSA | - | 4.36 | 0.85 | -4.05 | -5.53 |
 
-With *Model plane gaps* off, FYSA solves both as the plain line: no
-reflection, no loss, no added delay (with it on, see
-[validation.md](validation.md), *Plane gaps*). openEMS:
+*Model plane gaps* is on, as by default. How the opening is solved, two more
+slots, pairs across a gap and what is left out are in
+[validation.md](validation.md), *Plane gaps*. With it off FYSA solves both as the
+plain line: no reflection, no loss, no added delay.
 
-- **Slot (1 mm x 8 mm):** barely visible at 1 GHz (S21 -0.05 dB, S11
-  -21.5 dB), -1.5 dB at 5 GHz and -5.5 dB from 10 GHz up. At low frequency
-  it acts as 1.34 nH in series and adds 12 ps of delay; from 10 GHz 40 %
-  or more of the power reaches neither port (it travels along the slot and
-  between the planes).
-- **Split:** already -0.7 dB at 1 GHz (S11 -16 dB), -2.7 dB at 5 GHz,
-  -4.0 dB at 10 GHz, -5.6 dB at 20 GHz.
-- These are converged far better than the via (the three meshes agree
-  within 0.02 dB on the slot).
+- **Slot (1 mm x 8 mm):** S21 within 0.2 dB to 10 GHz and 0.35 dB above. From
+  10 GHz 40 % or more of the power reaches neither port: it travels along the
+  slot and between the planes.
+- **Split:** S21 within 0.05 dB at every frequency listed.
+- openEMS's three meshes agree within 0.02 dB on both, far better than on the
+  via.
 
-This is the largest gap found, and it is one validation.md already lists as
-left out. Two things limit what the figures mean: the solid L3 plane 1.0 mm
-below carries part of the return current here, so a two-layer board would
-be worse; and the planes are endless, so the 40 % that leaves is not
-reflected back by board edges as it would be on a real board.
+The solid L3 plane 1.0 mm below carries part of the return current here, so a
+two-layer board would be worse; and the planes are endless, so the 40 % that
+leaves is not reflected back by board edges as it would be on a real board.
 
 ### What Part B does not show
 
-- One via geometry, one stackup, one antipad size. The 28 % is for this via;
-  the direction (coaxial form too low when the return is a few vias, not a
-  cylinder) is physical, the size will vary with antipad and ground-via
-  distance.
-- No inner-layer pads, no back-drill, no differential via pair, no
-  connector, no BGA breakout.
+- One stackup and one antipad size here. Six more vias are in
+  [validation.md](validation.md), *Vias from their fields*, against FYSA's own
+  3D solves with openEMS.
+- No inner-layer pads, no back-drill, no connector, no BGA breakout.
 - No loss, no copper thickness, no roughness.
 - No measurement. openEMS is one more model, settled to about 3 % here.

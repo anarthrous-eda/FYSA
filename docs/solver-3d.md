@@ -58,10 +58,14 @@ including 12 mm of trace (4 cores):
 
 | Structure | Fast model S11 / S21 | 3D quick | 3D normal | 3D fine | Time, normal |
 |---|---|---|---|---|---|
-| Via, return vias beside it | 0.188 / 0.069 | 0.013 / 0.011 | 0.009 / 0.016 | 0.011 / 0.016 | 6 s |
-| Via without return vias | 0.304 / 0.136 | 0.011 / 0.006 | 0.007 / 0.013 | 0.008 / 0.011 | 7 s |
-| Via with a stub | 0.242 / 0.133 | 0.020 / 0.031 | 0.030 / 0.039 | 0.011 / 0.018 | 7 s |
-| 1 mm x 8 mm slot | 0.242 / 0.337 | 0.017 / 0.016 | 0.015 / 0.015 | 0.017 / 0.016 | 6 s |
+| Via, return vias beside it | 0.035 / 0.026 | 0.013 / 0.011 | 0.009 / 0.016 | 0.011 / 0.016 | 6 s |
+| Via without return vias | 0.029 / 0.045 | 0.011 / 0.006 | 0.007 / 0.013 | 0.008 / 0.011 | 7 s |
+| Via with a stub | 0.098 / 0.108 | 0.020 / 0.031 | 0.030 / 0.039 | 0.011 / 0.018 | 7 s |
+| 1 mm x 8 mm slot | 0.022 / 0.026 | 0.017 / 0.016 | 0.015 / 0.015 | 0.017 / 0.016 | 6 s |
+
+The fast models are *Vias from their fields* and *Model plane gaps*, both on by
+default. For these shapes a stub gains most from a 3D solve; a plain via or a
+straight slot gains little.
 
 The reference runs use the **same solver** with an independently written
 geometry and mesh. The table therefore checks FYSA's cutting-out, meshing and

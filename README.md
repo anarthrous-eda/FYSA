@@ -60,17 +60,21 @@ and whether your fast signals arrive cleanly and on time.
   request). Via and plane-crossing results replace the fast models in every
   simulation until the board changes there: see
   [how far to trust it](docs/solver-3d.md).
-- Bus skew and SPI round-trip timing, via-stub resonance, eye diagrams. Via
-  impedance uses each via's real antipad, measured from the copper.
+- Bus skew and SPI round-trip timing, via-stub resonance, eye diagrams. Vias
+  use their real antipads, measured from the copper.
 - **Back-drilled vias**: a KiCad 10 via's back-drill is read from the board
   file; for other designs, name the back-drilled nets and the stub the drill
   leaves in Simulation setup (*Back-drilled nets*, *Stub left by
   back-drilling*). The shortened stub goes into the stub check, eyes,
   channels, TDR, S-parameters and What-if.
-- **Via pad capacitance** (a setting, off by default): each via pad's
-  capacitance to the planes round it, from a field solve of the pad, added
-  to the barrel at its layer. See docs/validation.md for what it does and
-  does not improve.
+- **Vias from their fields** (on by default): the inductance follows the return
+  current through the ground vias nearby, the capacitance is solved for the
+  barrel, its pads and the planes' holes, and power lost between the planes is
+  in it.
+- **What lies round a trace** (each a setting, on by default): slots, splits and
+  voids in its plane, for single traces and pairs; ground copper beside it; width
+  steps and open ends. How far each can be trusted is in
+  [docs/validation.md](docs/validation.md).
 - Differential pairs and channels: impedance, skew, loss, mode conversion and
   PRBS eyes, with transmit FFE, receive CTLE and DFE; the **eye at a bit
   error ratio** (statistical eye: contour, height and width at BER 1e-12 or

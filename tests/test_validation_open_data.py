@@ -4,9 +4,9 @@
 and in docs/validation.md; see docs/open-measured-data.md for what the data
 is and is not.
 
-These tests measure the models; they do not say the models are right. Where
-FYSA is far off (the coplanar line) the gap itself is pinned, so a change to
-the model shows up here and the documents get updated with it.
+These tests measure the models; they do not say the models are right. What
+FYSA is off by is pinned too, so a change to a model shows up here and the
+documents get updated with it.
 """
 from __future__ import annotations
 
@@ -130,7 +130,7 @@ def test_stub_resonances_and_reflection(stubs):
     short, long_ = r["stubs"]["stub_short"], r["stubs"]["stub_long"]
     assert short["measured_resonance_GHz"] == pytest.approx(5.147, abs=0.001)
     assert long_["measured_resonance_GHz"] == pytest.approx(1.994, abs=0.001)
-    # Nothing fitted: FYSA's stubs resonate 0.3 and 3.5 % low.
+    # Nothing fitted: FYSA's stubs resonate 0 and 3.5 % low.
     assert short["ports"]["J9"]["resonance_error_percent"] == pytest.approx(-3.5, abs=0.4)
     assert long_["ports"]["J7"]["resonance_error_percent"] == pytest.approx(0.0, abs=0.5)
     for case, part in ((short, "J9"), (long_, "J7")):

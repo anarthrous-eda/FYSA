@@ -18,13 +18,16 @@ ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "ExampleDesigns" / "Validation_FR4_Microstrip" / "reference"
 
 #: docs/validation.md: FYSA at its default settings, (S11, S21) per band.
-RMS = {"0.1 - 5 GHz": (0.022, 0.054), "0.1 - 10 GHz": (0.054, 0.108),
-       "0.1 - 14 GHz": (0.065, 0.137)}
+RMS = {"0.1 - 5 GHz": (0.015, 0.006), "0.1 - 10 GHz": (0.030, 0.013),
+       "0.1 - 14 GHz": (0.034, 0.018)}
+#: The same with the setting *Width steps and open ends* off.
+RMS_NO_STEPS = {"0.1 - 5 GHz": (0.022, 0.054), "0.1 - 10 GHz": (0.054, 0.108),
+                "0.1 - 14 GHz": (0.065, 0.137)}
 #: The same with the setting *Microstrip dispersion* off.
-RMS_STATIC = {"0.1 - 5 GHz": (0.024, 0.075), "0.1 - 10 GHz": (0.086, 0.201),
-              "0.1 - 14 GHz": (0.136, 0.329)}
-SPS = {"0.1 - 5 GHz": (98.1, 95.8), "0.1 - 10 GHz": (95.4, 92.0),
-       "0.1 - 14 GHz": (94.4, 89.7)}
+RMS_STATIC = {"0.1 - 5 GHz": (0.011, 0.021), "0.1 - 10 GHz": (0.051, 0.102),
+              "0.1 - 14 GHz": (0.094, 0.196)}
+SPS = {"0.1 - 5 GHz": (99.0, 99.5), "0.1 - 10 GHz": (97.9, 98.9),
+       "0.1 - 14 GHz": (97.4, 98.5)}
 
 
 @pytest.fixture(scope="module")
@@ -61,21 +64,37 @@ def test_rms_error_against_the_measurement(script, case):
         assert got[band][1] == pytest.approx(s21, abs=0.004), band
 
 
-def test_dispersion_lowers_the_error_in_every_band(script, case):
-    """Nothing is refitted: Dk, Df and the geometry are the same in both."""
+def test_dispersion_lowers_the_error(script, case):
+    """Nothing is refitted: Dk, Df and the geometry are the same in both.
+    (S11 to 5 GHz is 0.004 better without it.)"""
     net, sec = case
     off = script.fysa_section(net.freqs_hz, SimSettings(dispersion=False))
     got = script.band_errors(net.freqs_hz, sec.s, net.s)
     was = script.band_errors(net.freqs_hz, off.s, net.s)
     for band, (s11, s21) in RMS_STATIC.items():
         assert was[band] == pytest.approx((s11, s21), abs=0.004), band
-        assert got[band][0] < 0.95 * was[band][0] and got[band][1] < 0.8 * was[band][1], band
+        assert got[band][1] < 0.4 * was[band][1], band
+        assert got[band][0] < (0.65 * was[band][0] if band != "0.1 - 5 GHz" else 0.017), band
 
 
-def test_fysa_matches_the_closed_form_baseline(script, case):
-    """Both have the same dispersion formula, and score the same. Neither
-    explains the 2.5 % of delay the measurement has more of from 1 GHz up."""
+def test_the_width_steps_were_the_missing_delay(script, case):
+    """2.5 % of phase was missing at every frequency from 1 GHz up, here and
+    in the closed-form baseline."""
     net, sec = case
+    off = script.fysa_section(net.freqs_hz, SimSettings(steps=False))
+    was = script.band_errors(net.freqs_hz, off.s, net.s)
+    for band, (s11, s21) in RMS_NO_STEPS.items():
+        assert was[band] == pytest.approx((s11, s21), abs=0.004), band
+    pm, p0, p1 = (script.phase_deg(script.means(x)[1]) for x in (net.s, off.s, sec.s))
+    for ghz in (1, 2, 5, 10, 14):
+        i = int(np.argmin(abs(net.freqs_hz - ghz * 1e9)))
+        assert 0.02 < 1 - p0[i] / pm[i] < 0.035 and abs(1 - p1[i] / pm[i]) < 0.008, ghz
+
+
+def test_without_steps_fysa_matches_the_closed_form_baseline(script, case):
+    """Both have the same dispersion formula, and no step."""
+    net, _sec = case
+    sec = script.fysa_section(net.freqs_hz, SimSettings(steps=False))
     got, base = script.band_errors(net.freqs_hz, sec.s, net.s), script.baseline()
     for band in RMS:
         assert got[band] == pytest.approx(base[band], abs=0.011), band
@@ -89,16 +108,16 @@ def test_similarity_against_the_measurement(script, case):
         assert got[band][1] == pytest.approx(s21, abs=0.3), band
 
 
-def test_the_error_is_phase_not_magnitude(script, case):
+def test_magnitude_and_phase(script, case):
     net, sec = case
     mag = script.magnitude_errors(net.freqs_hz, sec.s, net.s)
-    assert mag["0.1 - 5 GHz"] == pytest.approx((0.011, 0.003), abs=0.002)
-    assert mag["0.1 - 10 GHz"] == pytest.approx((0.024, 0.011), abs=0.003)
-    assert mag["0.1 - 14 GHz"] == pytest.approx((0.025, 0.010), abs=0.003)
+    assert mag["0.1 - 5 GHz"] == pytest.approx((0.014, 0.004), abs=0.002)
+    assert mag["0.1 - 10 GHz"] == pytest.approx((0.026, 0.010), abs=0.003)
+    assert mag["0.1 - 14 GHz"] == pytest.approx((0.029, 0.010), abs=0.003)
     f = net.freqs_hz
     pm = script.phase_deg(script.means(net.s)[1])
     pf = script.phase_deg(script.means(sec.s)[1])
-    for ghz, measured, fysa in ((1, 49.4, 48.2), (10, 457.5, 445.1), (14, 645.9, 631.4)):
+    for ghz, measured, fysa in ((1, 49.4, 49.3), (10, 457.5, 456.7), (14, 645.9, 648.0)):
         i = int(np.argmin(abs(f - ghz * 1e9)))
         assert pm[i] == pytest.approx(measured, abs=0.1)
         assert pf[i] == pytest.approx(fysa, abs=0.6)
@@ -133,7 +152,7 @@ def test_section_is_a_physical_line(script, case):
     assert np.allclose(s[:, 0, 0], s[:, 1, 1], atol=1e-12)        # symmetric
     assert np.all(np.linalg.svd(s, compute_uv=False)[:, 0] < 1.0)  # lossy
     # Lossless, the reference is real and the section conserves power.
-    static = SimSettings(losses=False, dispersion=False)
+    static = SimSettings(losses=False, dispersion=False, steps=False)
     ll = script.fysa_section(net.freqs_hz, static)
     assert np.allclose(ll.z_ref.imag, 0.0, atol=1e-9)
     assert ll.z_ref.real == pytest.approx(47.613, abs=0.05)
@@ -155,8 +174,8 @@ def test_committed_files_are_what_the_script_writes(script, case):
     assert np.allclose(saved.s, sec.s, atol=2e-3)
     assert (REFERENCE / "fysa_vs_measured.png").stat().st_size > 10_000
     # The whole-matrix score the docs quote for the two files.
-    for fmax, score, tier in ((5e9, 95.6, "acceptable"), (10e9, 92.0, "acceptable"),
-                              (14e9, 89.7, "inconclusive")):
+    for fmax, score, tier in ((5e9, 98.0, "acceptable"), (10e9, 96.4, "acceptable"),
+                              (14e9, 94.9, "acceptable")):
         c = compare_touchstone(REFERENCE / "fysa_line_90ohm_step.s2p",
                                REFERENCE / "line_90ohm_step.s2p", f_max_hz=fmax)
         assert c.score == pytest.approx(score, abs=0.3) and c.tier == tier

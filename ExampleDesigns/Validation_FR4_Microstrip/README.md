@@ -69,8 +69,8 @@ Dk was fitted to that line. The other two are the test.
     uv run python scripts/validate_measured_microstrip.py
 
 makes FYSA produce the narrow section's S-parameters from 0.1 to 14 GHz with
-its own models at the default settings (field-solved lines, skin effect with
-1 um roughness, wideband dielectric), references them to FYSA's own complex
+its own models at the default settings (field-solved lines, width steps, skin
+effect with 1 um roughness, wideband dielectric), references them to FYSA's own complex
 impedance of the 2.941 mm line, and compares the complex curves with
 `line_90ohm_step.s2p`. Nothing is fitted to the narrow section.
 `docs/validation.md` ("Measured microstrip") has the method and the analysis;
@@ -82,16 +82,15 @@ RMS error (complex), same definition as the baseline below:
 
 | Band | S11, FYSA | S11, baseline | S21, FYSA | S21, baseline |
 |---|---|---|---|---|
-| 0.1 - 5 GHz | 0.022 | 0.022 | 0.056 | 0.058 |
-| 0.1 - 10 GHz | 0.056 | 0.056 | 0.114 | 0.114 |
-| 0.1 - 14 GHz | 0.067 | 0.067 | 0.147 | 0.147 |
+| 0.1 - 5 GHz | 0.015 | 0.022 | 0.006 | 0.058 |
+| 0.1 - 10 GHz | 0.030 | 0.056 | 0.013 | 0.114 |
+| 0.1 - 14 GHz | 0.034 | 0.067 | 0.018 | 0.147 |
 
-**FYSA and the baseline score the same.** Both have Kirschning and Jansen's
-microstrip dispersion. With *Microstrip dispersion* off FYSA's S21 errors are
-0.077 / 0.207 / 0.337. What is left is phase: the magnitudes agree (RMS
-difference of |S21| 0.005 to 5 GHz, 0.010 to 14 GHz), but FYSA's section is
-2.4 to 3.1 % short in phase at every frequency from 1 to 14 GHz. Neither model
-explains that: see below.
+FYSA has a model of the two width steps, which the baseline has not. With
+*Width steps and open ends* off FYSA's S21 errors are 0.054 / 0.108 / 0.137, the
+baseline's own, and its section is 2 to 3 % short in phase at every frequency
+from 1 GHz up. With it on the phase is within 0.6 %. With *Microstrip
+dispersion* off they are 0.021 / 0.102 / 0.196.
 
 Similarity score (S-parameters similarity of Y. Shlepnev, arXiv:2105.10057;
 `fysa/validation/similarity.py`; f_norm 1 GHz; 90 and above passes, 80 to 90
@@ -99,9 +98,9 @@ is inconclusive):
 
 | Band | S11 | S21 | Whole 2 x 2 matrix | Verdict |
 |---|---|---|---|---|
-| 0.1 - 5 GHz | 98.0 | 95.7 | 95.6 | pass (acceptable) |
-| 0.1 - 10 GHz | 95.3 | 91.6 | 91.6 | pass (acceptable) |
-| 0.1 - 14 GHz | 94.2 | 89.0 | 89.0 | inconclusive |
+| 0.1 - 5 GHz | 99.0 | 99.5 | 98.0 | pass (acceptable) |
+| 0.1 - 10 GHz | 97.9 | 98.9 | 96.4 | pass (acceptable) |
+| 0.1 - 14 GHz | 97.4 | 98.5 | 94.9 | pass (acceptable) |
 
 The whole-matrix column is what this prints (add `--fmax-ghz 5` or `10`):
 
@@ -120,8 +119,7 @@ the 50 ohm line only gave Dk 4.85 and loss tangent 0.021 at 1 GHz. RMS error
 | 0.1 - 14 GHz | 0.067 | 0.147 | 0.383 |
 
 Most of the S21 error is phase (13 degrees in 457 at 10 GHz). The baseline
-leaves out the two width steps, and the 90 ohm line is on a different board
-from the lines used for the fit. Either could be the cause; neither is proven.
+leaves out the two width steps, which account for it (see above).
 
 ## Limits
 
@@ -129,4 +127,4 @@ from the lines used for the fit. Either could be the cause; neither is proven.
   line is the test.
 * Microstrip only: no stripline, differential pairs, crosstalk or vias.
 * Above 14 GHz the data's author calls it unreliable, so it is left out.
-* FYSA does not model the two width steps.
+* The width steps are modelled by published formulas, not solved.

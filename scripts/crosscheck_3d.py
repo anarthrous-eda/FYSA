@@ -79,8 +79,7 @@ def _ring(x: float, y: float, r: float, n: int = 64) -> tuple[Pt2D, ...]:
 def fysa_board(s: geo.Structure):
     """Structure *s* as a FYSA board: traces from the reference planes to
     the discontinuity, the via, the ground vias and the two planes with
-    their antipads (and the slot, which FYSA's line model does not use; the
-    plane-gap model, kept off here, does)."""
+    their antipads or the slot; a split leaves two halves of L2."""
     from fysa.viewer.copper import build_copper
     from tests.design_builder import DesignBuilder
     rows, plies = _stackup()
@@ -107,8 +106,15 @@ def fysa_board(s: geo.Structure):
         holes: tuple[tuple[Pt2D, ...], ...] = ()
         if via:
             holes = (_ring(0.0, 0.0, geo.ANTIPAD_MM / 2),)
+        elif s.slot_mm and lid == L2 and s.slot_mm[1] <= 0:
+            for x0, x1 in ((-hl, -s.slot_mm[0] / 2), (s.slot_mm[0] / 2, hl)):
+                half = (Pt2D(x0, -hw), Pt2D(x1, -hw), Pt2D(x1, hw), Pt2D(x0, hw))
+                d.regions.append(RawRegion(
+                    outline=half, holes=(), layer_id=lid, net_index=gnd, kind=0,
+                    is_polygon_outline=False, is_keepout=False, is_board_cutout=False))
+            continue
         elif s.slot_mm and lid == L2:
-            sw, sl = s.slot_mm[0] / 2, (s.slot_mm[1] / 2 if s.slot_mm[1] > 0 else hw - 0.01)
+            sw, sl = s.slot_mm[0] / 2, s.slot_mm[1] / 2
             holes = ((Pt2D(-sw, -sl), Pt2D(sw, -sl), Pt2D(sw, sl), Pt2D(-sw, sl)),)
         d.regions.append(RawRegion(outline=box, holes=holes, layer_id=lid, net_index=gnd, kind=0,
                                    is_polygon_outline=False, is_keepout=False,
@@ -128,20 +134,17 @@ def fysa_sparams(s: geo.Structure, f: np.ndarray):
     """``(S11, S21, via record or None)`` of structure *s* from FYSA's
     models, losses off, normalised to FYSA's own impedance of the trace.
 
-    Four settings are off so that this stays the comparison the document
+    Three settings are off so that this stays the comparison the document
     describes. *Model surface pads*: J1 and J2 only mark the reference
-    planes, and the openEMS structures have no pad there. *Model plane
-    gaps*: the document's slot and split rows are FYSA's line over a solid
-    plane; the gap model against the same openEMS runs is
-    ``scripts/validate_plane_gap.py``. *Microstrip dispersion*: the figures
+    planes, and the openEMS structures have no pad there. *Microstrip dispersion*: the figures
     are what the via or opening adds to the trace, normalised to the trace's
     low-frequency impedance. *Unused via pads are present*: the 3D vias have
     pads on the outer layers only."""
     board = fysa_board(s)
     z_line = trace_impedance(board.stackup, L1, geo.TRACE_W_MM).z0
     net = export_sparams(board, ["SIG"], [("J1", "1"), ("J2", "1")], None, freqs=f,
-                         z_ref=z_line, settings=SimSettings(losses=False, pads=False, plane_gaps=False,
-                                              dispersion=False, via_unused_pads=False))
+                         z_ref=z_line, settings=SimSettings(losses=False, pads=False, dispersion=False,
+                                              via_unused_pads=False))
     vias = build_graph(board, ["SIG"], via_options=ViaOptions(unused_pads=False)).vias
     return net.s[:, 0, 0], net.s[:, 1, 0], (vias[0] if vias else None)
 

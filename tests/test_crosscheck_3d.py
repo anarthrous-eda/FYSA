@@ -109,16 +109,13 @@ def test_stub_null_is_as_documented():
 
 
 @pytest.mark.parametrize("name", ["slot", "split"])
-def test_plane_gap_is_not_in_fysas_line_model(name):
-    """With *Model plane gaps* off (as the cross-check is run) FYSA solves
-    the trace as if the plane were solid: no reflection and no loss, where
-    openEMS loses 4 to 6 dB at 10 GHz. The gap model itself is held to the
-    same openEMS runs in tests/test_plane_gap.py."""
+def test_plane_gap(name):
+    """Also from this script's own board; more in tests/test_plane_gap.py."""
     r = result(name)
-    row = at(r["rows"], 10.0)
-    assert row["fysa_s21_db"] > -0.01 and row["fysa_s11_db"] < -100.0
-    assert -6.5 < row["openems_s21_db"] < -3.5
-    assert r["openems_series_l_nh"] > 0.7
+    for f, tol in ((1.0, 0.03), (5.0, 0.05), (10.0, 0.25), (20.0, 1.5)):
+        row = at(r["rows"], f)
+        assert row["fysa_s21_db"] == pytest.approx(row["openems_s21_db"], abs=tol), f
+    assert r["fysa_series_l_nh"] == pytest.approx(r["openems_series_l_nh"], rel=0.03)
 
 
 def test_stored_meshes_are_the_documented_ones():
