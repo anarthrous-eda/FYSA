@@ -26,7 +26,6 @@ import argparse
 import json
 import os
 import re
-import resource
 import sys
 import tempfile
 import time
@@ -211,9 +210,9 @@ def run(name: str, level: str, threads: int, keep: Path | None) -> dict:
     with tempfile.TemporaryDirectory() as tmp:
         sim = Path(keep or tmp) / f"{name}_{level}"
         sim.mkdir(parents=True, exist_ok=True)
-        ru0, t0 = resource.getrusage(resource.RUSAGE_SELF), time.time()
+        cpu0, t0 = time.process_time(), time.time()
         engine = engine_figures(run_logged(fdtd, sim, threads))
-        ru1, wall = resource.getrusage(resource.RUSAGE_SELF), time.time() - t0
+        cpu, wall = time.process_time() - cpu0, time.time() - t0
         f = np.linspace(0.1e9, geo.F_MAX_HZ, 300)
         for p in ports:
             p.CalcPort(str(sim), f)
@@ -228,7 +227,7 @@ def run(name: str, level: str, threads: int, keep: Path | None) -> dict:
         "mesh_lines": nxyz, "cells": int(np.prod([n - 1 for n in nxyz])),
         "smallest_cell_mm": smallest, "threads": threads,
         "wall_s": round(wall, 1),
-        "cpu_s": round((ru1.ru_utime - ru0.ru_utime) + (ru1.ru_stime - ru0.ru_stime), 1),
+        "cpu_s": round(cpu, 1),
         "simulated_time_ns": round(t_end * 1e9, 4), "probe_samples": steps, **engine,
         "reference_planes_mm": [round(float(p.start[0] + p.measplane_shift * p.direction), 6)
                                 for p in ports],
