@@ -544,7 +544,7 @@ def net_flights(board, x, role: str, controller: str, memories: Sequence[str],
                 ) -> tuple[list[PinFlight], NetTopology | None]:
     """The flight of extended net *x* from *controller* to each of
     *memories* it reaches, and how it is routed when it reaches several."""
-    g = build_graph(board, x.nets, measure_vias=s.via_measured, pads=s.pads)
+    g = build_graph(board, x.nets, measure_vias=s.via_measured, pads=s.pads, sides=s.side_copper)
     pins: dict[str, tuple[str, str]] = {}
     for (d, p), _node in g.pins.items():
         if d == controller or d in memories:

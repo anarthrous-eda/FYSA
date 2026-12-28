@@ -44,7 +44,7 @@ X0, Y0 = 100.0, 100.0                  # the board's top left corner on the shee
 BW, BH = 80.0, 50.0
 CU, PREPREG, CORE, MASK = 0.035, 0.12, 1.2, 0.01
 W50 = 0.2                              # 50 ohm over the 0.12 mm prepreg
-# STEPPED's widths, for 50, 70, 60 and 50 ohm, and the length of each. Longer than
+# STEPPED's widths, for about 50, 70, 60 and 50 ohm, and the length of each. Longer than
 # the TDR's 35 ps edge blurs, so each shows as a level of its own.
 STEPS, STEP_MM = (0.19, 0.08, 0.125, 0.19), 12.0
 W_PAIR, GAP_PAIR = 0.15, 0.17          # 100 ohm differential

@@ -107,7 +107,9 @@ def test_run_gives_every_tab_results(demo):
     assert w.run_btn.isEnabled() and w.run_btn.up_to_date
     verdicts = w.net_verdicts()
     assert verdicts["SPI_MOSI"] == "WARN" and verdicts["SPI_SCK"] == "PASS"
-    assert verdicts["AIN"] == "WARN" and verdicts["LINK_P"] == "PASS"
+    assert verdicts["AIN"] == "WARN"
+    # 0.1 mm of the pair is alone at each end, 13 % over 100 ohm.
+    assert verdicts["LINK_P"] == "WARN"
 
     # Up to date: a click does nothing, a Ctrl+click runs them all again.
     asked = []

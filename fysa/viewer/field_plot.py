@@ -16,7 +16,7 @@ import numpy as np
 
 from fysa.plot_style import FIELD_MAP
 from fysa.solver2d.board_xsec import STRIPLINE, TraceSection
-from fysa.solver2d.fem import FieldSolution
+from fysa.solver2d.fem import CrossSection, FieldSolution
 from fysa.viewer.plot_data import Grid
 
 COPPER = "#e8955a"
@@ -45,6 +45,21 @@ def view_window(ts: TraceSection) -> tuple[float, float, float, float]:
     cx = 0.5 * (x0 + x1)
     half = min(xs.half_width, span / 2 + margin)
     return cx - half, cx + half, 0.0, y1
+
+
+def interfaces(xs: CrossSection) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    """The straight pieces ((x, x), (y, y)) where one dielectric meets another."""
+    hw = xs.half_width
+    xc = sorted({-hw, hw, *(v for s in xs.slabs for v in (s.x0, s.x1) if v is not None)})
+    yc = sorted({0.0, xs.top, *(v for s in xs.slabs for v in (s.y0, s.y1))})
+    xm = np.array([(a + b) / 2 for a, b in zip(xc, xc[1:], strict=False)])
+    ym = np.array([(a + b) / 2 for a, b in zip(yc, yc[1:], strict=False)])
+    X, Y = np.meshgrid(xm, ym)
+    er = xs.er_at(X.ravel(), Y.ravel())[0].reshape(X.shape)
+    out = [((xc[i], xc[i + 1]), (yc[j + 1],) * 2)
+           for j, i in np.argwhere(np.diff(er, axis=0) != 0).tolist()]
+    return out + [((xc[i + 1],) * 2, (yc[j], yc[j + 1]))
+                  for j, i in np.argwhere(np.diff(er, axis=1) != 0).tolist()]
 
 
 def _spread(pts: np.ndarray, w: np.ndarray, n: int) -> np.ndarray:
@@ -179,16 +194,14 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
             layers.streamlines.extend(a for a in ax.get_children() if a not in before)
 
     # Dielectric interfaces inside the window (not the planes themselves).
-    edges = sorted({y for s in xs.slabs for y in (s.y0, s.y1)
-                    if y0 < y < y1 and not np.isclose(y, xs.top)})
-    for y in edges:
-        ax.axhline(y, color="white", alpha=0.35, lw=1, ls=(0, (5, 4)), zorder=4)
+    for xa, ya in interfaces(xs):
+        ax.plot(xa, ya, color="white", alpha=0.35, lw=1, ls=(0, (5, 4)), zorder=4)
 
     pad = 0.025 * (y1 - y0)
     ax.add_patch(Rectangle((x0, y0 - pad), x1 - x0, pad, color=PLANE, zorder=5))
     if xs.ground_top and y1 >= xs.top - 1e-12:
         ax.add_patch(Rectangle((x0, xs.top), x1 - x0, pad, color=PLANE, zorder=5))
-    for s in xs.strips:
+    for s in xs.metal:
         if s.thin:
             ax.plot([s.x0, s.x1], [s.y0, s.y0], color=COPPER, lw=2.5, zorder=6)
         else:

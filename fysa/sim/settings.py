@@ -116,8 +116,8 @@ class SimSettings:
                           "The effective Dk and impedance of a single trace on an outer layer "
                           "rise with frequency (Kirschning and Jansen). Small below a few GHz, "
                           "and larger over a thick dielectric. Coupled traces are solved without "
-                          "it. A coplanar trace is solved as plain microstrip, so for one this "
-                          "is likely too much. Off: the low-frequency values at every frequency.")
+                          "it, and so are traces with ground copper close beside them. Off: the "
+                          "low-frequency values at every frequency.")
     # --- supply ------------------------------------------------------------------
     vrm_r_ohm: float = _f(2e-3, "Regulator output resistance", "mΩ", SUP,
                           "Estimated PDN: regulator output, where no Touchstone is "
@@ -220,6 +220,12 @@ class SimSettings:
                           "line: an inductance for a closed opening, the plane pair beyond "
                           "and the capacitors across for a split (needs the board's "
                           "copper). Off: every trace is solved over a solid plane.")
+    side_copper: bool = _f(True, "Ground copper beside traces", "", CHAN,
+                           "Where ground or supply copper is poured close beside a single trace, "
+                           "solve the trace with it: it lowers the impedance (needs the board's "
+                           "copper). Taken as 0 V, so the pour must be stitched to its plane. "
+                           "Coupled traces are solved without it. Off: every trace is solved "
+                           "without it.")
     use_3d: bool = _f(True, "Use 3D results", "", CHAN,
                       "Where a via or a plane crossing has been solved in 3D (Simulate > Solve "
                       "in 3D) and the board has not changed since, simulations use that result "

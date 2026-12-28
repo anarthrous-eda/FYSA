@@ -13,7 +13,7 @@ from fysa.prelayout.topology import Block
 from fysa.sim.netcircuit import _layer_loss_params
 from fysa.sim.netgraph import BarrelPiece, BundlePiece, CoupledPiece, LinePiece
 from fysa.solver2d.board_xsec import build_trace_section
-from fysa.solver2d.fem import CrossSection, Slab, Strip
+from fysa.solver2d.fem import CrossSection, Slab, Strip, conformal_mask
 from fysa.stackup import Stackup
 
 
@@ -42,7 +42,7 @@ def _profiles(st: Stackup) -> dict[str, dict]:
         }
         layers[layer] = {
             "name": c.name, "refs": list(ts.refs), "plane": c.is_plane, "params": params,
-            "mask_df": (c.mask.df or 0.0) if c.mask else 0.0,
+            "mask_df": 0.0 if c.mask is None else df if c.mask.df is None else c.mask.df,
             "slabs": [[round(s.y0, 9), round(s.y1, 9), s.er, s.tand if have_df else df]
                       for s in ts.section.slabs],
         }
@@ -136,11 +136,17 @@ def _slabs(b: Block, h: float, t: float, h2: float, stripline: bool) -> list[Sla
                                   tand if df == original["df"] else df))
     if not slabs:
         slabs = [Slab(0.0, h + t + h2 if stripline else h, er, df)]
-    mask = float(b.p("mask_um")) * 1e-3
-    if not stripline and mask > 0:
-        mask_df = profile.get("mask_df", 0.0) if profile else 0.0
-        slabs.append(Slab(h, h + t + mask, float(b.p("mask_er")), mask_df))
     return slabs
+
+
+def _mask(b: Block, h: float, strips: tuple[Strip, ...]) -> list[Slab]:
+    """The soldermask over an outer layer's traces, at height *h*."""
+    mask = float(b.p("mask_um")) * 1e-3
+    if mask <= 0:
+        return []
+    layers = b.origin.get("geometry", {}).get("layers", {})
+    df = layers.get(b.p("board_layer"), {}).get("mask_df", float(b.p("df")))
+    return conformal_mask(strips, h, mask, float(b.p("mask_er")), df)
 
 
 def cross_section(b: Block) -> CrossSection:
@@ -177,5 +183,7 @@ def cross_section(b: Block) -> CrossSection:
     for i, gap in zip(order, [*gaps, 0.0], strict=True):
         strips[i] = Strip(f"t{i}", x, x + widths[i], h, h + t)
         x += widths[i] + gap
+    if not stripline:
+        slabs += _mask(b, h, tuple(strips.values()))
     return CrossSection(strips=tuple(strips[i] for i in range(n)), slabs=tuple(slabs),
                         top=top, half_width=half, ground_top=stripline)

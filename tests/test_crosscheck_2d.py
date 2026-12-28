@@ -37,7 +37,8 @@ def rel(a: float, b: float) -> float:
 
 
 def test_references_are_stored():
-    assert set(CASES) <= set(JS2D["cases"]) and set(CASES) <= set(MMTL["cases"])
+    # MMTL's layers are flat, so it has no mask that follows the copper.
+    assert set(CASES) == set(JS2D["cases"]) and set(CASES) - {"ms_mask"} == set(MMTL["cases"])
 
 
 @pytest.mark.parametrize("name", SINGLE)
@@ -47,6 +48,8 @@ def test_lossless_impedance_and_effective_dk(fysa, name):
         ref = JS2D["cases"][name][backend]
         assert rel(f["z0"], ref["z0"]) < 0.006, backend
         assert rel(f["eps_eff"], ref["eps_eff"]) < 0.008, backend
+    if name not in MMTL["cases"]:
+        return
     # MMTL's boundary elements have not settled as far (0.1 % per doubling).
     assert rel(f["z0"], MMTL["cases"][name]["z0"]) < 0.008
     assert rel(f["eps_eff"], MMTL["cases"][name]["eps_eff"]) < 0.013
@@ -58,8 +61,9 @@ def test_the_three_references_agree_with_each_other():
     for name in SINGLE:
         a = JS2D["cases"][name]["quasistatic"]["z0"]
         b = JS2D["cases"][name]["fullwave"]["z0"]
-        c = MMTL["cases"][name]["z0"]
-        assert rel(a, b) < 0.002 and rel(c, b) < 0.008
+        assert rel(a, b) < 0.002
+        if name in MMTL["cases"]:
+            assert rel(MMTL["cases"][name]["z0"], b) < 0.008
 
 
 @pytest.mark.parametrize("name", PAIRS)
@@ -76,12 +80,11 @@ def test_pair_modes_and_coupling(fysa, name):
 @pytest.mark.parametrize("name", SINGLE)
 def test_conductor_resistance_from_1_ghz(fysa, name):
     """Against the full-wave solver, which solves the current inside the
-    conductors: within 3 % on microstrip and centred stripline, 7 % high on
-    the stripline four times nearer one plane."""
-    bound = 0.075 if name == "sl_offset" else 0.03
+    conductors: within 2.5 %, the stripline four times nearer one plane
+    included."""
     for fk in ("1e+09", "5e+09", "1e+10"):
         ref = JS2D["cases"][name]["fullwave"]["freqs"][fk]
-        assert rel(fysa[name]["freqs"][fk]["r"], ref["r"]) < bound, fk
+        assert rel(fysa[name]["freqs"][fk]["r"], ref["r"]) < 0.025, fk
 
 
 @pytest.mark.parametrize("name", SINGLE)
@@ -93,50 +96,36 @@ def test_conductor_resistance_at_100_mhz(fysa, name):
     assert got >= ref["r"] and rel(got, ref["r"]) < 0.09
 
 
-def test_dielectric_conductance_gap_is_as_documented(fysa):
-    """FYSA applies the layer's Df to the whole capacitance, so G is high
-    wherever part of the field is in air or in a lower-loss ply: +12 to
-    +19 % on bare microstrip and on the two-ply stripline, under 3 % under
-    soldermask and exact in a homogeneous stripline."""
-    for name, lo, hi in (("ms_thin", 0.12, 0.15), ("ms_thick", 0.17, 0.19),
-                         ("ms_wide", 0.11, 0.135), ("sl_offset", 0.15, 0.17),
-                         ("ms_mask", 0.02, 0.03), ("sl_centred", -0.002, 0.002)):
-        ref = JS2D["cases"][name]["quasistatic"]["freqs"]["1e+09"]
-        d = fysa[name]["freqs"]["1e+09"]["g"] / ref["g"] - 1.0
-        assert lo < d < hi, name
+@pytest.mark.parametrize("name", SINGLE)
+def test_the_simulations_dielectric_conductance_matches(fysa, name):
+    """Air above a microstrip has no loss, and unlike plies count by the
+    field in each (dispersion adds up to 0.1 % at 1 GHz)."""
+    ref = JS2D["cases"][name]["quasistatic"]["freqs"]["1e+09"]
+    assert rel(fysa[name]["freqs"]["1e+09"]["g"], ref["g"]) < 0.004
 
 
 @pytest.mark.parametrize("name", SINGLE)
 def test_the_field_solvers_own_conductance_matches(fysa, name):
-    """The gap above is in how the simulations take G, not in the solver:
-    the solver's own field-weighted G is within 0.3 % of the reference."""
+    """The solver's own field-weighted G is within 0.3 % of the reference."""
     ref = JS2D["cases"][name]["quasistatic"]["freqs"]["1e+09"]
     assert rel(fysa[name]["g_solver_1ghz"], ref["g"]) < 0.003
 
 
 @pytest.mark.parametrize("name", SINGLE)
-def test_total_loss_is_within_15_percent_and_never_low(fysa, name):
+def test_total_loss(fysa, name):
+    """Within 2 %, but for the wide line on 0.8 mm at 10 GHz: 5 % low, where
+    the reference's two solvers differ by 7 %."""
     for fk in ("1e+09", "5e+09", "1e+10"):
         ref = JS2D["cases"][name]["fullwave"]["freqs"][fk]
-        d = fysa[name]["freqs"][fk]["alpha_db_m"] / ref["alpha_db_m"] - 1.0
-        assert 0.0 < d < 0.15, (name, fk)
+        bound = 0.055 if (name, fk) == ("ms_wide", "1e+10") else 0.02
+        assert rel(fysa[name]["freqs"][fk]["alpha_db_m"], ref["alpha_db_m"]) < bound, fk
 
 
-def test_pair_resistance_leaves_out_proximity(fysa):
-    """FYSA gives each line of a pair its single-line resistance. It matches
-    the pair's self term R11, and so sits between the odd- and even-mode
-    resistances: 14 % above the odd mode of the tight microstrip pair."""
-    for name in PAIRS:
-        ref = JS2D["cases"][name]["fullwave"]["freqs"]["5e+09"]
-        r = fysa[name]["freqs"]["5e+09"]["r"]
-        assert rel(r, ref["r11"]) < 0.02
-        assert ref["r_odd"] < r < ref["r_even"]
-    odd = JS2D["cases"]["ms_pair"]["fullwave"]["freqs"]["5e+09"]["r_odd"]
-    assert fysa["ms_pair"]["freqs"]["5e+09"]["r"] / odd - 1.0 == pytest.approx(0.145, abs=0.01)
-
-
-def test_flat_mask_model_against_a_conformal_mask(fysa):
-    """FYSA's mask fills up to the mask's top right across the section; the
-    same trace under a mask that follows the copper reads 2.9 % higher."""
-    conformal = JS2D["cases"]["ms_mask_conformal"]["fullwave"]["z0"]
-    assert fysa["ms_mask"]["z0"] / conformal - 1.0 == pytest.approx(-0.029, abs=0.004)
+@pytest.mark.parametrize("name", PAIRS)
+def test_pair_resistance_counts_proximity(fysa, name):
+    """The odd-mode resistance is up to 13 % under a single line's: the solver's
+    matrix has it, within 2 % of the full-wave solver from 1 GHz."""
+    for fk in ("1e+09", "5e+09", "1e+10"):
+        ref, got = JS2D["cases"][name]["fullwave"]["freqs"][fk], fysa[name]["freqs"][fk]
+        for q in ("r11", "r_odd", "r_even"):
+            assert rel(got[q], ref[q]) < 0.02, (q, fk)

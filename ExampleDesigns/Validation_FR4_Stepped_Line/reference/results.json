@@ -1,38 +1,38 @@
 {
   "fit": {
     "stepped_2018": {
-      "dk": 4.4329,
-      "df": 0.0149,
+      "dk": 4.433,
+      "df": 0.01668,
       "fitted_on": "msl_2018 3 mm line, 0.5-5 GHz",
-      "fysa_copper_loss_share_of_measured_loss": 0.091
+      "fysa_copper_loss_share_of_measured_loss": 0.09
     },
     "gcpw_2017": {
-      "dk": 4.4006,
-      "df": 0.01418,
+      "dk": 4.4005,
+      "df": 0.0159,
       "fitted_on": "msl_2017 3 mm line, 0.5-5 GHz",
-      "fysa_copper_loss_share_of_measured_loss": 0.093
+      "fysa_copper_loss_share_of_measured_loss": 0.092
     }
   },
   "stepped_line_rms_error": {
     "0.01-2 GHz": {
-      "S11": 0.0279,
-      "S21": 0.0154,
-      "S22": 0.0227,
-      "S11_magnitude_only": 0.02,
-      "S21_magnitude_only": 0.0113
+      "S11": 0.0281,
+      "S21": 0.0156,
+      "S22": 0.0228,
+      "S11_magnitude_only": 0.0204,
+      "S21_magnitude_only": 0.0114
     },
     "0.01-5 GHz": {
-      "S11": 0.0571,
-      "S21": 0.0433,
-      "S22": 0.0692,
-      "S11_magnitude_only": 0.043,
+      "S11": 0.0572,
+      "S21": 0.0435,
+      "S22": 0.0693,
+      "S11_magnitude_only": 0.0434,
       "S21_magnitude_only": 0.0191
     }
   },
   "stepped_line_first_S21_minimum": {
     "fysa_GHz": 2.04,
     "measured_GHz": 1.93,
-    "fysa_abs_S21": 0.5347,
+    "fysa_abs_S21": 0.535,
     "measured_abs_S21": 0.5175
   },
   "lines_mean_0.5-5GHz": {
@@ -40,7 +40,7 @@
       "fysa": {
         "eeff": 3.372,
         "loss_dB_per_cm": 0.0761,
-        "z_ohm": 48.197
+        "z_ohm": 48.194
       },
       "measured": {
         "eeff": 3.372,
@@ -52,7 +52,7 @@
       "fysa": {
         "eeff": 3.342,
         "loss_dB_per_cm": 0.0722,
-        "z_ohm": 49.328
+        "z_ohm": 49.33
       },
       "measured": {
         "eeff": 3.342,
@@ -62,9 +62,9 @@
     },
     "gcpw_2017": {
       "fysa": {
-        "eeff": 3.171,
-        "loss_dB_per_cm": 0.0715,
-        "z_ohm": 67.024
+        "eeff": 2.771,
+        "loss_dB_per_cm": 0.0688,
+        "z_ohm": 52.877
       },
       "measured": {
         "eeff": 2.815,

@@ -7,12 +7,14 @@ matrix of its conductors.
 Model
 -----
 * The section is a box ``x in [-half_width, half_width]``, ``y in [0, top]``.
-* **Dielectrics** are horizontal slabs (:class:`Slab`); anything outside
-  every slab is air. A slab carries a relative permittivity and a loss
+* **Dielectrics** are horizontal slabs (:class:`Slab`), across the whole box
+  or between two ``x``; a later slab covers an earlier one, and anything
+  outside every slab is air. A slab carries a relative permittivity and a loss
   tangent.
 * **Conductors** are rectangles (:class:`Strip`); a zero thickness
   (``y0 == y1``) gives an ideal thin strip, meshed as a slit.
-* **Ground** is the bottom edge ``y = 0`` (always), and the top edge when
+* **Ground** is the bottom edge ``y = 0`` (always), any rectangle in
+  ``grounds`` (copper poured beside a trace), and the top edge when
   ``ground_top`` is set (stripline). Without a top ground the top edge is
   still held at 0 V but far away, standing in for "infinitely far"
   (microstrip); the box sides are left free (zero normal field). The default
@@ -61,6 +63,8 @@ class Slab:
     y1: float
     er: float
     tand: float = 0.0
+    x0: float | None = None        # both None: across the whole box
+    x1: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,16 +87,48 @@ class CrossSection:
     top: float
     half_width: float
     ground_top: bool = False
+    grounds: tuple[Strip, ...] = ()
 
-    def er_at(self, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Relative permittivity and loss tangent at heights *y*."""
+    @property
+    def metal(self) -> tuple[Strip, ...]:
+        return (*self.strips, *self.grounds)
+
+    def er_at(self, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Relative permittivity and loss tangent at the points *x*, *y*."""
         er = np.ones_like(y)
         td = np.zeros_like(y)
         for s in self.slabs:
             inside = (y >= s.y0) & (y <= s.y1)
+            if s.x0 is not None and s.x1 is not None:
+                inside &= (x >= s.x0) & (x <= s.x1)
             er[inside] = s.er
             td[inside] = s.tand
         return er, td
+
+
+#: How far a mask is drawn beyond the outermost copper, in heights of it over
+#: the plane. Drawn right across, it changes Z0 by 0.06 % and takes 2 to 8
+#: times as long to solve.
+MASK_REACH = 8.0
+
+
+def conformal_mask(metal: tuple[Strip, ...], y0: float, thickness: float, er: float,
+                   tand: float = 0.0) -> list[Slab]:
+    """A soldermask that follows the copper: *thickness* on the bare laminate
+    at *y0*, and the same over and beside each of *metal* (runs of it that
+    meet are one). It ends ``MASK_REACH`` heights beyond the copper, where it
+    no longer matters, to spare the mesh."""
+    reach = MASK_REACH * max(y0, thickness)
+    out = [Slab(y0, y0 + thickness, er, tand, min(s.x0 for s in metal) - reach,
+                max(s.x1 for s in metal) + reach)]
+    runs: list[list[float]] = []
+    for s in sorted(metal, key=lambda s: s.x0):
+        a, b, top = s.x0 - thickness, s.x1 + thickness, s.y1 + thickness
+        if runs and a <= runs[-1][1] + 1e-9:
+            runs[-1][1], runs[-1][2] = max(runs[-1][1], b), max(runs[-1][2], top)
+        else:
+            runs.append([a, b, top])
+    return out + [Slab(y0, top, er, tand, a, b) for a, b, top in runs]
 
 
 @dataclass(frozen=True)
@@ -129,14 +165,20 @@ def _pslg(xs: CrossSection) -> dict:
 
     # Horizontal lines: y -> list of (x0, x1) spans that must be mesh edges.
     hlines: dict[float, list[tuple[float, float]]] = {}
-    for y in {0.0, top, *(s.y0 for s in xs.slabs), *(s.y1 for s in xs.slabs)}:
+    wide = [s for s in xs.slabs if s.x0 is None or s.x1 is None]
+    blocks = [(max(s.x0, -hw), min(s.x1, hw), s.y0, s.y1) for s in xs.slabs
+              if s.x0 is not None and s.x1 is not None]
+    for y in {0.0, top, *(s.y0 for s in wide), *(s.y1 for s in wide)}:
         if 0.0 <= y <= top:
             hlines.setdefault(y, []).append((-hw, hw))
-    for s in xs.strips:
+    for x0, x1, y0, y1 in blocks:
+        for y in (y0, y1):
+            hlines.setdefault(y, []).append((x0, x1))
+    for s in xs.metal:
         hlines.setdefault(s.y0, []).append((s.x0, s.x1))
         if not s.thin:
             hlines.setdefault(s.y1, []).append((s.x0, s.x1))
-    thick = [s for s in xs.strips if not s.thin]
+    thick = [s for s in xs.metal if not s.thin]
 
     segs: set[tuple[int, int]] = set()
 
@@ -147,8 +189,9 @@ def _pslg(xs: CrossSection) -> dict:
     ys_all = sorted(hlines)
     for y, spans in hlines.items():
         bx = sorted({x for sp_ in spans for x in sp_}
-                    | {s.x0 for s in xs.strips if s.y0 <= y <= max(s.y1, s.y0)}
-                    | {s.x1 for s in xs.strips if s.y0 <= y <= max(s.y1, s.y0)})
+                    | {s.x0 for s in xs.metal if s.y0 <= y <= max(s.y1, s.y0)}
+                    | {s.x1 for s in xs.metal if s.y0 <= y <= max(s.y1, s.y0)}
+                    | {x for a, b, y0, y1 in blocks if y0 <= y <= y1 for x in (a, b)})
         for xa, xb in zip(bx, bx[1:], strict=False):
             xm = 0.5 * (xa + xb)
             if not any(a - 1e-12 <= xm <= b + 1e-12 for a, b in spans):
@@ -157,18 +200,20 @@ def _pslg(xs: CrossSection) -> dict:
             if any(s.x0 < xm < s.x1 and s.y0 < y < s.y1 for s in thick):
                 continue
             add(vid(xa, y), vid(xb, y))
-    # Vertical edges: box sides and thick strip sides, split at every
-    # horizontal line they cross.
+    # Vertical edges: box sides, thick strip sides and the sides of slabs that
+    # end inside the box, split at every horizontal line they cross.
     for x, ya, yb in [(-hw, 0.0, top), (hw, 0.0, top)] + \
-            [(s.x0, s.y0, s.y1) for s in thick] + [(s.x1, s.y0, s.y1) for s in thick]:
-        ys = [y for y in ys_all if ya <= y <= yb]
+            [(s.x0, s.y0, s.y1) for s in thick] + [(s.x1, s.y0, s.y1) for s in thick] + \
+            [(x, y0, y1) for a, b, y0, y1 in blocks for x in (a, b) if -hw < x < hw]:
+        ys = [y for y in ys_all if ya <= y <= yb
+              and any(a - 1e-12 <= x <= b + 1e-12 for a, b in hlines[y]) or y in (ya, yb)]
         for y0, y1 in zip(ys, ys[1:], strict=False):
             add(vid(x, y0), vid(x, y1))
     # Geometric grading around every strip corner (and both ends of a thin
     # strip): rings of points at radii shrinking by half, so the mesh is fine
     # where the edge singularity of the charge is and coarse elsewhere.
     feat = _feature_size(xs)
-    for s in xs.strips:
+    for s in xs.metal:
         corners = {(s.x0, s.y0), (s.x1, s.y0), (s.x0, s.y1), (s.x1, s.y1)}
         for cx, cy in corners:
             r = feat * 0.5
@@ -195,15 +240,15 @@ GRADING_DEPTH = 1.0 / 256
 
 def _feature_size(xs: CrossSection) -> float:
     """The smallest strip width, gap between strips, or slab thickness."""
-    sizes = [s.x1 - s.x0 for s in xs.strips]
+    sizes = [s.x1 - s.x0 for s in xs.metal]
     sizes += [s.y1 - s.y0 for s in xs.slabs if s.y1 > s.y0]
-    sizes += [s.y1 - s.y0 for s in xs.strips if not s.thin]
-    st = sorted(xs.strips, key=lambda s: s.x0)
+    sizes += [s.y1 - s.y0 for s in xs.metal if not s.thin]
+    st = sorted(xs.metal, key=lambda s: s.x0)
     for a, b in zip(st, st[1:], strict=False):
         if b.x0 > a.x1:
             sizes.append(b.x0 - a.x1)
     # Distance from each strip to the planes.
-    for s in xs.strips:
+    for s in xs.metal:
         if s.y0 > 0:
             sizes.append(s.y0)
         if xs.ground_top:
@@ -231,19 +276,69 @@ def _node_sets(xs: CrossSection, xy: np.ndarray) -> tuple[np.ndarray, list[np.nd
     x, y = xy[:, 0], xy[:, 1]
     ground = np.abs(y) <= tol
     ground |= np.abs(y - xs.top) <= tol       # top: ground plane, or far boundary
-    conds = []
-    for s in xs.strips:
-        on = ((x >= s.x0 - tol) & (x <= s.x1 + tol)
-              & (y >= s.y0 - tol) & (y <= max(s.y1, s.y0) + tol))
-        conds.append(np.nonzero(on)[0])
-    return np.nonzero(ground)[0], conds
+
+    def on(s: Strip) -> np.ndarray:
+        return ((x >= s.x0 - tol) & (x <= s.x1 + tol)
+                & (y >= s.y0 - tol) & (y <= max(s.y1, s.y0) + tol))
+    for s in xs.grounds:
+        ground |= on(s)
+    return np.nonzero(ground)[0], [np.nonzero(on(s))[0] for s in xs.strips]
+
+
+def _recession(xs: CrossSection, xy: np.ndarray) -> np.ndarray:
+    """How each node moves when every copper surface recedes by one unit."""
+    tol = 1e-9 * max(xs.half_width, xs.top)
+    x, y = xy[:, 0], xy[:, 1]
+    d = np.zeros_like(xy)
+    d[np.abs(y) <= tol, 1] = -1.0
+    if xs.ground_top:
+        d[np.abs(y - xs.top) <= tol, 1] = 1.0
+    for s in xs.metal:
+        beside = (y >= s.y0 - tol) & (y <= s.y1 + tol)
+        over = (x >= s.x0 - tol) & (x <= s.x1 + tol)
+        d[beside & (np.abs(x - s.x0) <= tol), 0] = 1.0
+        d[beside & (np.abs(x - s.x1) <= tol), 0] = -1.0
+        d[over & (np.abs(y - s.y0) <= tol), 1] = 1.0
+        d[over & (np.abs(y - s.y1) <= tol), 1] = -1.0
+    return d
+
+
+def recession_slope(xs: CrossSection, xy: np.ndarray, tris: np.ndarray) -> np.ndarray | None:
+    """``dC / dn`` (F/m per unit length) of the section in air as every copper
+    surface recedes by ``n``: what Wheeler's incremental inductance rule needs.
+    The energy at fixed voltages is stationary in the potential, so to first
+    order only the element matrices change and no further solve is needed.
+    None for copper of no thickness, which cannot recede."""
+    if any(s.thin for s in xs.metal):
+        return None
+    one = np.ones(len(tris))
+    K = _stiffness(xy, tris, one)
+    ground, conds = _node_sets(xs, xy)
+    fixed = np.zeros(len(xy), bool)
+    fixed[ground] = True
+    for c in conds:
+        fixed[c] = True
+    free = np.nonzero(~fixed)[0]
+    lu = spla.splu(K[free][:, free].tocsc())
+    phi = np.zeros((len(xy), len(conds)))
+    for i, c in enumerate(conds):
+        phi[c, i] = 1.0
+        phi[free, i] = lu.solve(-(K[free] @ phi[:, i]))
+    # A step far below the smallest triangle, so none turns over.
+    p = xy[tris]
+    side = np.sqrt(min(float(np.min(np.sum((p[:, i] - p[:, i - 1]) ** 2, axis=1)))
+                       for i in range(3)))
+    n = 1e-3 * side
+    d = _recession(xs, xy) * n
+    dK = _stiffness(xy + d, tris, one) - _stiffness(xy - d, tris, one)
+    return EPS0 * (phi.T @ (dK @ phi)) / (2 * n)
 
 
 def _solve_once(xs: CrossSection, xy: np.ndarray, tris: np.ndarray
                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Capacitance (complex if lossy) and per-triangle field energy."""
-    cy = xy[tris][:, :, 1].mean(axis=1)
-    er, td = xs.er_at(cy)
+    mid = xy[tris].mean(axis=1)
+    er, td = xs.er_at(mid[:, 0], mid[:, 1])
     lossy = bool(np.any(td > 0))
     coef = er * (1 - 1j * td) if lossy else er
     K = _stiffness(xy, tris, coef)
@@ -378,8 +473,8 @@ def solve_potential(xs: CrossSection, xy: np.ndarray, tris: np.ndarray,
     tangent barely moves the field's shape."""
     if len(volts) != len(xs.strips):
         raise ValueError("need one voltage per strip")
-    cy = xy[tris][:, :, 1].mean(axis=1)
-    er, _ = xs.er_at(cy)
+    mid = xy[tris].mean(axis=1)
+    er, _ = xs.er_at(mid[:, 0], mid[:, 1])
     K = _stiffness(xy, tris, er)
     ground, conds = _node_sets(xs, xy)
     n = len(xy)
@@ -406,5 +501,6 @@ def solve_field(xs: CrossSection, volts: tuple[float, ...], *, tol: float = 1e-3
     assert mesh is not None
     xy, tris = mesh
     phi = solve_potential(xs, xy, tris, tuple(float(v) for v in volts))
-    er, _ = xs.er_at(xy[tris][:, :, 1].mean(axis=1))
+    mid = xy[tris].mean(axis=1)
+    er, _ = xs.er_at(mid[:, 0], mid[:, 1])
     return FieldSolution(xy=xy, tris=tris, phi=phi, er=er, volts=tuple(volts))

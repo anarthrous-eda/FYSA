@@ -195,30 +195,30 @@ class _Builder:
                 if pa != pb:
                     block.params.update(stub_a_mm=pb, stub_b_mm=pa)
 
-    def rlgc_params(self, layer: int, width: float) -> dict:
+    def rlgc_params(self, layer: int, width: float, sides=None) -> dict:
         from fysa.sim import loss as lossmod
         st = self.board.stackup
-        ti = trace_impedance(st, layer, width)
-        t_m, h_m, df = _layer_loss_params(st, layer)
+        ti = trace_impedance(st, layer, width, sides)
+        t_m, h_m, _df = _layer_loss_params(st, layer)
         w_m = width * 1e-3
         rough = lossmod.Hammerstad(self.s.roughness_um * 1e-6) if self.s.roughness_um > 0 \
             else None
         rdc = lossmod.dc_resistance(w_m, t_m)
         rs = float(lossmod.ac_resistance(1e9, w_m, t_m, roughness=rough, h_m=h_m,
-                                         h2_m=_far_plane_m(st, layer)))
+                                         h2_m=_far_plane_m(st, layer), per_rs=ti.rac_per_rs))
         return {"definition": "rlgc", "l_nh_per_mm": round(ti.l_nh_per_mm, 6),
                 "c_pf_per_mm": round(ti.c_pf_per_mm, 7),
                 "r_ohm_per_mm": round(rdc * 1e-3, 7), "rs_ohm_per_mm": round(rs * 1e-3, 7),
-                "tand": round(df if self.s.losses else 0.0, 5)}
+                "tand": round(ti.tan_eff if self.s.losses else 0.0, 5)}
 
     def add_line(self, p: LinePiece, *, pad_stub: bool = False) -> None:
         name = self.layer_name(p.layer_id)
-        params = self.rlgc_params(p.layer_id, p.width_mm)
+        params = self.rlgc_params(p.layer_id, p.width_mm, p.sides_mm)
         params["length_mm"] = round(p.length_mm, 4)
         params["dispersion"] = self.s.dispersion
         ee = trace_impedance(self.board.stackup, p.layer_id, p.width_mm).eps_eff
         m = microstrip_of(self.board.stackup, p.layer_id, p.width_mm, ee)
-        if m is not None and self.s.dispersion:
+        if m is not None and self.s.dispersion and p.sides_mm is None:
             params.update(rlgc_dispersion=True, width_mm=p.width_mm,
                           height_mm=round(m.height_m * 1e3, 9), er=round(m.dk, 9))
         label = f"T_{name}"
@@ -654,7 +654,7 @@ def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str
     g = build_graph(board, nets, stretches, agg_stretches=between, bundle=len(signals) > 2,
                     track_origin=True, split_segments=bld.selected, split_all=bld.split_all,
                     pads=bld.pads, via_options=ViaOptions.from_settings(s), gaps=s.plane_gaps,
-                    cap_esr_ohm=s.cap_esr_ohm, cap_esl_h=s.cap_esl_h)
+                    cap_esr_ohm=s.cap_esr_ohm, cap_esl_h=s.cap_esl_h, sides=s.side_copper)
     title = "/".join(paired[main]) if main in paired else main
     if len(chosen) > (2 if main in paired else 1):
         title = ", ".join(chosen)
@@ -818,7 +818,8 @@ def _cut(bld: _Builder, name: str, xnets, scope: str, pins: Sequence[Pin],
             raise ValueError("Pick a connected run of segments of one net.")
         g = build_graph(board, [net], track_origin=True, split_segments=bld.selected,
                         isolated=True, via_options=ViaOptions.from_settings(bld.s), gaps=bld.s.plane_gaps,
-                        cap_esr_ohm=bld.s.cap_esr_ohm, cap_esl_h=bld.s.cap_esl_h)
+                        cap_esr_ohm=bld.s.cap_esr_ohm, cap_esl_h=bld.s.cap_esl_h,
+                        sides=bld.s.side_copper)
         _check_selection(g, bld.selected)
         first = segments[0]
         start, end = isolate_segments(g, bld.selected,
@@ -834,7 +835,8 @@ def _cut(bld: _Builder, name: str, xnets, scope: str, pins: Sequence[Pin],
         g = build_graph(board, signal.nets, track_origin=True, split_all=bld.split_all,
                         split_segments=bld.selected, join_unrouted=False, pads=bld.pads,
                         via_options=ViaOptions.from_settings(bld.s), gaps=bld.s.plane_gaps,
-                        cap_esr_ohm=bld.s.cap_esr_ohm, cap_esl_h=bld.s.cap_esl_h)
+                        cap_esr_ohm=bld.s.cap_esr_ohm, cap_esl_h=bld.s.cap_esl_h,
+                        sides=bld.s.side_copper)
         start, end, parts = pin_path(board, g, signal, pins[0], pins[1])
         g.pad_stubs.clear()  # As with open via stubs, these lie outside the path.
         desc = f"{name} {'.'.join(pins[0])} to {'.'.join(pins[1])}"

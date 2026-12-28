@@ -5,9 +5,10 @@ becomes transmission lines, :mod:`fysa.sim.netgraph`) and adds everything
 attached:
 
 * **Line sections** get Z0 and delay from the 2D field solver for their
-  layer and width (:func:`fysa.solver2d.board_xsec.trace_impedance`), and,
-  with losses on, skin-effect and rough-copper resistance and wideband
-  dielectric loss (:mod:`fysa.sim.loss`). A single trace on an outer layer
+  layer, width and any ground copper beside them
+  (:func:`fysa.solver2d.board_xsec.trace_impedance`), and, with losses on,
+  skin-effect and rough-copper resistance and wideband dielectric loss
+  (:mod:`fysa.sim.loss`), both from the same field solution. A single trace on an outer layer
   also gets microstrip dispersion (:mod:`fysa.sim.dispersion`, setting
   *Microstrip dispersion*). Coupled sections are two-line MTLs built from
   each line's own Z0 and the stretch's kL and kC, without dispersion.
@@ -39,9 +40,9 @@ from fysa.sim import loss as lossmod
 from fysa.sim.circuit import GROUND, Circuit, coupled_lc, coupled_lc_n
 from fysa.sim.dispersion import DISPERSION_NOTE, Microstrip, add_dispersion
 from fysa.sim.models import DRIVER, PASSIVE, ModelSet, PinModel, part_kind
-from fysa.sim.netgraph import NetGraph, ViaOptions, build_graph
+from fysa.sim.netgraph import CoupledPiece, NetGraph, ViaOptions, build_graph
 from fysa.sim.settings import SimSettings
-from fysa.solver2d.board_xsec import trace_impedance
+from fysa.solver2d.board_xsec import Sides, layer_df, pair_loss, trace_impedance
 from fysa.xnets import part_value, two_terminal_elements
 
 log = logging.getLogger(__name__)
@@ -75,16 +76,8 @@ def _layer_loss_params(st, layer_id: int) -> tuple[float, float, float]:
     the nearer plane, and the thickness-weighted Df of the dielectric
     around it."""
     c = st.layer(layer_id)
-    gaps = [g for g in (c.above, c.below) if g is not None]
-    h = min((g.thickness_mm for g in gaps), default=0.1)
-    num = den = 0.0
-    for g in gaps:
-        for p in g.plies:
-            if p.df is not None:
-                num += p.thickness_mm * p.df
-                den += p.thickness_mm
-    df = num / den if den > 0 else 0.02
-    return c.thickness_mm * 1e-3, h * 1e-3, df
+    h = min((g.thickness_mm for g in (c.above, c.below) if g is not None), default=0.1)
+    return c.thickness_mm * 1e-3, h * 1e-3, layer_df(st, layer_id)
 
 
 def _far_plane_m(st, layer_id: int) -> float | None:
@@ -96,18 +89,26 @@ def _far_plane_m(st, layer_id: int) -> float | None:
     return max(c.above.thickness_mm, c.below.thickness_mm) * 1e-3
 
 
+def _roughness(s: SimSettings) -> lossmod.Hammerstad | None:
+    return lossmod.Hammerstad(s.roughness_um * 1e-6) if s.roughness_um > 0 else None
+
+
 def _loss_fns(st, layer_id: int, width_mm: float, c_per_m: float, eps_eff: float,
-              s: SimSettings):
-    t_m, h_m, df = _layer_loss_params(st, layer_id)
-    rough = lossmod.Hammerstad(s.roughness_um * 1e-6) if s.roughness_um > 0 else None
+              s: SimSettings, sides: Sides | None = None):
+    """A trace's losses, both from its solved cross-section: the dielectric's
+    share of the field, and Wheeler's rule for the copper."""
+    ti = trace_impedance(st, layer_id, width_mm, sides)
+    t_m, h_m, _df = _layer_loss_params(st, layer_id)
+    df, per_rs = ti.tan_eff, ti.rac_per_rs
+    rough = _roughness(s)
     w_m = width_mm * 1e-3
     h2_m = _far_plane_m(st, layer_id)
 
     def r(f: np.ndarray) -> np.ndarray:
         fr = np.maximum(f, 1.0)
-        rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m,
-                                          h2_m=h2_m)
-        rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m, h2_m=h2_m)
+        rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m, h2_m=h2_m,
+                                    per_rs=per_rs)
+        rr = np.hypot(lossmod.dc_resistance(w_m, t_m), rac)
         li = lossmod.internal_inductance(fr, rac)
         return rr + 1j * 2 * np.pi * fr * li
 
@@ -132,17 +133,55 @@ def microstrip_of(st, layer_id: int, width_mm: float, eps_eff: float) -> Microst
 
 
 def line_fns(st, layer_id: int, width_mm: float, l_per_m: float, c_per_m: float,
-             eps_eff: float, s: SimSettings, losses: bool = True):
+             eps_eff: float, s: SimSettings, losses: bool = True, sides: Sides | None = None):
     """``(r_fn, g_fn)`` of a single trace: its losses, and on an outer layer
-    its dispersion. Either is None where there is nothing to add."""
+    its dispersion. Either is None where there is nothing to add. With ground
+    copper beside it (*sides*) a trace is part coplanar line, which the
+    microstrip dispersion formula does not cover: it gets none."""
     rf = gf = None
     if losses:
-        rf, gf = _loss_fns(st, layer_id, width_mm, c_per_m, eps_eff, s)
-    if s.dispersion:
+        rf, gf = _loss_fns(st, layer_id, width_mm, c_per_m, eps_eff, s, sides)
+    if s.dispersion and sides is None:
         m = microstrip_of(st, layer_id, width_mm, eps_eff)
         if m is not None:
             rf, gf = add_dispersion(m, l_per_m, c_per_m, rf, gf)
     return rf, gf
+
+
+def pair_fns(st, p: CoupledPiece, C: np.ndarray, imp, s: SimSettings):
+    """``(r_fn, g_fn)`` of two coupled traces. Side by side, of one width and
+    with a known gap, both matrices come from the pair's own field solution.
+    Otherwise each trace has the resistance it has alone, and the two share
+    their mean loss tangent."""
+    if (p.layers[0] == p.layers[1] and p.spacing_mm > 0
+            and abs(p.widths_mm[0] - p.widths_mm[1]) < 1e-4):
+        # A 2 % step in the gap: far finer than the result needs, and few solves.
+        gap = float(f"{math.exp(round(math.log(p.spacing_mm) / 0.02) * 0.02):.4g}")
+        q = pair_loss(st, p.layers[0], p.widths_mm[0], gap)
+        if q.rac_per_rs is not None:
+            t_m = _layer_loss_params(st, p.layers[0])[0]
+            w_m = [w * 1e-3 for w in p.widths_mm]
+            rough = _roughness(s)
+            return (lambda f: lossmod.series_impedance(np.maximum(f, 1.0), w_m, t_m, q.rac_per_rs,
+                                                       rough),
+                    lambda f: lossmod.dielectric_admittance(np.maximum(f, 1.0), q.g_per_omega))
+    return bundle_fns(st, p, C, imp, s)
+
+
+def bundle_fns(st, p, C: np.ndarray, imp, s: SimSettings):
+    """``(r_fn, g_fn)`` of N coupled traces from each one's own loss."""
+    q = [imp(lid, w) for lid, w in zip(p.layers, p.widths_mm, strict=True)]
+    fns = [_loss_fns(st, lid, w, c, ee, s)[0]
+           for lid, w, (_z, ee, c) in zip(p.layers, p.widths_mm, q, strict=True)]
+    tan = float(np.mean([trace_impedance(st, lid, w).tan_eff
+                         for lid, w in zip(p.layers, p.widths_mm, strict=True)]))
+
+    def r(f):
+        out = np.zeros((len(f), len(fns), len(fns)), complex)
+        for i, fn in enumerate(fns):
+            out[:, i, i] = fn(f)
+        return out
+    return r, lambda f: lossmod.dielectric_admittance(np.maximum(f, 1.0), tan * C)
 
 
 def dispersion_notes(st, g: NetGraph, s: SimSettings, eps_eff) -> list[str]:
@@ -173,6 +212,8 @@ def dispersion_notes(st, g: NetGraph, s: SimSettings, eps_eff) -> list[str]:
                      f"{100 * worst[key]:.0f} % higher at {f[0] / 1e9:.3g} GHz).")
     seen = set()
     for q in g.lines:
+        if q.sides_mm is not None:
+            continue
         if (q.layer_id, round(q.width_mm, 4)) in seen:
             continue
         seen.add((q.layer_id, round(q.width_mm, 4)))
@@ -219,7 +260,7 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
     st = board.stackup
     g = build_graph(board, nets, stretches, agg_stretches=agg_stretches, bundle=bundle,
                     pads=s.pads, via_options=ViaOptions.from_settings(s), gaps=s.plane_gaps,
-                    cap_esr_ohm=s.cap_esr_ohm, cap_esl_h=s.cap_esl_h)
+                    cap_esr_ohm=s.cap_esr_ohm, cap_esl_h=s.cap_esl_h, sides=s.side_copper)
     c = Circuit()
     notes = list(g.notes)
 
@@ -241,39 +282,26 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
                 gaps_3d.add(q.gap)
             notes.append(f"{r.title}: solved in 3D (to {r.freqs_hz[-1] / 1e9:.0f} GHz).")
 
-    imp_cache: dict[tuple[int, float], tuple[float, float, float]] = {}
+    imp_cache: dict[tuple, tuple[float, float, float]] = {}
 
-    def imp(layer: int, width: float) -> tuple[float, float, float]:
-        key = (layer, round(width, 4))
+    def imp(layer: int, width: float, sides: Sides | None = None) -> tuple[float, float, float]:
+        key = (layer, round(width, 4), sides)
         if key not in imp_cache:
-            ti = trace_impedance(st, layer, key[1])
+            ti = trace_impedance(st, layer, key[1], sides)
             imp_cache[key] = (ti.z0, ti.eps_eff, ti.c_pf_per_mm * 1e-9)
         return imp_cache[key]
 
     for p in [*g.lines, *g.pad_stubs]:
-        z0, ee, cpm = imp(p.layer_id, p.width_mm)
+        z0, ee, cpm = imp(p.layer_id, p.width_mm, p.sides_mm)
         lpm = z0 * z0 * cpm
-        rf, gf = line_fns(st, p.layer_id, p.width_mm, lpm, cpm, ee, s, use_loss)
+        rf, gf = line_fns(st, p.layer_id, p.width_mm, lpm, cpm, ee, s, use_loss, p.sides_mm)
         c.add_mtl([p.a], [p.b], np.array([[lpm]]), np.array([[cpm]]), p.length_mm * 1e-3,
                   r_per_m=rf, g_per_m=gf, label=f"{p.net} L{p.layer_id}")
     for p in g.coupled:
-        (za, ea, ca), (zv, ev, cv) = imp(p.layers[0], p.widths_mm[0]), imp(p.layers[1],
-                                                                             p.widths_mm[1])
+        (za, ea, _), (zv, ev, _) = (imp(lid, w) for lid, w in
+                                    zip(p.layers, p.widths_mm, strict=True))
         L, C = coupled_lc([za, zv], [ea, ev], p.k_l, p.k_c)
-        rf = gf = None
-        if use_loss:
-            fa = _loss_fns(st, p.layers[0], p.widths_mm[0], ca, ea, s)
-            fv = _loss_fns(st, p.layers[1], p.widths_mm[1], cv, ev, s)
-
-            def rf(f, fa=fa, fv=fv):
-                out = np.zeros((len(f), 2, 2), complex)
-                out[:, 0, 0], out[:, 1, 1] = fa[0](f), fv[0](f)
-                return out
-
-            def gf(f, fa=fa, fv=fv, C=C):
-                out = np.zeros((len(f), 2, 2), complex)
-                out[:, 0, 0], out[:, 1, 1] = fa[1](f), fv[1](f)
-                return out
+        rf, gf = pair_fns(st, p, C, imp, s) if use_loss else (None, None)
         c.add_mtl(list(p.near), list(p.far), L, C, p.length_mm * 1e-3, r_per_m=rf,
                   g_per_m=gf, label=f"coupled {p.nets[0]}/{p.nets[1]}")
     for p in g.bundles:
@@ -283,24 +311,9 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
         if scale < 1.0:
             notes.append(f"Coupled bundle {'/'.join(p.nets)}: the pairwise coupling was "
                          f"scaled by {scale:.2f} to make a physical set.")
-        rf_b = gf_b = None
-        if use_loss:
-            fns = [_loss_fns(st, lid, w, q[2], q[1], s)
-                   for lid, w, q in zip(p.layers, p.widths_mm, params, strict=True)]
-
-            def rf_b(f, fns=fns):
-                out = np.zeros((len(f), len(fns), len(fns)), complex)
-                for i, fn in enumerate(fns):
-                    out[:, i, i] = fn[0](f)
-                return out
-
-            def gf_b(f, fns=fns):
-                out = np.zeros((len(f), len(fns), len(fns)), complex)
-                for i, fn in enumerate(fns):
-                    out[:, i, i] = fn[1](f)
-                return out
-        c.add_mtl(list(p.near), list(p.far), L, C, p.length_mm * 1e-3, r_per_m=rf_b,
-                  g_per_m=gf_b, label=f"bundle {'/'.join(p.nets)}")
+        rf, gf = bundle_fns(st, p, C, imp, s) if use_loss else (None, None)
+        c.add_mtl(list(p.near), list(p.far), L, C, p.length_mm * 1e-3, r_per_m=rf,
+                  g_per_m=gf, label=f"bundle {'/'.join(p.nets)}")
     for p in g.barrels:
         if p.via in in_3d:
             continue

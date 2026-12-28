@@ -79,6 +79,7 @@ effective Dk is the caller's job through ``C``).
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Protocol
@@ -184,13 +185,19 @@ def ac_resistance(
     roughness: Roughness | None = None,
     h_m: float | None = None,
     h2_m: float | None = None,
+    per_rs: float | None = None,
 ) -> np.ndarray:
     """Skin-effect resistance (ohm/m), roughness included; no DC blend.
     ``h_m`` is the height to the plane of a microstrip, or with ``h2_m`` the
-    distances to the two planes of a stripline; the planes' loss is counted."""
+    distances to the two planes of a stripline; the planes' loss is counted.
+    ``per_rs`` (1/m) is the smooth copper's ratio to the surface resistance
+    where the field solver has it (:attr:`fysa.solver2d.lines.LineParams.rac_per_rs`),
+    and then stands in for the closed form."""
     f = _f(f)
     rs = surface_resistance(f, sigma)
     k = roughness.factor(f, sigma) if roughness is not None else 1.0
+    if per_rs is not None:
+        return k * rs * per_rs
     if h_m is None:
         return k * rs / (2.0 * (width_m + thickness_m))
     return k * rs * _wheeler_per_m(width_m, thickness_m, h_m, h2_m)
@@ -241,6 +248,47 @@ def djordjevic_sarkar(
     eps_inf = dk_ref - d_eps / span * shape_r.real
     w = 2.0 * math.pi * _f(f)
     return eps_inf + d_eps / span * np.log((w2 + 1j * w) / (w1 + 1j * w))
+
+
+def series_impedance(f: ArrayLike, widths_m: Sequence[float], thickness_m: float,
+                     per_rs: np.ndarray, roughness: Roughness | None = None) -> np.ndarray:
+    """``(F, N, N)`` series impedance beyond j omega L(external) of *N* lines
+    (ohm/m) from the field solver's matrix *per_rs* (1/m): the resistance of
+    each blended with its DC value, the internal inductance that goes with it,
+    and the terms between lines (proximity effect, the shared plane) scaled as
+    the lines' own."""
+    f = _f(f)
+    per_rs = np.asarray(per_rs, float)
+    w = 2.0 * math.pi * f
+    share = np.zeros((len(f), len(widths_m)), complex)       # of each line's own Rac
+    rac1 = ac_resistance(f, widths_m[0], thickness_m, roughness=roughness, per_rs=1.0)
+    own = np.zeros_like(share)
+    for i, wm in enumerate(widths_m):
+        rac = rac1 * per_rs[i, i]
+        rdc = dc_resistance(wm, thickness_m)
+        own[:, i] = np.sqrt(rdc * rdc + rac * rac) + 1j * w * internal_inductance(f, rac)
+        rac_of = rac / np.sqrt(rdc * rdc + rac * rac)
+        share[:, i] = rac_of * (1 + 1j)
+    out = np.zeros((len(f), len(widths_m), len(widths_m)), complex)
+    for i in range(len(widths_m)):
+        out[:, i, i] = own[:, i]
+        for j in range(i):
+            z = rac1 * per_rs[i, j] * np.sqrt(share[:, i] * share[:, j])
+            out[:, i, j] = out[:, j, i] = z
+    return out
+
+
+def dielectric_admittance(f: ArrayLike, g_per_omega: np.ndarray, f_ref: float = 1e9
+                          ) -> np.ndarray:
+    """``(F, N, N)`` shunt admittance beyond j omega C of lines whose field
+    solution at *f_ref* has *g_per_omega* (S/m per rad/s): the loss of each
+    dielectric counted by its share of the field, and the fall of C with
+    frequency that a Djordjevic-Sarkar material must have with it (both are
+    proportional to the loss tangent)."""
+    f = _f(f)
+    eps = djordjevic_sarkar(f, 1.0, 1.0, f_ref)
+    k = 2.0 * math.pi * f * (-eps.imag + 1j * (eps.real - 1.0))
+    return k[:, None, None] * np.asarray(g_per_omega, float)[None]
 
 
 def dielectric_conductance(f: ArrayLike, c_per_m: ArrayLike, df: float) -> np.ndarray:

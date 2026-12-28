@@ -167,12 +167,12 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
     """Adjacency of *leg*'s pieces: node -> (other node, delay, piece info)."""
     st = board.stackup
     names = {c.layer_id: c.name for c in st.copper}
-    cache: dict[tuple[int, float], tuple[float, float]] = {}
+    cache: dict[tuple, tuple[float, float]] = {}
 
-    def line(layer: int, w: float) -> tuple[float, float]:
-        key = (layer, round(w, 4))
+    def line(layer: int, w: float, sides=None) -> tuple[float, float]:
+        key = (layer, round(w, 4), sides)
         if key not in cache:
-            ti = trace_impedance(st, layer, key[1])
+            ti = trace_impedance(st, layer, key[1], sides)
             cache[key] = (ti.z0, ti.delay_ps_per_mm * 1e-12)
         return cache[key]
 
@@ -185,7 +185,7 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
     for p in g.lines:
         if p.net != leg:
             continue
-        z0, d = line(p.layer_id, p.width_mm)
+        z0, d = line(p.layer_id, p.width_mm, p.sides_mm)
         link(p.a, p.b, p.length_mm * d,
              (PAD if p.pad else LINE, names.get(p.layer_id, str(p.layer_id)), p.layer_id,
               p.width_mm, p.length_mm, z0, None, p.path, p.trace_width_mm, p.pad))

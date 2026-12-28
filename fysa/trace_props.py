@@ -299,7 +299,7 @@ def net_path(board: Board, project, net: str, models: ModelSet | None = None
     from fysa.sim.netgraph import build_graph
     from fysa.sim.tdr import _edges
     s = SimSettings.from_dict(project.sim_settings if project else None)
-    g = build_graph(board, [net], pads=s.pads)
+    g = build_graph(board, [net], pads=s.pads, sides=s.side_copper)
     adj = _edges(board, g, net)
     pins = {k: n for k, n in g.pins.items() if n in adj}
     found = path_pins(board, project, net, models or ModelSet(), pins, adj)

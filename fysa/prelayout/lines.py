@@ -141,27 +141,23 @@ def stackup_line(b: Block) -> LineModel:
     n = L.shape[0]
     length = b.si("length_mm")
     eps_eff = lp.eps_eff()
-    tan_eff = float(lp.G_per_omega[0, 0] / lp.C[0, 0]) if lp.C[0, 0] else float(b.p("df"))
     rough = lossmod.Hammerstad(float(b.p("roughness_um")) * 1e-6) \
         if float(b.p("roughness_um")) > 0 else None
     strip = xs.strips[0]
     t_m = (strip.y1 - strip.y0) * 1e-3
-    h_m = strip.y0 * 1e-3
-    h2_m = (xs.top - strip.y1) * 1e-3 if xs.ground_top else None
     widths = [round(tr.x1 - tr.x0, 9) * 1e-3 for tr in xs.strips]
+    per_rs = lp.rac_per_rs
+    assert per_rs is not None                  # the copper has a thickness
 
     def r_fn(f: np.ndarray) -> np.ndarray:
-        fr = np.maximum(np.asarray(f, float), 1.0)
-        by_width = {}
-        for w_m in set(widths):
-            rr = lossmod.conductor_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m,
-                                              h2_m=h2_m)
-            rac = lossmod.ac_resistance(fr, w_m, t_m, roughness=rough, h_m=h_m, h2_m=h2_m)
-            li = lossmod.internal_inductance(fr, rac)
-            by_width[w_m] = rr + 1j * 2 * np.pi * fr * li
-        z = np.stack([by_width[w] for w in widths], axis=-1)
-        return z[:, :, None] * np.eye(n)[None]
-    g_fn = _ds_g(C, eps_eff, max(tan_eff, 0.0), 1e9) if tan_eff > 0 else None
+        return lossmod.series_impedance(np.maximum(np.asarray(f, float), 1.0), widths, t_m,
+                                        per_rs, rough)
+
+    g_fn = None
+    if np.any(lp.G_per_omega):
+        def g_fn(f: np.ndarray) -> np.ndarray:
+            return lossmod.dielectric_admittance(np.maximum(np.asarray(f, float), 1.0),
+                                                 lp.G_per_omega)
     ms = None
     if not xs.ground_top and (n > 1 or b.p("dispersion")):
         ms = _microstrip(b, eps_eff)

@@ -1,14 +1,14 @@
 {
   "stepped_2018": {
-    "dk": 4.4329,
-    "df": 0.0149,
+    "dk": 4.433,
+    "df": 0.01668,
     "fitted_on": "msl_2018 3 mm line, 0.5-5 GHz",
-    "fysa_copper_loss_share_of_measured_loss": 0.091
+    "fysa_copper_loss_share_of_measured_loss": 0.09
   },
   "gcpw_2017": {
-    "dk": 4.4006,
-    "df": 0.01418,
+    "dk": 4.4005,
+    "df": 0.0159,
     "fitted_on": "msl_2017 3 mm line, 0.5-5 GHz",
-    "fysa_copper_loss_share_of_measured_loss": 0.093
+    "fysa_copper_loss_share_of_measured_loss": 0.092
   }
 }

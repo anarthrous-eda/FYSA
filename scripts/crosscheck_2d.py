@@ -49,11 +49,13 @@ from fysa.importers.altium.extract import (  # noqa: E402
     RawStackPly,
     RawStackupLayer,
 )
+from fysa.sim.loss import series_impedance  # noqa: E402
 from fysa.sim.netcircuit import line_fns  # noqa: E402
 from fysa.sim.settings import SimSettings  # noqa: E402
 from fysa.solver2d.board_xsec import (  # noqa: E402
     build_trace_section,
     pair_impedance,
+    pair_loss,
     trace_impedance,
 )
 from fysa.solver2d.lines import solve_lines  # noqa: E402
@@ -147,8 +149,7 @@ def fysa_case(case: dict, freqs=FREQS_HZ, *, dispersion: bool = True) -> dict:
     l = ti.z0 * ti.z0 * c
     out: dict = {"z0": ti.z0, "eps_eff": ti.eps_eff, "c": c, "l": l, "freqs": {}}
     # The field solver's own dielectric conductance at 1 GHz (each slab's Df
-    # weighted by the field in it). The simulations do not use it: they take
-    # the layer's Df times the whole capacitance (netcircuit._loss_fns).
+    # weighted by the field in it), beside what the simulations make of it.
     lp = solve_lines(build_trace_section(st, lid, (round(case["w"], 5),)).section)
     out["g_solver_1ghz"] = float(lp.G_per_omega[0, 0]) * 2.0 * math.pi * 1e9
     rf, gf = line_fns(st, lid, case["w"], l, c, ti.eps_eff,
@@ -166,6 +167,12 @@ def fysa_case(case: dict, freqs=FREQS_HZ, *, dispersion: bool = True) -> dict:
     if case.get("gap"):
         p = pair_impedance(st, lid, case["w"], case["gap"])
         out.update(z_even=p.z_even, z_odd=p.z_odd, k_l=p.k_l, k_c=p.k_c)
+        q = pair_loss(st, lid, case["w"], case["gap"])
+        for f in freqs:
+            z = series_impedance([f], [case["w"] * 1e-3] * 2, case["t"] * 1e-3, q.rac_per_rs)[0]
+            out["freqs"][f"{f:g}"].update(r11=float(z[0, 0].real),
+                                          r_odd=float((z[0, 0] - z[0, 1]).real),
+                                          r_even=float((z[0, 0] + z[0, 1]).real))
     return out
 
 
@@ -187,9 +194,8 @@ def js2d_params(case: dict) -> dict:
         p["type"] = "diff_microstrip" if pair else "microstrip"
         if case.get("mask"):
             tm, dkm, dfm = case["mask"]
-            # FYSA's mask: mask Dk from the board surface to the mask's top
-            # over the trace, right across the section (board_xsec.py).
-            p.update(use_sm=True, sm_t_sub=(case["t"] + tm) * mm, sm_t_trace=tm * mm,
+            # A mask that follows the copper, as FYSA draws it.
+            p.update(use_sm=True, sm_t_sub=tm * mm, sm_t_trace=tm * mm,
                      sm_t_side=tm * mm, sm_er=dkm, sm_tand=dfm)
     else:
         p["type"] = "diff_stripline" if pair else "stripline"
@@ -200,29 +206,18 @@ def js2d_params(case: dict) -> dict:
     return p
 
 
-def run_js2d(lib: Path, cases: dict[str, dict], extra: dict[str, dict] | None = None) -> dict:
+def run_js2d(lib: Path, cases: dict[str, dict]) -> dict:
     node = shutil.which("node")
     if node is None:
         raise SystemExit("node is not on PATH")
     jobs = [{"name": n, "params": js2d_params(c), "freqs_hz": list(FREQS_HZ)}
             for n, c in cases.items()]
-    for n, params in (extra or {}).items():
-        jobs.append({"name": n, "params": params, "freqs_hz": list(FREQS_HZ)})
     with tempfile.TemporaryDirectory() as tmp:
         job = Path(tmp) / "job.json"
         job.write_text(json.dumps({"lib": str(lib), "cases": jobs, "settings": JS2D_SETTINGS}))
         res = subprocess.run([node, str(ROOT / "scripts" / "crosscheck_2d_js2d_runner.mjs"),
                               str(job)], capture_output=True, text=True, check=True)
     return json.loads(res.stdout)
-
-
-def js2d_extra_cases() -> dict[str, dict]:
-    """Variants FYSA cannot draw, to size what its model leaves out: the
-    ``ms_mask`` trace under a truly conformal mask (20 um on the board, on the
-    trace top and on its sides) instead of FYSA's flat-topped fill."""
-    p = js2d_params(CASES["ms_mask"])
-    tm = CASES["ms_mask"]["mask"][0] * 1e-3
-    return {"ms_mask_conformal": {**p, "sm_t_sub": tm, "sm_t_trace": tm, "sm_t_side": tm}}
 
 
 def _sig(x, n: int = 6):
@@ -315,9 +310,6 @@ def mmtl_xsctn(case: dict) -> str:
     if case["kind"] == "stripline":
         layer("prepreg", case["h_top"] + t, case["dk_top"])
         item("GroundPlane", "top", thickness=PLANE_MM, yOffset=0.0, xOffset=0.0)
-    elif case.get("mask"):
-        tm, dkm, _dfm = case["mask"]
-        layer("mask", t + tm, dkm)
     return "\n".join(out) + "\n"
 
 
@@ -379,6 +371,8 @@ def run_mmtl(bem_dir: Path, cases: dict[str, dict]) -> dict:
     out: dict = {"tool": "MMTL bem", "source": "https://mmtl.sourceforge.net (GPL-2.0-or-later)",
                  "settings": {"cseg": MMTL_SEGMENTS, "dseg": MMTL_SEGMENTS}, "cases": {}}
     for name, case in cases.items():
+        if case.get("mask"):
+            continue                       # its layers are flat: no mask that follows the copper
         e = _mmtl_once(bem, case, MMTL_SEGMENTS)
         e["half_segments"] = _mmtl_once(bem, case, MMTL_SEGMENTS // 2)
         out["cases"][name] = e
@@ -471,16 +465,16 @@ def report(full: bool = False) -> str:
             rows.append(f"| {name} | {used * 1e3:.3f} | {f['g_solver_1ghz'] * 1e3:.3f} | "
                         f"{q * 1e3:.3f} | {_pct(used, q)} | {_pct(f['g_solver_1ghz'], q)} |")
         out += ["### Dielectric conductance at 1 GHz, two ways", "", *rows, ""]
-        rows = ["| Pair | f (GHz) | FYSA R per line (ohm/m) | full-wave R11 | R odd | R even "
-                "| FYSA vs R odd | FYSA vs R even |", "|---|---|---|---|---|---|---|---|"]
+        rows = ["| Pair | f (GHz) | R odd FYSA (ohm/m) | full-wave | diff | R even FYSA "
+                "| full-wave | diff |", "|---|---|---|---|---|---|---|---|"]
         for name, f in fy.items():
             if "z_even" not in f:
                 continue
             for fk, fv in f["freqs"].items():
                 w = js["cases"][name]["fullwave"]["freqs"][fk]
-                rows.append(f"| {name} | {float(fk) / 1e9:g} | {fv['r']:.2f} | {w['r11']:.2f} | "
-                            f"{w['r_odd']:.2f} | {w['r_even']:.2f} | "
-                            f"{_pct(fv['r'], w['r_odd'])} | {_pct(fv['r'], w['r_even'])} |")
+                rows.append(f"| {name} | {float(fk) / 1e9:g} | "
+                            + " | ".join(f"{fv[k]:.2f} | {w[k]:.2f} | {_pct(fv[k], w[k])}"
+                                         for k in ("r_odd", "r_even")) + " |")
         out += ["### Resistance of a coupled pair (proximity effect)", "", *rows, ""]
     return "\n".join(out)
 
@@ -494,7 +488,7 @@ def main() -> None:
     args = ap.parse_args()
     DATA.mkdir(parents=True, exist_ok=True)
     if args.js2d:
-        raw = run_js2d(args.js2d, CASES, js2d_extra_cases())
+        raw = run_js2d(args.js2d, CASES)
         (DATA / "2d_js2d.json").write_text(json.dumps(js2d_reference(raw), indent=1) + "\n")
     if args.mmtl:
         (DATA / "2d_mmtl.json").write_text(

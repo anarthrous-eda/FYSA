@@ -245,3 +245,28 @@ def test_mirror_striplines_share_a_width(sandbox):
     one_dk = {p.name: {"dk": 4.2} for p in sandbox.stackup.plies if p.kind == "dielectric"}
     st = build_stackup(sandbox.extract, one_dk)
     assert width_for_impedance(st, 39, 50.0) == width_for_impedance(st, 40, 50.0)
+
+
+def test_mask_follows_the_copper_and_the_plot_shows_its_steps():
+    from fysa.solver2d.board_xsec import build_trace_section
+    from fysa.viewer.field_plot import interfaces
+    from scripts.crosscheck_2d import CASES, case_stackup
+    st, lid = case_stackup(CASES["ms_mask"])           # 20 um over 35 um copper on 0.1 mm
+    lines = interfaces(build_trace_section(st, lid, (0.15,)).section)
+    level = {round(y[0], 4) for _x, y in lines if y[0] == y[1]}
+    assert {0.1, 0.12, 0.155} <= level                 # laminate, mask on it, mask over the trace
+    steps = {round(abs(x[0]), 4) for x, y in lines if y[0] != y[1] and y[1] > 0.12}
+    assert min(steps) == 0.095 and len(steps) == 2     # 20 um outside the trace, and the end
+
+
+def test_ground_beside_a_trace_lowers_its_impedance():
+    from fysa.solver2d.board_xsec import trace_impedance
+    from scripts.crosscheck_2d import CASES, case_stackup
+    st, lid = case_stackup(CASES["ms_thin"])           # 0.16 mm over its plane
+    alone = trace_impedance(st, lid, 0.3)
+    z = [trace_impedance(st, lid, 0.3, (g, g)).z0 for g in (0.16, 0.32, 0.64)]
+    assert z[0] < z[1] < z[2] < alone.z0
+    assert z[0] / alone.z0 == pytest.approx(0.943, abs=0.01) and z[2] / alone.z0 > 0.995
+    one = trace_impedance(st, lid, 0.3, (0.16, float("inf")))
+    assert z[0] < one.z0 < alone.z0
+    assert trace_impedance(st, lid, 0.3, (float("inf"), 0.16)).z0 == one.z0

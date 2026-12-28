@@ -13,9 +13,14 @@ choices fill in what a slab stack can't say:
 
 * **Beside an inner trace** (the band as thick as the copper) the resin is
   that of the ply above the trace: prepreg flows into the gaps.
-* **Soldermask** is treated as conformal: the mask's Dk fills the band
-  beside an outer trace, and a layer of the mask's thickness lies over the
-  trace top. With no mask in the stackup the outer trace is bare, in air.
+* **Soldermask** follows the copper: a coat of the stackup's thickness on the
+  bare laminate and on the top and sides of an outer trace. With no mask in the
+  stackup the outer trace is bare, in air.
+* **Ground copper beside a trace** (*sides*: the distance to it left and
+  right) is at 0 V, as thick as the trace, and reaches ``SIDE_WIDTH`` heights
+  outwards.
+* **A ply with no loss tangent** takes the layer's mean, as the board's loss
+  settings do (:func:`layer_df`).
 
 Lengths in mm. Solves are cached per (stackup, layer, widths, gaps).
 """
@@ -25,12 +30,15 @@ import math
 from dataclasses import dataclass
 from functools import lru_cache
 
+import numpy as np
+
 from fysa.importers.altium.extract import STACK_PLY_COPPER
 from fysa.solver2d.fem import (
     CrossSection,
     FieldSolution,
     Slab,
     Strip,
+    conformal_mask,
     solve_capacitance,
     solve_field,
 )
@@ -39,6 +47,23 @@ from fysa.stackup import CopperLayer, Ply, Stackup
 
 MICROSTRIP = "microstrip"
 STRIPLINE = "stripline"
+#: Ground copper beside a trace is drawn this many heights wide (more changes
+#: the impedance by less than 0.1 %).
+SIDE_WIDTH = 4.0
+#: Loss tangent where the design gives none at all.
+DEFAULT_DF = 0.02
+#: Distances to the ground copper left and right of a trace (mm); inf: none.
+Sides = tuple[float, float]
+
+
+def layer_df(st: Stackup, layer_id: int) -> float:
+    """The thickness-weighted loss tangent of the dielectric around a layer,
+    over the plies that give one."""
+    c = st.layer(layer_id)
+    known = [(p.thickness_mm, p.df) for g in (c.above, c.below) if g is not None
+             for p in g.plies if p.df is not None]
+    den = sum(t for t, _ in known)
+    return sum(t * d for t, d in known) / den if den > 0 else DEFAULT_DF
 
 
 @dataclass(frozen=True)
@@ -58,9 +83,11 @@ def _plies_between(st: Stackup, z0: float, z1: float) -> list[Ply]:
 
 
 def build_trace_section(st: Stackup, layer_id: int, widths: tuple[float, ...],
-                        gaps: tuple[float, ...] = ()) -> TraceSection:
+                        gaps: tuple[float, ...] = (), sides: Sides | None = None
+                        ) -> TraceSection:
     """The cross-section of one or more parallel traces on *layer_id*
-    (``widths`` left to right, ``gaps`` edge to edge), centred at x = 0."""
+    (``widths`` left to right, ``gaps`` edge to edge), centred at x = 0, with
+    ground copper *sides* away from the outer edges."""
     if len(gaps) != len(widths) - 1:
         raise ValueError("need one gap between each pair of traces")
     c = st.layer(layer_id)
@@ -87,46 +114,58 @@ def build_trace_section(st: Stackup, layer_id: int, widths: tuple[float, ...],
 
     ytr0, ytr1 = sorted((y_of(zc0), y_of(zc1)))
     slabs: list[Slab] = []
+    df = layer_df(st, layer_id)
+
+    def tand(p: Ply) -> float:
+        return df if p.df is None else p.df
 
     def add_plies(z0: float, z1: float) -> None:
         for p in _plies_between(st, min(z0, z1), max(z0, z1)):
             a, b = sorted((y_of(p.z_top_mm), y_of(p.z_top_mm + p.thickness_mm)))
-            slabs.append(Slab(a, b, p.dk or 1.0, p.df or 0.0))
+            slabs.append(Slab(a, b, p.dk or 1.0, tand(p)))
 
     add_plies(zref, zc1 if below is not None else zc0)
     span = sum(widths) + sum(gaps)
+    x = -span / 2.0
+    strips = []
+    for i, w in enumerate(widths):
+        strips.append(Strip(f"t{i}", x, x + w, ytr0, ytr1))
+        x += w + (gaps[i] if i < len(gaps) else 0.0)
+    near = ytr0 if other is None else min(ytr0, y_of(other.z_top_mm + other.thickness_mm) - ytr1)
+    grounds = []
+    for name, gap, edge, d in zip(("gl", "gr"), sides or (), (-span / 2, span / 2), (-1, 1),
+                                  strict=False):
+        if math.isfinite(gap):
+            a, b = sorted((edge + d * gap, edge + d * (gap + SIDE_WIDTH * near)))
+            grounds.append(Strip(name, a, b, ytr0, ytr1))
     if other is not None:
         zfar = other.z_top_mm + other.thickness_mm
         add_plies(zfar, zc0)
         resin = (c.above.plies[-1] if c.above is not None and c.above.plies
                  else c.below.plies[0] if c.below is not None and c.below.plies else None)
         if resin is not None:
-            slabs.append(Slab(ytr0, ytr1, resin.dk or 1.0, resin.df or 0.0))
+            slabs.append(Slab(ytr0, ytr1, resin.dk or 1.0, tand(resin)))
         top = y_of(zfar)
         kind, ground_top, half = STRIPLINE, True, 8.0 * top + span
         refs = (other.name, face.name)
     else:
         mask = c.mask
         if mask is not None and mask.thickness_mm > 0:
-            slabs.append(Slab(ytr0, ytr1 + mask.thickness_mm,
-                              mask.dk or 1.0, mask.df or 0.0))
+            slabs += conformal_mask((*strips, *grounds), ytr0, mask.thickness_mm,
+                                    mask.dk or 1.0, tand(mask))
         top = 60.0 * max(ytr1, span / 4)
         kind, ground_top, half = MICROSTRIP, False, top + span
         refs = (face.name,)
-    x = -span / 2.0
-    strips = []
-    for i, w in enumerate(widths):
-        strips.append(Strip(f"t{i}", x, x + w, ytr0, ytr1))
-        x += w + (gaps[i] if i < len(gaps) else 0.0)
     xs = CrossSection(strips=tuple(strips), slabs=tuple(slabs), top=top,
-                      half_width=half, ground_top=ground_top)
+                      half_width=half, ground_top=ground_top, grounds=tuple(grounds))
     return TraceSection(section=xs, kind=kind, refs=refs, height_mm=ytr0, thickness_mm=t)
 
 
 @lru_cache(maxsize=1024)
 def _cached(st: Stackup, layer_id: int, widths: tuple[float, ...],
-            gaps: tuple[float, ...]) -> tuple[TraceSection, LineParams]:
-    ts = build_trace_section(st, layer_id, widths, gaps)
+            gaps: tuple[float, ...], sides: Sides | None = None
+            ) -> tuple[TraceSection, LineParams]:
+    ts = build_trace_section(st, layer_id, widths, gaps, sides)
     return ts, solve_lines(ts.section)
 
 
@@ -147,12 +186,24 @@ class TraceImpedance:
     #: Trace's near face to the plane it faces, and its copper thickness.
     height_mm: float = 0.0
     thickness_mm: float = 0.0
+    #: Loss tangent of the whole cross-section, the field in the air counted.
+    tan_eff: float = 0.0
+    #: Skin-effect resistance of smooth copper over the surface resistance
+    #: (1/m), from Wheeler's rule on the solved section.
+    rac_per_rs: float | None = None
+    #: Ground copper beside the trace that was counted.
+    sides_mm: Sides | None = None
 
 
-def trace_impedance(st: Stackup, layer_id: int, width_mm: float) -> TraceImpedance:
-    """Single-ended impedance of a trace *width_mm* wide on *layer_id*."""
+def trace_impedance(st: Stackup, layer_id: int, width_mm: float,
+                    sides: Sides | None = None) -> TraceImpedance:
+    """Single-ended impedance of a trace *width_mm* wide on *layer_id*, with
+    ground copper *sides* away from its two edges."""
     w = round(width_mm, 5)
-    ts, p = _cached(st, layer_id, (w,), ())
+    if sides is not None:              # the section's mirror image is the same line
+        lo, hi = sorted(round(x, 5) for x in sides)
+        sides = (lo, hi) if math.isfinite(lo) else None
+    ts, p = _cached(st, layer_id, (w,), (), sides)
     from fysa.accuracy import impedance_accuracy
     acc = impedance_accuracy(ts.kind, ts.thickness_mm, ts.height_mm, _dk_assumed(st, layer_id))
     return TraceImpedance(layer_id=layer_id, width_mm=w, kind=ts.kind, refs=ts.refs,
@@ -161,7 +212,10 @@ def trace_impedance(st: Stackup, layer_id: int, width_mm: float) -> TraceImpedan
                           c_pf_per_mm=float(p.C[0, 0]) * 1e12 / 1e3,
                           l_nh_per_mm=float(p.L[0, 0]) * 1e9 / 1e3,
                           accuracy_pct=acc.pct, accuracy_level=acc.level,
-                          height_mm=ts.height_mm, thickness_mm=ts.thickness_mm)
+                          height_mm=ts.height_mm, thickness_mm=ts.thickness_mm,
+                          tan_eff=float(p.G_per_omega[0, 0] / p.C[0, 0]),
+                          rac_per_rs=None if p.rac_per_rs is None else float(p.rac_per_rs[0, 0]),
+                          sides_mm=sides)
 
 
 #: The trace widths :func:`width_for_impedance` looks between (mm).
@@ -295,3 +349,17 @@ def pair_impedance(st: Stackup, layer_id: int, width_mm: float, gap_mm: float
     kl, kc = p.coupling()
     return PairImpedance(layer_id=layer_id, width_mm=w, gap_mm=g, kind=ts.kind,
                          refs=ts.refs, z_even=ze, z_odd=zo, k_l=kl, k_c=kc)
+
+
+@dataclass(frozen=True)
+class PairLoss:
+    """Two equal traces' loss terms as 2 x 2 matrices: G over omega (S/m per
+    rad/s) and skin-effect resistance over the surface resistance (1/m)."""
+    g_per_omega: np.ndarray
+    rac_per_rs: np.ndarray | None
+
+
+def pair_loss(st: Stackup, layer_id: int, width_mm: float, gap_mm: float) -> PairLoss:
+    """The loss terms of the pair :func:`pair_impedance` solves (same solve)."""
+    _, p = _cached(st, layer_id, (round(width_mm, 5),) * 2, (round(gap_mm, 5),))
+    return PairLoss(p.G_per_omega, p.rac_per_rs)

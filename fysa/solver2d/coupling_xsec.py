@@ -32,9 +32,9 @@ from pathlib import Path
 import numpy as np
 
 from fysa.atomic_write import replacing
-from fysa.importers.altium.extract import STACK_PLY_COPPER
+from fysa.importers.altium.extract import STACK_PLY_COPPER, STACK_PLY_SOLDERMASK
 from fysa.solver2d.board_xsec import build_trace_section
-from fysa.solver2d.fem import CrossSection, Slab, Strip
+from fysa.solver2d.fem import CrossSection, Slab, Strip, conformal_mask
 from fysa.solver2d.lines import solve_lines
 from fysa.stackup import Stackup
 
@@ -69,7 +69,7 @@ class Curve:
 
 def stackup_key(st: Stackup) -> str:
     """A hash of the stackup's plies (what the curves depend on)."""
-    h = hashlib.sha1()
+    h = hashlib.sha1(b"mask follows the copper")     # the model, where it changed
     for p in st.plies:
         h.update(repr((p.name, p.kind, round(p.thickness_mm, 6), p.dk, p.df,
                        p.layer_id)).encode())
@@ -114,20 +114,24 @@ def build_broadside_section(st: Stackup, upper: int, lower: int, width_mm: float
         if zfar is not None and z0 < zfar - 1e-9:
             continue
         y0, y1 = sorted((y_of(z0), y_of(z1)))
-        slabs.append(Slab(y0, y1, p.dk or 1.0, p.df or 0.0))
+        if p.kind != STACK_PLY_SOLDERMASK:
+            slabs.append(Slab(y0, y1, p.dk or 1.0, p.df or 0.0))
     strips = []
     for name, c, x in (("a", a, -offset_mm / 2), ("b", b, offset_mm / 2)):
         y0, y1 = sorted((y_of(c.z_top_mm), y_of(c.z_top_mm + c.thickness_mm)))
-        # Beside the trace: soldermask on an outer layer (conformal, as in
-        # board_xsec), otherwise the resin of the ply above it.
+        # Beside the trace: soldermask on an outer layer (following the copper,
+        # as in board_xsec), otherwise the resin of the ply above it.
+        strip = Strip(name, x - width_mm / 2, x + width_mm / 2, y0, y1)
+        strips.append(strip)
         if c.is_outer and c.mask is not None:
-            resin = c.mask
-        else:
-            resin = (c.above.plies[-1] if c.above is not None and c.above.plies
-                     else c.below.plies[0] if c.below is not None and c.below.plies else None)
+            if zfar is None and y0 > 0:
+                slabs += conformal_mask((strip,), y0, c.mask.thickness_mm, c.mask.dk or 1.0,
+                                        c.mask.df or 0.0)
+            continue
+        resin = (c.above.plies[-1] if c.above is not None and c.above.plies
+                 else c.below.plies[0] if c.below is not None and c.below.plies else None)
         if resin is not None:
             slabs.append(Slab(y0, y1, resin.dk or 1.0, resin.df or 0.0))
-        strips.append(Strip(name, x - width_mm / 2, x + width_mm / 2, y0, y1))
     if zfar is not None:
         top = y_of(zfar)
         ground_top = True

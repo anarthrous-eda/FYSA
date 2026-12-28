@@ -65,6 +65,12 @@ two halves (:class:`GapPiece`). A crossing inside a coupled stretch is not
 modelled (the traces share the opening, which this does not solve), and one
 with no modelled return path is only noted.
 
+**Ground copper beside a trace** (with ``sides=True`` and the copper
+attached): every few tenths of a millimetre the distance from each edge of a
+run to the nearest ground or supply copper on its own layer is read, up to
+``SIDE_REACH`` heights over the plane, and the run is cut where it changes.
+Such a piece has its ``sides_mm``. Coupled stretches and pads don't.
+
 **Coupled stretches** (:class:`fysa.coupling.Stretch`) are spliced in: the
 victim's and the aggressor's runs are split at the stretch ends, and the
 two pieces between become one coupled pair of lines. Stretches that
@@ -101,6 +107,7 @@ from fysa.sim.planegap import GapModel
 
 if TYPE_CHECKING:
     from fysa.return_path import PlaneGap
+    from fysa.solver2d.board_xsec import Sides
 
 log = logging.getLogger(__name__)
 
@@ -122,6 +129,13 @@ RETURN_VIA_MAX_MM = 5.0
 PAD_PLANE_MIN = 0.5
 #: Less of a pad's area than this left over is not worth a stub.
 PAD_REST_MIN = 0.05
+
+#: Ground copper beside a trace is looked for this many heights over the plane
+#: away; there it changes a microstrip's impedance by about 1 %.
+SIDE_REACH = 2.5
+#: The distances found are put on steps of this ratio (about 1 % of impedance
+#: at most), so that a board needs few field solves.
+SIDE_STEP = 1.2
 
 ANTIPAD_MEASURED = "measured"
 ANTIPAD_RETURN_VIA = "return via"
@@ -173,6 +187,8 @@ class _Run:
     pads: list[tuple[float, float, float, str]] = field(default_factory=list)
     #: Plane-gap crossings: arc position -> (geometry, model).
     gaps: dict[float, tuple[PlaneGap, GapModel]] = field(default_factory=dict)
+    #: Stretches with ground copper beside them: from, to, distance on each side.
+    sides: list[tuple[float, float, Sides]] = field(default_factory=list)
 
     run_index: int = 0
     boundaries: tuple[float, ...] = ()
@@ -253,6 +269,8 @@ class LinePiece:
     drawn_width_mm: float = 0.0
     segments: tuple[SegmentKey, ...] = ()
     spans: tuple[Span, ...] = ()
+    #: Distance to ground copper on each side of the trace; None: none near.
+    sides_mm: Sides | None = None
 
     @property
     def trace_width_mm(self) -> float:
@@ -735,6 +753,72 @@ def _add_pads(board, g: NetGraph, by_net_layer, node_at) -> None:
                        + ": taken at the trace's width, not as pads.")
 
 
+def side_copper(board, layer_id: int, pts: np.ndarray, cum: np.ndarray, widths: np.ndarray,
+                refs: set[str]) -> list[tuple[float, float, Sides]]:
+    """``(from, to, (distance, distance))`` along a trace's polyline where
+    copper of the nets *refs* lies beside it on its own layer (see the module
+    docstring); the smaller distance first, inf where a side has none."""
+    import shapely
+    index = _copper_index(board)
+    if index is None:
+        return []
+    tree, names, geoms = index._layer(layer_id)
+    if tree is None:
+        return []
+    c = board.stackup.layer(layer_id)
+    h = min((q.thickness_mm for q in (c.above, c.below) if q is not None), default=0.0)
+    reach, total = SIDE_REACH * h, float(cum[-1])
+    if reach <= 0:
+        return []
+    line = shapely.LineString(pts)
+    zone = line.buffer(float(widths.max()) / 2 + reach, cap_style="flat")
+    near = [geoms[int(i)] for i in tree.query(zone) if names[int(i)] in refs]
+    if not near:
+        return []
+    copper = shapely.union_all([q.intersection(zone) for q in near])
+    if copper.is_empty:
+        return []
+    n = max(1, math.ceil(total / min(max(float(widths.min()), 0.1), 0.5)))
+    at = (np.arange(n) + 0.5) * total / n
+    seg = np.clip(np.searchsorted(cum, at, side="right") - 1, 0, len(widths) - 1)
+    d = pts[seg + 1] - pts[seg]
+    ln = np.hypot(d[:, 0], d[:, 1])
+    u = d / np.where(ln > 0, ln, 1.0)[:, None]
+    p = pts[seg] + u * (at - cum[seg])[:, None]
+    found = np.zeros((n, 2), int)                      # step of the distance; 0: none
+    for k, sign in enumerate((1.0, -1.0)):
+        normal = sign * np.column_stack([-u[:, 1], u[:, 0]])
+        edge = p + normal * (widths[seg] / 2)[:, None]
+        rays = shapely.linestrings(np.stack([edge, edge + normal * reach], axis=1))
+        gap = shapely.distance(shapely.points(edge), shapely.intersection(rays, copper))
+        ok = np.isfinite(gap) & (gap > 1e-3)
+        steps = np.zeros(n, int)
+        steps[ok] = np.round(np.log(gap[ok] / reach) / math.log(SIDE_STEP)).astype(int) - 1
+        if n >= 5:                                     # a thermal spoke or a via's pad
+            padded = np.pad(steps, 2, mode="edge")
+            steps = np.sort(np.lib.stride_tricks.sliding_window_view(padded, 5), axis=1)[:, 2]
+        found[:, k] = steps
+    found.sort(axis=1)                                 # the nearer side first
+
+    def mm(step: int) -> float:
+        return round(reach * SIDE_STEP ** (step + 1), 4) if step else math.inf
+    cuts = [0, *(np.flatnonzero(np.any(np.diff(found, axis=0) != 0, axis=1)) + 1).tolist(), n]
+    return [(a * total / n, b * total / n, (mm(int(found[a, 0])), mm(int(found[a, 1]))))
+            for a, b in zip(cuts, cuts[1:], strict=False) if found[a].any()]
+
+
+def _add_sides(board, runs: list[_Run], refs: set[str]) -> None:
+    """Cut each run where the ground copper beside it starts, ends or moves."""
+    for r in runs:
+        try:
+            r.sides = side_copper(board, r.layer_id, r.pts, r.cum, r.widths, refs - {r.net})
+        except Exception:  # noqa: BLE001 - odd copper must not stop a simulation
+            log.exception("copper beside %s failed", r.net)
+            continue
+        for a, b, _gaps in r.sides:
+            r.splits.update((a, b))
+
+
 def _add_gaps(board, g: NetGraph, runs: list[_Run], cap_esr_ohm: float,
               cap_esl_h: float) -> None:
     """Find each run's plane-gap crossings and cut the run there (see the
@@ -787,7 +871,7 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 cap_esl_h: float = 0.6e-9, track_origin: bool = False,
                 split_segments: frozenset[SegmentKey] = frozenset(),
                 split_all: bool = False, isolated: bool = False,
-                join_unrouted: bool = True) -> NetGraph:
+                join_unrouted: bool = True, sides: bool = False) -> NetGraph:
     """The graph of *nets* (their routed copper, pins and vias), with
     *stretches* (aggressor-victim coupled stretches between these nets)
     spliced in; with *bundle*, aggressors sharing the victim's stretch form
@@ -1106,6 +1190,8 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
         _add_pads(board, g, by_net_layer, node_at)
     if gaps:
         _add_gaps(board, g, runs, cap_esr_ohm, cap_esl_h)
+    if sides and _copper_index(board) is not None:
+        _add_sides(board, runs, _reference_nets(board, set(nets)))
 
     # Coupled sections, sliced along each victim run where any member run is
     # split or a stretch starts or ends: one aggressor beside the victim is a
@@ -1233,7 +1319,9 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                                         (0.0, 0.0, own, ""))
             g.lines.append(LinePiece(na, nb, r.net, r.layer_id, width, sb - sa,
                                      r.slice(sa, sb), pad, own, r.source_segments(sa, sb),
-                                     r.spans(sa, sb)))
+                                     r.spans(sa, sb),
+                                     None if pad else next(
+                                         (q[2] for q in r.sides if q[0] <= mid <= q[1]), None)))
 
     # --- unreached pins: join to the nearest node -------------------------------------
     for key, pin_lab in (g.pins.items() if join_unrouted else ()):

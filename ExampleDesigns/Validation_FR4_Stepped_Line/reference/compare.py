@@ -34,7 +34,15 @@ def _fysa():
     from fysa.board import load_board
     from fysa.sim.channel import export_sparams
     from fysa.sim.touchstone import read_touchstone
-    return load_board, export_sparams, read_touchstone
+    from fysa.viewer.copper import build_copper
+
+    def load(path):
+        # With its copper, as in the FYSA window and the command line: the
+        # ground beside the coplanar line is read from it.
+        board = load_board(path, use_cache=False)
+        board.attach_copper(build_copper(board).shapes)
+        return board
+    return load, export_sparams, read_touchstone
 
 
 def measured_lines() -> dict[str, np.ndarray]:
@@ -66,7 +74,7 @@ def line_constants(f: np.ndarray, s: np.ndarray, z_ref: float = 50.0):
 
 def fysa_line(board_path: Path, net: str, ports, f: np.ndarray):
     load_board, export_sparams, _ = _fysa()
-    board = load_board(board_path, use_cache=False)
+    board = load_board(board_path)
     return line_constants(f, export_sparams(board, [net], ports, None, freqs=f).s)
 
 
@@ -103,7 +111,7 @@ def curves() -> dict:
     """FYSA's and the measured curves, as arrays, for any other metric."""
     load_board, export_sparams, read_touchstone = _fysa()
     ref = read_touchstone(HERE / "stepped_dut.s2p")
-    stepped = load_board(ROOT / "FR4_Stepped.kicad_pcb", use_cache=False)
+    stepped = load_board(ROOT / "FR4_Stepped.kicad_pcb")
     sim = export_sparams(stepped, ["STEP_8MM_1MM"], [("P3", "1"), ("P4", "1")], None, freqs=ref.freqs_hz)
     m = measured_lines()
     f = m["freq_GHz"] * 1e9

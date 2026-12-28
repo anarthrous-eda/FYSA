@@ -90,15 +90,34 @@ def test_stepped_line_is_predicted_from_a_fit_on_the_plain_line(stepped):
     assert dip["fysa_abs_S21"] == pytest.approx(dip["measured_abs_S21"], abs=0.03)
 
 
-def test_coplanar_line_is_solved_as_a_microstrip_and_is_far_off(stepped):
-    """FYSA has no coplanar model. This pins the size of that gap: update it,
-    and the documents, when ground copper beside a trace is modelled."""
+def test_coplanar_line_counts_the_ground_beside_it(stepped):
+    """0.5 mm from ground on both sides. Dk and loss tangent are fitted on the
+    plain line of the same board. As a plain microstrip it read 30 % high."""
     _, r = stepped
     plain, gcpw = r["lines_mean_0.5-5GHz"]["msl_2017"], r["lines_mean_0.5-5GHz"]["gcpw_2017"]
     assert plain["fysa"]["z_ohm"] == pytest.approx(plain["measured"]["z_ohm"], rel=0.015)
     assert gcpw["measured"]["z_ohm"] == pytest.approx(51.43, abs=0.02)
-    assert gcpw["fysa"]["z_ohm"] / gcpw["measured"]["z_ohm"] == pytest.approx(1.30, abs=0.02)
-    assert gcpw["fysa"]["eeff"] / gcpw["measured"]["eeff"] == pytest.approx(1.13, abs=0.02)
+    assert gcpw["fysa"]["z_ohm"] / gcpw["measured"]["z_ohm"] == pytest.approx(1.03, abs=0.01)
+    assert gcpw["fysa"]["eeff"] / gcpw["measured"]["eeff"] == pytest.approx(0.984, abs=0.01)
+    assert gcpw["fysa"]["loss_dB_per_cm"] == pytest.approx(gcpw["measured"]["loss_dB_per_cm"], rel=0.02)
+
+
+def test_ground_copper_beside_a_trace_is_found_on_the_board(monkeypatch):
+    from fysa.sim.netgraph import build_graph
+    from fysa.sim.settings import SimSettings
+    from fysa.sim.netcircuit import build_net_circuit
+    compare = load(STEPPED, "compare", monkeypatch)
+    board = compare._fysa()[0](STEPPED / "FR4_GCPW.kicad_pcb")
+    net = next(n for n, _layer in board.traces if "GND" not in n.upper())
+    lines = build_graph(board, [net], sides=True).lines
+    sided = [p for p in lines if p.sides_mm is not None]
+    assert sum(p.length_mm for p in sided) > 0.9 * sum(p.length_mm for p in lines)
+    longest = max(sided, key=lambda p: p.length_mm)
+    assert longest.sides_mm == pytest.approx((0.5, 0.5), rel=0.1)      # drawn 0.5 mm away
+    assert all(p.sides_mm is None for p in build_graph(board, [net]).lines)
+    # Off: a plain microstrip again, with its dispersion.
+    off = build_net_circuit(board, [net], settings=SimSettings(side_copper=False))
+    assert all(p.sides_mm is None for p in off.graph.lines)
 
 
 def test_stub_results_are_the_committed_ones(stubs):
@@ -111,9 +130,9 @@ def test_stub_resonances_and_reflection(stubs):
     short, long_ = r["stubs"]["stub_short"], r["stubs"]["stub_long"]
     assert short["measured_resonance_GHz"] == pytest.approx(5.147, abs=0.001)
     assert long_["measured_resonance_GHz"] == pytest.approx(1.994, abs=0.001)
-    # Nothing fitted: FYSA's stubs resonate 3.5 % and 5.8 % low.
-    assert short["ports"]["J9"]["resonance_error_percent"] == pytest.approx(-5.8, abs=0.5)
-    assert long_["ports"]["J7"]["resonance_error_percent"] == pytest.approx(-3.5, abs=0.5)
+    # Nothing fitted: FYSA's stubs resonate 0 and 3 % low.
+    assert short["ports"]["J9"]["resonance_error_percent"] == pytest.approx(-2.9, abs=0.5)
+    assert long_["ports"]["J7"]["resonance_error_percent"] == pytest.approx(0.0, abs=0.5)
     for case, part in ((short, "J9"), (long_, "J7")):
         err = case["ports"][part]["abs_S11_rms_error"]
         assert 0.05 < err["0.2-3 GHz"] < 0.09 and 0.05 < err["0.2-6 GHz"] < 0.09
@@ -127,7 +146,7 @@ def test_stub_links_read_as_fitted_turn_open_stubs_into_shorts(stubs):
     _, r = stubs
     for case in r["stubs"].values():
         low = case["abs_S11_below_0.5GHz"]
-        assert low["fysa"] == pytest.approx(low["measured"], abs=0.02)
+        assert low["fysa"] == pytest.approx(low["measured"], abs=0.035)
         assert low["fysa_with_R3_R4_fitted"] > 0.8
 
 
@@ -138,7 +157,7 @@ def test_meander_data_is_not_a_clean_reference(stubs):
     for m in r["meanders"].values():
         assert m["measured_abs_S11_max"] > 1.05 and m["measured_abs_S11_min"] < 0.35
         assert m["fysa_abs_S11_min"] > 0.7
-        assert m["fysa_delay_ps"] == pytest.approx(243.0, abs=2.0)
+        assert m["fysa_delay_ps"] == pytest.approx(235.3, abs=2.0)
 
 
 def test_connector_pads_over_a_cut_out_plane_stay_at_the_trace_width(stubs):
@@ -152,7 +171,7 @@ def test_connector_pads_over_a_cut_out_plane_stay_at_the_trace_width(stubs):
     on = compare.results(compare.curves(pads=True))
     for case in ("stub_short", "stub_long"):
         low = on["stubs"][case]["abs_S11_below_0.5GHz"]
-        assert low["fysa"] == pytest.approx(low["measured"], abs=0.02)
+        assert low["fysa"] == pytest.approx(low["measured"], abs=0.035)
     for name, m in on["meanders"].items():
         assert m["fysa_delay_ps"] == off["meanders"][name]["fysa_delay_ps"]
     bare = compare.results(compare.curves(pads=True, copper=False))

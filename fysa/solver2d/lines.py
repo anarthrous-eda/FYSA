@@ -27,7 +27,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from fysa.solver2d.fem import Capacitance, CrossSection, Slab, solve_capacitance
+from fysa.solver2d.fem import Capacitance, CrossSection, recession_slope, solve_capacitance
 
 MU0 = 4e-7 * math.pi * 1.00000000055
 EPS0 = 8.8541878128e-12
@@ -44,6 +44,9 @@ class LineParams:
     L: np.ndarray
     G_per_omega: np.ndarray
     n_nodes: int
+    #: Skin-effect resistance over the surface resistance (1/m), smooth
+    #: copper, the planes included; None for copper of no thickness.
+    rac_per_rs: np.ndarray | None = None
 
     def z0(self, i: int = 0) -> float:
         """Impedance of line *i* with the others held at 0 V (alone when it
@@ -90,11 +93,16 @@ def solve_lines(xs: CrossSection, *, tol: float = 1e-3) -> LineParams:
     """Solve the section with its dielectrics (refining the mesh), then with
     air on the same mesh, and combine."""
     real = solve_capacitance(xs, tol=tol, keep_mesh=True)
-    air_xs = replace(xs, slabs=tuple(Slab(s.y0, s.y1, 1.0) for s in xs.slabs))
+    air_xs = replace(xs, slabs=tuple(replace(s, er=1.0, tand=0.0) for s in xs.slabs))
     air = solve_capacitance(air_xs, mesh=real.mesh)
     L = MU0 * EPS0 * np.linalg.inv(air.C)
+    # Wheeler's incremental inductance rule, R = (Rs / mu0) dL/dn, with every
+    # copper surface receding by n (lengths in mm here, so 1e3 per metre).
+    assert real.mesh is not None
+    dc = recession_slope(xs, *real.mesh)
+    rac = None if dc is None else -L @ dc @ L / (MU0 * EPS0) / MU0 * 1e3
     return LineParams(names=real.names, C=real.C, C0=air.C, L=L,
-                      G_per_omega=real.G_per_omega, n_nodes=real.n_nodes)
+                      G_per_omega=real.G_per_omega, n_nodes=real.n_nodes, rac_per_rs=rac)
 
 
 def capacitance_only(xs: CrossSection, *, tol: float = 1e-3) -> Capacitance:

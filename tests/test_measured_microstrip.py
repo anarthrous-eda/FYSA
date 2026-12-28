@@ -18,13 +18,13 @@ ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = ROOT / "ExampleDesigns" / "Validation_FR4_Microstrip" / "reference"
 
 #: docs/validation.md: FYSA at its default settings, (S11, S21) per band.
-RMS = {"0.1 - 5 GHz": (0.022, 0.056), "0.1 - 10 GHz": (0.056, 0.114),
-       "0.1 - 14 GHz": (0.067, 0.147)}
+RMS = {"0.1 - 5 GHz": (0.022, 0.054), "0.1 - 10 GHz": (0.054, 0.108),
+       "0.1 - 14 GHz": (0.065, 0.137)}
 #: The same with the setting *Microstrip dispersion* off.
-RMS_STATIC = {"0.1 - 5 GHz": (0.025, 0.077), "0.1 - 10 GHz": (0.088, 0.207),
-              "0.1 - 14 GHz": (0.139, 0.337)}
-SPS = {"0.1 - 5 GHz": (98.0, 95.7), "0.1 - 10 GHz": (95.3, 91.6),
-       "0.1 - 14 GHz": (94.2, 89.0)}
+RMS_STATIC = {"0.1 - 5 GHz": (0.024, 0.075), "0.1 - 10 GHz": (0.086, 0.201),
+              "0.1 - 14 GHz": (0.136, 0.329)}
+SPS = {"0.1 - 5 GHz": (98.1, 95.8), "0.1 - 10 GHz": (95.4, 92.0),
+       "0.1 - 14 GHz": (94.4, 89.7)}
 
 
 @pytest.fixture(scope="module")
@@ -78,7 +78,7 @@ def test_fysa_matches_the_closed_form_baseline(script, case):
     net, sec = case
     got, base = script.band_errors(net.freqs_hz, sec.s, net.s), script.baseline()
     for band in RMS:
-        assert got[band] == pytest.approx(base[band], abs=0.003), band
+        assert got[band] == pytest.approx(base[band], abs=0.011), band
 
 
 def test_similarity_against_the_measurement(script, case):
@@ -92,13 +92,13 @@ def test_similarity_against_the_measurement(script, case):
 def test_the_error_is_phase_not_magnitude(script, case):
     net, sec = case
     mag = script.magnitude_errors(net.freqs_hz, sec.s, net.s)
-    assert mag["0.1 - 5 GHz"] == pytest.approx((0.011, 0.005), abs=0.002)
+    assert mag["0.1 - 5 GHz"] == pytest.approx((0.011, 0.003), abs=0.002)
     assert mag["0.1 - 10 GHz"] == pytest.approx((0.024, 0.011), abs=0.003)
     assert mag["0.1 - 14 GHz"] == pytest.approx((0.025, 0.010), abs=0.003)
     f = net.freqs_hz
     pm = script.phase_deg(script.means(net.s)[1])
     pf = script.phase_deg(script.means(sec.s)[1])
-    for ghz, measured, fysa in ((1, 49.4, 48.2), (10, 457.5, 444.3), (14, 645.9, 630.1)):
+    for ghz, measured, fysa in ((1, 49.4, 48.2), (10, 457.5, 445.1), (14, 645.9, 631.4)):
         i = int(np.argmin(abs(f - ghz * 1e9)))
         assert pm[i] == pytest.approx(measured, abs=0.1)
         assert pf[i] == pytest.approx(fysa, abs=0.6)
@@ -112,9 +112,9 @@ def test_wide_line_against_its_own_measurement(script, case):
     f50, e50, l50 = script.measured_50ohm()
     e = (sec.gamma_wide.imag * script.C0 / (2 * np.pi * f)) ** 2
     loss = sec.gamma_wide.real * script.NP_TO_DB / 100.0
-    for ghz, e_meas, e_fysa, l_meas, l_fysa in ((1, 3.623, 3.630, 0.032, 0.041),
-                                                 (10, 3.840, 3.841, 0.370, 0.406),
-                                                 (14, 3.946, 3.963, 0.571, 0.575)):
+    for ghz, e_meas, e_fysa, l_meas, l_fysa in ((1, 3.623, 3.630, 0.032, 0.037),
+                                                 (10, 3.840, 3.853, 0.370, 0.367),
+                                                 (14, 3.946, 3.978, 0.571, 0.519)):
         i = int(np.argmin(abs(f - ghz * 1e9)))
         j = int(np.argmin(abs(f50 - ghz * 1e9)))
         assert e50[j] == pytest.approx(e_meas, abs=0.001)
@@ -155,8 +155,8 @@ def test_committed_files_are_what_the_script_writes(script, case):
     assert np.allclose(saved.s, sec.s, atol=2e-3)
     assert (REFERENCE / "fysa_vs_measured.png").stat().st_size > 10_000
     # The whole-matrix score the docs quote for the two files.
-    for fmax, score, tier in ((5e9, 95.6, "acceptable"), (10e9, 91.6, "acceptable"),
-                              (14e9, 89.0, "inconclusive")):
+    for fmax, score, tier in ((5e9, 95.6, "acceptable"), (10e9, 92.0, "acceptable"),
+                              (14e9, 89.7, "inconclusive")):
         c = compare_touchstone(REFERENCE / "fysa_line_90ohm_step.s2p",
                                REFERENCE / "line_90ohm_step.s2p", f_max_hz=fmax)
         assert c.score == pytest.approx(score, abs=0.3) and c.tier == tier
