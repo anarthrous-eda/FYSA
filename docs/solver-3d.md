@@ -58,10 +58,10 @@ including 12 mm of trace (4 cores):
 
 | Structure | Fast model S11 / S21 | 3D quick | 3D normal | 3D fine | Time, normal |
 |---|---|---|---|---|---|
-| Via, return vias beside it | 0.188 / 0.069 | 0.040 / 0.007 | 0.033 / 0.017 | 0.022 / 0.022 | 5 s |
-| Via without return vias | 0.304 / 0.136 | 0.031 / 0.009 | 0.029 / 0.011 | 0.018 / 0.016 | 6 s |
-| Via with a stub | 0.242 / 0.133 | 0.044 / 0.050 | 0.033 / 0.037 | 0.015 / 0.018 | 5 s |
-| 1 mm x 8 mm slot | 0.242 / 0.337 | 0.022 / 0.027 | 0.020 / 0.026 | 0.022 / 0.027 | 4 s |
+| Via, return vias beside it | 0.188 / 0.069 | 0.013 / 0.011 | 0.009 / 0.016 | 0.011 / 0.016 | 6 s |
+| Via without return vias | 0.304 / 0.136 | 0.011 / 0.006 | 0.007 / 0.013 | 0.008 / 0.011 | 7 s |
+| Via with a stub | 0.242 / 0.133 | 0.020 / 0.031 | 0.030 / 0.039 | 0.011 / 0.018 | 7 s |
+| 1 mm x 8 mm slot | 0.242 / 0.337 | 0.017 / 0.016 | 0.015 / 0.015 | 0.017 / 0.016 | 6 s |
 
 The reference runs use the **same solver** with an independently written
 geometry and mesh. The table therefore checks FYSA's cutting-out, meshing and
@@ -70,6 +70,12 @@ been compared with a measurement**: no open measured data for vias was found
 ([open measured data](open-measured-data.md)).
 
 ### Mesh
+
+The field at the edge of a thin sheet makes its copper act about a third of a
+cell larger than the cells it fills. Straight trace and slot edges have grid
+lines that allow for it (openEMS's "thirds rule"). Round pads and antipads
+can't, so their copper is drawn a third of a cell smaller. Results kept from
+before this was added stay in use until the place is solved again.
 
 *Check with a coarser mesh* solves twice and gives the largest RMS change of
 any S-parameter. Between Quick and Normal that was 0.05 for a via and 0.065 for

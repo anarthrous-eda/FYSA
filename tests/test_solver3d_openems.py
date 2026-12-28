@@ -27,7 +27,7 @@ def test_the_program_says_its_version():
 
 
 @pytest.mark.parametrize(("name", "s11", "s21"), [
-    ("via_through", 0.04, 0.05), ("via_stub", 0.08, 0.09), ("slot", 0.03, 0.04)])
+    ("via_through", 0.02, 0.025), ("via_stub", 0.04, 0.05), ("slot", 0.025, 0.025)])
 def test_board_to_result_to_circuit_matches_the_fine_runs(name, s11, s21, tmp_path):
     """RMS error of the whole link (12 mm of trace) to 20 GHz."""
     b = board(name, tmp_path)

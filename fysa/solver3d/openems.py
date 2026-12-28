@@ -21,7 +21,8 @@ from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
 import numpy as np
-from shapely.geometry import Polygon
+import shapely
+from shapely.geometry import Polygon, box
 from shapely.geometry.polygon import orient
 
 from fysa.solver3d.mesh import SQUARE, Grid
@@ -87,6 +88,22 @@ def port_probes(m: Model3D, g: Grid, p: Port) -> dict:
     return {"u": u, "i": [(u[0] + u[1]) / 2, (u[1] + u[2]) / 2]}
 
 
+def drawn_shape(shape, m: Model3D, g: Grid):
+    """A sheet's copper as it is drawn on the grid. The field at a sheet's
+    edge makes the copper act about a third of a cell larger than the cells
+    it fills. Trace and slot edges get grid lines that allow for it
+    (:mod:`fysa.solver3d.mesh`); round pads and openings can't, so their
+    copper is drawn a third of a cell smaller instead."""
+    d = g.fine_mm / 3
+    small = shape.buffer(-d)
+    x0, y0, x1, y1 = shape.bounds if not shape.is_empty else (0.0,) * 4
+    keep = [box(p - 1.01 * d, y0, p + 1.01 * d, y1) if a == 0 else
+            box(x0, p - 1.01 * d, x1, p + 1.01 * d) for a, p, _side in m.edges]
+    if not keep:
+        return small
+    return shapely.union_all([small, shapely.union_all(keep).intersection(shape)])
+
+
 def model_xml(m: Model3D, g: Grid, excite: int, *, end_db: float = 40.0,
               max_steps: int = 300_000) -> str:
     """openEMS's input for *m* driven at port number *excite*."""
@@ -109,7 +126,8 @@ def model_xml(m: Model3D, g: Grid, excite: int, *, end_db: float = 40.0,
     for sh in m.sheets:
         copper: list[str] = []
         holes: list[str] = []
-        polys = sorted(_polygons(sh.shape), key=lambda q: -Polygon(q.exterior).area)
+        polys = sorted(_polygons(drawn_shape(sh.shape, m, g)),
+                       key=lambda q: -Polygon(q.exterior).area)
         for q in polys:
             depth = sum(1 for o in polys if o is not q
                         and Polygon(o.exterior).area > Polygon(q.exterior).area

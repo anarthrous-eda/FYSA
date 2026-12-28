@@ -14,7 +14,7 @@ from fysa.solver3d.block import dc_s, s_function, y_function
 from fysa.solver3d.compare import compare_with_fast, fast_s, tdr_of, write_result
 from fysa.solver3d.extract import ModelError
 from fysa.solver3d.mesh import MeshSettings, build_grid
-from fysa.solver3d.openems import model_xml, ports_quiet
+from fysa.solver3d.openems import drawn_shape, model_xml, ports_quiet
 from fysa.solver3d.solve import Result3D, estimate_s, plan_runs
 from fysa.solver3d.store import (
     CURRENT,
@@ -95,6 +95,20 @@ def test_the_model_file_drives_one_port_and_probes_all(via):
         assert any(n.startswith(f"i{k}_") for n in names)
     assert len(list(root.iter("Excitation"))) >= 1
     assert "PML_8" in ET.tostring(root, encoding="unicode")
+
+
+def test_round_copper_is_drawn_a_third_of_a_cell_small_but_trace_edges_are_not(via):
+    import shapely
+    _b, _t, m = via
+    g = build_grid(m)
+    d = g.fine_mm / 3
+    pad = shapely.Point(0, 0).buffer(0.3)
+    m = replace(m, edges=((1, 0.1, 1), (1, -0.1, -1)))
+    trace = shapely.box(-2.0, -0.1, 0.0, 0.1)
+    drawn = drawn_shape(shapely.union_all([pad, trace]), m, g)
+    assert drawn.bounds[3] == pytest.approx(0.3 - d, abs=2e-3)       # the round pad's edge
+    cut = drawn.intersection(shapely.LineString([(-1.0, -1.0), (-1.0, 1.0)]))
+    assert cut.length == pytest.approx(0.2, abs=1e-6)                # the trace keeps its width
 
 
 def test_the_estimate_grows_with_the_mesh_and_ports_share_the_cores(via):
