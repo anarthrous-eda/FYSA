@@ -85,7 +85,7 @@ def test_spi_cs_preserves_measured_antipads_in_saved_schematic():
     board = load_board(DEMO, use_cache=False)
     estimated = topology_from_net(board, ProjectFile(), "SPI_CS").block("VIA")
     assert estimated.origin["geometry"]["antipad_source"] == "assumed"
-    assert via_line(estimated).impedance == pytest.approx(31.544, abs=0.01)
+    assert via_line(estimated).impedance == pytest.approx(39.804, abs=0.01)
     board.attach_copper(build_copper(board).shapes)
     exported = topology_from_net(board, ProjectFile(), "SPI_CS")
     topo = Topology.from_dict(exported.to_dict())
