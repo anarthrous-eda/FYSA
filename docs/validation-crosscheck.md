@@ -28,7 +28,8 @@ points to. Nothing here is a measurement of a real board.
 Two of these have had a model added since this cross-check was made, and the
 numbers on this page are without them (`scripts/crosscheck_3d.py` turns both
 off, and the surface-pad model too, since the structures have no pad at
-their ports):
+their ports, and microstrip dispersion, since the results are normalised to
+the trace's low-frequency impedance):
 
 - Row 1, the slot and the split: *Model plane gaps* (on by default) now puts
   the opening's impedance in series. How it does against the same openEMS
@@ -80,7 +81,8 @@ All FR-4 style, lengths in mm, reference planes 35 um copper, conductivity
 
 FYSA's numbers are what its simulations use: `fysa.solver2d.board_xsec` for
 Z0, effective Dk, L and C at the default tolerance, and
-`fysa.sim.netcircuit._loss_fns` for R(f), the internal inductance and G(f),
+`fysa.sim.netcircuit.line_fns` for R(f), the internal inductance, G(f) and
+dispersion,
 with the roughness setting at 0. Roughness is not compared: FYSA uses
 Hammerstad's factor and js-2d-fields a gradient model, so a difference there
 would be a difference of chosen model, not of solver.
@@ -152,20 +154,20 @@ would be a difference of chosen model, not of solver.
 |---|---|---|---|---|---|---|---|---|---|
 | ms_thin | 0.1 | 9.38 | 8.75 | +7.2 % | 1.14 | 1.04 | +9.4 % | 1.05 | +8.5 % |
 | ms_thin | 1 | 28.07 | 27.48 | +2.2 % | 5.66 | 5.21 | +8.5 % | 5.21 | +8.6 % |
-| ms_thin | 5 | 62.44 | 61.31 | +1.9 % | 21.59 | 19.55 | +10.4 % | 19.49 | +10.7 % |
-| ms_thin | 10 | 88.25 | 86.82 | +1.6 % | 40.01 | 36.12 | +10.8 % | 35.90 | +11.5 % |
+| ms_thin | 5 | 62.44 | 61.31 | +1.9 % | 21.60 | 19.55 | +10.5 % | 19.49 | +10.8 % |
+| ms_thin | 10 | 88.25 | 86.82 | +1.6 % | 40.09 | 36.12 | +11.0 % | 35.90 | +11.7 % |
 | ms_thick | 0.1 | 13.81 | 13.54 | +2.0 % | 1.42 | 1.34 | +6.2 % | 1.34 | +6.2 % |
 | ms_thick | 1 | 42.56 | 41.87 | +1.6 % | 6.55 | 6.01 | +9.0 % | 5.97 | +9.8 % |
-| ms_thick | 5 | 94.93 | 93.41 | +1.6 % | 23.34 | 20.81 | +12.1 % | 20.70 | +12.8 % |
-| ms_thick | 10 | 134.21 | 132.19 | +1.5 % | 42.22 | 37.29 | +13.2 % | 37.06 | +13.9 % |
+| ms_thick | 5 | 94.93 | 93.41 | +1.6 % | 23.35 | 20.81 | +12.2 % | 20.70 | +12.8 % |
+| ms_thick | 10 | 134.21 | 132.19 | +1.5 % | 42.26 | 37.29 | +13.3 % | 37.06 | +14.0 % |
 | ms_wide | 0.1 | 1.99 | 1.93 | +3.1 % | 0.50 | 0.46 | +8.8 % | 0.46 | +9.2 % |
-| ms_wide | 1 | 6.23 | 6.11 | +2.0 % | 3.85 | 3.49 | +10.4 % | 3.47 | +10.7 % |
-| ms_wide | 5 | 13.91 | 13.78 | +0.9 % | 17.83 | 16.40 | +8.7 % | 15.99 | +11.5 % |
-| ms_wide | 10 | 19.67 | 19.93 | -1.3 % | 34.99 | 33.45 | +4.6 % | 31.31 | +11.7 % |
+| ms_wide | 1 | 6.23 | 6.11 | +2.0 % | 3.85 | 3.49 | +10.4 % | 3.47 | +10.8 % |
+| ms_wide | 5 | 13.91 | 13.78 | +0.9 % | 17.97 | 16.40 | +9.5 % | 15.99 | +12.4 % |
+| ms_wide | 10 | 19.67 | 19.93 | -1.3 % | 35.64 | 33.45 | +6.5 % | 31.31 | +13.8 % |
 | ms_mask | 0.1 | 13.81 | 13.53 | +2.1 % | 1.54 | 1.49 | +3.0 % | 1.49 | +3.3 % |
 | ms_mask | 1 | 42.56 | 41.84 | +1.7 % | 7.09 | 6.94 | +2.2 % | 6.92 | +2.5 % |
-| ms_mask | 5 | 94.93 | 93.36 | +1.7 % | 25.25 | 24.71 | +2.2 % | 24.65 | +2.4 % |
-| ms_mask | 10 | 134.21 | 132.10 | +1.6 % | 45.67 | 44.75 | +2.1 % | 44.59 | +2.4 % |
+| ms_mask | 5 | 94.93 | 93.36 | +1.7 % | 25.25 | 24.71 | +2.2 % | 24.65 | +2.5 % |
+| ms_mask | 10 | 134.21 | 132.10 | +1.6 % | 45.69 | 44.75 | +2.1 % | 44.59 | +2.5 % |
 | sl_centred | 0.1 | 14.82 | 13.65 | +8.6 % | 1.60 | 1.50 | +6.7 % | 1.47 | +8.9 % |
 | sl_centred | 1 | 42.77 | 41.82 | +2.3 % | 7.29 | 7.21 | +1.1 % | 7.01 | +3.9 % |
 | sl_centred | 5 | 94.78 | 92.89 | +2.0 % | 26.64 | 26.48 | +0.6 % | 26.00 | +2.5 % |
@@ -189,18 +191,18 @@ would be a difference of chosen model, not of solver.
   two-ply stripline, and never low.** Almost all of that is G (next table).
 - ms_wide at 5 and 10 GHz: the full-wave reference shows dispersion on the
   0.8 mm substrate (its L and C are 3 % and 1 % above the quasi-static ones
-  at 10 GHz). FYSA is
-  quasi-static, as validation.md says, so that column moves away from the
-  quasi-static one there.
+  at 10 GHz). FYSA's simulations have a model of it since (*Microstrip
+  dispersion*, see [validation.md](validation.md)) and the figures here are
+  with it: L and C are within 0.6 % of the full-wave ones at 10 GHz.
 
 ### Dielectric conductance, two ways
 
 | Case | G used by FYSA's simulations (mS/m) | G from FYSA's field solver | js-2d-fields QS | simulations vs QS | field solver vs QS |
 |---|---|---|---|---|---|
-| ms_thin | 14.807 | 12.991 | 12.984 | +14.0 % | +0.1 % |
+| ms_thin | 14.808 | 12.991 | 12.984 | +14.1 % | +0.1 % |
 | ms_thick | 13.355 | 11.285 | 11.279 | +18.4 % | +0.0 % |
-| ms_wide | 15.262 | 13.576 | 13.568 | +12.5 % | +0.1 % |
-| ms_mask | 15.626 | 15.220 | 15.208 | +2.7 % | +0.1 % |
+| ms_wide | 15.278 | 13.576 | 13.568 | +12.6 % | +0.1 % |
+| ms_mask | 15.626 | 15.220 | 15.208 | +2.8 % | +0.1 % |
 | sl_centred | 16.437 | 16.437 | 16.422 | +0.1 % | +0.1 % |
 | sl_offset | 18.965 | 16.327 | 16.309 | +16.3 % | +0.1 % |
 

@@ -372,10 +372,10 @@ def add_pair(board: Board, project, base: NetBase) -> NetBase:
 def loss_db_per_mm(board: Board, z: TraceImpedance, settings: SimSettings,
                    freqs: Sequence[float] = LOSS_HZ) -> np.ndarray:
     """Matched-line loss with the simulations' own loss model."""
-    from fysa.sim.netcircuit import _loss_fns
+    from fysa.sim.netcircuit import line_fns
     f = np.asarray(freqs, float)
     c, l = z.c_pf_per_mm * 1e-9, z.l_nh_per_mm * 1e-6
-    r_fn, g_fn = _loss_fns(board.stackup, z.layer_id, z.width_mm, c, z.eps_eff, settings)
+    r_fn, g_fn = line_fns(board.stackup, z.layer_id, z.width_mm, l, c, z.eps_eff, settings)
     jw = 2j * np.pi * f
     return NP_TO_DB * np.abs(np.sqrt((r_fn(f) + jw * l) * (g_fn(f) + jw * c)).real) * 1e-3
 

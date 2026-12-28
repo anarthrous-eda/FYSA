@@ -40,8 +40,8 @@ ASSUMPTIONS = [
     "sheets. A trace over a split or void is not detected yet.",
     "Impedance is from a quasi-static 2D field solve (within 0.3 % of exact results for "
     "thin strips and stripline, within 1 % of Wheeler's formula for thick microstrip; see "
-    "docs/validation.md). Conductor loss, roughness and Dk dispersion are not in the "
-    "impedance.",
+    "docs/validation.md). Conductor loss, roughness and the change with frequency "
+    "are not in the impedance; the simulations add them.",
     "A net fails its impedance target per row here; FYSA's Impedance tab also counts a "
     "net as off target only when more than 5 % of its length is outside.",
     "Soldermask is modelled as conformal; an inner trace sits in the resin of the ply "

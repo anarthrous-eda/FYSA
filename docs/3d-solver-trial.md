@@ -181,8 +181,9 @@ Reading it:
   The impedance at low frequency is within 0.2 % of FYSA's 2D solve and
   the delay within 0.3 % at every mesh, and the line's own reflection is
   below -47 dB to 20 GHz. The impedance openEMS reports rises by about
-  0.8 ohm from 2 to 21 GHz and its effective Dk by 1.3 %; a quasi-static solve
-  has no dispersion, so that part cannot be checked against FYSA.
+  0.8 ohm from 2 to 21 GHz and its effective Dk by 1.3 %. FYSA's dispersion
+  model, added since, gives the same rise in effective Dk to 0.5 %
+  (`tests/test_dispersion.py`).
 - **Mesh convergence** on the via, the stub and the slot: three meshes
   (67, 50 and 33 um). The figures are in the cross-check; the via's delay
   moved by 3 % and the stub's null by 3 % between the

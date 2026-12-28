@@ -8,9 +8,11 @@ user typed, a cross-section, RLGC values or a Touchstone file.
 * **stackup** - a microstrip or stripline cross-section solved by FYSA's 2D
   field solver (:mod:`fysa.solver2d`); skin-effect and rough-copper
   resistance and wideband dielectric loss as on the board
-  (:mod:`fysa.sim.loss`).
+  (:mod:`fysa.sim.loss`), and for a single microstrip its dispersion
+  (:mod:`fysa.sim.dispersion`).
 * **rlgc** - L, C (and mutual terms for a pair), DC and skin resistance, a
-  loss tangent: the W-element form.
+  loss tangent: the W-element form. A single line can have microstrip
+  dispersion on top, which a line sent from an outer layer of a board has.
 * **touchstone** - an S-parameter file, with its ports mapped to the
   line's ends.
 
@@ -28,6 +30,7 @@ import numpy as np
 from fysa.sim import loss as lossmod
 from fysa.sim import netparams
 from fysa.sim.circuit import FreqFn
+from fysa.sim.dispersion import Microstrip
 from fysa.sim.netgraph import barrel_z0
 from fysa.sim.touchstone import Network, read_touchstone
 from fysa.solver2d.fem import CrossSection
@@ -57,6 +60,10 @@ class LineModel:
     delay_s: float = 0.0
     impedance: float = 0.0          # Z0, or Zdiff for a pair
     section: LineParams | None = None  # cached field solution for stackup lines
+    #: The outer-layer trace whose dispersion the line has (the netlist adds
+    #: it to ``r_fn`` and ``g_fn``). On coupled microstrips, which are solved
+    #: without it, the first line on its own: for a note.
+    microstrip: Microstrip | None = None
 
 
 def _ds_g(C: np.ndarray, dk: float, df: float, f_ref: float):
@@ -79,6 +86,11 @@ def _skin_r(r_dc: np.ndarray, r_ac_at: np.ndarray, f_ref: float):
         rac = r_ac_at[None] * np.sqrt(fr / f_ref)[:, None, None]
         return np.sqrt(r_dc[None] ** 2 + rac ** 2) + 1j * rac
     return r
+
+
+def _microstrip(b: Block, eps_eff: float) -> Microstrip:
+    return Microstrip(float(b.p("width_mm")) * 1e-3, float(b.p("height_mm")) * 1e-3,
+                      float(b.p("er")), eps_eff)
 
 
 def simple_line(b: Block) -> LineModel:
@@ -150,6 +162,9 @@ def stackup_line(b: Block) -> LineModel:
         z = np.stack([by_width[w] for w in widths], axis=-1)
         return z[:, :, None] * np.eye(n)[None]
     g_fn = _ds_g(C, eps_eff, max(tan_eff, 0.0), 1e9) if tan_eff > 0 else None
+    ms = None
+    if not xs.ground_top and (n > 1 or b.p("dispersion")):
+        ms = _microstrip(b, eps_eff)
     delay = length * math.sqrt(L[0, 0] * C[0, 0])
     imp = lp.zdiff() if b.is_diff else lp.z0()
     if b.type == "coupled":
@@ -160,7 +175,7 @@ def stackup_line(b: Block) -> LineModel:
         summary = f"{'Zdiff' if b.is_diff else 'Z0'} {imp:.1f} ohm, eps_eff {eps_eff:.2f}"
     summary += f", {delay * 1e12:.0f} ps"
     return LineModel(n, length, L, C, r_fn, g_fn, summary=summary, delay_s=delay,
-                     impedance=imp, section=lp)
+                     impedance=imp, section=lp, microstrip=ms)
 
 
 def rlgc_line(b: Block) -> LineModel:
@@ -180,6 +195,9 @@ def rlgc_line(b: Block) -> LineModel:
         def g_fn(f: np.ndarray, C=C, tand=tand) -> np.ndarray:
             w = 2 * np.pi * np.maximum(np.asarray(f, float), 1.0)
             return (w * tand)[:, None, None] * C[None]
+    ms = None
+    if not b.is_diff and b.p("rlgc_dispersion"):
+        ms = _microstrip(b, float(L[0, 0] * C[0, 0]) * C_LIGHT ** 2)
     length = b.si("length_mm")
     v = 1.0 / math.sqrt(L[0, 0] * C[0, 0])
     if b.is_diff:
@@ -191,7 +209,7 @@ def rlgc_line(b: Block) -> LineModel:
     delay = length / v
     summary += f", {delay * 1e12:.0f} ps"
     return LineModel(n, length, L, C, r_fn, g_fn, summary=summary, delay_s=delay,
-                     impedance=imp)
+                     impedance=imp, microstrip=ms)
 
 
 def parse_ports(text: str, n: int) -> tuple[int, ...]:

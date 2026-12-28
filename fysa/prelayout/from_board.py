@@ -51,7 +51,13 @@ import numpy as np
 from fysa.prelayout.topology import Block, Topology, auto_layout
 from fysa.sim.circuit import coupled_lc, coupled_lc_n
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet, part_kind
-from fysa.sim.netcircuit import _far_plane_m, _layer_loss_params, _pin_for_net, active_pins
+from fysa.sim.netcircuit import (
+    _far_plane_m,
+    _layer_loss_params,
+    _pin_for_net,
+    active_pins,
+    microstrip_of,
+)
 from fysa.sim.netgraph import (
     BarrelPiece,
     BundlePiece,
@@ -209,6 +215,12 @@ class _Builder:
         name = self.layer_name(p.layer_id)
         params = self.rlgc_params(p.layer_id, p.width_mm)
         params["length_mm"] = round(p.length_mm, 4)
+        params["dispersion"] = self.s.dispersion
+        ee = trace_impedance(self.board.stackup, p.layer_id, p.width_mm).eps_eff
+        m = microstrip_of(self.board.stackup, p.layer_id, p.width_mm, ee)
+        if m is not None and self.s.dispersion:
+            params.update(rlgc_dispersion=True, width_mm=p.width_mm,
+                          height_mm=round(m.height_m * 1e3, 9), er=round(m.dk, 9))
         label = f"T_{name}"
         if p.pad:
             label = f"PAD_{p.pad}" + ("_STUB" if pad_stub else "")

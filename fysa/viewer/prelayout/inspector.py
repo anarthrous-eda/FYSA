@@ -59,7 +59,7 @@ _FILE_FILTERS = {
 }
 
 #: Parameters whose change shows or hides others: rebuild the form.
-_STRUCTURAL = {"diff", "source", "definition", "mode", "structure", "package", "odt",
+_STRUCTURAL = {"diff", "rlgc_dispersion", "source", "definition", "mode", "structure", "package", "odt",
                "per_line", "n_lines"}
 
 

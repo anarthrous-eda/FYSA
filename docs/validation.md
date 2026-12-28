@@ -7,7 +7,7 @@ in its section, and update this file when a solver changes.
 The references are exact results and published formulas, and measurements
 of three boards published by other people: a microstrip on FR-4 measured to
 14 GHz (see *Measured microstrip* below, where FYSA is within the stated
-bands to 5 GHz and falls short above), and a stepped line and a board of
+bands to 10 GHz and inconclusive to 14 GHz), and a stepped line and a board of
 open stubs (see *Comparison with measured hardware (open data)* below).
 Those are the only comparisons with hardware, and all are single-ended
 microstrip. FYSA has not been compared with a commercial solver.
@@ -149,8 +149,10 @@ whose Dk is taken as exact.
   loss) is included, from each slab's loss tangent.
 - **Frequency dependence** of Dk and Df, and copper roughness.
 - **Non-TEM behaviour.** The quasi-static (quasi-TEM) model holds while the
-  cross-section is small against a wavelength; microstrip dispersion at high
-  frequency is not modelled.
+  cross-section is small against a wavelength, so the solver gives a
+  microstrip's low-frequency values. The simulations add the rise with
+  frequency for a single trace: see [Microstrip
+  dispersion](#microstrip-dispersion-fysasimdispersionpy).
 - **Dielectric shape.** Dielectrics are horizontal slabs. Soldermask is
   modelled as conformal (mask Dk beside the trace, mask thickness over it);
   an inner trace sits in the resin of the ply above it. See
@@ -422,14 +424,16 @@ S21 the mean of S21 and S12, as the baseline takes them):
 | Model | S11, 0.1 - 5 GHz | S21, 0.1 - 5 GHz | S11, 0.1 - 10 GHz | S21, 0.1 - 10 GHz | S11, 0.1 - 14 GHz | S21, 0.1 - 14 GHz |
 |---|---|---|---|---|---|---|
 | Closed-form baseline (with dispersion) | 0.022 | 0.058 | 0.056 | 0.114 | 0.067 | 0.147 |
-| **FYSA, default settings** | 0.025 | 0.077 | 0.088 | 0.207 | 0.139 | 0.337 |
-| FYSA, smooth copper | 0.025 | 0.078 | 0.089 | 0.208 | 0.140 | 0.339 |
-| FYSA, lossless | 0.026 | 0.065 | 0.078 | 0.169 | 0.123 | 0.280 |
-| FYSA, real reference impedance (47.61 Ω) | 0.030 | 0.076 | 0.093 | 0.205 | 0.144 | 0.335 |
+| **FYSA, default settings** | 0.022 | 0.056 | 0.056 | 0.114 | 0.067 | 0.147 |
+| FYSA, smooth copper | 0.022 | 0.057 | 0.056 | 0.116 | 0.068 | 0.149 |
+| FYSA, lossless | 0.027 | 0.045 | 0.057 | 0.080 | 0.069 | 0.095 |
+| FYSA, dispersion off | 0.025 | 0.077 | 0.088 | 0.207 | 0.139 | 0.337 |
+| FYSA, real reference impedance (47.61 Ω) | 0.027 | 0.055 | 0.063 | 0.111 | 0.082 | 0.144 |
 
-**FYSA does not beat the baseline in any band.** To 5 GHz it is close
-(S11 0.025 against 0.022); to 14 GHz its S21 error is 2.3 times the
-baseline's.
+**FYSA and the baseline score the same**, within 0.002 in every band. Both
+have Kirschning and Jansen's dispersion, so this says FYSA's field solver and
+losses do as well as the closed forms here, not that either is right. The row
+with dispersion off is what FYSA gave before it had the model.
 
 Similarity of the same curves (f_norm 1 GHz, 50 MHz steps, both directions),
 and of the whole 2 × 2 matrix (worst element), which is what the command
@@ -437,60 +441,58 @@ line gives for `fysa_line_90ohm_step.s2p` against `line_90ohm_step.s2p`:
 
 | Band | S11 | S21 | Whole matrix | Verdict |
 |---|---|---|---|---|
-| 0.1 - 5 GHz | 97.8 | 94.5 | 94.4 | pass (acceptable) |
-| 0.1 - 10 GHz | 93.3 | 85.8 | 85.8 | inconclusive |
-| 0.1 - 14 GHz | 89.2 | 76.9 | 76.8 | fail (bad) |
+| 0.1 - 5 GHz | 98.0 | 95.7 | 95.6 | pass (acceptable) |
+| 0.1 - 10 GHz | 95.3 | 91.6 | 91.6 | pass (acceptable) |
+| 0.1 - 14 GHz | 94.2 | 89.0 | 89.0 | inconclusive |
 
 ![FYSA and the measurement](../ExampleDesigns/Validation_FR4_Microstrip/reference/fysa_vs_measured.png)
 
-### Why FYSA falls short
+### Where the rest of the error is
 
 The error is in phase, not magnitude. The RMS difference of the magnitudes
-alone is 0.010 (S11) and 0.005 (S21) to 5 GHz, 0.042 and 0.016 to 10 GHz,
-0.078 and 0.023 to 14 GHz. FYSA's section is electrically too short, and
-more so as frequency rises:
+alone is 0.011 (S11) and 0.005 (S21) to 5 GHz, 0.024 and 0.011 to 10 GHz,
+0.025 and 0.010 to 14 GHz. FYSA's section is electrically too short, by much
+the same share at every frequency:
 
 | Frequency | Phase lag of S21, measured | FYSA | FYSA short by |
 |---|---|---|---|
-| 1 GHz | 49.4° | 48.1° | 1.3° (2.6 %) |
-| 2 GHz | 90.3° | 87.2° | 3.1° (3.4 %) |
-| 5 GHz | 229.0° | 219.5° | 9.4° (4.1 %) |
-| 10 GHz | 457.5° | 431.2° | 26.2° (5.7 %) |
-| 14 GHz | 645.9° | 601.9° | 44.0° (6.8 %) |
+| 1 GHz | 49.4° | 48.2° | 1.2° (2.5 %) |
+| 2 GHz | 90.3° | 87.5° | 2.8° (3.1 %) |
+| 5 GHz | 229.0° | 222.5° | 6.5° (2.8 %) |
+| 10 GHz | 457.5° | 444.3° | 13.2° (2.9 %) |
+| 14 GHz | 645.9° | 630.1° | 15.8° (2.4 %) |
 
-1. **No microstrip dispersion.** The field solver is quasi-static: its
-   effective Dk is the low-frequency one. On the 2.941 mm line itself the
-   measured effective Dk rises with frequency while FYSA's falls (the
-   wideband dielectric model lowers Dk with frequency, which is right for
-   the material and all FYSA has):
+1. **Dispersion was most of it.** On the 2.941 mm line itself the measured
+   effective Dk rises with frequency, and FYSA's now does too. With
+   dispersion off it falls, because the wideband dielectric lowers Dk:
 
-   | Frequency | Effective Dk, measured | FYSA | Loss, measured (dB/cm) | FYSA |
-   |---|---|---|---|---|
-   | 1 GHz | 3.623 | 3.611 | 0.032 | 0.041 |
-   | 2 GHz | 3.625 | 3.576 | 0.064 | 0.080 |
-   | 5 GHz | 3.689 | 3.530 | 0.174 | 0.197 |
-   | 10 GHz | 3.840 | 3.495 | 0.370 | 0.389 |
-   | 14 GHz | 3.946 | 3.478 | 0.571 | 0.542 |
+   | Frequency | Effective Dk, measured | FYSA | FYSA, dispersion off | Loss, measured (dB/cm) | FYSA |
+   |---|---|---|---|---|---|
+   | 1 GHz | 3.623 | 3.630 | 3.611 | 0.032 | 0.041 |
+   | 2 GHz | 3.625 | 3.623 | 3.576 | 0.064 | 0.080 |
+   | 5 GHz | 3.689 | 3.682 | 3.530 | 0.174 | 0.201 |
+   | 10 GHz | 3.840 | 3.841 | 3.495 | 0.370 | 0.406 |
+   | 14 GHz | 3.946 | 3.963 | 3.478 | 0.571 | 0.575 |
 
-   This accounts for the whole gap to the baseline. The baseline's model
-   recomputed with its dispersion switched off (`--closed-form`, needs
-   scikit-rf: `uv run --with scikit-rf python
-   scripts/validate_measured_microstrip.py --closed-form`) gives 0.026 /
-   0.089 / 0.140 on S11 and 0.079 / 0.207 / 0.336 on S21: FYSA's figures
-   with smooth copper to within 0.004. With dispersion on, the same
-   recomputation gives the baseline (0.022 / 0.056 / 0.067 and 0.057 /
-   0.114 / 0.146), which also confirms the error definition used here is
-   the baseline's. The lossless row is better than the default one for the
-   same reason: without the wideband dielectric, Dk does not fall.
+   The baseline's model recomputed (`--closed-form`, needs scikit-rf: `uv run
+   --with scikit-rf python scripts/validate_measured_microstrip.py
+   --closed-form`) gives 0.022 / 0.056 / 0.067 on S11 and 0.057 / 0.114 /
+   0.146 on S21, which confirms the error definition used here is the
+   baseline's. With its dispersion switched off it gives 0.026 / 0.089 /
+   0.140 and 0.079 / 0.207 / 0.336: FYSA's own figures with dispersion off,
+   to within 0.004. The lossless row is better than the default one because
+   without the wideband dielectric Dk does not fall, which offsets part of
+   item 2.
 2. **A delay neither model explains.** At 1 GHz, where dispersion is
-   negligible, the measured section is already 2.6 % longer electrically
-   than FYSA's. The baseline's error is mostly phase too (13° in 457° at
+   negligible, the measured section is already 2.5 % longer electrically
+   than FYSA's, and the gap stays near that to 14 GHz. Dispersion does not
+   remove it and was not adjusted to. The baseline's error is mostly phase too (13° in 457° at
    10 GHz, from the example's README). The two width steps, which FYSA does not
    model, and the section being on a different board from the lines Dk was
    fitted on are both candidates. Neither is proven.
 3. **Loss is overstated at low frequency**: by about a quarter at 1 GHz on
-   the 2.941 mm line and 5 % at 10 GHz, and understated by 5 % at 14 GHz
-   (the table above). It matters little here (magnitude
+   the 2.941 mm line and 10 % at 10 GHz, and right to 1 % at 14 GHz (the
+   table above). It matters little here (magnitude
    errors are small) but two causes are known. FYSA applies the substrate's
    loss tangent to the line's whole capacitance, including the part of the
    field in air; for a microstrip the factor should be εr (εeff - 1) /
@@ -506,15 +508,67 @@ more so as frequency rises:
   a measurement.
 - Dk and Df are fitted (on other lines, with another model), so absolute
   delay and loss are not predicted from a datasheet here. The fit model has
-  dispersion and FYSA has not, so the fitted Dk is not the one FYSA would
-  fit for itself; it was not refitted, to keep the test independent.
+  the same dispersion formula, so FYSA's match on the 2.941 mm line above is
+  partly circular. The narrow section is the test, and Dk was not refitted.
 - Geometry is from the CAD files; the boards were not cross-sectioned.
 - The measurement's own uncertainty is not established. The spread between
   calibration variants (`reference.json`) is up to 0.033 in S to 5 GHz and
   0.085 to 14 GHz (largest values, not RMS), so differences of a few
   hundredths are not resolved by this data.
-- The width steps and microstrip dispersion are not modelled (above).
+- The width steps are not modelled (above).
 - Above 14 GHz the data's author calls the data unreliable.
+
+## Microstrip dispersion (`fysa/sim/dispersion.py`)
+
+A microstrip's field is partly in the board and partly in air. As frequency
+rises more of it moves into the board, so the line slows down and its
+impedance changes. The field solver gives the low-frequency values; the
+simulations put Kirschning and Jansen's ratios on them (effective Dk:
+Electronics Letters 18(6), 1982; power-current impedance: Jansen and
+Kirschning, AEÜ 37, 1983). The papers are not free to read. The coefficients
+and ranges are from the [Qucs technical
+papers](https://qucs.sourceforge.net/tech/node75.html) and agree term by term
+with the sources of Qucs and scikit-rf.
+
+On by default (Simulation > Settings, *Microstrip dispersion*). It starts at
+DC and grows smoothly; there is no switch-over frequency. The effective Dk at
+10 GHz rises by about 10 % for 2.9 mm over 1.55 mm, and by under 0.5 % for
+0.15 mm over 0.1 mm.
+
+| Check (`tests/test_dispersion.py`) | Reference | FYSA |
+|---|---|---|
+| L and C at 10 GHz, 1.5 mm on 0.8 mm, Dk 4.4, js-2d-fields full-wave | 311.5 nH/m, 119.06 pF/m | 310.1 and 119.08 (without dispersion 3.4 % and 1.0 % low) |
+| Rise in effective Dk from 2 GHz, 0.4 mm on 0.2 mm, openEMS finest mesh | +0.48 % at 10 GHz, +1.57 % at 20, +2.98 % at 30 | +0.55 %, +1.49 %, +2.56 % |
+| Measured microstrip to 14 GHz | above | error down in every band |
+
+- **Not counted twice.** The wideband dielectric makes the material's Dk
+  fall with frequency. That is a different effect: it scales the board's Dk
+  and the line's effective Dk alike, and the ratio here multiplies it. On the
+  measured 2.941 mm line the two together follow the measured effective Dk
+  within 0.5 % from 1 to 14 GHz.
+- **Causality.** The formula is not exactly causal. For a step into 100 mm of
+  line (20 to 500 ps edges, 0.1 and 1.55 mm boards), what arrives before
+  light in air could is at most 0.15 % of the step.
+- **Range.** Published for w/h 0.1 to 100, Dk 1 to 20 and a height up to 0.13
+  of the wavelength in air (25 GHz on a 1.55 mm board; 390 GHz on 0.1 mm). The
+  impedance formula covers w/h to 10, Dk to 18 and 0.1 of a wavelength. Beyond,
+  w/h and Dk are held at the limit, the impedance ratio is held, and the
+  effective Dk runs on towards the board's Dk. The result's notes say so where
+  it matters.
+
+**What it leaves out**
+
+- **Coupled traces**, pairs included, are solved without it. A result's notes
+  say so where a single trace there would change by more than 1 % at the
+  signal's fastest edge.
+- **Ground copper beside a trace.** FYSA solves a coplanar line as plain
+  microstrip, and so gives it a microstrip's dispersion, which is likely too
+  much.
+- **Soldermask** counts only through the low-frequency effective Dk, and
+  several plies through their combined Dk. The stored full-wave masked trace is
+  too thin to show dispersion, so the masked case is unchecked where it matters.
+- **Stripline** gets none. Between unlike plies it has a little.
+- The Impedance tab and the 2D solver show low-frequency values.
 
 ## Statistical eye, jitter and DFE (`fysa/sim/stateye.py`, `jitter.py`, `dfe.py`)
 
@@ -2039,9 +2093,9 @@ new folders); pinned in `tests/test_validation_open_data.py`.
 | Example folder | Data | What is compared | Result |
 |---|---|---|---|
 | `Validation_FR4_Microstrip` | Z. Hatab, MIT | 90 ohm line between 50 ohm lines, launches calibrated out, Dk fitted on the 50 ohm line | By hand from FYSA's impedances: first S11 null 4.135 against 4.147 GHz, peak 0.525 against 0.523 (its README) |
-| `Validation_FR4_Stepped_Line` | scikit-rf, BSD 3-Clause | 8 mm and 1 mm sections, connectors de-embedded, Dk and loss tangent fitted on the plain 3 mm line; FYSA's S-parameter export | Complex RMS error S11 0.023, S21 0.011 (0.01 - 2 GHz); 0.067, 0.064 (0.01 - 5 GHz). First \|S21\| minimum 2.03 against 1.93 GHz |
-| same | same | Impedance of the 3 mm line (not fitted) | 47.7 against 48.6 ohm, and 48.8 against 48.8 ohm on a second board |
-| same | same | Coplanar line with ground, 1.7 mm wide, 0.5 mm gaps | **66.3 against 51.4 ohm (+29 %)**, effective Dk 3.18 against 2.82: FYSA solves it as a microstrip |
+| `Validation_FR4_Stepped_Line` | scikit-rf, BSD 3-Clause | 8 mm and 1 mm sections, connectors de-embedded, Dk and loss tangent fitted on the plain 3 mm line; FYSA's S-parameter export | Complex RMS error S11 0.028, S21 0.015 (0.01 - 2 GHz); 0.057, 0.043 (0.01 - 5 GHz). First \|S21\| minimum 2.04 against 1.93 GHz |
+| same | same | Impedance of the 3 mm line (not fitted) | 48.2 against 48.6 ohm, and 49.3 against 48.8 ohm on a second board |
+| same | same | Coplanar line with ground, 1.7 mm wide, 0.5 mm gaps | **67.0 against 51.4 ohm (+30 %)**, effective Dk 3.17 against 2.82: FYSA solves it as a microstrip |
 | `Validation_Thin_Microstrip_Stubs` | Antmicro, Apache-2.0 | Open stubs on 0.185 mm microstrip over 0.12 mm, the KiCad board as published, nothing fitted, connectors in the data | Resonances 1.924 against 1.994 GHz (-3.5 %) and 4.850 against 5.147 GHz (-5.8 %); \|S11\| RMS error 0.078 and 0.067 (0.2 - 6 GHz) |
 
 ### What these comparisons leave out
@@ -2051,7 +2105,7 @@ new folders); pinned in `tests/test_validation_open_data.py`.
   single-ended microstrip.
 - **Ground copper beside a trace** is not modelled; the coplanar row is the
   size of that on one geometry.
-- **Width steps, tees and open ends** have no model; the stepped line's 5 %
+- **Width steps, tees and open ends** have no model; the stepped line's 6 %
   shift and the stubs' 4 to 6 % are consistent with that but do not prove it.
 - **Connectors and launches.** Removed from two of the three datasets by
   calibration or de-embedding; left in the third, where only the size of S11

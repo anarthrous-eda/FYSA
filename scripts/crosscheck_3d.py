@@ -126,16 +126,19 @@ def fysa_sparams(s: geo.Structure, f: np.ndarray):
     """``(S11, S21, via record or None)`` of structure *s* from FYSA's
     models, losses off, normalised to FYSA's own impedance of the trace.
 
-    Two settings are off so that this stays the comparison the document
+    Three settings are off so that this stays the comparison the document
     describes. *Model surface pads*: J1 and J2 only mark the reference
     planes, and the openEMS structures have no pad there. *Model plane
     gaps*: the document's slot and split rows are FYSA's line over a solid
     plane; the gap model against the same openEMS runs is
-    ``scripts/validate_plane_gap.py``."""
+    ``scripts/validate_plane_gap.py``. *Microstrip dispersion*: the figures
+    are what the via or opening adds to the trace, normalised to the trace's
+    low-frequency impedance."""
     board = fysa_board(s)
     z_line = trace_impedance(board.stackup, L1, geo.TRACE_W_MM).z0
     net = export_sparams(board, ["SIG"], [("J1", "1"), ("J2", "1")], None, freqs=f,
-                         z_ref=z_line, settings=SimSettings(losses=False, pads=False, plane_gaps=False))
+                         z_ref=z_line, settings=SimSettings(losses=False, pads=False, plane_gaps=False,
+                                              dispersion=False))
     vias = build_graph(board, ["SIG"]).vias
     return net.s[:, 0, 0], net.s[:, 1, 0], (vias[0] if vias else None)
 

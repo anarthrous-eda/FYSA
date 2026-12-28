@@ -131,11 +131,12 @@ def board_of(name: str):
 
 
 def fysa_sparams(board, f: np.ndarray, *, gaps: bool = True):
-    """``(S11, S21, trace Z0)`` from FYSA, losses off, normalised to its own
-    impedance of the trace."""
+    """``(S11, S21, trace Z0)`` from FYSA, losses and dispersion off,
+    normalised to its own impedance of the trace."""
     z = trace_impedance(board.stackup, L1, geo.TRACE_W_MM).z0
     net = export_sparams(board, ["SIG"], [("J1", "1"), ("J2", "1")], None, freqs=f, z_ref=z,
-                         settings=SimSettings(losses=False, pads=False, plane_gaps=gaps))
+                         settings=SimSettings(losses=False, pads=False, plane_gaps=gaps,
+                                              dispersion=False))
     return net.s[:, 0, 0], net.s[:, 1, 0], z
 
 

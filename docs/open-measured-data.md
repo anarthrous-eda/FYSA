@@ -82,9 +82,9 @@ detail and the limits.
 
 | Check | Result |
 |---|---|
-| Stepped microstrip (8 mm and 1 mm sections), predicted from a fit on the plain line, connectors de-embedded | Complex RMS error 0.023 (S11) and 0.011 (S21) to 2 GHz; 0.067 and 0.064 to 5 GHz. First \|S21\| minimum 5 % high in frequency |
-| Impedance of a 3 mm line (not fitted) | 2.0 % low on one board, 0.1 % low on the other |
-| GCPW, 1.7 mm with 0.5 mm gaps | FYSA solves it as a microstrip: impedance 29 % high (66.3 against 51.4 ohm), effective Dk 13 % high |
+| Stepped microstrip (8 mm and 1 mm sections), predicted from a fit on the plain line, connectors de-embedded | Complex RMS error 0.028 (S11) and 0.015 (S21) to 2 GHz; 0.057 and 0.043 to 5 GHz. First \|S21\| minimum 6 % high in frequency |
+| Impedance of a 3 mm line (not fitted) | 0.9 % low on one board, 1.0 % high on the other |
+| GCPW, 1.7 mm with 0.5 mm gaps | FYSA solves it as a microstrip: impedance 30 % high (67.0 against 51.4 ohm), effective Dk 13 % high |
 | Open stubs on 0.12 mm microstrip, nothing fitted, connectors in | Resonances 3.5 % and 5.8 % low; \|S11\| RMS error 0.07 to 6 GHz |
 | The same board as Antmicro drew it | FYSA does not read the design's "DNP" field on the two 0 ohm links and takes the open stubs as shorted (\|S11\| 0.96 where 0.06 was measured) |
 | Meanders | FYSA gives a tight and a loose meander the same delay; the data is too poor to say how wrong that is |

@@ -97,10 +97,18 @@ def _all(*conds: Callable[[dict[str, Any]], bool]) -> Callable[[dict[str, Any]],
     return lambda p: all(c(p) for c in conds)
 
 
+def _any(*conds: Callable[[dict[str, Any]], bool]) -> Callable[[dict[str, Any]], bool]:
+    return lambda p: any(c(p) for c in conds)
+
+
 _diff = _is("diff", True)
 _single = _is("diff", False)
 _ideal = _is("source", "ideal")
 _ibis = _is("source", "ibis")
+
+# An RLGC line with dispersion needs the cross-section its formula works on.
+_rlgc_dispersion = _all(_is("definition", "rlgc"), _is("diff", False),
+                        _is("rlgc_dispersion", True))
 
 # Imported line sections carry layer presets from their board. The inspector
 # displays the layer names and applies the entire cross-section in one edit.
@@ -237,16 +245,27 @@ _SPECS: dict[str, tuple[Param, ...]] = {
         _BOARD_LAYER,
         Param("structure", "Structure", "microstrip", "choice",
               choices=("microstrip", "stripline"), when=_is("definition", "stackup")),
-        Param("width_mm", "Trace width", 0.15, unit="mm", when=_is("definition", "stackup")),
+        Param("rlgc_dispersion", "Microstrip dispersion", False, "bool",
+              when=_all(_is("definition", "rlgc"), _single),
+              help="L and C are the low-frequency values. On: the effective Dk and impedance "
+              "rise with frequency from there, as those of a microstrip with the width, "
+              "height and Dk below do (Kirschning and Jansen)"),
+        Param("width_mm", "Trace width", 0.15, unit="mm",
+              when=_any(_is("definition", "stackup"), _rlgc_dispersion)),
         Param("gap_mm", "Gap (edge to edge)", 0.15, unit="mm",
               when=_all(_is("definition", "stackup"), _diff)),
         Param("thickness_um", "Copper thickness", 35.0, unit="um",
               when=_is("definition", "stackup")),
         Param("height_mm", "Dielectric to the plane", 0.1, unit="mm",
-              when=_is("definition", "stackup")),
+              when=_any(_is("definition", "stackup"), _rlgc_dispersion)),
         Param("height2_mm", "Dielectric to the other plane", 0.1, unit="mm",
               when=_all(_is("definition", "stackup"), _is("structure", "stripline"))),
-        Param("er", "Dk", 4.2, when=_is("definition", "stackup")),
+        Param("er", "Dk", 4.2, when=_any(_is("definition", "stackup"), _rlgc_dispersion)),
+        Param("dispersion", "Microstrip dispersion", True, "bool",
+              when=_all(_is("definition", "stackup"), _is("structure", "microstrip"), _single),
+              help="The effective Dk and impedance rise with frequency (Kirschning and "
+              "Jansen). Small below a few GHz, larger over a thick dielectric. A pair and "
+              "coupled lines are solved without it. Off: the low-frequency values"),
         Param("df", "Df (loss tangent)", 0.02, when=_is("definition", "stackup")),
         Param("mask_um", "Soldermask thickness", 0.0, unit="um",
               when=_all(_is("definition", "stackup"), _is("structure", "microstrip")),

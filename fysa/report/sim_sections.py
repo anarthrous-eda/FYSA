@@ -196,7 +196,8 @@ def channel_section(ch) -> tuple[SimSection, list[Finding]]:
     sec = SimSection(
         id="channels", title="Differential pairs and channels",
         note=(f"{len(ch.channels)} channels at {eng(s.data_rate_bps, 'b/s')} with losses "
-              f"(skin effect, {s.roughness_um:g} µm rms roughness, wideband dielectric); "
+              f"(skin effect, {s.roughness_um:g} µm rms roughness, wideband dielectric"
+              f"{', microstrip dispersion on single traces' if s.dispersion else ''}); "
               f"transmitter {s.tx_swing_v:g} V, {s.tx_r_ohm:g} Ω, {eng(s.tx_rise_s, 's')}; "
               "eye from PRBS superposition. "
               + _ber_note(ch) +

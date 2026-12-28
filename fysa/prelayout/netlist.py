@@ -37,6 +37,7 @@ from typing import cast
 import numpy as np
 
 from fysa.sim.circuit import GROUND, Circuit, FreqFn
+from fysa.sim.dispersion import DISPERSION_NOTE, Microstrip, add_dispersion
 from fysa.sim.ibis import Corner, pin_parasitics
 from fysa.sim.ibis_index import IbisLibrary, open_library
 from fysa.solver2d.lines import LineParams
@@ -73,6 +74,16 @@ def _series_r(lm: LineModel) -> FreqFn:
         return lm.r_fn
     r = R_SHORT_OHM / max(lm.length_m, 1e-9)
     return lambda f: np.broadcast_to(r * np.eye(lm.n), (len(f), lm.n, lm.n))
+
+
+def _line_fns(lm: LineModel) -> tuple[FreqFn, FreqFn | None]:
+    """A line's series impedance beyond jwL and shunt admittance beyond jwC,
+    with a single microstrip's dispersion."""
+    r, g = _series_r(lm), lm.g_fn
+    if lm.microstrip is None or lm.n > 1:
+        return r, g
+    assert lm.L is not None and lm.C is not None
+    return add_dispersion(lm.microstrip, float(lm.L[0, 0]), float(lm.C[0, 0]), r, g)
 
 
 @dataclass
@@ -172,6 +183,8 @@ class Netlist:
     notes: list[str] = field(default_factory=list)
     #: fastest edge (10-90 %, s) and longest delay (s), for the time step and window
     edge_min_s: float = 1e-9
+    #: Microstrip lines by block, with how many conductors each has.
+    microstrips: dict[str, tuple[Microstrip, int]] = field(default_factory=dict)
     delay_total_s: float = 0.0
     #: Touchstone data above this frequency is held at its last point
     f_data_max: float | None = None
@@ -291,7 +304,25 @@ def build(topo: Topology, corner: str = "typ", *, ideal_rails: bool = False) -> 
                 c.add_g(nd, GROUND, 1e-12)
     _hold_floating(net)
     net.edge_min_s = min(edges) if edges else 1e-9
+    _dispersion_notes(net)
     return net
+
+
+def _dispersion_notes(net: Netlist) -> None:
+    """Where microstrip dispersion would matter at the fastest edge here but is
+    left out, or its formula is outside its published range."""
+    f = 0.35 / net.edge_min_s
+    for bid, (ms, n) in net.microstrips.items():
+        rise = float(ms.eps_ratio(np.array([f]))[0]) - 1.0
+        if rise <= DISPERSION_NOTE:
+            continue
+        if n > 1:
+            net.notes.append(f"{bid}: coupled microstrips are solved without dispersion (a single "
+                             f"trace there would have an effective Dk {100 * rise:.0f} % higher at "
+                             f"{f / 1e9:.3g} GHz)")
+        elif why := ms.outside(f):
+            net.notes.append(f"{bid}: microstrip dispersion is outside its formula's published "
+                             f"range ({why})")
 
 
 def _hold_floating(net: Netlist) -> None:
@@ -381,8 +412,10 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
         else:
             assert lm.L is not None and lm.C is not None
             net.conductors += zip(a, bb, strict=True)
-            c.add_mtl(a, bb, lm.L, lm.C, lm.length_m, r_per_m=_series_r(lm), g_per_m=lm.g_fn,
-                      label=b.id)
+            if lm.microstrip is not None:
+                net.microstrips[b.id] = (lm.microstrip, lm.n)
+            r, g = _line_fns(lm)
+            c.add_mtl(a, bb, lm.L, lm.C, lm.length_m, r_per_m=r, g_per_m=g, label=b.id)
     elif t == "via":
         a, bb = pin_nodes(b, "a"), pin_nodes(b, "b")
         probe(f"{b.id}.a", a)
@@ -415,6 +448,8 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
         net.line_summaries[b.id] = lm.summary
         net.line_delays_s[b.id] = lm.delay_s
         net.delay_total_s += lm.delay_s
+        if lm.microstrip is not None:
+            net.microstrips[b.id] = (lm.microstrip, lm.n)
         assert lm.L is not None and lm.C is not None
         net.conductors += zip(near, far, strict=True)
         c.add_mtl(near, far, lm.L, lm.C, lm.length_m, r_per_m=_series_r(lm), g_per_m=lm.g_fn,

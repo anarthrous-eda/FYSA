@@ -22,7 +22,7 @@ compares FYSA with those stored numbers and prints the Markdown tables of
   elements; lossless L and C only here).
 What FYSA's numbers are: ``fysa_case`` asks FYSA for exactly what its
 simulations use (``fysa.solver2d.board_xsec`` for Z0, effective Dk, L and C;
-``fysa.sim.netcircuit._loss_fns`` for R(f), the internal inductance and
+``fysa.sim.netcircuit.line_fns`` for R(f), the internal inductance and
 G(f)), with copper roughness set to 0 so that only the smooth-conductor
 loss is compared (the reference solvers use other roughness models).
 """
@@ -49,7 +49,7 @@ from fysa.importers.altium.extract import (  # noqa: E402
     RawStackPly,
     RawStackupLayer,
 )
-from fysa.sim.netcircuit import _loss_fns  # noqa: E402
+from fysa.sim.netcircuit import line_fns  # noqa: E402
 from fysa.sim.settings import SimSettings  # noqa: E402
 from fysa.solver2d.board_xsec import (  # noqa: E402
     build_trace_section,
@@ -136,10 +136,11 @@ def alpha_db_per_m(f: float, r: float, l: float, g: float, c: float) -> float:
     return float(8.685889638 * np.sqrt((r + 1j * w * l) * (g + 1j * w * c)).real)
 
 
-def fysa_case(case: dict, freqs=FREQS_HZ) -> dict:
+def fysa_case(case: dict, freqs=FREQS_HZ, *, dispersion: bool = True) -> dict:
     """What FYSA's simulations use for *case*: lossless Z0, effective Dk, L
     and C, then R, L, G, C and the attenuation at each frequency (smooth
-    copper), and for a pair the even / odd impedances and kL, kC."""
+    copper), and for a pair the even / odd impedances and kL, kC (a pair is
+    simulated without *dispersion*)."""
     st, lid = case_stackup(case)
     ti = trace_impedance(st, lid, case["w"])
     c = ti.c_pf_per_mm * 1e-9
@@ -150,7 +151,8 @@ def fysa_case(case: dict, freqs=FREQS_HZ) -> dict:
     # the layer's Df times the whole capacitance (netcircuit._loss_fns).
     lp = solve_lines(build_trace_section(st, lid, (round(case["w"], 5),)).section)
     out["g_solver_1ghz"] = float(lp.G_per_omega[0, 0]) * 2.0 * math.pi * 1e9
-    rf, gf = _loss_fns(st, lid, case["w"], c, ti.eps_eff, SimSettings(roughness_um=0.0))
+    rf, gf = line_fns(st, lid, case["w"], l, c, ti.eps_eff,
+                      SimSettings(roughness_um=0.0, dispersion=dispersion and not case.get("gap")))
     for f in freqs:
         w = 2.0 * math.pi * f
         r = complex(rf(np.array([f]))[0])

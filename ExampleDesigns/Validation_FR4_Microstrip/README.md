@@ -59,8 +59,9 @@ a placeholder. Reference FYSA's 0.880 mm result to FYSA's own impedance for the
 
 FYSA's null and peak are worked out by hand from its two impedances (47.61 and
 85.32 ohm) and the narrow line's effective Dk (3.285), without loss or the width
-steps. FYSA's effective Dk is one value; the measured one rises to 3.95 at
-14 GHz, so compare at low frequency. The first row is not independent, because
+steps. The `impedance` command gives the low-frequency effective Dk; the
+measured one rises to 3.95 at 14 GHz (the simulations follow it, see below), so
+compare at low frequency. The first row is not independent, because
 Dk was fitted to that line. The other two are the test.
 
 ## The full curve
@@ -81,17 +82,16 @@ RMS error (complex), same definition as the baseline below:
 
 | Band | S11, FYSA | S11, baseline | S21, FYSA | S21, baseline |
 |---|---|---|---|---|
-| 0.1 - 5 GHz | 0.025 | 0.022 | 0.077 | 0.058 |
-| 0.1 - 10 GHz | 0.088 | 0.056 | 0.207 | 0.114 |
-| 0.1 - 14 GHz | 0.139 | 0.067 | 0.337 | 0.147 |
+| 0.1 - 5 GHz | 0.022 | 0.022 | 0.056 | 0.058 |
+| 0.1 - 10 GHz | 0.056 | 0.056 | 0.114 | 0.114 |
+| 0.1 - 14 GHz | 0.067 | 0.067 | 0.147 | 0.147 |
 
-**FYSA does not beat the baseline.** Its error is phase: the magnitudes agree
-(RMS difference of |S21| 0.005 to 5 GHz, 0.023 to 14 GHz), but FYSA's section
-is 2.6 % short in phase at 1 GHz and 6.8 % at 14 GHz. FYSA's field solver is
-quasi-static, so it has no microstrip dispersion; the baseline has. The
-baseline's model with its dispersion switched off scores as FYSA does (S21
-0.079 / 0.207 / 0.336), so that is the whole gap. The 2.6 % at 1 GHz is in
-neither model: see below.
+**FYSA and the baseline score the same.** Both have Kirschning and Jansen's
+microstrip dispersion. With *Microstrip dispersion* off FYSA's S21 errors are
+0.077 / 0.207 / 0.337. What is left is phase: the magnitudes agree (RMS
+difference of |S21| 0.005 to 5 GHz, 0.010 to 14 GHz), but FYSA's section is
+2.4 to 3.1 % short in phase at every frequency from 1 to 14 GHz. Neither model
+explains that: see below.
 
 Similarity score (S-parameters similarity of Y. Shlepnev, arXiv:2105.10057;
 `fysa/validation/similarity.py`; f_norm 1 GHz; 90 and above passes, 80 to 90
@@ -99,9 +99,9 @@ is inconclusive):
 
 | Band | S11 | S21 | Whole 2 x 2 matrix | Verdict |
 |---|---|---|---|---|
-| 0.1 - 5 GHz | 97.8 | 94.5 | 94.4 | pass (acceptable) |
-| 0.1 - 10 GHz | 93.3 | 85.8 | 85.8 | inconclusive |
-| 0.1 - 14 GHz | 89.2 | 76.9 | 76.8 | fail (bad) |
+| 0.1 - 5 GHz | 98.0 | 95.7 | 95.6 | pass (acceptable) |
+| 0.1 - 10 GHz | 95.3 | 91.6 | 91.6 | pass (acceptable) |
+| 0.1 - 14 GHz | 94.2 | 89.0 | 89.0 | inconclusive |
 
 The whole-matrix column is what this prints (add `--fmax-ghz 5` or `10`):
 
@@ -129,5 +129,4 @@ from the lines used for the fit. Either could be the cause; neither is proven.
   line is the test.
 * Microstrip only: no stripline, differential pairs, crosstalk or vias.
 * Above 14 GHz the data's author calls it unreliable, so it is left out.
-* FYSA models neither microstrip dispersion nor the two width steps, so its
-  agreement is good to about 5 GHz on this board and not beyond.
+* FYSA does not model the two width steps.

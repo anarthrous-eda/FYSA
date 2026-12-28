@@ -59,8 +59,12 @@ loss does. Only the 3 mm line of each board is used.
 
 | Board | Dk at 1 GHz | Loss tangent | FYSA's copper loss, share of the measured loss |
 |---|---|---|---|
-| 2018 (stepped) | 4.524 | 0.0149 | 9 % |
-| 2017 (coplanar) | 4.493 | 0.0142 | 9 % |
+| 2018 (stepped) | 4.433 | 0.0149 | 9 % |
+| 2017 (coplanar) | 4.401 | 0.0142 | 9 % |
+
+The fit was redone when FYSA gained its microstrip dispersion model. Without
+that model Dk came out 2 % higher (4.524 and 4.493), because the fit had to
+make up for the missing rise with frequency.
 
 The loss tangent takes up whatever FYSA's copper loss leaves out (roughness is
 not set), so it is not a material constant.
@@ -76,21 +80,26 @@ prints `results.json`. Its `curves()` returns both sets as arrays.
 
 ### Stepped line (predicted; the test)
 
-FYSA's impedances are 24.1 ohm (8 mm) and 82.0 ohm (1 mm).
+FYSA's low-frequency impedances are 24.4 ohm (8 mm) and 82.7 ohm (1 mm).
 
 RMS error, complex, FYSA against measured:
 
 | Band | S11 | S21 | S22 | \|S11\| only | \|S21\| only |
 |---|---|---|---|---|---|
-| 0.01 - 2 GHz | 0.023 | 0.011 | 0.022 | 0.017 | 0.009 |
-| 0.01 - 5 GHz | 0.067 | 0.064 | 0.077 | 0.048 | 0.021 |
+| 0.01 - 2 GHz | 0.028 | 0.015 | 0.023 | 0.020 | 0.011 |
+| 0.01 - 5 GHz | 0.057 | 0.043 | 0.069 | 0.043 | 0.019 |
+
+Before the dispersion model these were 0.023 / 0.011 to 2 GHz and 0.067 /
+0.064 to 5 GHz (S11 / S21), each with its own fit. So the model helps to 5 GHz
+and costs a little to 2 GHz. With the old Dk kept, it would give 0.022 / 0.011
+and 0.050 / 0.025.
 
 | | FYSA | Measured |
 |---|---|---|
-| First \|S21\| minimum | 2.03 GHz | 1.93 GHz |
-| \|S21\| there | 0.534 | 0.518 |
+| First \|S21\| minimum | 2.04 GHz | 1.93 GHz |
+| \|S21\| there | 0.535 | 0.518 |
 
-FYSA's minimum is 5 % high in frequency and most of the 5 GHz error is phase.
+FYSA's minimum is 6 % high in frequency and most of the 5 GHz error is phase.
 The likely cause is the three width steps (3 to 8, 8 to 1, 1 to 3 mm), which
 FYSA joins with no step model: the open edges of an 8 mm strip make it look
 longer than 20 mm. That is not proven here; a 3D solve of the steps would
@@ -100,13 +109,13 @@ settle it.
 
 | | Effective Dk | Loss dB/cm | Impedance |
 |---|---|---|---|
-| 2018, FYSA | 3.372 | 0.076 | 47.7 ohm |
+| 2018, FYSA | 3.372 | 0.076 | 48.2 ohm |
 | 2018, measured | 3.372 | 0.076 | 48.6 ohm |
-| 2017, FYSA | 3.342 | 0.072 | 48.8 ohm |
+| 2017, FYSA | 3.342 | 0.072 | 49.3 ohm |
 | 2017, measured | 3.342 | 0.072 | 48.8 ohm |
 
 Effective Dk and loss agree because they were fitted. The impedance was not
-fitted: FYSA is 2.0 % low on the 2018 board and 0.1 % low on the 2017 one. The
+fitted: FYSA is 0.9 % low on the 2018 board and 1.0 % high on the 2017 one. The
 examples give the height as 1.5 mm for one board and 1.55 mm for the other,
 with nothing to say which is nearer the truth for either. The two measured
 impedances differ by 0.4 %; FYSA's differ by 2.3 %, most of it from
@@ -116,10 +125,10 @@ that 0.05 mm.
 
 | 0.5 - 5 GHz mean | Effective Dk | Loss dB/cm | Impedance |
 |---|---|---|---|
-| FYSA, as a microstrip | 3.182 | 0.072 | 66.3 ohm |
+| FYSA, as a microstrip | 3.171 | 0.072 | 67.0 ohm |
 | Measured | 2.815 | 0.069 | 51.4 ohm |
 
-FYSA reads 29 % high on impedance and 13 % high on effective Dk. This is not a
+FYSA reads 30 % high on impedance and 13 % high on effective Dk. This is not a
 solver error: FYSA takes the reference to be the plane below and ignores the
 ground copper 0.5 mm away on the same layer. Any trace with ground pour close
 beside it is affected the same way, less so when the pour is further off than
@@ -136,6 +145,5 @@ the dielectric is thick.
 * The de-embedding assumes both boards' connectors and feed lines are the same
   as the 100 mm line's. The 100 mm line de-embedded from itself is exact by
   construction, so there is no independent check of that here.
-* 5 GHz is the limit of the stepped data; a 1.5 mm board is not a quasi-static
-  problem much above that anyway.
+* 5 GHz is the limit of the stepped data.
 * FYSA's TDR was not compared with the measured one.

@@ -4,7 +4,7 @@
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
   (setup (stackup
     (layer "F.Cu" (type "copper") (thickness 0.05))
-    (layer "dielectric 1" (type "core") (thickness 1.55) (material "FR4") (epsilon_r 4.493) (loss_tangent 0.0142))
+    (layer "dielectric 1" (type "core") (thickness 1.55) (material "FR4") (epsilon_r 4.4006) (loss_tangent 0.01418))
     (layer "B.Cu" (type "copper") (thickness 0.05))))
   (net 0 "")
   (net 1 "GND")

@@ -76,17 +76,17 @@ def test_stepped_line_is_predicted_from_a_fit_on_the_plain_line(stepped):
     line = r["lines_mean_0.5-5GHz"]["msl_2018"]
     assert line["fysa"]["eeff"] == pytest.approx(line["measured"]["eeff"], abs=0.005)
     assert line["fysa"]["loss_dB_per_cm"] == pytest.approx(line["measured"]["loss_dB_per_cm"], rel=0.02)
-    # Not fitted: that line's impedance, 2 % under the measured 48.6 ohm.
+    # Not fitted: that line's impedance, 1 % under the measured 48.6 ohm.
     assert line["measured"]["z_ohm"] == pytest.approx(48.62, abs=0.02)
-    assert line["fysa"]["z_ohm"] == pytest.approx(47.66, abs=0.15)
+    assert line["fysa"]["z_ohm"] == pytest.approx(48.20, abs=0.15)
     # The prediction: 8 mm and 1 mm sections, connectors de-embedded.
     low, full = r["stepped_line_rms_error"]["0.01-2 GHz"], r["stepped_line_rms_error"]["0.01-5 GHz"]
-    assert low["S11"] == pytest.approx(0.023, abs=0.004) and low["S21"] == pytest.approx(0.011, abs=0.004)
-    assert full["S11"] == pytest.approx(0.067, abs=0.006) and full["S21"] == pytest.approx(0.064, abs=0.006)
-    # FYSA's first transmission minimum is 5 % high: it has no model of a width step.
+    assert low["S11"] == pytest.approx(0.028, abs=0.004) and low["S21"] == pytest.approx(0.015, abs=0.004)
+    assert full["S11"] == pytest.approx(0.057, abs=0.006) and full["S21"] == pytest.approx(0.043, abs=0.006)
+    # FYSA's first transmission minimum is 6 % high: it has no model of a width step.
     dip = r["stepped_line_first_S21_minimum"]
     assert dip["measured_GHz"] == pytest.approx(1.93, abs=0.011)
-    assert dip["fysa_GHz"] == pytest.approx(2.03, abs=0.03)
+    assert dip["fysa_GHz"] == pytest.approx(2.04, abs=0.03)
     assert dip["fysa_abs_S21"] == pytest.approx(dip["measured_abs_S21"], abs=0.03)
 
 
@@ -95,9 +95,9 @@ def test_coplanar_line_is_solved_as_a_microstrip_and_is_far_off(stepped):
     and the documents, when ground copper beside a trace is modelled."""
     _, r = stepped
     plain, gcpw = r["lines_mean_0.5-5GHz"]["msl_2017"], r["lines_mean_0.5-5GHz"]["gcpw_2017"]
-    assert plain["fysa"]["z_ohm"] == pytest.approx(plain["measured"]["z_ohm"], rel=0.01)
+    assert plain["fysa"]["z_ohm"] == pytest.approx(plain["measured"]["z_ohm"], rel=0.015)
     assert gcpw["measured"]["z_ohm"] == pytest.approx(51.43, abs=0.02)
-    assert gcpw["fysa"]["z_ohm"] / gcpw["measured"]["z_ohm"] == pytest.approx(1.29, abs=0.02)
+    assert gcpw["fysa"]["z_ohm"] / gcpw["measured"]["z_ohm"] == pytest.approx(1.30, abs=0.02)
     assert gcpw["fysa"]["eeff"] / gcpw["measured"]["eeff"] == pytest.approx(1.13, abs=0.02)
 
 

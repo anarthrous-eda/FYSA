@@ -10,9 +10,8 @@ and whether your fast signals arrive cleanly and on time.
 > **Disclaimer:** FYSA is a design-aid tool. Treat its results as guidance
 > and validate against measurement. See [Validation](docs/validation.md) for
 > how its solvers compare with closed-form answers and with measurements of
-> three microstrip boards (on the one measured to 14 GHz it agrees to about
-> 5 GHz and falls short above, having no microstrip dispersion), and what
-> each model leaves out.
+> three microstrip boards (on the one measured to 14 GHz it passes to 10 GHz
+> and is inconclusive above), and what each model leaves out.
 
 ## What it does
 

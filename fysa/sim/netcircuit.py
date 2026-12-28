@@ -7,8 +7,10 @@ attached:
 * **Line sections** get Z0 and delay from the 2D field solver for their
   layer and width (:func:`fysa.solver2d.board_xsec.trace_impedance`), and,
   with losses on, skin-effect and rough-copper resistance and wideband
-  dielectric loss (:mod:`fysa.sim.loss`). Coupled sections are two-line
-  MTLs built from each line's own Z0 and the stretch's kL and kC.
+  dielectric loss (:mod:`fysa.sim.loss`). A single trace on an outer layer
+  also gets microstrip dispersion (:mod:`fysa.sim.dispersion`, setting
+  *Microstrip dispersion*). Coupled sections are two-line MTLs built from
+  each line's own Z0 and the stretch's kL and kC, without dispersion.
 * **Plane gaps** (setting *Model plane gaps*): a crossing of a slot, void
   or split in the reference plane is its series impedance
   (:mod:`fysa.sim.planegap`) between the two halves of the trace.
@@ -35,6 +37,7 @@ import numpy as np
 
 from fysa.sim import loss as lossmod
 from fysa.sim.circuit import GROUND, Circuit, coupled_lc, coupled_lc_n
+from fysa.sim.dispersion import DISPERSION_NOTE, Microstrip, add_dispersion
 from fysa.sim.models import DRIVER, PASSIVE, ModelSet, PinModel, part_kind
 from fysa.sim.netgraph import NetGraph, ViaOptions, build_graph
 from fysa.sim.settings import SimSettings
@@ -115,6 +118,73 @@ def _loss_fns(st, layer_id: int, width_mm: float, c_per_m: float, eps_eff: float
     return r, g
 
 
+def microstrip_of(st, layer_id: int, width_mm: float, eps_eff: float) -> Microstrip | None:
+    """The bare-microstrip equivalent of a trace on an outer layer, for its
+    dispersion (:mod:`fysa.sim.dispersion`); None on an inner layer. A
+    soldermask counts through *eps_eff* only."""
+    c = st.layer(layer_id)
+    if c.above is not None and c.below is not None:
+        return None
+    gap = c.below or c.above
+    if gap is None or gap.thickness_mm <= 0 or not gap.dk:
+        return None
+    return Microstrip(width_mm * 1e-3, gap.thickness_mm * 1e-3, gap.dk, eps_eff)
+
+
+def line_fns(st, layer_id: int, width_mm: float, l_per_m: float, c_per_m: float,
+             eps_eff: float, s: SimSettings, losses: bool = True):
+    """``(r_fn, g_fn)`` of a single trace: its losses, and on an outer layer
+    its dispersion. Either is None where there is nothing to add."""
+    rf = gf = None
+    if losses:
+        rf, gf = _loss_fns(st, layer_id, width_mm, c_per_m, eps_eff, s)
+    if s.dispersion:
+        m = microstrip_of(st, layer_id, width_mm, eps_eff)
+        if m is not None:
+            rf, gf = add_dispersion(m, l_per_m, c_per_m, rf, gf)
+    return rf, gf
+
+
+def dispersion_notes(st, g: NetGraph, s: SimSettings, eps_eff) -> list[str]:
+    """What dispersion leaves out on these nets, where it would matter:
+    coupled sections (the formula is for a single trace), and traces outside
+    the published range. *eps_eff* gives a (layer, width)'s static value."""
+    if not s.dispersion:
+        return []
+    f = np.array([s.knee_hz()])
+
+    def matters(lid: int, w: float) -> Microstrip | None:
+        m = microstrip_of(st, lid, w, eps_eff(lid, w))
+        return m if m is not None and m.eps_ratio(f)[0] - 1.0 > DISPERSION_NOTE else None
+
+    notes: list[str] = []
+    length: dict[tuple[str, ...], float] = {}
+    worst: dict[tuple[str, ...], float] = {}
+    for p in [*g.coupled, *g.bundles]:
+        for lid, w in zip(p.layers, p.widths_mm, strict=True):
+            if (m := matters(lid, w)) is not None:
+                key = tuple(p.nets)
+                length[key] = length.get(key, 0.0) + p.length_mm
+                worst[key] = max(worst.get(key, 0.0), float(m.eps_ratio(f)[0]) - 1.0)
+                break
+    for key, mm in length.items():
+        notes.append(f"Coupled {'/'.join(key)}: {mm:.1f} mm on an outer layer is solved without "
+                     f"microstrip dispersion (a single trace there would have an effective Dk "
+                     f"{100 * worst[key]:.0f} % higher at {f[0] / 1e9:.3g} GHz).")
+    seen = set()
+    for q in g.lines:
+        if (q.layer_id, round(q.width_mm, 4)) in seen:
+            continue
+        seen.add((q.layer_id, round(q.width_mm, 4)))
+        m = matters(q.layer_id, q.width_mm)
+        if m is None:
+            continue
+        if why := m.outside(float(f[0])):
+            notes.append(f"{q.net}, {q.width_mm:g} mm trace: microstrip dispersion is outside its "
+                         f"formula's published range ({why}).")
+    return notes
+
+
 def _bead(text: str) -> tuple[float, float] | None:
     """``(impedance ohm, at Hz)`` of a ferrite bead's value, e.g. 600R@100MHz."""
     m = _BEAD_RE.match(text or "")
@@ -183,9 +253,7 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
     for p in [*g.lines, *g.pad_stubs]:
         z0, ee, cpm = imp(p.layer_id, p.width_mm)
         lpm = z0 * z0 * cpm
-        rf = gf = None
-        if use_loss:
-            rf, gf = _loss_fns(st, p.layer_id, p.width_mm, cpm, ee, s)
+        rf, gf = line_fns(st, p.layer_id, p.width_mm, lpm, cpm, ee, s, use_loss)
         c.add_mtl([p.a], [p.b], np.array([[lpm]]), np.array([[cpm]]), p.length_mm * 1e-3,
                   r_per_m=rf, g_per_m=gf, label=f"{p.net} L{p.layer_id}")
     for p in g.coupled:
@@ -250,6 +318,8 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
         notes.append(f"{p.net} at ({p.x:.2f}, {p.y:.2f}) crosses "
                      f"{'a split' if p.geometry.is_open else 'an opening'} in its reference "
                      f"plane: {p.model.describe(imp(p.layer_id, p.width_mm)[0])}.")
+
+    notes += dispersion_notes(st, g, s, lambda lid, w: imp(lid, w)[1])
 
     # --- parts --------------------------------------------------------------------
     pin_nodes: dict[tuple[str, str], str] = dict(g.pins)

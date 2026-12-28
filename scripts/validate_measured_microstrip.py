@@ -33,8 +33,8 @@ What is computed
   and S21 (mean of S21 and S12). The similarity score is
   ``fysa.validation.similarity``.
 
-FYSA has no model of the two width steps, and its field solver is
-quasi-static (no microstrip dispersion); neither is patched in here.
+FYSA has no model of the two width steps, and nothing is patched in here. The
+row without dispersion turns the setting *Microstrip dispersion* off.
 """
 from __future__ import annotations
 
@@ -268,6 +268,7 @@ def report(with_closed_form: bool = False) -> str:
     out.append(_row("**FYSA, default settings**", band_errors(f, default.s, meas)))
     variants = (
         ("FYSA, smooth copper", fysa_section(f, SimSettings(roughness_um=0.0), board=board)),
+        ("FYSA, dispersion off", fysa_section(f, SimSettings(dispersion=False), board=board)),
         ("FYSA, lossless", fysa_section(f, SimSettings(losses=False), board=board)),
         ("FYSA, real reference impedance", fysa_section(f, board=board, real_reference=True)),
     )

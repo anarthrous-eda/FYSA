@@ -14,6 +14,8 @@ built (and are listed in the report's assumptions):
   maintainer's instruction for victims whose source and load cannot be
   read from the design);
 * conductor and dielectric losses on, 1 um rms copper roughness;
+* microstrip dispersion on for single traces (on the board measured to
+  14 GHz the error drops in every band: docs/validation.md);
 * a trace crossing a slot, void or split in its reference plane gets the
   opening's series impedance (:mod:`fysa.sim.planegap`; on because it is
   within a few percent of a 3D solver for a slot at low frequency, and an
@@ -110,6 +112,12 @@ class SimSettings:
                       "Conductor (skin effect, roughness) and dielectric losses.")
     roughness_um: float = _f(1.0, "Copper roughness (rms)", "µm", LOSS,
                              "Hammerstad roughness of the trace copper.", 1.0, 0.0)
+    dispersion: bool = _f(True, "Microstrip dispersion", "", LOSS,
+                          "The effective Dk and impedance of a single trace on an outer layer "
+                          "rise with frequency (Kirschning and Jansen). Small below a few GHz, "
+                          "and larger over a thick dielectric. Coupled traces are solved without "
+                          "it. A coplanar trace is solved as plain microstrip, so for one this "
+                          "is likely too much. Off: the low-frequency values at every frequency.")
     # --- supply ------------------------------------------------------------------
     vrm_r_ohm: float = _f(2e-3, "Regulator output resistance", "mΩ", SUP,
                           "Estimated PDN: regulator output, where no Touchstone is "
@@ -319,6 +327,11 @@ class SimSettings:
         if self.f_max_hz > 0:
             return self.f_max_hz
         return 5.0 / max(rise_s or self.rise_s, 1e-12)
+
+    def knee_hz(self) -> float:
+        """The highest frequency with much of a signal in it: 0.35 / the
+        fastest edge set here (an IBIS driver may be faster)."""
+        return 0.35 / max(min(self.rise_s, self.tx_rise_s), 1e-12)
 
     def ffe(self) -> list[float]:
         out = []

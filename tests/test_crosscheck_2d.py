@@ -117,8 +117,6 @@ def test_the_field_solvers_own_conductance_matches(fysa, name):
 @pytest.mark.parametrize("name", SINGLE)
 def test_total_loss_is_within_15_percent_and_never_low(fysa, name):
     for fk in ("1e+09", "5e+09", "1e+10"):
-        if name == "ms_wide" and fk != "1e+09":
-            continue            # dispersion on the 0.8 mm substrate: see the document
         ref = JS2D["cases"][name]["fullwave"]["freqs"][fk]
         d = fysa[name]["freqs"][fk]["alpha_db_m"] / ref["alpha_db_m"] - 1.0
         assert 0.0 < d < 0.15, (name, fk)
