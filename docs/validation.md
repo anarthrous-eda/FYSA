@@ -685,6 +685,7 @@ the IBIS buffer handling. Each check below is a test in
 | Ideal 50 Ω, 800 ps line as an `.s2p` vs the simple line | the same receiver waveform | within 30 mV |
 | Microstrip cross-section (0.3 mm on 0.17 mm, Dk 4.2) | Hammerstad and Jensen | within 2 % |
 | Coupled lines, homogeneous, Kb = 3 %, every end matched, 1 V aggressor into 50 Ω | near-end crosstalk Kb x 0.5 V = 15 mV; far-end none | within 8 %; far end under a tenth of it; Live and Accurate within 2 mV |
+| IBIS driver held low through a short lossless line, via or inductor into 50 Ω (Accurate) | 0 V at both ends | within 0.02 mV; the edges within 3 mV of a run with 8 times the samples |
 | A quiet IBIS driver held high | its receiver sits at Vcc in both engines | within 10 mV |
 | A board signal sent to What-if (`P1V_TRACE` on the Sandbox) | the line's C per mm and length as board mode solves them | exact; 30 mm |
 | IBIS-AMI flow with a stand-in library | AMI_Init gets the impulse and the parameter string; AMI_GetWave runs past Ignore_Bits; the equalised probe and row appear | as expected (`tests/test_prelayout_extras.py`) |
@@ -1019,6 +1020,77 @@ not judged), and every return-loss figure, none of which is a standard's.
   (fail beyond a limit, warning within 10 % of it or with the impedance
   outside its window, and with no profile a failure only on a closed eye).
 
+## Eye masks (`fysa/sim/eye_mask.py`)
+
+- **The shape test** treats a bit as the straight lines between its points
+  (at least 128 a UI, on the curve the eye is drawn with). The size at which
+  the shape touches a line is worked out exactly, so a line that clips a corner
+  between two points counts. `test_segment_minimum_matches_a_dense_search`
+  compares it, and the distances in volts and UI, with a search over 40,000
+  points a line; `test_margin_against_an_edge_by_hand` has a margin worked out
+  on paper.
+- **Every bit is tested**, not the traces drawn. A Live What-if waveform is one
+  period of a repeating pattern, so it is carried on to use each bit once.
+- **Placement** is midway between the crossings. *Best position* moves the mask
+  up to a quarter of a UI and reports the move, because it can hide a timing error.
+- **The jitter allowance** widens the shape by half the peak-to-peak figure on
+  each side. It is a stand-in for simulated jitter: FYSA's own, not a standard's.
+- **A mask that is not for this eye is not judged**: another bit rate or test
+  point, a single line against a pair's mask, or an IBIS-AMI model's output.
+- **At a bit error ratio** (USB 3, HDMI 2.0): the shape is held to the boundary
+  of the channel's statistical eye, middle on middle, not to simulated bits. USB
+  3 is read at 1e-12; no source gave HDMI's figure, so the run's own target is
+  used and shown. `test_contour_margin_by_hand` has margins worked out on paper.
+  It is judged only behind a receive equaliser (the settings' CTLE or DFE, or a
+  profile's `rx_eq`). FYSA has no traced figures for a standard's reference
+  equaliser, so the result names the one used. The outer limit is not judged there:
+  FYSA keeps only the signal after the equaliser, and a DFE's steps are not at a pin. The statistical eye has only the
+  jitter that was typed in, so with no random jitter (or *Transmitter jitter*)
+  set, entering the mask is a failure and clearing it is **not judged**.
+- **About the strobe** (LPDDR4, and any memory whose TdIVW and VdIVW are typed
+  in, DDR4 included): writes, at the memory, in the DDR timing check. The mask's
+  middle sits where the strobe does after the training that is set, and midway
+  between the bit's own levels. Half of the lane's worst-case crosstalk is added
+  to its voltage each side, and the time it takes off the eye to its width: a
+  worst case at the eye's middle and crossings, used over the whole mask (FYSA's
+  own estimate). The controller's data-to-strobe skew widens it on each side.
+  Where that is not set, clearing the mask is **not judged**.
+
+### Where the built-in masks are from
+
+Read in December 2026. *Standard*: read in the document that sets the figure.
+*Quoted*: read in another document that quotes it, with the standard itself not
+opened. Check a quoted figure against the standard before relying on it.
+
+| Mask | Inner shape | Outer | Test point | Source |
+|---|---|---|---|---|
+| USB 2.0 receive, 480 Mb/s | 0 V at 0.15 UI; ±150 mV from 0.35 | ±575 mV | Receiving connector (TP2 hub, TP3 device) | Quoted: SMSC USB3280 datasheet, figure 6.5 (USB 2.0 Template 4) |
+| USB 2.0 transmit, 480 Mb/s | 0 V at 0.075 UI; ±300 mV from 0.375 | ±475 mV; ±525 mV in a bit after a transition | Transmitting connector | Quoted: the same, figure 6.4 (Template 1) |
+| PCIe 1.x receiver, 2.5 Gb/s | 175 mV p-p, 0.4 UI wide | 1200 mV p-p | Receiver pins | Quoted: PCI Express System Architecture, table 12-2; diamond is FYSA's reading |
+| QSGMII receiver, 5 Gb/s | 0 V at 0.30 UI; ±50 mV at 0.5 | ±450 mV | Receiver pins | Standard: Cisco EDCS-540123 rev 1.3, table 8; diamond is FYSA's reading |
+| HDMI 1.3 sink, to 1.65 Gb/s | 0 V at 0.25 UI; ±75 mV from 0.30 | ±780 mV | Sink connector (TP2) | Standard: HDMI 1.3a, figure 4-20; which time goes with which voltage is FYSA's reading |
+
+These are judged only where FYSA simulates what they are defined with, and drawn
+on any other eye:
+
+| Mask | Shape | Judged | Source |
+|---|---|---|---|
+| USB 3 Gen 1 | 100 to 1200 mV p-p, 132 ps total jitter | On a channel's eye at 1e-12, equalised | Quoted: TI TIDUBB8 |
+| USB 3 Gen 2 | 70 to 1200 mV p-p, 0.671 UI total jitter | The same | Standard: USB 3.1 jitter budget change notice |
+| HDMI 2.0, 6 Gb/s | 150 mV p-p, 0.4 UI wide | On a channel's eye at the target BER, equalised; the link must include the cable | Quoted: ST AN5121, whose table prints 0.6 UI; its own formula gives 0.40 UI at 5.94 Gb/s, so 0.6 is read as the jitter |
+| LPDDR4 write, 3200 and 4266 | 0.25 UI by 140 and 120 mV | About the strobe (`ddr`) | Quoted: TI SPRACN9F, table 3-3 |
+
+DDR4 has no built-in mask: no source that could be opened gave its size at each
+speed. Type it in from the memory maker's datasheet: `ddr --param TdIVW_ui=... --param
+VdIVW_v=...` judges it about the strobe.
+
+### What the eye masks leave out
+
+- Random jitter, noise and any bit error ratio, except as above. Clearing a mask
+  is not a compliance result.
+- The test fixture, reference cable and reference equaliser of a compliance test.
+- A memory's read mask, and one reference voltage shared by a whole lane.
+
 ## DDR memory interface timing (`fysa/sim/ddr.py`, `fysa/ddr_roles.py`)
 
 `FYSA.py ddr` groups a memory interface's nets into roles, times each group
@@ -1323,7 +1395,7 @@ via (to 5 mm). With neither, D is the via's pad plus 0.3 mm each side, which
 was the only model before.
 
 - **Checked** on synthetic boards only: a via through two planes with a
-  1.2 mm slot reads D = 1.2 mm and the coaxial Z0 for it; a via with no
+  1 mm slot reads D = 1 mm and the coaxial Z0 for it; a via with no
   planes and a ground via 3 mm away reads D = 6 mm; with nothing nearby the
   assumed antipad is used (`test_via_antipad_is_measured_from_the_planes`,
   `test_via_falls_back_to_the_return_via_then_to_the_assumed_antipad`).

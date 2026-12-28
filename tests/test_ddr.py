@@ -660,3 +660,58 @@ def test_report_has_the_ddr_sections(flyby):
     assert all(len(r) == len(by_id["ddr_checks"].columns) for r in by_id["ddr_checks"].rows)
     assert "ddr_lanes" not in {s.id for s in build_report(
         board, ProjectFile(), ReportSettings()).sim_sections}
+
+
+# --- the memory's data mask about the strobe -------------------------------------------
+
+def _masked(flyby, standard="lpddr4", training=None, **params):
+    board, x = flyby
+    p = ProjectFile()
+    setup = DdrSetup()
+    setup.interfaces["U1"] = InterfaceSetup(standard=standard, params=params,
+                                            odt_ohm={"memory": 50.0}, training=training or {})
+    p.ddr = setup.to_dict()
+    r = run_ddr(board, p, x, settings=SimSettings(rise_s=80e-12), crosstalk=False).interfaces[0]
+    return r, r.lane_quality(0, WRITE)
+
+
+def test_lpddr4_mask_is_judged_about_the_strobe(flyby):
+    r, q = _masked(flyby, data_rate_bps=3200e6, ctrl_tx_skew_ps=10)
+    ui = r.timing.ui_s
+    by = {e.net: e.mask for e in q.bits}
+    assert all(m.mask.id == "lpddr4_3200_dq" and m.judged for m in by.values())
+    for n, m in by.items():
+        assert m.shift_ui == pytest.approx(q.strobe.after_centring_s(n) / ui)
+        assert m.jitter_ui == pytest.approx(2 * 10e-12 / ui)
+    # DQ3 is 2 mm longer than its lane: the furthest from the strobe, the least margin.
+    assert min(by, key=lambda n: by[n].margin_pct) == "DDR3_DQ3"
+    assert any(c.name == "lane 0 write data mask" for c in r.checks)
+    assert all(e.mask is None for e in r.lane_quality(0, READ).bits)
+    # As routed and per bit, where the controller is set so.
+    _r, routed = _masked(flyby, data_rate_bps=3200e6, ctrl_tx_skew_ps=10,
+                         training={"write_centring": False})
+    assert routed.bits[3].mask.shift_ui == pytest.approx(
+        routed.strobe.offsets_s[routed.bits[3].net] / ui)
+    _r, bit = _masked(flyby, data_rate_bps=3200e6, ctrl_tx_skew_ps=10,
+                      training={"per_bit_deskew": True})
+    assert all(e.mask.shift_ui == 0 for e in bit.bits)
+
+
+def test_mask_without_the_controllers_skew_is_not_a_pass(flyby):
+    r, q = _masked(flyby, data_rate_bps=3200e6)
+    assert not any(e.mask.status in ("PASS", "WARN") for e in q.bits)
+    assert "ctrl_tx_skew_ps" in q.bits[0].mask.why
+    (c,) = [c for c in r.checks if c.name == "lane 0 write data mask"]
+    assert c.status == "INFO"
+
+
+def test_ddr4_mask_is_the_typed_in_one(flyby):
+    _r, q = _masked(flyby, "ddr4", ctrl_tx_skew_ps=5)
+    assert all(e.mask is None for e in q.bits)
+    _r, q = _masked(flyby, "ddr4", ctrl_tx_skew_ps=5, TdIVW_ui=0.2, VdIVW_v=0.13)
+    m = q.bits[0].mask
+    assert m.judged and m.mask.half_widths()[0] == pytest.approx(0.1)
+    assert m.mask.inner_v == pytest.approx(0.065)
+    # A mask as wide as the bit cannot fit.
+    _r, q = _masked(flyby, "ddr4", ctrl_tx_skew_ps=5, TdIVW_ui=0.98, VdIVW_v=0.13)
+    assert q.bits[0].mask.status == "FAIL"

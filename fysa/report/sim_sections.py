@@ -60,6 +60,7 @@ def si_sections(si) -> tuple[list[SimSection], list[Finding]]:
     s = si.settings
     rows, statuses = [], []
     accurate = [r.accurate for r in si.nets[:MAX_ROWS] if r.accurate is not None]
+    masked = [r.mask for r in si.nets[:MAX_ROWS] if r.mask is not None]
     for r in si.nets[:MAX_ROWS]:
         mono = all(q.monotonic for q in r.receivers)
         rows.append([r.net, r.driver, f"{r.z0:.1f} Ω", f"{r.length_mm:.1f} mm",
@@ -68,6 +69,8 @@ def si_sections(si) -> tuple[list[SimSection], list[Finding]]:
                      "-" if r.overshoot_terminated is None
                      else f"{r.overshoot_terminated:.1%}",
                      "-" if r.eye is None else eng(r.eye.height_v, "V")])
+        if masked:
+            rows[-1].append(_mask_cell(r.mask))
         if accurate:
             a = r.accurate
             rows[-1].append("-" if a is None else f"{a.worst_overshoot:.1%} ({a.corner})"
@@ -84,9 +87,10 @@ def si_sections(si) -> tuple[list[SimSection], list[Finding]]:
               "driver's resistance (E24), with the overshoot it leaves."
               + (f" {len(accurate)} nets were also run with their full IBIS tables (Accurate, at "
                  "the IBIS corner shown); that result decides their verdict." if accurate
-                 else "")),
+                 else "") + _mask_note(masked)),
         columns=["Net", "Driver", "Z0", "Length", "Delay", "Overshoot", "Monotonic",
-                 "Series R", "With R", "Eye height"] + (["Accurate overshoot"] if accurate else []),
+                 "Series R", "With R", "Eye height"] + (["Eye mask"] if masked else [])
+        + (["Accurate overshoot"] if accurate else []),
         rows=rows, statuses=statuses)
     brows, bstat = [], []
     for b in si.buses[:MAX_ROWS]:
@@ -125,6 +129,21 @@ def si_sections(si) -> tuple[list[SimSection], list[Finding]]:
     return [nets, buses, stubs], findings
 
 
+def _mask_cell(m) -> str:
+    return "-" if m is None else m.margin_text
+
+
+def _mask_note(masks: list) -> str:
+    """What the eyes were held to, for a section's note."""
+    if not masks:
+        return ""
+    from fysa.sim.eye_mask import CAVEAT
+    named = dict.fromkeys(f"{m.mask.label}: {m.mask.source()}" for m in masks)
+    why = dict.fromkeys(f"Not judged against {m.mask.label}: {m.why}." for m in masks if not m.judged)
+    return (" Eye mask: how far the mask can grow before a bit touches it (negative: must "
+            "shrink). " + " ".join([*named, *why]) + f" {CAVEAT}")
+
+
 def _ber_note(ch) -> str:
     """What the "Eye at BER" column is, for the channel section's note."""
     s = ch.settings
@@ -148,6 +167,7 @@ def _ber_note(ch) -> str:
 def channel_section(ch) -> tuple[SimSection, list[Finding]]:
     s = ch.settings
     rows, statuses = [], []
+    masked = [c.mask for c in ch.channels[:MAX_ROWS] if c.mask is not None]
     for c in ch.channels[:MAX_ROWS]:
         zr = c.zdiff_range
         rows.append([c.name, c.kind, "-" if zr is None else f"{zr[0]:.0f}-{zr[1]:.0f} Ω",
@@ -161,6 +181,7 @@ def channel_section(ch) -> tuple[SimSection, list[Finding]]:
                      c.equaliser or "-",
                      "-" if c.mode_conv_db_nyquist is None
                      else f"{c.mode_conv_db_nyquist:.0f} dB",
+                     *([_mask_cell(c.mask)] if masked else []),
                      c.profile_label or "-", c.reasons or "-"])
         statuses.append(c.verdict)
     findings = []
@@ -184,10 +205,11 @@ def channel_section(ch) -> tuple[SimSection, list[Finding]]:
               "against its guide limits (not a standard's compliance limits); others fail on "
               "an eye under 10 % of the swing and warn on skew over the limit or a coupled "
               f"section outside {s.zdiff_target_ohm:g} Ω ± {s.zdiff_tol_pct:g} % (or the "
-              "class's target). Mode conversion (Scd21) is information."),
+              "class's target). Mode conversion (Scd21) is information." + _mask_note(masked)),
         columns=["Channel", "Kind", "Zdiff", "Length", "Uncoupled", "Skew", "IL at Nyquist",
                  "RL at Nyquist", "Eye height", "Eye width", "Eye at BER", "Total jitter",
-                 "Receive equaliser", "Mode conv.", "Profile", "Why"],
+                 "Receive equaliser", "Mode conv.", *(["Eye mask"] if masked else []),
+                 "Profile", "Why"],
         rows=rows, statuses=statuses)
     return sec, findings
 

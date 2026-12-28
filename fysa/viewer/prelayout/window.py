@@ -23,6 +23,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QObject, QSignalBlocker, Qt, QThread, QTimer, Signal
@@ -56,22 +57,32 @@ from PySide6.QtWidgets import (
 
 from fysa.viewer.title_bar import TitledWindow
 from fysa.prelayout.report import block_summary
-from fysa.prelayout.run import Cancelled, Case, CaseResult, RunResult, apply_case, simulate
+from fysa.prelayout.run import (
+    Cancelled,
+    Case,
+    CaseResult,
+    RunResult,
+    apply_case,
+    judge_masks,
+    simulate,
+)
 from fysa.prelayout.templates import TEMPLATES
 from fysa.prelayout.templates import make as make_template
 from fysa.prelayout.topology import (
-    BLOCK_LABELS,
     CORNER_LABELS,
     ENGINE_LABELS,
     EXTENSION,
+    ROW_STEP,
     Sweep,
     Topology,
     auto_layout,
     param_specs,
+    port_ref,
     sweep_values,
 )
 from fysa.viewer.assets import apply_window_icon
 from fysa.safe_paths import OtherComputerError
+from fysa.sim.eye_mask import MaskChoice
 from fysa.viewer.about import add_website_actions, show_about
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import themed_style
@@ -87,6 +98,9 @@ from fysa.viewer.prelayout.workspace import (
 )
 from fysa.viewer.prelayout.schematic import (
     BLOCK_MIME,
+    PALETTE,
+    PAIR_INSERTS,
+    SINGLE_INSERTS,
     SchematicScene,
     SchematicView,
     snap,
@@ -146,15 +160,33 @@ class _RunWorker(QObject):
     done = Signal(object, int)
     failed = Signal(str, int)
 
-    def __init__(self, topo: Topology, gen: int) -> None:
+    def __init__(self, topo: Topology, gen: int, *, compare_board: bool = False) -> None:
         super().__init__()
         self.topo = topo
         self.gen = gen
         self.cancelled = False
+        self.reference = topo.board_reference if compare_board else None
+        self.reference_run: RunResult | None = None
+        # The worker and each sweep point only need the active circuit.
+        self.topo.board_reference = None
 
     def run(self) -> None:
         try:
-            res = simulate(self.topo, progress=lambda m, f: self.progress.emit(m, f),
+            ref = self.reference
+            if ref is not None:
+                # Compare the original copper at the same corner and engine.
+                # Never apply the edited circuit's component sweeps to A.
+                for key in ("engine", "corner"):
+                    ref.settings[key] = self.topo.setting(key)
+                self.reference_run = simulate(
+                    ref, progress=lambda m, f: self.progress.emit(f"Original board · {m}", f / 2),
+                    cancel=lambda: self.cancelled)
+                self.reference_run.original_board = True
+                if not any(not case.error for case in self.reference_run.cases):
+                    raise ValueError("Original board simulation failed. " + next(
+                        (c.error for c in self.reference_run.cases if c.error), "No results."))
+            start = 0.5 if ref is not None else 0.0
+            res = simulate(self.topo, progress=lambda m, f: self.progress.emit(m, start + (1 - start) * f),
                            cancel=lambda: self.cancelled)
         except Cancelled:
             self.failed.emit("", self.gen)
@@ -175,12 +207,11 @@ class _Palette(QListWidget):
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
         self.setIconSize(symbol_pixmap("driver", 34).size())
         self.setSpacing(2)
-        for t in ("driver", "receiver", "tline", "via", "coupled", "termination", "resistor",
-                  "capacitor", "inductor", "nport", "rail", "ground"):
-            it = QListWidgetItem(QIcon(symbol_pixmap(t, 34)), BLOCK_LABELS[t])
+        for t, label in PALETTE.items():
+            pixmap = symbol_pixmap(t.removeprefix("diff_"), 34, diff=t.startswith("diff_"))
+            it = QListWidgetItem(QIcon(pixmap), label)
             it.setData(Qt.ItemDataRole.UserRole, t)
-            it.setToolTip(plain(f"Drag onto the schematic, or double-click to add a "
-                          f"{BLOCK_LABELS[t].lower()}"))
+            it.setToolTip(plain(f"Drag onto the schematic, or double-click to add a {label.lower()}"))
             self.addItem(it)
 
     def mimeData(self, items):  # noqa: N802 - Qt override
@@ -347,12 +378,17 @@ you close or replace this topology. Reports and CSV use the current run only.</p
 <h3>Drawing</h3>
 <ul>
 <li>Drag blocks from the <b>palette</b> (or right-click the schematic).</li>
-<li>Drop a resistor, capacitor, inductor or transmission line onto a highlighted
+<li>Drop a resistor, capacitor, inductor, via or transmission line onto a highlighted
 single-ended wire to insert it in series. Ctrl+Z reverses the insertion and placement.</li>
 <li>Wire pins by dragging from one pin to another. A pin takes any number of
 wires: three or more pins on a node is a multi-drop junction.</li>
-<li>A <b>differential</b> block (tick <i>Differential</i>) has pair pins; one
-thick wire carries both legs.</li>
+<li>Choose a <b>differential</b> block or enable <i>Differential</i> in Properties.
+Drag from the upper P (+) or lower N (−) pin to route one leg. Shift-drag from
+P to P or N to N to connect both. Use two transmission lines to set different
+lengths or impedances, or one differential line to model the pair together.
+Drop a differential line, differential via or coupled lines on a straight-through pair to
+insert both channels when both wires highlight. Click a pin for its voltage
+or select the block for the differential voltage.</li>
 <li>Drag a box on bare canvas to select. Drag it <b>upward</b> (start below where
 you finish) and only blocks and wires wholly inside are taken; drag it <b>downward</b>
 (start above where you finish) and everything the box touches is taken.</li>
@@ -372,8 +408,8 @@ solved), <i>RLGC</i>, or a <i>Touchstone</i> file with its ports mapped.</li>
 <li><b>Termination</b> - to ground, to Vtt, Thevenin, RC, across a pair, or
 split with a centre-tap capacitor. <b>S-parameter block</b> - any N-port.</li>
 <li><b>Coupled lines</b> - 2 to 8 lines side by side, for crosstalk: Z0 and a
-near-end coefficient, a cross-section, or L and C matrices. Wire one leg of a
-pair to a single-ended pin by dragging onto it (you choose P or N).</li>
+near-end coefficient, a cross-section, or L and C matrices. Route P and N
+through separate channels, for example a1 to b1 and a2 to b2.</li>
 <li>A driver's <b>Data</b>: <i>main</i> (the stimulus), <i>other</i> (an
 uncorrelated pattern, for an aggressor) or <i>quiet</i> (a victim held low or
 high; its receiver is judged on noise). A differential driver has a
@@ -404,11 +440,24 @@ height and width, levels, overshoot, flight time (from a quarter of the way
 into the driver's edge, or a pair's zero crossing) and 20-80 % rise. Click a row to pick that run out
 on the plots. <b>Waveforms</b>: tick any pin or die pad.
 <b>Eye</b>: one receiver, one run.</p>
+<p><b>Eye mask</b> (Eye tab): a shape the signal must stay out of, and outer
+limits. Pick a built-in one or type your own under <i>Mask settings</i>; it is
+saved with the design, and every receiver and run is held to it without a new
+simulation. The result gives how far the shape can grow before a bit touches it
+(negative: must shrink) and the smallest distance in mV and UI. A cross marks
+the tightest place. The <i>Mask</i> button above the plot shows or hides it. A
+built-in mask is judged only at its own bit rate and test point: say where the
+eye is under <i>The eye is at</i>. Elsewhere it is drawn dashed and not judged.
+The eyes have no random jitter or noise, so clearing a mask is not a compliance
+result; <i>Transmitter jitter</i> widens the mask to allow for some.</p>
 <p><b>File &gt; Export Report</b> (Ctrl+P): the schematic, setup, table,
 waveforms and eyes of the last run, as PDF or HTML.</p>
-<p>From board mode, <b>Signals &gt; Send to What-if</b> (Ctrl+Shift+W) opens a
-routed signal or pair here, its routing as RLGC lines from the field solver,
-optionally with its strongest aggressors on coupled lines.</p>
+<p>From board mode, <b>Signals &gt; Create What-if Schematic</b> (Ctrl+Shift+W)
+opens an editable circuit. Amber corners mark tracks picked on the board.
+Double-click a line to edit length or choose <b>Edit board geometry</b> to
+recalculate its electrical model. Click a symbol to highlight its original
+copper. <b>Simulate &gt; Compare with Original Board</b> uses the saved extraction
+as A. Each sweep point in B is compared with the original at the same corner.</p>
 <p>The file is JSON; it can be written by hand or a script and run from the
 command line: <code>FYSA whatif run link.whatif --corner all --pdf link.pdf</code>.</p>
 <h3>Tabs and settings</h3>
@@ -519,6 +568,7 @@ class PrelayoutWindow(TitledWindow):
         self.block_palette.itemDoubleClicked.connect(self._add_from_palette)
         self.inspector = Inspector()
         self.inspector.param_changed.connect(self._on_param, q)
+        self.inspector.geometry_changed.connect(self._on_geometry, q)
         self.inspector.rename_requested.connect(self._on_rename, q)
         self.inspector.sweep_requested.connect(self.edit_sweeps, q)
         self.inspector.choose_ibis.connect(self.choose_ibis, q)
@@ -537,6 +587,7 @@ class PrelayoutWindow(TitledWindow):
         self.workspace.case.currentIndexChanged.connect(self._select_case)
         self.results.case_picked.connect(self.workspace.case.setCurrentIndex)
         self.results.eye_case.currentIndexChanged.connect(self._eye_case_changed)
+        self.results.mask_bar.changed.connect(self._on_mask)
         self.receiver_panel = ReceiverPanel()
         self.receiver_panel.picked.connect(self._locate_receiver)
         self.receiver_panel.pin.clicked.connect(self.pin_baseline)
@@ -678,6 +729,9 @@ class PrelayoutWindow(TitledWindow):
 
         v = mb.addMenu("&View")
         self._act(v, "&Fit Schematic", self.view.fit, QKeySequence("Home"))
+        self.locate_action = self._act(v, "Show Selection on &Board", self._show_on_board,
+                                       tip="Locate the original copper in the open board")
+        self.locate_action.setVisible(False)
         for label, button, pane in (("&Blocks", self.view.modes.blocks, self.palette_pane),
                                     ("&Inspector", self.workspace.inspector, self.details)):
             a = QAction(label, self)
@@ -709,6 +763,9 @@ class PrelayoutWindow(TitledWindow):
         s.addSeparator()
         self._act(s, "S&timulus and Settings…", self.edit_stimulus)
         self._act(s, "S&weeps…", lambda: self.edit_sweeps(None))
+        self.board_action = self._act(s, "Compare with Original &Board", self.compare_board,
+                                      tip="Use the saved board extraction as A and this circuit as B")
+        self.board_action.setVisible(False)
 
         h = mb.addMenu("&Help")
         self._act(h, "What-if &Help", self.show_help, QKeySequence("F1"))
@@ -766,6 +823,8 @@ class PrelayoutWindow(TitledWindow):
 
     def set_topology(self, topo: Topology, *, path: Path | None) -> None:
         self._cancel_obsolete()
+        self.board_action.setVisible(topo.board_reference is not None)
+        self.locate_action.setVisible(bool(topo.board_key))
         self._pins.clear()
         self.scene.highlight_probe("")
         self.scene.clearSelection()
@@ -787,6 +846,12 @@ class PrelayoutWindow(TitledWindow):
         self._open_probe = True
         self._sync_controls()
         self.refresh(rerun=True)
+        picked = [b.id for b in self.topo.blocks if b.origin.get("selected")]
+        if picked:
+            with QSignalBlocker(self.scene):
+                for bid in picked:
+                    self.scene.blocks[bid].setSelected(True)
+            self._on_selection()
         QTimer.singleShot(0, self, self.view.fit)
         self._update_title()
 
@@ -889,6 +954,10 @@ class PrelayoutWindow(TitledWindow):
         and a line about the run."""
         from fysa.viewer.messages_tab import record
         out = [record(logging.ERROR, *_split_source(p, "Topology")) for p in probs]
+        if self.topo.board_key or self.topo.notes.startswith("Sent from board mode"):
+            for line in self.topo.notes.splitlines():
+                if line.strip():
+                    out.append(record(_note_level(line), "Board extraction", line))
         if self.result is not None:
             res = self.result
             out.append(record(logging.INFO, "Run",
@@ -922,6 +991,7 @@ class PrelayoutWindow(TitledWindow):
         self.stim_btn.setText(f"{txt}…")
         n = sum(1 for s in self.topo.sweeps if s.values)
         self.sweep_btn.setText(f"Sweeps ({n})…" if n else "Sweeps…")
+        self.results.mask_bar.set_choice(MaskChoice.from_dict(self.topo.setting("eye_mask")))
         if hasattr(self, "settings_tab"):
             self.settings_tab.load(self.topo)
             self._sync_auto_run()
@@ -967,8 +1037,6 @@ class PrelayoutWindow(TitledWindow):
                 a = f"{a}.{leg}"
             else:
                 c = f"{c}.{leg}"
-        if (a, c) in self.topo.wires or (c, a) in self.topo.wires:
-            return
         self.commit("Connect", lambda t: t.connect(a, c))
 
     def _on_moved(self) -> None:
@@ -985,7 +1053,7 @@ class PrelayoutWindow(TitledWindow):
             for bid in ids:
                 t.remove_block(bid)
             for a, c in wires:
-                t.wires = [w for w in t.wires if w not in ((a, c), (c, a))]
+                t.disconnect(a, c)
         self.commit("Delete", fn)
 
     def _delete_selection(self) -> None:
@@ -995,24 +1063,32 @@ class PrelayoutWindow(TitledWindow):
             self._on_delete(ids, wires)
 
     def _on_insert(self, block_type: str, a: str, b: str, x: float, y: float) -> None:
-        """Insert in the selected edge only. Make room in short horizontal spans."""
-        if (block_type not in {"resistor", "capacitor", "inductor", "tline", "via"}
-                or (a, b) not in self.topo.wires
-                or any(pin.count(".") != 1 or self._pin_width(pin) != 1 for pin in (a, b))):
+        """Split the highlighted conductor(s) in one undoable edit."""
+        paired = block_type in PAIR_INSERTS
+        if not paired and block_type not in SINGLE_INSERTS:
             return
+        if not any(w.ok and (w.a, w.b) == (a, b) for w in self.scene.wires):
+            return
+        mate = self.scene.pair_mate(a, b) if paired else None
+        if paired and not mate:
+            return
+        kind = block_type.removeprefix("diff_")
 
         def pin_position(ref: str):
-            bid, pin = ref.split(".")
+            bid, pin = ref.split(".", 1)
             return self.scene.blocks[bid].pin_scene_pos(pin)
 
         left, right = sorted((a, b), key=lambda ref: pin_position(ref).x())
+        if paired:
+            left, right = port_ref(left), port_ref(right)
         start, end = pin_position(left), pin_position(right)
-        width = 100 if block_type == "tline" else 60
-        nid = self.topo.new_id(block_type)
+        leg = next((ref for ref in (left, right) if ref != port_ref(ref)), None)
+        width = 100 if kind in ("tline", "coupled") else 60
+        nid = self.topo.new_id(kind)
 
         def insert(t: Topology) -> None:
             px, py = x, y
-            if start.y() == end.y() and start.x() < end.x():
+            if start.x() < end.x() and (start.y() == end.y() or leg or paired):
                 # Keep 80 units on each side for pins, wire and parameter labels.
                 shift = max(0, snap(width + 160 - (end.x() - start.x())))
                 if shift:
@@ -1020,18 +1096,35 @@ class PrelayoutWindow(TitledWindow):
                         if block.pos and block.pos[0] >= end.x():
                             block.pos = (block.pos[0] + shift, block.pos[1])
                 px = snap(min(max(x, start.x() + 80), end.x() + shift - width - 80))
-                py = snap(start.y() - 30)
+                if start.y() == end.y():
+                    py = snap(start.y() - 30)
+                if leg:
+                    # Stay on the breakout row, even on a bent wire between
+                    # the paired port and an existing single-ended element.
+                    upper = leg.endswith(".p")
+                    axis = pin_position(port_ref(leg)).y()
+                    outside = min if upper else max
+                    row = outside(start.y(), end.y(), axis + (-1 if upper else 1) * ROW_STEP / 2)
+                    py = snap(row - 30)
             else:
                 # A vertical run often falls directly below another symbol.
                 for _ in range(len(t.blocks) + 1):
                     if not any(k.pos and abs(k.pos[0] - px) < 160 and abs(k.pos[1] - py) < 140
                                for k in t.blocks):
                         break
-                    py += 160
-            t.add_block(block_type, (px, py), block_id=nid)
-            t.wires.remove((a, b))
-            t.connect(left, f"{nid}.a")
-            t.connect(f"{nid}.b", right)
+                    py += ROW_STEP
+            params = {"diff": True} if block_type.startswith("diff_") else {}
+            t.add_block(kind, (px, py), params, nid)
+            t.disconnect(a, b)
+            if mate:
+                t.disconnect(mate.a, mate.b)
+            if kind == "coupled":
+                for i, polarity in enumerate(("p", "n"), 1):
+                    t.connect(f"{left}.{polarity}", f"{nid}.a{i}")
+                    t.connect(f"{nid}.b{i}", f"{right}.{polarity}")
+            else:
+                t.connect(left, f"{nid}.a")
+                t.connect(f"{nid}.b", right)
 
         if self.commit(f"Insert {nid}", insert):
             self.scene.select_block(nid)
@@ -1039,11 +1132,14 @@ class PrelayoutWindow(TitledWindow):
             self.view.ensureVisible(self.scene.blocks[nid])
 
     def _on_add(self, block_type: str, x: float, y: float) -> None:
+        if block_type not in PALETTE:
+            return
         holder: dict[str, str] = {}
 
         def fn(t: Topology) -> None:
-            holder["id"] = t.add_block(block_type, (x, y)).id
-        if self.commit(f"Add {BLOCK_LABELS[block_type].lower()}", fn):
+            params = {"diff": True} if block_type.startswith("diff_") else {}
+            holder["id"] = t.add_block(block_type.removeprefix("diff_"), (x, y), params).id
+        if self.commit(f"Add {PALETTE[block_type].lower()}", fn):
             self.scene.select_block(holder.get("id"))
 
     def _add_from_palette(self, item: QListWidgetItem) -> None:
@@ -1057,6 +1153,10 @@ class PrelayoutWindow(TitledWindow):
         self.commit(f"{block_id} {key}", fn)
         if self.inspector.is_structural(key) or key in ("ibis_model", "ibis_file"):
             self._on_selection()
+
+    def _on_geometry(self, block_id: str, params: dict) -> None:
+        self.commit(f"{block_id} cross-section", lambda t: t.block(block_id).params.update(params))
+        self._on_selection()
 
     def _on_rename(self, old: str, new: str) -> None:
         if self.commit("Rename", lambda t: t.rename_block(old, new)):
@@ -1073,7 +1173,10 @@ class PrelayoutWindow(TitledWindow):
 
     def set_mode(self, mode: str) -> None:
         """Switch the presentation only. Returning to Draft keeps any pinned run."""
-        if mode == "Compare" and self.baseline is None:
+        if mode == "Compare" and (self.baseline is None or self._board_run_outdated()):
+            if self.topo.board_reference is not None:
+                self.compare_board()
+                return
             if not self._can_pin():
                 return
             self.baseline = self.result
@@ -1097,6 +1200,27 @@ class PrelayoutWindow(TitledWindow):
 
     def _can_pin(self) -> bool:
         return self.result is not None and any(not cr.error for cr in self.result.cases)
+
+    def _board_run_outdated(self) -> bool:
+        """Manual pins stay fixed. Compare the board at B's engine and corner."""
+        return (self.baseline is not None and self.baseline.original_board
+                and self._baseline_topo is not None and self.topo.board_reference is not None
+                and any(self._baseline_topo.setting(k) != self.topo.setting(k)
+                        for k in ("engine", "corner")))
+
+    def compare_board(self) -> None:
+        """Recompute A from the saved circuit, even after editing or reopening B."""
+        ref = self.topo.board_reference
+        if ref is None:
+            return
+        if (self.result is not None and self._can_pin() and ref.blocks == self.topo.blocks
+                and ref.wires == self.topo.wires
+                and ref.settings == self.topo.settings and ref.sweeps == self.topo.sweeps):
+            self.baseline = replace(self.result, original_board=True)
+            self._baseline_topo = ref
+            self.set_mode("Compare")
+        else:
+            self.run(compare_board=True)
 
     def pin_baseline(self) -> None:
         if self._can_pin():
@@ -1132,7 +1256,8 @@ class PrelayoutWindow(TitledWindow):
     def _update_workspace(self) -> None:
         comparing = self.mode == "Compare"
         can_pin = self._can_pin()
-        self.view.modes.buttons["Compare"].setEnabled(can_pin or self.baseline is not None)
+        self.view.modes.buttons["Compare"].setEnabled(can_pin or self.baseline is not None
+                                                     or self.topo.board_reference is not None)
         self.receiver_panel.pin.setEnabled(can_pin and self.result is not self.baseline)
         self.workspace.case.setVisible(self.mode != "Draft" and self.workspace.case.count() > 1)
         self.workspace.case.setToolTip(plain(self.workspace.case.currentText()))
@@ -1160,6 +1285,8 @@ class PrelayoutWindow(TitledWindow):
             note = diff[0] if diff else "A pinned. Edit a parameter to compare."
             if len(diff) > 1:
                 note += f"  (+{len(diff) - 1} more)"
+            if self.baseline and self.baseline.original_board:
+                note = "A = original board. " + note
             if case and not reference:
                 note = "No matching A run for this corner and sweep point."
         if not case and self._run_blocker:
@@ -1177,6 +1304,16 @@ class PrelayoutWindow(TitledWindow):
     def _selection_changed(self) -> None:
         self._pins.clear()
         self._on_selection()
+        if self.topo.board_key:
+            from fysa.viewer.board_link import show_on_board
+            show_on_board(self.topo, self.scene.selected_block_ids())
+
+    def _show_on_board(self, bid: str | None = None) -> None:
+        from fysa.viewer.board_link import show_on_board
+        ids = [bid] if bid else self._pins or self.scene.selected_block_ids()
+        if not ids or not show_on_board(self.topo, ids, zoom=True):
+            self.statusBar().showMessage("Select an extracted block and open the matching "
+                                         "board revision in Board mode.", 7000)
 
     def _body_pressed(self, bid: str) -> None:
         if self._pins:
@@ -1191,6 +1328,9 @@ class PrelayoutWindow(TitledWindow):
             pins.append(ref)
         self.scene.clear_for_probe()
         self._pins = pins
+        if self.topo.board_key:
+            from fysa.viewer.board_link import show_on_board
+            show_on_board(self.topo, pins)
         self.results.follow_box.setChecked(True)
         self.results.tabs.setCurrentIndex(0)
         if self.mode == "Draft":
@@ -1266,23 +1406,23 @@ class PrelayoutWindow(TitledWindow):
                 probes = [k for k in self._pins if k in case.probes]
             else:
                 selected = set(ids)
-                probes = [k for k in case.probes if k.partition(".")[0] in selected]
+                # Body picks retain the differential measurement. Only pin
+                # and wire picks request individual conductor voltages.
+                probes = [k for k in case.probes if k.partition(".")[0] in selected
+                          and not k.endswith((".p", ".n"))]
             for wire in self.scene.selected_wires():
-                # Either end of an ordinary wire has the same potential. A single
-                # leg tap must probe the single-ended end, not a differential pair.
                 ends = [k for k in (wire.a, wire.b) if k in case.probes]
                 if ends:
                     probes.append(next((k for k in ends if k in self.results.thresholds), ends[0]))
-            if block is not None and block.type == "tline":
+            if block is not None and block.type in ("tline", "coupled", "via"):
                 # Keep the receiver overview in sync without relabelling a
                 # physical pin as a connected receiver's input.
-                output = f"{block.id}.b"
-                for a, b in self.topo.wires:
-                    if output in (a, b):
-                        load = b if a == output else a
-                        if load in self.results.thresholds and output in probes:
+                for wire in self.scene.wires:
+                    for output, load in ((wire.a, wire.b), (wire.b, wire.a)):
+                        if (output.startswith(f"{block.id}.b")
+                                and (output in probes or port_ref(output) in probes)
+                                and port_ref(load) in self.results.thresholds):
                             self.receiver_panel.focus_receiver(load.partition(".")[0])
-                            break
             for name in probes:
                 self.receiver_panel.focus_receiver(name.partition(".")[0])
         self.results.set_focus(probes)
@@ -1294,6 +1434,10 @@ class PrelayoutWindow(TitledWindow):
             return
         b = self.topo.block(block_id)
         menu = QMenu(self)
+        a_locate = None
+        if self.topo.board_key and b.origin.get("nets"):
+            a_locate = menu.addAction("Show on Board")
+            menu.addSeparator()
         a_rename = menu.addAction("Rename…")
         a_dup = menu.addAction("Duplicate")
         a_del = menu.addAction("Delete")
@@ -1314,7 +1458,9 @@ class PrelayoutWindow(TitledWindow):
         chosen = menu.exec(pos)
         if chosen is None:
             return
-        if chosen == a_rename:
+        if chosen == a_locate:
+            self._show_on_board(block_id)
+        elif chosen == a_rename:
             new, ok = QInputDialog.getText(self, "Rename", "Name", text=block_id)
             if ok and new.strip():
                 self._on_rename(block_id, new.strip())
@@ -1347,7 +1493,14 @@ class PrelayoutWindow(TitledWindow):
         if not ids:
             return None
         d = self.topo.to_dict()
+        d.pop("board_reference", None)
+        d.pop("board_key", None)
+        d["notes"] = ""
         d["blocks"] = [b for b in d["blocks"] if b["id"] in ids]
+        for b in d["blocks"]:
+            origin = b.pop("origin", {})
+            if "geometry" in origin:
+                b["origin"] = {"geometry": origin["geometry"]}
         d["wires"] = [w for w in d["wires"]
                       if w[0].split(".")[0] in ids and w[1].split(".")[0] in ids]
         d["sweeps"] = []
@@ -1383,7 +1536,9 @@ class PrelayoutWindow(TitledWindow):
                     nid = t.new_id(b.type)
                 rename[b.id] = nid
                 pos = (b.pos[0] + 40, b.pos[1] + 40) if b.pos else None
-                t.add_block(b.type, pos, dict(b.params), nid)
+                copy = t.add_block(b.type, pos, dict(b.params), nid)
+                if "geometry" in b.origin:
+                    copy.origin["geometry"] = b.origin["geometry"]
                 new_ids.append(nid)
             for a, c in src.wires:
                 ra = rename[a.split(".")[0]] + a[len(a.split(".")[0]):]
@@ -1473,6 +1628,14 @@ class PrelayoutWindow(TitledWindow):
         self._sync_controls()
         self.refresh(rerun=True)
 
+    def _on_mask(self, choice: MaskChoice) -> None:
+        """Another eye mask: the eyes simulated already are held to it."""
+        self.commit("Eye mask", lambda t: t.settings.update(eye_mask=choice.to_dict()),
+                    rerun=False)
+        if self.result is not None:
+            judge_masks(self.result, self.topo)
+            self.results.masks_changed()
+
     def _mark_dirty(self) -> None:
         self.setWindowModified(True)
         self._dirty_settings = True
@@ -1507,7 +1670,7 @@ class PrelayoutWindow(TitledWindow):
         self.run_btn.setToolTip("Stop the simulation (Esc)" if running else "Run the simulation (F5)")
         self.run_btn.setEnabled(not stopping)
 
-    def run(self, *, auto: bool = False) -> None:
+    def run(self, *, auto: bool = False, compare_board: bool = False) -> None:
         self._live_timer.stop()
         if auto and not self.auto_run.isChecked():
             return
@@ -1522,7 +1685,7 @@ class PrelayoutWindow(TitledWindow):
         if self._thread is not None:
             if self._worker is not None:
                 self._worker.cancelled = True
-            self._pending = "auto" if auto else "manual"
+            self._pending = "board" if compare_board else "auto" if auto else "manual"
             self._sync_run_button()
             return
         self._gen += 1
@@ -1530,7 +1693,9 @@ class PrelayoutWindow(TitledWindow):
         self._running_gen = gen
         topo = self.topo.copy()
         self._thread = QThread(self)
-        self._worker = _RunWorker(topo, gen)
+        if self.mode == "Compare" and self._board_run_outdated():
+            compare_board = True
+        self._worker = _RunWorker(topo, gen, compare_board=compare_board)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.progress.connect(self._on_progress)
@@ -1567,6 +1732,8 @@ class PrelayoutWindow(TitledWindow):
         if gen != self._running_gen:
             return
         self.result = res
+        if res.mask_choice != MaskChoice.from_dict(self.topo.setting("eye_mask")):
+            judge_masks(res, self.topo)            # changed while this ran
         thresholds, defaults = result_probes(self.topo, res)
         self.results.set_result(res, thresholds, defaults)
         self.summaries = {b.id: block_summary(b, res) for b in self.topo.blocks}
@@ -1577,7 +1744,11 @@ class PrelayoutWindow(TitledWindow):
             index = next((i for i, cr in enumerate(res.cases) if cr.case == self._case_key),
                          next((i for i, cr in enumerate(res.cases) if not cr.error), 0))
             self.workspace.case.setCurrentIndex(index)
-        if self._open_probe and self.mode == "Draft" and any(not c.error for c in res.cases):
+        if self._worker is not None and self._worker.reference_run is not None:
+            self.baseline = self._worker.reference_run
+            self._baseline_topo = self._worker.reference
+            self.set_mode("Compare")
+        elif self._open_probe and self.mode == "Draft" and any(not c.error for c in res.cases):
             self.set_mode("Probe")
         else:
             self._update_workspace()
@@ -1619,7 +1790,7 @@ class PrelayoutWindow(TitledWindow):
         self._sync_run_button()
         if self._pending:
             pending, self._pending = self._pending, None
-            self.run(auto=pending == "auto")
+            self.run(auto=pending == "auto", compare_board=pending == "board")
 
     def wait_idle(self, ms: int = 120000) -> bool:
         """Process events until no run is going or due (tests)."""
@@ -1766,6 +1937,9 @@ class PrelayoutWindow(TitledWindow):
         if not self._confirm_discard():
             event.ignore()
             return
+        if self.topo.board_key:
+            from fysa.viewer.board_link import show_on_board
+            show_on_board(self.topo, [])
         self.stop()
         self._live_timer.stop()
         if self._thread is not None:
@@ -1774,7 +1948,8 @@ class PrelayoutWindow(TitledWindow):
         super().closeEvent(event)
 
 
-_CAUTION = ("vin fail", "not run", "would conduct", "fewer than", "not found", "left out", "skew",
+_CAUTION = ("ibis not used", "inferred", "omitted", "no value", "no voltage", "unavailable",
+            "vin fail", "not run", "would conduct", "fewer than", "not found", "left out", "skew",
             "not modelled", "is not", "held", "scaled", "limited", "cannot", "no library")
 
 

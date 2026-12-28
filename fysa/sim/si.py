@@ -46,6 +46,7 @@ import numpy as np
 
 from fysa.sim import eye as eyemod
 from fysa.sim import waveform as wf
+from fysa.sim.eye_mask import MaskChoice, MaskResult, judge_choice
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet, part_kind
 from fysa.sim.netcircuit import NetCircuit, active_pins, build_net_circuit
 from fysa.sim.netgraph import NetGraph, ViaOptions
@@ -105,6 +106,8 @@ class NetSI:
     eye_spu: int = 32
     notes: list[str] = field(default_factory=list)
     driver_pin: tuple[str, str] | None = None
+    #: The eye against the chosen eye mask (:func:`judge_masks`).
+    mask: MaskResult | None = None
     #: The full-table run, where one was asked for.
     accurate: AccurateSI | None = None
 
@@ -414,6 +417,27 @@ def _eye_for(nc: NetCircuit, rx: tuple[str, str], s: SimSettings, rise: float,
     return met, wave, spu
 
 
+def eye_mask(wave: np.ndarray, spu: int, s: SimSettings) -> MaskResult | None:
+    """A net's eye (at the clock rate, one bit a clock) against the mask set."""
+    choice = MaskChoice.from_dict(vars(s))
+    if not wave.size or choice.mask() is None:
+        return None
+    try:
+        eye = eyemod.eye_diagram(wave, spu, max_traces=0)
+    except ValueError:
+        return None
+    return judge_choice(eye, choice, diff=False, rate_bps=s.clock_hz)
+
+
+def judge_masks(nets: Sequence[NetSI], s: SimSettings) -> None:
+    """Set the mask result of every eye of *nets*, without running them again.
+    It is shown beside a net's verdict, which stays the one on its edges."""
+    for r in nets:
+        r.mask = eye_mask(r.eye_wave, r.eye_spu, s)
+        if r.accurate is not None:
+            r.accurate.mask = eye_mask(r.accurate.eye_wave, r.accurate.eye_spu, s)
+
+
 # --- buses, timing, stubs --------------------------------------------------------------
 
 def group_buses(board, xnets, names: Sequence[str]) -> dict[str, list[str]]:
@@ -513,5 +537,6 @@ def run_si(board, project, xnets, names: Sequence[str], *,
              for k, v in group_buses(board, xnets, list(results)).items()]
     buses.sort(key=lambda b: (not b.flagged, -b.skew_s))
     nets = sorted(results.values(), key=lambda r: (not r.flagged, -r.worst_overshoot))
+    judge_masks(nets, s)
     stubs.sort(key=lambda v: v.f_res_hz)
     return SIResult(nets=nets, buses=buses, stubs=stubs, settings=s, skipped=skipped)

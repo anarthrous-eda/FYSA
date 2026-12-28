@@ -15,7 +15,8 @@ where ``v_src`` is the response to the ideal sources' changes, ``di`` the
 injected currents' changes from DC, and ``w`` the response to a current
 that is linear between time samples (the port impedances times the
 triangle's spectrum, ``sinc^2(f dt)``, back through the FFT over twice the
-simulated time, so nothing wraps). Each step solves the P pads together by
+simulated time, so nothing wraps; each keeps its DC resistance exactly). Each
+step solves the P pads together by
 Newton iteration on ``v_n = h_n + W_0 di(v_n)``, with ``h_n`` the history
 from earlier steps; ``W`` is applied directly over its first part and in
 FFT blocks beyond it.
@@ -191,11 +192,22 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     Hp = H[:, :, :P] * tri[:, None, None]
     if sup is not None:
         Hp = rail_kernels(Hp, H, sup.pads_on_rail, P, freqs, dt)
-    W = np.fft.irfft(Hp, m, axis=0)[:n]                                # (n, targets, P)
+    W = np.fft.irfft(Hp, m, axis=0)                                     # (m, targets, P)
+    W = np.ascontiguousarray(W.transpose(1, 2, 0))                     # (targets, P, m)
+    # The spectrum stops at the Nyquist frequency, so a response that starts
+    # between two samples also has a little before t = 0, which the FFT puts
+    # at the end. Without it a kernel does not add up to its DC resistance
+    # and every level settles off. What is left of the second half is later
+    # than the simulated time.
+    early = m - n // 2
+    W[:, :, n:early] = 0.0
+    # The stepped pads cannot look ahead: that part goes into their sample at 0.
+    Wp = W[:P, :, :n].copy()                                            # ports only
+    Wp[:, :, 0] += W[:P, :, early:].sum(axis=2)
     if sup is not None:
-        W = exact_dc(W, H, sup.pads_on_rail)
-    W = np.ascontiguousarray(W.transpose(1, 2, 0))                     # (targets, P, n)
-    Wp = W[:P]                                                          # ports only
+        # Rail nodes, and the pads on them, to their DC resistance exactly.
+        Wp = np.ascontiguousarray(
+            exact_dc(Wp.transpose(2, 0, 1), H, sup.pads_on_rail).transpose(1, 2, 0))
     v_dc = np.array([op[nd] for nd in targets])
     di = np.zeros((P, n))
     v_port = np.zeros((P, n))

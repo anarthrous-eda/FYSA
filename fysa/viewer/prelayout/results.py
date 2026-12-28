@@ -43,9 +43,11 @@ from PySide6.QtWidgets import (
 
 from fysa.atomic_write import write_text
 from fysa.prelayout.run import Case, CaseResult, Probe, RunResult
+from fysa.prelayout.topology import port_ref
 from fysa.viewer import prefs
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import themed_style
+from fysa.viewer.mask_bar import MaskBar
 from fysa.viewer.plain_text import plain
 from fysa.viewer.plot_controls import swatch
 from fysa.viewer.plot_data import Trace, quantity
@@ -96,7 +98,9 @@ def matching_case(baseline: RunResult | None, current: CaseResult) -> CaseResult
     """Match the full, unrounded sweep settings and corner, never a row number."""
     if baseline is None or current.error:
         return None
-    return next((cr for cr in baseline.cases if cr.case == current.case and not cr.error), None)
+    return next((cr for cr in baseline.cases if not cr.error and (
+        cr.case == current.case or (baseline.original_board and not cr.case.values
+                                    and cr.case.corner == current.case.corner))), None)
 
 
 def _waves(probe: Probe, legs: bool) -> dict[str, np.ndarray]:
@@ -262,9 +266,17 @@ class ResultsPanel(QWidget):
         self.set_hovered_probe(label)
         self.probe_hovered.emit(label)
 
+    def _trace_group(self, label: str) -> set[str]:
+        """An expanded pair owns the P and N traces as well as common mode."""
+        if self.pair_mode.currentIndex() == 1:
+            return {label, f"{label}.p", f"{label}.n"}
+        return {label}
+
     def set_hovered_probe(self, label: str) -> None:
         """Highlight the legend entries belonging to a physical pin."""
-        labels = {label}
+        if label not in self.probe_colours:
+            label = port_ref(label)
+        labels = self._trace_group(label)
         bid, _, pin = label.partition(".")
         if pin in ("in", "out") and label not in self.probe_colours:
             # An IBIS buffer may only have a die or AMI trace on screen.
@@ -278,7 +290,8 @@ class ResultsPanel(QWidget):
 
     def _style_signal(self, label: str) -> None:
         """Let overlapping waveforms be picked by name, even beyond the short legend."""
-        keys = [key for key in self._trace_keys if key.probe == label]
+        labels = self._trace_group(label)
+        keys = [key for key in self._trace_keys if key.probe in labels]
         if not keys:
             return
         if len(keys) == 1:
@@ -288,7 +301,7 @@ class ResultsPanel(QWidget):
         menu = QMenu(self)
         choices = {}
         for i, key in enumerate(self._trace_keys):
-            if key.probe == label:
+            if key.probe in labels:
                 tr = plot.traces[i]
                 icon = swatch(plot.trace_colour(i), tr.style, tr.width)
                 choices[menu.addAction(icon, tr.name.replace("&", "&&"))] = key
@@ -360,7 +373,10 @@ class ResultsPanel(QWidget):
         self.eye_case = QComboBox()
         self.eye_case.currentIndexChanged.connect(lambda _i: self.draw_eye())
         row.addWidget(self.eye_case, 1)
+        self.mask_bar = MaskBar(auto=False, inline=True)
+        row.addWidget(self.mask_bar, 1)
         v.addLayout(row)
+        v.addWidget(self.mask_bar.verdict)
         self.eye_plot = PlotCanvas(whatif=True)
         v.addWidget(self.eye_plot, 1)
         return w
@@ -412,6 +428,7 @@ class ResultsPanel(QWidget):
         self._sync_browser()
         self.wave_plot.clear(message)
         self.eye_plot.clear(message)
+        self.mask_bar.show_result(None)
         with QSignalBlocker(self.table):
             self.table.setRowCount(0)
             self.table.setColumnCount(0)
@@ -436,7 +453,8 @@ class ResultsPanel(QWidget):
             for k in cr.probes:
                 if k not in labels:
                     labels.append(k)
-        labels.sort(key=lambda s: (s.split(".")[0], s))
+        # Each pair is followed by its physical pins in schematic order, P then N.
+        labels.sort(key=lambda s: (s.partition(".")[0], port_ref(s), s.endswith(".n"), s))
         # Allocate before filtering. Default traces keep their familiar palette,
         # and previously unseen pins get the same colour in any selection order.
         defaults = set(default_probes)
@@ -482,7 +500,8 @@ class ResultsPanel(QWidget):
 
     def _focus_eye(self) -> None:
         if self.follow_box.isChecked():
-            for probe in self.focus:
+            for label in self.focus:
+                probe = port_ref(label)
                 if probe in self.thresholds:
                     self.eye_rx.setCurrentText(probe)
                     break
@@ -553,7 +572,8 @@ class ResultsPanel(QWidget):
                     tag += f" (#{run[1]})"
                 current = _waves(pr, legs)
                 prior = ref.probes.get(label) if ref is not None else None
-                a_limits, b_limits = ref_limits.get(label, ()), limits.get(label, ())
+                pin = port_ref(label)
+                a_limits, b_limits = ref_limits.get(pin, ()), limits.get(pin, ())
                 if prior is not None and a_limits != b_limits:
                     common = set(a_limits) & set(b_limits)
                     a_limits = tuple((s if (s, v) in common else f"A · {s}", v) for s, v in a_limits)
@@ -562,11 +582,19 @@ class ResultsPanel(QWidget):
                 for suffix, wave in current.items():
                     name = tag + suffix
                     key = _TraceKey(label, run, suffix)
+                    # A leg expanded from a pair and the same pin probed directly
+                    # share a colour, style and hover target. Draw it only once.
+                    if suffix in (" P", " N"):
+                        leg = f"{label}.{suffix[-1].lower()}"
+                        if leg in probes:
+                            continue
+                        if leg in cr.probes:
+                            key = _TraceKey(leg, run, "")
                     colour = self._colour_slot(key)
                     pin_voltage = suffix in ("", " P", " N")
                     if comparing:
                         if ref_t is not None and len(ref_t) and suffix in original:
-                            keys.append(_TraceKey(label, run, suffix, baseline=True))
+                            keys.append(_TraceKey(key.probe, run, key.suffix, baseline=True))
                             traces.append(_Waveform(
                                 "A · " + name, ref_t, original[suffix], colour, alpha=alpha * 0.55,
                                 voltage_limits=a_limits if pin_voltage else ()))
@@ -602,6 +630,7 @@ class ResultsPanel(QWidget):
     def draw_eye(self) -> None:
         res = self.result
         self.eye_plot.clear()
+        self.mask_bar.show_result(None)
         if res is None:
             return
         if res.kind == "step":
@@ -617,21 +646,32 @@ class ResultsPanel(QWidget):
         if pr is None or cr.error or cr.spu < 2:
             self.eye_plot.clear(cr.error or "no waveform for this receiver")
             return
-        from fysa.sim.eye import eye_diagram
+        from fysa.prelayout.run import eye_of
         try:
-            skip = 0 if res.engine == "live" else min(16, len(pr.v) // cr.spu // 4)
-            ed = eye_diagram(pr.v, cr.spu, skip_ui=skip, ui_span=2, max_traces=400)
+            ed = eye_of(res, cr, rx, max_traces=400)
         except ValueError as e:
             self.eye_plot.clear(str(e))
             return
+        assert ed is not None
         thresholds = self.thresholds.get(rx)
         m = next((m for m in cr.metrics if m.probe == rx), None)
         metrics = []
         if m is not None:
             metrics = [f"Height {quantity(m.eye_height_v, 'V')}",
                        f"Width {quantity(m.eye_width_ui, 'UI')}"]
+        mask = m.mask if m is not None else None
+        if mask is not None:
+            metrics.append(f"Mask {mask.margin_text}")
+        self.mask_bar.show_result(mask)
         self.eye_plot.set_eye(f"{rx} · {cr.case.label}", ed, differential=pr.diff,
-                               thresholds=thresholds[:2] if thresholds else (), metrics=metrics)
+                               thresholds=thresholds[:2] if thresholds else (), metrics=metrics,
+                              mask=mask)
+
+    def masks_changed(self) -> None:
+        """The eyes were held to another mask."""
+        if self.result is not None:
+            self._fill_table()
+            self.draw_eye()
 
     # --- results table ---------------------------------------------------------
 

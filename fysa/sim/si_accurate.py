@@ -31,9 +31,10 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from fysa.sim import eye as eyemod
+from fysa.sim.eye_mask import MaskResult
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet
 from fysa.sim.settings import SimSettings
-from fysa.sim.si import NetSI, ReceiverResult, clamp_levels, step_metrics
+from fysa.sim.si import NetSI, ReceiverResult, clamp_levels, eye_mask, step_metrics
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +59,8 @@ class AccurateSI:
     eye_wave: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
     eye_spu: int = 32
     notes: list[str] = field(default_factory=list)
+    #: The eye against the chosen eye mask.
+    mask: MaskResult | None = None
 
     @property
     def worst_overshoot(self) -> float:
@@ -181,6 +184,7 @@ def simulate_net_accurate(board, project, xnets, linear: NetSI, *,
         out.eye, out.eye_wave, out.eye_spu, more = _eye(
             net, probes[k], lambda w: at_pin(k, w), s, linear.delay_s)
         out.notes += [n for n in more if n not in out.notes]
+        out.mask = eye_mask(out.eye_wave, out.eye_spu, s)
     return out
 
 

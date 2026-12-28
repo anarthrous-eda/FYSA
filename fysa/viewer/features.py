@@ -168,7 +168,13 @@ def _edges(g: BaseGeometry) -> np.ndarray:
 
 def pad_polygon(p: RawPad) -> BaseGeometry:
     """A pad's outline: round (circle or obround), rectangle (with its corner
-    radius), or octagon; rotated to the pad's angle."""
+    radius), or octagon; rotated to the pad's angle. A custom pad's is its
+    own: the size it is stored with is only its anchor's."""
+    if p.custom_outlines:
+        from fysa.geometry.altium_geometry import _pad_polygon
+        own = _pad_polygon(p)
+        if own is not None and not own.is_empty:
+            return own
     w, h = max(p.width_mm, 1e-4), max(p.height_mm, 1e-4)
     cx, cy = p.center.x, p.center.y
     if p.shape == 1:                          # round / obround
@@ -192,6 +198,16 @@ def pad_polygon(p: RawPad) -> BaseGeometry:
         ca, sa = math.cos(a), math.sin(a)
         g = shapely.affinity.affine_transform(g, [ca, -sa, sa, ca, 0, 0])
     return shapely.affinity.translate(g, cx, cy)
+
+
+def pad_box(p: RawPad) -> list[tuple[float, float]]:
+    """Two opposite corners of a square round a pad at any angle, or of a
+    custom pad's own bounds: the points a part's outline is drawn from."""
+    if p.custom_outlines:
+        x0, y0, x1, y1 = pad_polygon(p).bounds
+        return [(x0, y0), (x1, y1)]
+    half = 0.5 * math.hypot(p.width_mm, p.height_mm)
+    return [(p.center.x - half, p.center.y - half), (p.center.x + half, p.center.y + half)]
 
 
 def _circle(x: float, y: float, d: float) -> BaseGeometry:
@@ -269,9 +285,7 @@ def build_features(board: Board) -> BoardFeatures:
             pads[side][0].append(poly)
             pads[side][1].append(net(p.net_index))
         if p.component_index >= 0:
-            half = 0.5 * math.hypot(p.width_mm, p.height_mm)
-            comp_pts.setdefault(p.component_index, []).extend(
-                [(p.center.x - half, p.center.y - half), (p.center.x + half, p.center.y + half)])
+            comp_pts.setdefault(p.component_index, []).extend(pad_box(p))
             comp_nets.setdefault(p.component_index, set()).add(net(p.net_index))
     for side, (g, n) in pads.items():
         meshes[("pads", side, "")] = _mesh_from("pads", side, g, n)

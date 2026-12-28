@@ -34,7 +34,7 @@ FIELDS: tuple[tuple[str, str, bool | None, str], ...] = (
      "|Vp - Vn| with no load. Into a load R across the pair it is this times R / (R + 2 Rout): "
      "0.7 V and 50 ohm per leg into 100 ohm gives 0.35 V."),
     ("vcm_v", "Common mode (V)", True,
-     "The voltage both legs swing about. SI and Send to What-if use it. Channels and "
+     "The voltage both legs swing about. SI and Create What-if Schematic use it. Channels and "
      "Noise work with the swing alone, so it does not change their results."),
     ("r_out_ohm", "Resistance (Ω)", None, "Output resistance; of each leg of a pair."),
     ("rise_ps", "Rise time (ps)", None, "10-90 %."),

@@ -209,39 +209,59 @@ def rail_figures(res: RunResult) -> list[tuple[str, bytes]]:
     return out
 
 
+def mask_lines(res: RunResult) -> list[str]:
+    """What the report says of the eye mask: where it is from, then each eye."""
+    found = res.masks()
+    if not found:
+        return []
+    first = found[0][1].mask
+    assert first is not None
+    out = [f"{first.mask.label}. {first.mask.source()}"]
+    for cr, m in found:
+        if m.mask is not None:
+            who = m.block + (f", {cr.case.label}" if len(res.cases) > 1 else "")
+            out.append(f"{who}: {m.mask.verdict()} {m.mask.details()}".strip())
+    return out
+
+
 def eye_figures(res: RunResult) -> list[tuple[str, bytes]]:
     """Each receiver's eye at its worst run (data patterns only)."""
     if res.kind == "step":
         return []
     from matplotlib.figure import Figure
-    from fysa.plot_style import draw_eye, print_style
-
-    from fysa.sim.eye import eye_diagram
-    worst: dict[str, tuple[float, int, ReceiverMetrics]] = {}
+    from fysa.plot_style import draw_eye, draw_mask, print_style
+    from fysa.prelayout.run import eye_of
+    worst: dict[str, tuple[tuple[bool, float], int, ReceiverMetrics]] = {}
     for ci, cr in enumerate(res.cases):
         for m in cr.metrics:
             if not m.probe or cr.error:
                 continue
             w = m.worst_margin_v if np.isfinite(m.worst_margin_v) else np.inf
-            if m.probe not in worst or w < worst[m.probe][0]:
-                worst[m.probe] = (w, ci, m)
+            if m.mask is not None and m.mask.judged:
+                w = m.mask.margin_pct
+            key = (m.mask is None or m.mask.status != "FAIL", w)
+            if m.probe not in worst or key < worst[m.probe][0]:
+                worst[m.probe] = (key, ci, m)
     out = []
     for label, (_w, ci, m) in worst.items():
         cr = res.cases[ci]
-        pr = cr.probes.get(label)
-        if pr is None or cr.spu < 2:
-            continue
         try:
-            skip = 0 if res.engine == "live" else min(16, len(pr.v) // cr.spu // 4)
-            ed = eye_diagram(pr.v, cr.spu, skip_ui=skip, ui_span=2, max_traces=300)
+            ed = eye_of(res, cr, label, max_traces=300)
         except ValueError:
+            continue
+        if ed is None:
             continue
         fig = Figure(figsize=(4.6, 3.2), layout="constrained")
         ax = fig.add_subplot(1, 1, 1)
         draw_eye(ax, ed, (m.vinh, m.vinl))
+        if m.mask is not None:
+            draw_mask(ax, m.mask)
         ax.set_xlabel("UI")
         ax.set_ylabel("V")
-        ax.set_title(f"{m.block} - {cr.case.label}", fontsize=8)
+        title = f"{m.block} - {cr.case.label}"
+        if m.mask is not None:
+            title += f"\n{m.mask.mask.label}: {m.mask.margin_text}"
+        ax.set_title(title, fontsize=8)
         print_style(ax, eye=True)
         out.append((label, _figure_png(fig)))
     return out
@@ -317,7 +337,8 @@ def write_pdf(topo: Topology, res: RunResult, path: str | Path, *,
         f"{esc(ENGINE_LABELS.get(res.engine, res.engine))} engine, {res.elapsed_s:.2f} s.",
         body))
     if topo.notes:
-        story.append(Paragraph(esc(topo.notes.splitlines()[0]), muted))
+        for line in topo.notes.splitlines():
+            story.append(Paragraph(esc(line), muted))
     if schematic_png:
         story.append(Paragraph("Schematic", h2))
         story.append(image(schematic_png, width))
@@ -348,6 +369,8 @@ def write_pdf(topo: Topology, res: RunResult, path: str | Path, *,
     story.append(Paragraph("Results", h2))
     cols = ["Case", "Receiver", "Result", "Worst margin mV", "Eye height mV", "Eye width UI",
             "Overshoot mV", "Undershoot mV", "Flight ps", "Rise 20-80 ps", "Noise p-p mV"]
+    if res.masks():
+        cols.insert(6, "Eye mask")
     story.append(table(cols, [[r.get(c, "") for c in cols] for r in rows
                               if "Rail noise mV" not in r], status_col=2))
     rail_rows = [[r.get(c, "") for c in RAIL_COLUMNS] for r in rows if "Rail noise mV" in r]
@@ -367,6 +390,10 @@ def write_pdf(topo: Topology, res: RunResult, path: str | Path, *,
         grid = [cells[i:i + 2] + ([""] if len(cells[i:i + 2]) == 1 else [])
                 for i in range(0, len(cells), 2)]
         story.append(Table(grid, colWidths=[width / 2, width / 2]))
+    mask = mask_lines(res)
+    if mask:
+        story.append(Paragraph("Eye mask", h2))
+        story += [Paragraph(esc(line), body) for line in mask]
     notes = list(res.notes)
     for cr in res.cases:
         if cr.error:
@@ -441,7 +468,7 @@ def write_html(topo: Topology, res: RunResult, path: str | Path, *,
         f"result(s) pass, {n_fail} fail{worst}. "
         f"{esc(ENGINE_LABELS.get(res.engine, res.engine))} engine, {res.elapsed_s:.2f} s.</p>"]
     if topo.notes:
-        parts.append(f'<p class="muted">{esc(topo.notes.splitlines()[0])}</p>')
+        parts.extend(f'<p class="muted">{esc(line)}</p>' for line in topo.notes.splitlines())
     if schematic_png:
         parts += ["<h2>Schematic</h2>", img(schematic_png, "schematic")]
     setup = [["Engine", ENGINE_LABELS.get(res.engine, res.engine)],
@@ -464,6 +491,8 @@ def write_html(topo: Topology, res: RunResult, path: str | Path, *,
     cols = ["Case", "Receiver", "Result", "Worst margin mV", "Eye height mV", "Eye width UI",
             "Overshoot mV", "Undershoot mV", "Flight ps", "Rise 20-80 ps", "Noise p-p mV",
             "Notes"]
+    if res.masks():
+        cols.insert(6, "Eye mask")
     parts += ["<h2>Results</h2>",
               table(cols, [[r.get(c, "") for c in cols] for r in rows
                            if "Rail noise mV" not in r], status_col=2)]
@@ -480,6 +509,9 @@ def write_html(topo: Topology, res: RunResult, path: str | Path, *,
         parts.append('<h2>Eyes (each receiver at its worst run)</h2><div class="eyes">')
         parts += [img(png, label) for label, png in eyes]
         parts.append("</div>")
+    mask = mask_lines(res)
+    if mask:
+        parts.append("<h2>Eye mask</h2>" + "".join(f"<p>{esc(line)}</p>" for line in mask))
     notes = list(res.notes) + [f"{cr.case.label}: {cr.error}" for cr in res.cases if cr.error]
     if notes:
         parts.append("<h2>Notes</h2><ul>" + "".join(f"<li>{esc(n)}</li>" for n in notes)

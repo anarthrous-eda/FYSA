@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from dataclasses import fields
+from dataclasses import fields, replace
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.signals import SignalRules, rule_nets
+from fysa.sim.eye_mask import MaskChoice
 from fysa.sim.models import ModelSet
 from fysa.sim.settings import SimSettings, settings_fields
 from fysa.viewer.plain_text import plain
@@ -246,9 +247,21 @@ class SimSetupTab(QWidget):
         self._loading = True
         self._show_settings(s)
         self._loading = False
+        old = SimSettings.from_dict(self.main.project.sim_settings)
         if new != self.main.project.sim_settings:
             self.main.project.sim_settings = new
-            self._changed()
+            if s == replace(old, **vars(MaskChoice.from_dict(vars(s)))):
+                # Only the eye mask: no result needs running again for it.
+                self.main.mask_changed()
+            else:
+                self._changed()
+                self.main.show_mask_choice()
+
+    def show_settings(self) -> None:
+        """The project's settings, after another tab changed one."""
+        self._loading = True
+        self._show_settings(SimSettings.from_dict(self.main.project.sim_settings))
+        self._loading = False
 
     def _reset_settings(self) -> None:
         if self.main.project is None:
@@ -258,6 +271,7 @@ class SimSetupTab(QWidget):
         self._show_settings(SimSettings())
         self._loading = False
         self._changed()
+        self.main.show_mask_choice()
 
     # --- models ------------------------------------------------------------------------
 

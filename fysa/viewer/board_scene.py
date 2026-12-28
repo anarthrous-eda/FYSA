@@ -8,7 +8,6 @@ Neither changes any result: both are pictures of the board.
 from __future__ import annotations
 
 import logging
-import math
 import time
 
 import numpy as np
@@ -17,7 +16,7 @@ from PySide6.QtCore import QCoreApplication, QObject, QThreadPool, Signal, Slot
 from fysa.board import Board
 from fysa.viewer.component_models import Cancelled, component_meshes
 from fysa.viewer.copper import BoardCopper
-from fysa.viewer.features import BOTTOM, TOP
+from fysa.viewer.features import BOTTOM, TOP, pad_box
 from fysa.viewer.lit_surface import SurfaceDraw
 from fysa.viewer.prefs import view_choice
 from fysa.viewer.realistic import RealisticBoard, RealisticLook, _tris, look_from_dict
@@ -80,9 +79,7 @@ def part_boxes(board: Board) -> list[dict]:
     points: dict[int, list[tuple[float, float]]] = {}
     for p in x.pads:
         if p.component_index >= 0:
-            half = 0.5 * math.hypot(p.width_mm, p.height_mm)
-            points.setdefault(p.component_index, []).extend(
-                [(p.center.x - half, p.center.y - half), (p.center.x + half, p.center.y + half)])
+            points.setdefault(p.component_index, []).extend(pad_box(p))
     out = []
     for i, c in enumerate(x.pcb_components):
         if i in points:

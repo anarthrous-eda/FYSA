@@ -1,9 +1,11 @@
 """``FYSA whatif ...``: What-if topologies from the command line.
 
-    python FYSA.py whatif new  LINK.whatif [--template lvds|cmos|multidrop|blank]
+    python FYSA.py whatif new  LINK.whatif [--template lvds|split|cmos|multidrop|crosstalk|blank]
     python FYSA.py whatif check LINK.whatif
     python FYSA.py whatif run  LINK.whatif [--engine live|accurate] [--corner typ|min|max|all]
                                [--set BLOCK.key=VALUE ...] [--csv OUT.csv] [--plot OUT.png]
+                               [--mask NAME] [--mask-set NAME=VALUE ...]
+    python FYSA.py whatif masks
     python FYSA.py whatif ibis FILE.ibs [--search TEXT] [--drivers | --receivers]
     python FYSA.py whatif from-board DESIGN OUT.whatif (--net NET | --pair POS NEG)
     python FYSA.py gui LINK.whatif                     the schematic editor
@@ -39,22 +41,33 @@ def add_parser(sub) -> None:
     sp.add_argument("--set", action="append", default=[], metavar="BLOCK.key=VALUE",
                     help="Change a block parameter for this run (repeatable); "
                          "--save keeps the changes")
-    sp.add_argument("--save", action="store_true", help="Save --set changes into the file")
+    sp.add_argument("--save", action="store_true", help="Save --set and --mask changes into the file")
+    sp.add_argument("--mask", metavar="NAME", help="Hold the eyes to this eye mask (see "
+                    "whatif masks), or: custom, off. Default: the file's setting")
+    sp.add_argument("--mask-set", action="append", default=[], metavar="NAME=VALUE",
+                    help="A value of the eye mask (repeatable): mask_x1_ui, mask_x2_ui, "
+                         "mask_inner_v, mask_outer_v, mask_centre_v, mask_jitter_ui, mask_shift, "
+                         "mask_point (rx_pins, rx_connector, tx_connector)")
     sp.add_argument("--csv", type=Path, help="Write the results table as CSV")
     sp.add_argument("--plot", type=Path, help="Write the receivers' waveforms as an image")
     sp.add_argument("--pdf", type=Path, help="Write a PDF report (schematic, results, "
                     "waveforms, eyes)")
     sp.add_argument("--html", type=Path, help="Write the same report as one HTML file")
+    ws.add_parser("masks", help="List the built-in eye masks and where each is from")
     sp = ws.add_parser("from-board", help="A board signal or differential pair as a topology")
     sp.add_argument("design", type=Path, help="Altium .PrjPcb / .PcbDoc, KiCad .kicad_pcb, "
                     "Allegro .brd, IPC-2581 .xml or ODB++ job")
     sp.add_argument("file", type=Path, help=f"The {EXTENSION} file to write")
     g = sp.add_mutually_exclusive_group(required=True)
-    g.add_argument("--net", help="A net of the signal (its extended net is taken)")
+    g.add_argument("--net", action="append", help="Named signal. Repeat for additional signals")
     g.add_argument("--pair", nargs=2, metavar=("POS", "NEG"), help="A differential pair")
     sp.add_argument("--aggressors", type=int, default=0, metavar="N",
-                    help="With --net: also its N most strongly coupled signals, as "
+                    help="Also take the N most strongly coupled signals as "
                          "aggressors on coupled lines (default 0)")
+    sp.add_argument("--split-all", action="store_true",
+                    help="Keep each source track or arc individually editable")
+    sp.add_argument("--pads", action="store_true", default=None,
+                    help="Include surface pad widths and open pad stubs")
     sp.add_argument("--force", action="store_true", help="Overwrite an existing file")
     sp = ws.add_parser("ibis", help="List an IBIS file's models (indexes a large file once); "
                        "PWR marks power-aware models ([Composite Current] or ISSO tables)")
@@ -81,6 +94,9 @@ def run(args: argparse.Namespace) -> int:
         return _ibis(args)
     if cmd == "from-board":
         return _from_board(args)
+    if cmd == "masks":
+        print(_masks())
+        return 0
     if not args.file.exists():
         print(f"FYSA: file not found: {args.file}", file=sys.stderr)
         return 2
@@ -103,7 +119,12 @@ def run(args: argparse.Namespace) -> int:
         except (KeyError, ValueError) as e:
             print(f"FYSA: --set {item}: {e}", file=sys.stderr)
             return 2
-    if args.save and args.set:
+    try:
+        _set_mask(topo, args.mask, args.mask_set)
+    except ValueError as e:
+        print(f"FYSA: {e}", file=sys.stderr)
+        return 2
+    if args.save and (args.set or args.mask or args.mask_set):
         topo.save()
     from fysa.prelayout.run import simulate
     try:
@@ -130,6 +151,50 @@ def run(args: argparse.Namespace) -> int:
     return 1 if failed else 0
 
 
+def _set_mask(topo: Topology, mask: str | None, values: list[str]) -> None:
+    """``--mask`` and ``--mask-set`` over the file's eye mask."""
+    from fysa.sim.eye_mask import CUSTOM, MaskChoice, mask_names
+    if not mask and not values:
+        return
+    d = MaskChoice.from_dict(topo.setting("eye_mask")).to_dict()
+    if mask:
+        if mask not in mask_names(auto=False):
+            raise ValueError(f"no eye mask {mask!r}; whatif masks lists them")
+        d["eye_mask"] = mask
+    for item in values:
+        key, _, text = item.partition("=")
+        key, text = key.strip(), text.strip()
+        if key not in vars(MaskChoice()) or key == "eye_mask":
+            raise ValueError(f"--mask-set {item}: no such value")
+        value = text.lower() in ("1", "true", "yes", "on") if key == "mask_shift" else text
+        d[key] = value
+        kept = getattr(MaskChoice.from_dict(d), key)
+        if str(kept) != text and key in ("mask_point", "mask_centre_v"):
+            raise ValueError(f"--mask-set {item}: not a value it can take")
+        if key not in ("mask_point", "mask_centre_v", "mask_shift"):
+            try:
+                float(text)
+            except ValueError:
+                raise ValueError(f"--mask-set {item}: not a number") from None
+    choice = MaskChoice.from_dict(d)
+    m = choice.mask()
+    if choice.eye_mask == CUSTOM and m is not None and m.problem():
+        raise ValueError(m.problem())
+    topo.settings["eye_mask"] = choice.to_dict()
+
+
+def _masks() -> str:
+    from fysa.sim.eye_mask import builtin_masks
+    out = []
+    for m in builtin_masks().values():
+        outer = f", outer ±{m.outer_v * 1e3:g} mV" if m.outer_v else ""
+        out.append(f"{m.id}: {m.label}, {m.shape}\n    from {m.x1_ui:g} UI, full height from "
+                   f"{m.x2_ui:g} UI, inner ±{m.inner_v * 1e3:g} mV{outer}\n    {m.source()}")
+        if m.needs:
+            out.append(f"    Drawn, not judged here: it is judged only {m.needs}.")
+    return "\n".join(out)
+
+
 def format_result(res) -> str:
     lines = [f"{res.name}: {len(res.cases)} run(s), {res.engine} engine, "
              f"{res.kind} stimulus, {res.elapsed_s:.2f} s"]
@@ -140,6 +205,8 @@ def format_result(res) -> str:
                 lines.append(line)
     cols = ("Case", "Receiver", "Result", "Worst margin mV", "Eye height mV", "Eye width UI",
             "Overshoot mV", "Flight ps")
+    if res.masks():
+        cols += ("Eye mask",)
     rail_rows = [r for r in res.rows() if "Rail noise mV" in r]
     rows = [r for r in res.rows() if "Rail noise mV" not in r]
     widths = {c: max(len(c), *(len(str(r.get(c, ""))) for r in rows)) for c in cols} \
@@ -159,6 +226,8 @@ def format_result(res) -> str:
         if r["Notes"]:
             line += f"; {r['Notes']}"
         lines.append(line)
+    from fysa.prelayout.report import mask_lines
+    lines += [f"Mask: {line}" for line in mask_lines(res)]
     for n in res.notes:
         lines.append(f"Note: {n}")
     return "\n".join(lines)
@@ -208,7 +277,8 @@ def _schematic_png(topo: Topology, summaries: dict[str, str]) -> bytes | None:
 
 def _from_board(args) -> int:
     from fysa.board import load_board
-    from fysa.prelayout.from_board import topology_from_net, topology_from_pair
+    from fysa.cli_sim import _attach_copper
+    from fysa.prelayout.from_board import topology_from_selection
     from fysa.project_file import load_beside
     if args.file.exists() and not args.force:
         print(f"FYSA: {args.file} exists; --force to overwrite", file=sys.stderr)
@@ -219,11 +289,13 @@ def _from_board(args) -> int:
     project = load_beside(args.design)
     board = load_board(args.design, variant=project.variant)
     board.set_stackup_overrides(project.stackup_overrides)
+    _attach_copper(board)
     try:
-        if args.pair:
-            topo = topology_from_pair(board, project, args.pair[0], args.pair[1])
-        else:
-            topo = topology_from_net(board, project, args.net, aggressors=args.aggressors)
+        pairs = [(args.pair[0], args.pair[1])] if args.pair else []
+        topo = topology_from_selection(board, project, args.pair or args.net, pairs=pairs,
+                                       aggressors=args.aggressors, split_all=args.split_all,
+                                       pads=args.pads)
+        topo.keep_board_reference(board.routing_key)
     except (ValueError, KeyError) as e:
         print(f"FYSA: {str(e).strip(chr(39))}", file=sys.stderr)
         return 2

@@ -332,7 +332,7 @@ They work with changes in voltage, so the common mode does not alter them.</li>
 <li><b>SI</b> uses the levels, resistance and both edges, and reports the worse edge. It
 runs each net by itself, so a pair's legs separately. <b>Run Accurate</b> takes the setup
 too, but needs an IBIS model on another pin of the net, such as the receiver.</li>
-<li><b>Send to What-if</b> takes the whole setup along.</li>
+<li><b>Create What-if Schematic</b> takes the whole setup along.</li>
 </ul>
 """),
     ("Scenarios", """
@@ -508,6 +508,35 @@ Footprint results are for viewing and Touchstone export only.</li>
 <p class='muted'>Checked against finer openEMS runs, not against measurements. A via-in-pad
 cannot be solved yet. <kbd>docs/solver-3d.md</kbd> lists what is left out.</p>
 """),
+    ("Eye masks", """
+<p>An eye mask is a shape in the middle of the eye that the signal must stay out of, with
+outer limits it must not pass. Pick one above any eye (SI, Channels, and What-if's Eye
+tab). The choice is saved with the project, and both board tabs share it. Changing it
+judges the eyes again without a new simulation.</p>
+<ul>
+<li><b>From the interface profile</b>: a channel takes its interface's own mask, where
+FYSA has one (USB 2.0 and PCIe 1.x);</li>
+<li><b>Typed-in mask</b>: under <i>Mask settings</i>, for a figure from a chip's datasheet.
+Equal times give a rectangle, full height at 0.5 UI a diamond, anything between a hexagon;</li>
+<li><b>built-in masks</b>: point at one for its document, table, test point and bit rate.</li>
+</ul>
+<p>Every simulated bit is tested. The margin is how far the shape can grow before a bit
+touches it (negative: how far it must shrink), with the smallest distance in mV and in UI.
+A cross marks the tightest place, and the <i>Mask</i> button above the plot shows or hides
+the shape. On a channel the mask is one of the checks behind its verdict; on the SI tab it
+is shown beside the net's verdict, which stays the one on its edges.</p>
+<p>A built-in mask applies at one test point and bit rate. On any other eye it is drawn
+dashed and <b>not judged</b>. FYSA's board eyes are at the receiver's pins; if your net ends
+at a connector, set <i>The eye is at</i>.</p>
+<p><b>USB 3 and HDMI 2.0</b> masks are judged on the Channels tab only, against the eye at a
+bit error ratio (the dotted outline). Set a receive equaliser (CTLE or DFE) and the random
+jitter in the simulation settings first. FYSA cannot check your equaliser against the
+standard's. <b>LPDDR4</b> masks, and a <b>DDR4</b> one you type in, are judged around the data
+strobe by the <kbd>ddr</kbd> command and the report's DDR section.</p>
+<p class='muted'>The eyes have no random jitter or noise, so clearing a mask is not a
+compliance result. <i>Transmitter jitter</i> widens the mask by half of the figure on each
+side. <i>Best position</i> moves it in time to where it fits best, and says by how much.</p>
+"""),
     ("Result tiles and colours", """
 <p>Each results tab starts with a row of tiles: how many nets, pairs or channels were
 checked and how many passed, were flagged or failed. Green with &#10003; is a pass,
@@ -551,9 +580,13 @@ searched); lines are typed in, field-solved from a cross-section, RLGC or Touchs
 nonlinear IBIS. Run at one corner or all three, and sweep any number. Saved as a
 <kbd>.whatif</kbd> JSON file; <kbd>FYSA.py whatif run file.whatif</kbd> runs it from
 the command line. F1 in its window has the details.</p>
-<p><b>Signals &gt; Send to What-if</b> (Ctrl+Shift+W) opens the selected signal there
-(or its differential pair): its routing as lines from the field solver, its parts and
-its IBIS buffers, to try changes without touching the design.</p>
+<p><b>Signals &gt; Create What-if Schematic</b> (Ctrl+Shift+W) opens an editable copy
+of the selected signals. Ctrl+click to add a signal, or Shift+click the tracks to
+experiment on. The default keeps the whole circuit with picked tracks marked and
+separately editable. You can also isolate a continuous section or a path between pins.
+Choose neighbours and differential pairs, then review the endpoints and assumptions.</p>
+<p>Click a symbol to highlight its original copper or click the board to locate the
+symbol. <b>Compare</b> uses the original circuit saved in the What-if file.</p>
 <p class='muted'>The <b>Scenarios</b> tab here is the board-mode counterpart: it changes
 the stackup and widths of the loaded board.</p>
 """),

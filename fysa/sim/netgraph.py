@@ -51,8 +51,8 @@ pad takes the pad's width across the run, and the copper the run does not
 cover (past a run that ends at the pad's centre) is an open **pad stub** of
 that width there. Together they have the pad's area, so its capacitance is
 that of a line as wide as the pad; the fringing at the pad's two ends is not
-in it. A stretch coupled to another net keeps its own width, and the pad's
-extra area there goes into the stub. A pad with a cut-out in the plane next
+in it. A custom pad is taken as a rectangle of its outline's area. A stretch
+coupled to another net keeps its own width, and the pad's extra area there goes into the stub. A pad with a cut-out in the plane next
 to it (less than :data:`PAD_PLANE_MIN` covered, with the copper attached) is
 left at the trace's width, with a note. Through-hole and via pads, the part
 and its solder are not modelled.
@@ -89,6 +89,7 @@ from __future__ import annotations
 import fnmatch
 import logging
 import math
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
@@ -109,7 +110,7 @@ JOIN_MM = 0.01
 MIN_PIECE_MM = 1e-3
 #: Layer id of Altium's Multi-Layer (through-hole pads).
 MULTI_LAYER = 74
-#: Extra annular clearance assumed for a via's antipad (mm), for its impedance.
+#: Clearance assumed all round a via's pad for its antipad (mm), for its impedance.
 ANTIPAD_EXTRA_MM = 0.3
 #: Copper of another net further than this from a via's centre is not its
 #: antipad edge (mm).
@@ -125,6 +126,11 @@ PAD_REST_MIN = 0.05
 ANTIPAD_MEASURED = "measured"
 ANTIPAD_RETURN_VIA = "return via"
 ANTIPAD_ASSUMED = "assumed"
+
+# Same fields as trace_props.SegRef, without bringing the trace properties
+# module (which itself uses netgraph) into the simulator.
+SegmentKey = tuple[str, int, int, int]
+Span = tuple[str, int, float, float, float, float, float]
 
 #: Where a via's back-drill came from.
 BACKDRILL_FILE = "file"
@@ -167,6 +173,28 @@ class _Run:
     pads: list[tuple[float, float, float, str]] = field(default_factory=list)
     #: Plane-gap crossings: arc position -> (geometry, model).
     gaps: dict[float, tuple[PlaneGap, GapModel]] = field(default_factory=dict)
+
+    run_index: int = 0
+    boundaries: tuple[float, ...] = ()
+
+    def source_segments(self, sa: float, sb: float) -> tuple[SegmentKey, ...]:
+        """The tracks or arcs that have copper inside this interval."""
+        if not self.boundaries:
+            return ()
+        lo, hi = sorted((sa, sb))
+        start = bisect_right(self.boundaries, lo + 1e-8) - 1
+        stop = bisect_left(self.boundaries, hi - 1e-8)
+        return tuple((self.net, self.layer_id, self.run_index, i)
+                     for i in range(max(start, 0), min(stop, len(self.boundaries) - 1))
+                     if self.boundaries[i + 1] > self.boundaries[i])
+
+    def spans(self, sa: float, sb: float) -> tuple[Span, ...]:
+        if not self.boundaries:
+            return ()
+        path = self.slice(sa, sb)
+        width = self.width_at((sa + sb) / 2)
+        return tuple((self.net, self.layer_id, *a, *b, width)
+                     for a, b in zip(path, path[1:], strict=False))
 
     @property
     def length(self) -> float:
@@ -223,6 +251,8 @@ class LinePiece:
     pad: str = ""
     #: The trace's own width there (0: ``width_mm``).
     drawn_width_mm: float = 0.0
+    segments: tuple[SegmentKey, ...] = ()
+    spans: tuple[Span, ...] = ()
 
     @property
     def trace_width_mm(self) -> float:
@@ -240,6 +270,9 @@ class CoupledPiece:
     length_mm: float
     k_l: float
     k_c: float
+    segments: tuple[SegmentKey, ...] = ()
+    spacing_mm: float = 0.0
+    spans: tuple[Span, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,6 +287,10 @@ class BundlePiece:
     length_mm: float
     k_l: tuple[tuple[float, ...], ...]
     k_c: tuple[tuple[float, ...], ...]
+    segments: tuple[SegmentKey, ...] = ()
+    order: tuple[int, ...] = ()
+    spacings_mm: tuple[float, ...] = ()
+    spans: tuple[Span, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,6 +309,11 @@ class BarrelPiece:
     #: for its apparent impedance and delay. The circuit does not use it:
     #: there the pads are lumped at their nodes (:attr:`NetGraph.pad_caps`).
     pad_c_pf: float = 0.0
+    #: The copper layers of the two ends (of a drilled-away end: the nearest).
+    layers: tuple[int, int] = (0, 0)
+    x: float = 0.0
+    y: float = 0.0
+    antipad_source: str = ""
 
     @property
     def barrel_delay_s(self) -> float:
@@ -368,9 +410,10 @@ class _UF:
             self.parent[rb] = ra
 
 
-def _run_from_trace(tr) -> _Run | None:
+def _run_from_trace(tr, run_index: int = 0, track_origin: bool = False) -> _Run | None:
     pts: list[tuple[float, float]] = []
     widths: list[float] = []
+    bounds = [0]
     for seg in tr.segments:
         sp = seg.points()
         if not pts:
@@ -378,6 +421,8 @@ def _run_from_trace(tr) -> _Run | None:
         for p in sp[1:]:
             pts.append((p.x, p.y))
             widths.append(seg.width_mm)
+        if track_origin:
+            bounds.append(len(widths))
     if len(pts) < 2:
         return None
     arr = np.array(pts, float)
@@ -385,7 +430,8 @@ def _run_from_trace(tr) -> _Run | None:
     cum = np.concatenate([[0.0], np.cumsum(d)])
     if cum[-1] <= 0:
         return None
-    return _Run(tr.net, tr.layer_id, arr, cum, np.array(widths, float))
+    return _Run(tr.net, tr.layer_id, arr, cum, np.array(widths, float), run_index=run_index,
+                boundaries=tuple(float(cum[i]) for i in bounds) if track_origin else ())
 
 
 def _pad_lookup(board) -> dict[tuple[str, str], object]:
@@ -402,6 +448,13 @@ def _pad_lookup(board) -> dict[tuple[str, str], object]:
 def _inside_pad(pad, x: float, y: float, margin: float) -> bool:
     if pad is None:
         return False
+    if pad.custom_outlines:
+        import shapely
+
+        from fysa.geometry.altium_geometry import _pad_polygon
+        shape = _pad_polygon(pad)
+        if shape is not None:
+            return shape.distance(shapely.Point(x, y)) <= margin
     dx, dy = x - pad.center.x, y - pad.center.y
     r = math.radians(-getattr(pad, "rotation_deg", 0.0))
     lx = dx * math.cos(r) - dy * math.sin(r)
@@ -450,6 +503,7 @@ class _CopperIndex:
             if d <= reach and (best is None or d < best):
                 best = d
         return best
+
 
     def cover(self, lid: int, shape, refs: set[str]) -> float:
         """Share (0..1) of *shape* with copper of the nets *refs* on *lid*."""
@@ -510,7 +564,7 @@ def via_antipad(board, v, net: str, span: Sequence[int], index: _CopperIndex | N
     if returns is not None and len(returns):
         d = np.hypot(returns[:, 0] - v.center.x, returns[:, 1] - v.center.y)
         near = float(d.min())
-    assumed = v.diameter_mm + ANTIPAD_EXTRA_MM
+    assumed = v.diameter_mm + 2.0 * ANTIPAD_EXTRA_MM
     if index is None:
         return assumed, ANTIPAD_ASSUMED, near
     floor = v.hole_diameter_mm / 2 + 0.02
@@ -535,6 +589,30 @@ def _pad_size(pad) -> tuple[float, float]:
     lost = (1.0 - math.pi / 4.0) * (share * min(w, h)) ** 2
     k = math.sqrt(max(1.0 - lost / (w * h), 0.1))
     return w * k, h * k
+
+
+def _custom_as_rectangle(pad):
+    """A custom pad as the rectangle its outline fits in, shrunk to the
+    outline's area: the size it is stored with is only its anchor's. Any
+    other pad as it is."""
+    if not pad.custom_outlines:
+        return pad
+    from dataclasses import replace
+
+    from fysa.geometry.altium_geometry import _pad_polygon
+    from fysa.importers.altium.extract import Pt2D
+    shape = _pad_polygon(pad)
+    if shape is None:
+        return pad
+    box = shape.minimum_rotated_rectangle
+    if box.geom_type != "Polygon" or box.area <= 0:
+        return pad
+    a, b, c = box.exterior.coords[:3]
+    k = math.sqrt(shape.area / box.area)
+    return replace(pad, center=Pt2D(box.centroid.x, box.centroid.y),
+                   width_mm=math.dist(a, b) * k, height_mm=math.dist(b, c) * k,
+                   rotation_deg=math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])),
+                   shape=2, corner_radius_pct=0, custom_outlines=())
 
 
 def _inside_rect(r: _Run, pad, w: float, h: float
@@ -592,6 +670,7 @@ def _add_pads(board, g: NetGraph, by_net_layer, node_at) -> None:
     order = [c.layer_id for c in st.copper]
     unplaned = []
     for i, pad in enumerate(ex.pads):
+        pad = _custom_as_rectangle(pad)
         if pad.net_index < 0 or pad.is_through_hole or pad.hole_mm > 0 \
                 or min(pad.width_mm, pad.height_mm) <= 0:
             continue
@@ -701,7 +780,10 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 bundle: bool = False, measure_vias: bool = True,
                 pads: bool = False, via_options: ViaOptions | None = None,
                 gaps: bool = False, cap_esr_ohm: float = 15e-3,
-                cap_esl_h: float = 0.6e-9) -> NetGraph:
+                cap_esl_h: float = 0.6e-9, track_origin: bool = False,
+                split_segments: frozenset[SegmentKey] = frozenset(),
+                split_all: bool = False, isolated: bool = False,
+                join_unrouted: bool = True) -> NetGraph:
     """The graph of *nets* (their routed copper, pins and vias), with
     *stretches* (aggressor-victim coupled stretches between these nets)
     spliced in; with *bundle*, aggressors sharing the victim's stretch form
@@ -712,7 +794,11 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
     whole via model (pads, back-drilling) and then stands in for
     *measure_vias*. With *gaps* (and the copper attached) crossings of
     openings in the reference planes get their series element; *cap_esr_ohm*
-    and *cap_esl_h* are those of a capacitor across a split."""
+    and *cap_esl_h* are those of a capacitor across a split. What-if can
+    retain the original tracks/arcs, splitting at the boundaries of selected
+    ones before the coupled sections are spliced into the graph. For isolated
+    copper, omit pins and unselected runs. Pin paths disable ideal shortcuts
+    to unreached pins."""
     vo = via_options or ViaOptions(measure=measure_vias)
     measure_vias = vo.measure
     nets = list(dict.fromkeys(nets))
@@ -721,11 +807,20 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
     st = board.stackup
     copper_ids = {c.layer_id for c in st.copper}
     runs: list[_Run] = []
+    selected_runs = {k[:3] for k in split_segments}
     for net in nets:
         for lid in sorted(copper_ids):
-            for tr in board.traces.get((net, lid), ()):
-                r = _run_from_trace(tr)
+            for ri, tr in enumerate(board.traces.get((net, lid), ())):
+                if isolated and (net, lid, ri) not in selected_runs:
+                    continue
+                r = _run_from_trace(tr, ri, track_origin or split_all or bool(split_segments))
                 if r is not None:
+                    if split_all:
+                        r.splits.update(r.boundaries)
+                    elif split_segments:
+                        for i in range(len(r.boundaries) - 1):
+                            if (net, lid, ri, i) in split_segments:
+                                r.splits.update(r.boundaries[i:i + 2])
                     runs.append(r)
     by_net_layer: dict[tuple[str, int], list[_Run]] = defaultdict(list)
     for r in runs:
@@ -798,9 +893,9 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                        "or could not be placed on the routing, and were left out.")
 
     # --- junctions: run ends, T-junctions, pads, vias ---------------------------------
-    pad_of = _pad_lookup(board)
+    pad_of = {} if isolated else _pad_lookup(board)
     comp_pins = []
-    for c in board.components:
+    for c in (() if isolated else board.components):
         if not c.fitted:
             continue
         for p in c.pins:
@@ -946,6 +1041,7 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
         pieces: list[tuple[str, str, float, bool]] = [
             (la, lb, zb - za, zb <= z_first + 1e-9 or za >= z_last - 1e-9)
             for (za, la, _a), (zb, lb, _b) in zip(stops, stops[1:], strict=False)]
+        ends_on = [(a[2], b[2]) for a, b in zip(stops, stops[1:], strict=False)]
         share = [0.0] * len(pieces)
         for z, lab, lid in stops:
             c_pf = pad_pf.get(lid, 0.0) if abs(z - z_of[lid]) <= 1e-9 else 0.0
@@ -958,9 +1054,10 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
             carry = [i for i in touch if not pieces[i][3]] or touch
             for i in carry:
                 share[i] += c_pf / len(carry)
-        for (la, lb, ln, stub), c_pf in zip(pieces, share, strict=True):
+        for (la, lb, ln, stub), c_pf, lids in zip(pieces, share, ends_on, strict=True):
             g.barrels.append(BarrelPiece(la, lb, net, ln, z0, dk_default, stub, vi,
-                                         v.hole_diameter_mm, antipad, c_pf))
+                                         v.hole_diameter_mm, antipad, c_pf, lids,
+                                         v.center.x, v.center.y, ap_source))
         # Each stub's first resonance, with the pads on it.
         f_res = None
         for outward in ([t for t in reversed(stops) if t[0] <= z_first + 1e-9],
@@ -1058,7 +1155,10 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                     far=(node_at(ar, sa_b), node_at(vr, xb)),
                     nets=(ar.net, vr.net), layers=(ar.layer_id, vr.layer_id),
                     widths_mm=(ar.width_at((sa_a + sa_b) / 2), vr.width_at(mid)),
-                    length_mm=length, k_l=st_.k_l, k_c=st_.k_c))
+                    length_mm=length, k_l=st_.k_l, k_c=st_.k_c,
+                    segments=ar.source_segments(sa_a, sa_b) + vr.source_segments(xa, xb),
+                    spacing_mm=st_.spacing_mm,
+                    spans=ar.spans(sa_a, sa_b) + vr.spans(xa, xb)))
                 continue
             n = len(members) + 1
             kl = np.eye(n)
@@ -1071,12 +1171,32 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                     kl[j, i], kc[j, i] = kl[i, j], kc[i, j]
             near = [node_at(e[4], to_a(e, xa)) for e in members] + [node_at(vr, xa)]
             far = [node_at(e[4], to_a(e, xb)) for e in members] + [node_at(vr, xb)]
+            widths = tuple([e[4].width_at(to_a(e, mid)) for e in members] + [vr.width_at(mid)])
+            order: tuple[int, ...] = ()
+            spacings: tuple[float, ...] = ()
+            if vr.boundaries and all(e[4].layer_id == vr.layer_id for e in members):
+                # Sort by signed offset across the reference conductor, keeping
+                # the electrical conductor order used by the matrices unchanged.
+                direction = np.subtract(vr.point_at(xb), vr.point_at(xa))
+                norm = math.hypot(*direction)
+                if norm > 0:
+                    normal = np.array([-direction[1], direction[0]]) / norm
+                    offsets = [float(np.subtract(e[4].point_at(to_a(e, mid)),
+                                                 vr.point_at(mid)) @ normal)
+                               for e in members] + [0.0]
+                    order = tuple(sorted(range(n), key=offsets.__getitem__))
+                    spacings = tuple(offsets[j] - offsets[i] - (widths[i] + widths[j]) / 2
+                                     for i, j in zip(order[:-1], order[1:], strict=True))
             g.bundles.append(BundlePiece(
                 near=tuple(near), far=tuple(far),
                 nets=tuple([e[4].net for e in members] + [vr.net]),
                 layers=tuple([e[4].layer_id for e in members] + [vr.layer_id]),
-                widths_mm=tuple([e[4].width_at(to_a(e, mid)) for e in members]
-                                + [vr.width_at(mid)]),
+                widths_mm=widths, order=order, spacings_mm=spacings,
+                segments=tuple(ref for e in members for ref in
+                               e[4].source_segments(to_a(e, xa), to_a(e, xb)))
+                         + vr.source_segments(xa, xb),
+                spans=tuple(span for e in members for span in
+                            e[4].spans(to_a(e, xa), to_a(e, xb))) + vr.spans(xa, xb),
                 length_mm=length,
                 k_l=tuple(tuple(float(x) for x in row) for row in kl),
                 k_c=tuple(tuple(float(x) for x in row) for row in kc)))
@@ -1108,10 +1228,11 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
             _lo, _hi, width, pad = next((p for p in r.pads if p[0] <= mid <= p[1]),
                                         (0.0, 0.0, own, ""))
             g.lines.append(LinePiece(na, nb, r.net, r.layer_id, width, sb - sa,
-                                     r.slice(sa, sb), pad, own))
+                                     r.slice(sa, sb), pad, own, r.source_segments(sa, sb),
+                                     r.spans(sa, sb)))
 
     # --- unreached pins: join to the nearest node -------------------------------------
-    for key, pin_lab in g.pins.items():
+    for key, pin_lab in (g.pins.items() if join_unrouted else ()):
         root = uf.find(pin_lab)
         attached = any(uf.find(x) == root for x in g.node_xy if x != pin_lab and "|" in x)
         if attached:
@@ -1136,11 +1257,10 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
     g.lines = [replace(p, a=c(p.a), b=c(p.b)) for p in g.lines if c(p.a) != c(p.b)]
     g.pad_stubs = [replace(p, a=c(p.a)) for p in g.pad_stubs]
     g.gaps = [replace(p, a=c(p.a), b=c(p.b)) for p in g.gaps if c(p.a) != c(p.b)]
-    g.coupled = [CoupledPiece((c(p.near[0]), c(p.near[1])), (c(p.far[0]), c(p.far[1])),
-                              p.nets, p.layers, p.widths_mm, p.length_mm, p.k_l, p.k_c)
+    g.coupled = [replace(p, near=(c(p.near[0]), c(p.near[1])),
+                         far=(c(p.far[0]), c(p.far[1])))
                  for p in g.coupled]
-    g.bundles = [BundlePiece(tuple(c(x) for x in p.near), tuple(c(x) for x in p.far), p.nets,
-                             p.layers, p.widths_mm, p.length_mm, p.k_l, p.k_c)
+    g.bundles = [replace(p, near=tuple(c(x) for x in p.near), far=tuple(c(x) for x in p.far))
                  for p in g.bundles]
     g.barrels = [replace(p, a=c(p.a), b=c(p.b)) for p in g.barrels if c(p.a) != c(p.b)]
     g.pad_caps = [replace(p, node=c(p.node)) for p in g.pad_caps]

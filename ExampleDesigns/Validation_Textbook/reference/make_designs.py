@@ -224,8 +224,6 @@ def bus(aggressors, name, notes):
         receiver(t, f"RX{i}", 3.3)
         t.connect(f"U{i}.out", f"X1.a{i}")
         t.connect(f"X1.b{i}", f"RX{i}.in")
-    place(t, lambda bid, i: {"X": (260.0, 180.0), "U": (0.0, 120.0 * (i - 1)),
-                             "R": (520.0, 120.0 * (i - 1))}[bid[0]])
     return t
 
 

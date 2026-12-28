@@ -274,6 +274,7 @@ def cmd_si(board, project: ProjectFile, args) -> tuple[str, bool]:
                      f"{eng(r.delay_s, 's'):>8} {r.worst_overshoot:6.1%} {'yes' if mono else 'NO':>5} "
                      f"{eng(r.suggested_r, 'Ω') if r.suggested_r else '-':>9} "
                      f"{'' if r.overshoot_terminated is None else f'{r.overshoot_terminated:.1%}':>6}")
+    lines += _mask_lines([(r.net, r.mask) for r in res.nets[: args.top]])
     lines.append("")
     lines.append(f"Buses ({len(res.buses)}):")
     for b in res.buses[: args.top]:
@@ -293,6 +294,17 @@ def cmd_si(board, project: ProjectFile, args) -> tuple[str, bool]:
     for sk in res.skipped:
         lines.append(f"Skipped: {sk}")
     return "\n".join(lines), failed
+
+
+def _mask_lines(eyes) -> list[str]:
+    """``(name, mask result or None)`` of each eye, in words."""
+    eyes = [(n, m) for n, m in eyes if m is not None]
+    if not eyes:
+        return []
+    out = ["", "Eye mask:"]
+    out += [f"  {n:<22} {m.verdict()} {m.details()}".rstrip() for n, m in eyes]
+    return out + [f"  {t}" for t in dict.fromkeys(f"{m.mask.label}: {m.mask.source()}"
+                                                  for _n, m in eyes)]
 
 
 def cmd_channel(board, project: ProjectFile, args) -> tuple[str, bool]:
@@ -356,6 +368,7 @@ def cmd_channel(board, project: ProjectFile, args) -> tuple[str, bool]:
                    f"; jitter RJ {j.rj_rms_ui:.4f} UI rms, DJ {j.dj_pp_ui:.3f} UI, "
                    f"TJ {j.tj_ui:.3f} UI" + ("" if j.fitted else " (no Gaussian tail to fit)"))
                 + (f"; {c.equaliser}" if c.equaliser else ""))
+    lines += _mask_lines([(c.name, c.mask) for c in res.channels[: args.top]])
     if any(c.profile for c in res.channels):
         lines.append("Profile limits are guide values, not a standard's compliance limits.")
     for sk in res.skipped:

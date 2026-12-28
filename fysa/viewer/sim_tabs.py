@@ -13,6 +13,7 @@ from __future__ import annotations
 import html
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 
 import numpy as np
 from PySide6.QtCore import QItemSelectionModel, Qt, Signal
@@ -32,6 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fysa.sim.eye_mask import MaskChoice
 from fysa.sim.fmt import eng
 from fysa.sim.models import ModelSet
 from fysa.sim.settings import SimSettings
@@ -39,6 +41,7 @@ from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
 from fysa.viewer.item_colours import recolour, set_flagged, status_item
 from fysa.viewer.kpi import KpiStrip, bad_tone, good_tone
+from fysa.viewer.mask_bar import MaskBar
 from fysa.viewer.plain_text import plain
 from fysa.viewer.plot_data import Trace
 from fysa.viewer.plotting import PlotCanvas
@@ -133,6 +136,8 @@ class _SimTab(QWidget):
     """Run button, status line and background run, shared by the tabs."""
 
     computed = Signal()
+    #: Another eye mask (a fysa.sim.eye_mask.MaskChoice), for the project.
+    maskChanged = Signal(object)
 
     def __init__(self, window, notify: Callable[[str], None], file_stem: Callable[[], str],
                  start_dir: Callable[[], str], run_label: str, parent=None) -> None:
@@ -162,6 +167,24 @@ class _SimTab(QWidget):
         p = self.main.project
         return SimSettings.from_dict(p.sim_settings if p else None)
 
+    def _eye_pane(self, plot: PlotCanvas) -> QWidget:
+        """An eye's *plot* with the eye mask's controls above it."""
+        pane = QWidget()
+        lay = QVBoxLayout(pane)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.mask_bar = MaskBar()
+        self.mask_bar.changed.connect(self.maskChanged)
+        lay.addWidget(self.mask_bar)
+        lay.addWidget(plot, 1)
+        return pane
+
+    def _with_mask(self, s: SimSettings) -> SimSettings:
+        """A run's settings with the project's mask as it is now."""
+        return replace(s, **vars(MaskChoice.from_dict(vars(self.settings()))))
+
+    def refresh_mask(self) -> None:
+        """Hold the eyes of the last run to the project's mask as it is now."""
+
     def models(self) -> ModelSet:
         p = self.main.project
         return ModelSet.from_dict(p.models if p else None)
@@ -179,6 +202,9 @@ class _SimTab(QWidget):
         self.kpi.clear()
         for plot in self.findChildren(PlotCanvas):
             plot.clear()
+        bar = getattr(self, "mask_bar", None)
+        if bar is not None:
+            bar.show_result(None)
 
     def set_stale(self, stale: bool) -> None:
         """Grey the verdicts: they are from before a setup change."""
@@ -189,6 +215,9 @@ class _SimTab(QWidget):
 
     def apply_theme(self) -> None:
         self.set_stale(self.stale)
+        bar = getattr(self, "mask_bar", None)
+        if bar is not None:
+            bar.apply_theme()
         self._restyle_detail()
 
     def _restyle_detail(self) -> None:
@@ -497,8 +526,9 @@ def _accurate_job(*, board, project, xnets, settings, models, base, nets, corner
 
 SI_COLUMNS = ["Net", "Driver", "Z0 (Ω)", "Length (mm)", "Delay (ps)", "Overshoot (%)",
               "Monotonic", "Accurate overshoot (%)", "Accurate monotonic", "Series R (Ω)",
-              "Overshoot with R (%)", "Eye height (V)", "Accurate eye height (V)"]
-SI_NUMERIC = (2, 3, 4, 5, 7, 9, 10, 11, 12)
+              "Overshoot with R (%)", "Eye height (V)", "Accurate eye height (V)",
+              "Eye mask margin (%)"]
+SI_NUMERIC = (2, 3, 4, 5, 7, 9, 10, 11, 12, 13)
 BUS_COLUMNS = ["Bus", "Nets", "Skew (ps)", "Round-trip margin (ns)", "Detail"]
 STUB_COLUMNS = ["Net", "X (mm)", "Y (mm)", "Stub (mm)", "Resonance (GHz)", "Back-drilled"]
 
@@ -535,7 +565,7 @@ class SITab(_SimTab):
         self.wave_plot = PlotCanvas()
         self.eye_plot = PlotCanvas()
         plots.addWidget(self.wave_plot)
-        plots.addWidget(self.eye_plot)
+        plots.addWidget(self._eye_pane(self.eye_plot))
         split.addWidget(plots)
         split.setSizes([300, 400])
         self.body.addWidget(split)
@@ -604,12 +634,15 @@ class SITab(_SimTab):
                     nets=nets, corner=self.accurate_corner.currentData())
 
     def _on_accurate(self, base, run) -> None:
+        from fysa.sim.si import eye_mask
         if base is not self.result or self.stale:
             self.status.setText("The setup changed during the Accurate run: run it again.")
             return
         for r in self.result.nets:
             if r.net in run.nets:
                 r.accurate = run.nets[r.net]
+                r.accurate.mask = eye_mask(r.accurate.eye_wave, r.accurate.eye_spu,
+                                           self.result.settings)
         keys = self.nets.selected_keys()
         self._show_result()
         self.nets.select_keys(keys)
@@ -640,10 +673,24 @@ class SITab(_SimTab):
             self._on_accurate(*res)
             return
         self.result = res
-        self._show_result()
+        if res.settings != self._with_mask(res.settings):       # changed while it ran
+            self.refresh_mask()
+        else:
+            self._show_result()
         if self.nets.table.rowCount():
             self.nets.table.selectRow(0)
         self.computed.emit()
+
+    def refresh_mask(self) -> None:
+        res = self.result
+        if res is None:
+            return
+        from fysa.sim.si import judge_masks
+        res.settings = self._with_mask(res.settings)
+        judge_masks(res.nets, res.settings)
+        keys = self.nets.selected_keys()
+        self._show_result()
+        self.nets.select_keys(keys)
 
     def _show_result(self) -> None:
         """The tables, status line and tiles of the result held."""
@@ -670,7 +717,7 @@ class SITab(_SimTab):
                       (r.overshoot_terminated or 0.0) * 100),
                 _item("-" if r.eye is None else f"{r.eye.height_v:.3g}",
                       r.eye.height_v if r.eye else 0.0),
-                acc_eye])
+                acc_eye, _mask_item(r.mask if r.accurate is None else r.accurate.mask)])
             keys.append(r.net)
         self.nets.fill(rows, keys)
         rows, keys = [], []
@@ -744,11 +791,13 @@ class SITab(_SimTab):
         self.wave_plot.set_traces(f"{r.net} · Rising edge from {r.driver}", waves,
                                   y_label="Receiver", unit="V", metrics=metrics)
         if acc is not None and acc.eye_wave.size:
-            _draw_eye(self.eye_plot, acc.eye_wave, acc.eye_spu,
-                      f"{r.net} at the clock rate · {corner}", acc.eye)
+            _draw_eye(self.eye_plot, self.mask_bar, acc.eye_wave, acc.eye_spu,
+                      f"{r.net} at the clock rate · {corner}", acc.eye, acc.mask)
         elif r.eye_wave.size:
-            _draw_eye(self.eye_plot, r.eye_wave, r.eye_spu, f"{r.net} at the clock rate", r.eye)
+            _draw_eye(self.eye_plot, self.mask_bar, r.eye_wave, r.eye_spu,
+                      f"{r.net} at the clock rate", r.eye, r.mask)
         else:
+            self.mask_bar.show_result(None)
             self.eye_plot.clear("Eyes are drawn for the 20 nets with the most overshoot.")
 
 
@@ -768,9 +817,22 @@ def _accurate_items(acc) -> list[QTableWidgetItem]:
     return cells
 
 
-def _draw_eye(plot: PlotCanvas, wave: np.ndarray, spu: int, title: str, measured,
-              differential: bool = False) -> None:
+def _mask_item(mask) -> QTableWidgetItem:
+    """An eye's margin to its mask as a table cell."""
+    if mask is None:
+        return _item("-", 0.0)
+    if not mask.judged:
+        it = _item("not judged", 0.0)
+    else:
+        it = _item(f"{mask.margin_pct:+.0f}", mask.margin_pct, flag=mask.status == "FAIL")
+    it.setToolTip(plain(mask.verdict()))
+    return it
+
+
+def _draw_eye(plot: PlotCanvas, bar: MaskBar, wave: np.ndarray, spu: int, title: str, measured,
+              mask, differential: bool = False) -> None:
     from fysa.sim.eye import eye_diagram
+    bar.show_result(mask)
     try:
         ed = eye_diagram(wave, spu, max_traces=0)
     except ValueError as exc:
@@ -783,7 +845,9 @@ def _draw_eye(plot: PlotCanvas, wave: np.ndarray, spu: int, title: str, measured
             j = measured.crossing_jitter_ui_pp
             # Smaller than this is close to the simulation's own rounding.
             metrics.append("Jitter p-p < 0.001 UI" if j < 1e-3 else f"Jitter p-p {j:.3g} UI")
-    plot.set_eye(title, ed, differential=differential, metrics=metrics)
+    if mask is not None:
+        metrics.append(f"Mask {mask.margin_text}")
+    plot.set_eye(title, ed, differential=differential, metrics=metrics, mask=mask)
 
 
 # --- Channels (Phase 5) ---------------------------------------------------------------
@@ -797,8 +861,8 @@ def _channel_job(*, board, project, settings, models, singles, progress):
 CHANNEL_COLUMNS = ["Channel", "Verdict", "Kind", "Profile", "Zdiff (Ω)", "Length (mm)",
                    "Uncoupled (mm)", "Skew (ps)", "IL at Nyquist (dB)", "RL at Nyquist (dB)",
                    "Eye height (V)", "Eye width (UI)", "PDA height (V)", "Mode conv. (dB)",
-                   "Why"]
-CHANNEL_NUMERIC = (5, 6, 7, 8, 9, 10, 11, 12, 13)
+                   "Eye mask margin (%)", "Why"]
+CHANNEL_NUMERIC = (5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
 
 
 class ChannelTab(_SimTab):
@@ -827,7 +891,7 @@ class ChannelTab(_SimTab):
         plots = QSplitter(Qt.Orientation.Horizontal)
         self.eye_plot = PlotCanvas()
         self.sp_plot = PlotCanvas()
-        plots.addWidget(self.eye_plot)
+        plots.addWidget(self._eye_pane(self.eye_plot))
         plots.addWidget(self.sp_plot)
         lower = QWidget()
         ll = QVBoxLayout(lower)
@@ -855,8 +919,35 @@ class ChannelTab(_SimTab):
         self._start(_channel_job, board=w.board, project=w.project, settings=self.settings(),
                     models=self.models(), singles=singles)
 
+    def refresh_mask(self) -> None:
+        res = self.result
+        if res is None:
+            return
+        from fysa.sim.channel import judge_mask, worst_first
+        res.settings = self._with_mask(res.settings)
+        for c in res.channels:
+            judge_mask(c, res.settings)
+        res.channels = worst_first(res.channels)
+        key = self.chans.selected_key()
+        self._show_result()
+        if key is not None:
+            self.chans.select_keys([key])
+
     def _on_done(self, res) -> None:
         self.result = res
+        if res.settings != self._with_mask(res.settings):       # changed while it ran
+            self.refresh_mask()
+        else:
+            self._show_result()
+        if self.chans.table.rowCount():
+            self.chans.table.selectRow(0)
+        self.computed.emit()
+
+    def _show_result(self) -> None:
+        """The table, status line and tiles of the result held."""
+        res = self.result
+        if res is None:
+            return
         rows, keys = [], []
         if not res.channels:
             self.sp_plot.clear("No channels in this run.")
@@ -881,7 +972,7 @@ class ChannelTab(_SimTab):
                 _item("-" if c.mode_conv_db_nyquist is None
                       else f"{c.mode_conv_db_nyquist:.0f}",
                       -200.0 if c.mode_conv_db_nyquist is None else c.mode_conv_db_nyquist),
-                _item(c.reasons)])
+                _mask_item(c.mask), _item(c.reasons)])
             keys.append(c.name)
         self.chans.fill(rows, keys)
         s = res.settings
@@ -901,9 +992,6 @@ class ChannelTab(_SimTab):
                                   + "; ".join(res.skipped[:3]) if res.skipped else "")
             + ("" if res.channels else " The design declares no differential pairs and none "
                "are named _P/_N or +/-; add single-ended nets above.")))
-        if self.chans.table.rowCount():
-            self.chans.table.selectRow(0)
-        self.computed.emit()
 
     def _selected(self):
         key = self.chans.selected_key()
@@ -919,9 +1007,10 @@ class ChannelTab(_SimTab):
         self._describe(c)
         pair = c.kind == "pair"
         if c.eye_wave.size:
-            _draw_eye(self.eye_plot, c.eye_wave, c.eye_spu,
-                      f"{c.name} at {eng(c.data_rate, 'b/s')}", c.eye, pair)
+            _draw_eye(self.eye_plot, self.mask_bar, c.eye_wave, c.eye_spu,
+                      f"{c.name} at {eng(c.data_rate, 'b/s')}", c.eye, c.mask, pair)
         else:
+            self.mask_bar.show_result(None)
             self.eye_plot.clear("No eye waveform for this channel.")
         traces = []
         if c.freqs.size:

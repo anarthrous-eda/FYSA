@@ -28,6 +28,8 @@ from __future__ import annotations
 from dataclasses import MISSING, asdict, dataclass, field, fields
 from typing import Any
 
+from fysa.sim.eye_mask import AUTO, POINTS, mask_names
+
 
 def _f(default: Any, label: str, unit: str = "", group: str = "", help: str = "",
        scale: float = 1.0, minimum: float | None = None, choices: tuple[str, ...] = ()):
@@ -42,6 +44,7 @@ LOSS = "Losses"
 SUP = "Supply path"
 TIM = "Timing"
 CHAN = "Channel"
+MASK = "Eye mask"
 SIM = "Simulation"
 BER = "Channel equalisation and BER"
 
@@ -214,6 +217,34 @@ class SimSettings:
                       "in 3D) and the board has not changed since, simulations use that result "
                       "in place of the via and plane-gap models. Off: the fast models "
                       "everywhere.")
+    # --- eye mask (the names are those of fysa.sim.eye_mask.MaskChoice) ------------------
+    eye_mask: str = _f(AUTO, "Mask", "", MASK,
+                       "The mask drawn on every board eye. auto: the one of the net class's "
+                       "interface profile, where it has one. custom: the typed-in one below. "
+                       "A built-in mask is judged only at its own bit rate and test point.",
+                       choices=tuple(mask_names()))
+    mask_x1_ui: float = _f(0.15, "Typed-in mask starts at", "UI", MASK,
+                           "From the crossing to the mask's outer corner.", 1.0, 0.0)
+    mask_x2_ui: float = _f(0.35, "Typed-in mask at full height from", "UI", MASK,
+                           "From the crossing. The same as the start: a rectangle. 0.5: a "
+                           "diamond. Between: a hexagon.", 1.0, 0.0)
+    mask_inner_v: float = _f(0.15, "Typed-in mask inner voltage", "mV", MASK,
+                             "Plus and minus this about the middle (half the height).", 1e-3, 0.0)
+    mask_outer_v: float = _f(0.0, "Typed-in mask outer voltage", "mV", MASK,
+                             "Plus and minus this about the middle is the furthest the signal "
+                             "may go; 0: no outer limit.", 1e-3, 0.0)
+    mask_centre_v: str = _f("", "Typed-in mask middle", "V", MASK,
+                            "Blank: 0 V on a pair, midway between the levels on a single line.")
+    mask_jitter_ui: float = _f(0.0, "Transmitter total jitter", "UI", MASK,
+                               "Peak to peak. The mask is widened by half of it each side, "
+                               "because the eyes have no random jitter.", 1.0, 0.0)
+    mask_shift: bool = _f(False, "Move the mask to its best position", "", MASK,
+                          "In time, up to a quarter of a UI. Off: midway between the "
+                          "crossings.")
+    mask_point: str = _f("rx_pins", "Eyes are taken at", "", MASK,
+                         "Where on the link the simulated eye is. rx_pins: the receiver's "
+                         "pins. rx_connector and tx_connector: the net ends at the connector "
+                         "at the receiving or transmitting end.", choices=tuple(POINTS))
     # --- channel: receive DFE, jitter, noise and the BER eye ----------------------------
     dfe_taps: int = _f(0, "Receive DFE taps", "", BER,
                        "Decision-feedback equaliser taps on the post-cursors next to the "

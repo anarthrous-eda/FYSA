@@ -185,6 +185,22 @@ class Board:
     stackup_overrides: dict[str, dict[str, float]] = field(default_factory=dict)
 
     @cached_property
+    def routing_key(self) -> str:
+        """Identify the ordered copper and pins behind saved What-if segment indices.
+
+        A re-routed board can have the same file name and net names but refer to
+        different copper. Use the imported records, without storing a local path.
+        """
+        key = hashlib.sha256(repr(self.net_names).encode())
+        for group in (self.extract.tracks, self.extract.arcs, self.extract.vias,
+                      self.extract.pads):
+            for item in group:
+                key.update(repr(item).encode())
+        for comp in self.components:
+            key.update(repr((comp.designator, comp.fitted)).encode())
+        return key.hexdigest()
+
+    @cached_property
     def net_names(self) -> tuple[str, ...]:
         """Unique net name per net index (see :func:`unique_net_names`)."""
         return unique_net_names(self.extract)

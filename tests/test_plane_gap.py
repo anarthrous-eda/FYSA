@@ -376,3 +376,28 @@ def test_split_against_openems():
         assert low <= row["fysa_s21_db"] - row["openems_s21_db"] <= high
     assert r["fysa_delay_ps"] == pytest.approx(10.1, abs=0.3)
     assert r["openems_delay_ps"] == pytest.approx(4.4, abs=0.1)
+
+
+@pytest.mark.parametrize("scope", ["whole", "path", "segments"])
+def test_every_what_if_extraction_keeps_slots_and_via_pads(scope):
+    """A cut or a pin path runs through the slot's inductor, not up to it."""
+    from fysa.prelayout.from_board import topology_from_selection
+    from fysa.prelayout.run import simulate
+    from fysa.trace_props import net_segments
+    from tests.via_boards import via_board
+
+    def send(board, s):
+        kw = {"path": {"pins": [("J1", "1"), ("J2", "1")]}, "whole": {},
+              "segments": {"segments": net_segments(board, "SIG")}}[scope]
+        if scope == "path" and ("J1", "1") not in build_graph(board, ["SIG"]).pins:
+            kw = {"pins": [("U1", "1"), ("U2", "1")]}
+        t = topology_from_selection(board, None, ["SIG"], scope=scope, settings=s, **kw)
+        assert not t.problems() and not simulate(t).cases[0].error
+        return [b.type for b in t.blocks]
+    slot = v.gap_board((1.0, 8.0))
+    kinds = send(slot, SimSettings(pads=False))
+    assert kinds.count("inductor") == 1 and kinds.count("tline") == 2
+    assert "inductor" not in send(slot, SimSettings(plane_gaps=False))
+    via = via_board([0.2, 1.0, 0.2], {2: 1.0, 3: 1.0})
+    assert send(via, SimSettings(via_pads=True)).count("capacitor") == 4
+    assert "capacitor" not in send(via, SimSettings())

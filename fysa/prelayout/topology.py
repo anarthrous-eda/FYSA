@@ -24,8 +24,8 @@ and writes it, and it can equally be written by hand or by a script::
   default (:func:`param_specs`). A value may also be a string with a unit,
   ``"2.5 in"`` or ``"1.2ns"``, converted to the key's unit.
 * **Pins** are named per type (``out``, ``in``, ``a``/``b`` ...). A
-  differential block's pin is a pair: one wire carries both legs. One leg
-  of a pair is ``T1.b.p`` / ``T1.b.n``, for a single-ended part on one leg.
+  differential port has two independent pins, e.g. ``T1.b.p`` and ``T1.b.n``.
+  A wire between two whole ports is shorthand for P to P and N to N.
 * **Wires** join two pins; pins joined directly or through other wires are
   one node (``nets`` - lists of pins - are accepted too and become wires).
   Three or more pins on a node is a multi-drop junction.
@@ -42,6 +42,7 @@ import copy
 import json
 import math
 import re
+from collections import Counter, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -100,6 +101,26 @@ _diff = _is("diff", True)
 _single = _is("diff", False)
 _ideal = _is("source", "ideal")
 _ibis = _is("source", "ibis")
+
+# Imported line sections carry layer presets from their board. The inspector
+# displays the layer names and applies the entire cross-section in one edit.
+_BOARD_LAYER = Param("board_layer", "Layer", "", "text", when=lambda p: False)
+
+
+def _separate_dimensions() -> tuple[Param, ...]:
+    """Width is indexed by conductor, spacing by gap in the physical order."""
+    dims = [Param("per_line", "Separate widths and gaps", False, "bool",
+                  when=_all(_is("definition", "stackup"), lambda p: bool(p.get("board_layer"))))]
+    for i in range(2, 9):
+        dims.append(Param(f"width{i}_mm", f"Line {i} width", 0.15, unit="mm",
+                          when=_all(_is("definition", "stackup"), _is("per_line", True),
+                                    lambda p, i=i: p.get("n_lines", 2) >= i)))
+        if i < 8:
+            dims.append(Param(f"spacing{i}_mm", f"Gap {i}", 0.2, unit="mm",
+                              when=_all(_is("definition", "stackup"), _is("per_line", True),
+                                        lambda p, i=i: p.get("n_lines", 2) > i)))
+    return tuple(dims)
+
 
 _PACKAGE = (
     Param("package", "Package", "ibis", "choice", choices=("ibis", "none", "touchstone"),
@@ -213,6 +234,7 @@ _SPECS: dict[str, tuple[Param, ...]] = {
               "(grows as sqrt f), half dielectric (grows as f)"),
         Param("loss_at_ghz", "Loss quoted at", 1.0, unit="GHz", scale=1e9,
               when=_is("definition", "simple")),
+        _BOARD_LAYER,
         Param("structure", "Structure", "microstrip", "choice",
               choices=("microstrip", "stripline"), when=_is("definition", "stackup")),
         Param("width_mm", "Trace width", 0.15, unit="mm", when=_is("definition", "stackup")),
@@ -268,11 +290,13 @@ _SPECS: dict[str, tuple[Param, ...]] = {
         Param("loss_db_per_mm", "Loss", 0.0, unit="dB/mm", when=_is("definition", "simple")),
         Param("loss_at_ghz", "Loss quoted at", 1.0, unit="GHz", scale=1e9,
               when=_is("definition", "simple")),
+        _BOARD_LAYER,
         Param("structure", "Structure", "microstrip", "choice",
               choices=("microstrip", "stripline"), when=_is("definition", "stackup")),
         Param("width_mm", "Trace width", 0.15, unit="mm", when=_is("definition", "stackup")),
         Param("spacing_mm", "Spacing (edge to edge)", 0.2, unit="mm",
               when=_is("definition", "stackup")),
+        *_separate_dimensions(),
         Param("thickness_um", "Copper thickness", 35.0, unit="um",
               when=_is("definition", "stackup")),
         Param("height_mm", "Dielectric to the plane", 0.1, unit="mm",
@@ -488,6 +512,26 @@ class Block:
     type: str
     params: dict[str, Any] = field(default_factory=dict)
     pos: tuple[float, float] | None = None
+    # Source copper, pins and cross-section. Independent of the editable
+    # electrical parameters so a rename or a length change keeps its link.
+    origin: dict[str, Any] = field(default_factory=dict)
+
+    def board_nets(self, pin: str = "") -> tuple[str, ...]:
+        """Original board net names, in electrical pin order, even on a mirrored block."""
+        nets = self.origin.get("nets")
+        if not isinstance(nets, list) or not all(isinstance(n, str) for n in nets):
+            return ()
+        if pin and len(nets) > 1:
+            if self.type == "coupled":
+                for i in range(len(nets)):
+                    if pin in (f"a{i + 1}", f"b{i + 1}"):
+                        return (nets[i],)
+                return ()
+            if self.type in ("resistor", "capacitor", "inductor") and pin in ("a", "b"):
+                return (nets[0 if pin == "a" else 1],)
+            if pin.endswith((".p", ".n")):
+                return (nets[0 if pin.endswith(".p") else 1],)
+        return tuple(nets)
 
     def p(self, key: str) -> Any:
         """A parameter's stored value (default when unset)."""
@@ -531,6 +575,25 @@ class Block:
         return [("g", 1)]
 
 
+def physical_pins(pins: list[tuple[str, int]]) -> list[tuple[str, int]]:
+    """Expand a block's logical ports into individual wire endpoints."""
+    return [(name + suffix, 1) for name, width in pins
+            for suffix in ((".p", ".n") if width == 2 else ("",))]
+
+
+def port_ref(ref: str) -> str:
+    """Strip only a leg suffix. Coupled channels such as X1.a2 stay distinct."""
+    return ref[:-2] if ref.endswith((".p", ".n")) else ref
+
+
+def mate_wire(a: str, b: str) -> tuple[str, str] | None:
+    """The other wire of a straight-through pair, if this could be one."""
+    if not a.endswith((".p", ".n")) or not b.endswith(a[-2:]):
+        return None
+    other = ".n" if a.endswith(".p") else ".p"
+    return a[:-2] + other, b[:-2] + other
+
+
 @dataclass
 class Sweep:
     """Values for one numeric parameter, ``target`` = ``"BLOCK.key"``."""
@@ -546,6 +609,8 @@ class Sweep:
         return self.target.split(".", 1)[1] if "." in self.target else ""
 
 
+#: A file may also hold ``eye_mask`` (fysa.sim.eye_mask.MaskChoice.to_dict): the
+#: mask its eyes are held to. Without it there is none.
 DEFAULT_SETTINGS: dict[str, Any] = {
     "corner": "typ",              # typ | min | max | all
     "engine": "live",             # live | accurate
@@ -576,6 +641,14 @@ class Topology:
     notes: str = ""
     #: the file this topology was read from / saved to (resolves relative paths)
     path: Path | None = None
+    board_key: str = ""
+    board_reference: Topology | None = None
+
+    def keep_board_reference(self, board_key: str) -> None:
+        """Capture the circuit once, without serialising waveforms or a nested history."""
+        self.board_key = board_key
+        self.board_reference = None
+        self.board_reference = self.copy()
 
     # --- lookups -------------------------------------------------------------------
 
@@ -615,6 +688,17 @@ class Topology:
 
     # --- nets ------------------------------------------------------------------------
 
+    def physical_wires(self) -> list[tuple[str, str]]:
+        """Resolve pair shorthand without changing the saved connections.
+
+        Leave unmatched endpoints intact so an incomplete drawing can still
+        show the offending wire and let the user remove it.
+        """
+        pairs = {f"{b.id}.{pin}" for b in self.blocks if b.is_diff
+                 for pin, width in b.pins() if width == 2}
+        return [(a + suffix, c + suffix) for a, c in self.wires
+                for suffix in ((".p", ".n") if a in pairs and c in pairs else ("",))]
+
     def nets(self) -> list[list[str]]:
         """Connected pin groups (``"BLOCK.pin"`` or ``"BLOCK.pin.leg"``), in
         wire order; every pin of every block appears in exactly one."""
@@ -627,9 +711,9 @@ class Topology:
                 x = parent[x]
             return x
         for b in self.blocks:
-            for pin, _w in self.pins_of(b):
+            for pin, _w in physical_pins(self.pins_of(b)):
                 find(f"{b.id}.{pin}")
-        for a, c in self.wires:
+        for a, c in self.physical_wires():
             ra, rc = find(a), find(c)
             if ra != rc:
                 parent[ra] = rc
@@ -658,7 +742,7 @@ class Topology:
         """What stops this topology simulating, as sentences."""
         out: list[str] = []
         ids = [b.id for b in self.blocks]
-        for d in sorted({i for i in ids if ids.count(i) > 1}):
+        for d in sorted(i for i, count in Counter(ids).items() if count > 1):
             out.append(f"Two blocks are called {d}.")
         for b in self.blocks:
             if b.type not in _SPECS:
@@ -691,6 +775,15 @@ class Topology:
                     and float(b.p("zcomm_ohm")) <= float(b.p("zdiff_ohm")) / 4):
                 out.append(f"{b.id}: common-mode impedance must exceed Zdiff / 4 "
                            f"({float(b.p('zdiff_ohm')) / 4:g} ohm).")
+            if b.type in ("tline", "coupled") and b.p("definition") == "stackup":
+                if checked.get("er", 1) < 1:
+                    out.append(f"{b.id}: Dk must be at least 1.")
+                for key, value in checked.items():
+                    if value == 0 and key.startswith(("width", "height", "gap", "spacing",
+                                                     "thickness")):
+                        out.append(f"{b.id}: {spec(b.type, key).label} must be above zero.")
+                if checked.get("mask_um", 0) > 0 and checked.get("mask_er", 1) < 1:
+                    out.append(f"{b.id}: soldermask Dk must be at least 1.")
             if b.type == "via":
                 if checked.get("length_mm") == 0:
                     out.append(f"{b.id}: the length between the two layers must be above 0.")
@@ -805,19 +898,60 @@ class Topology:
                 b.params["rail"] = new
 
     def connect(self, a: str, c: str) -> None:
-        if a != c and (a, c) not in self.wires and (c, a) not in self.wires:
-            self.wires.append((a, c))
+        if a == c or (a, c) in self.wires or (c, a) in self.wires:
+            return
+        # A leg already included in a whole-port connection is not a tap.
+        if mate_wire(a, c):
+            if (a[:-2], c[:-2]) in self.wires or (c[:-2], a[:-2]) in self.wires:
+                return
+        elif port_ref(a) == a and port_ref(c) == c:
+            # Completing a partial pair via the whole-port shortcut replaces
+            # only direct P-P and N-N wires, leaving any taps intact.
+            for suffix in (".p", ".n"):
+                edge = (a + suffix, c + suffix)
+                if edge in self.wires:
+                    self.wires.remove(edge)
+                if edge[::-1] in self.wires:
+                    self.wires.remove(edge[::-1])
+        self.wires.append((a, c))
+
+    def disconnect(self, a: str, c: str) -> None:
+        """Remove a drawn wire, preserving the other leg of a stored pair."""
+        mate = mate_wire(a, c)
+        kept = []
+        for left, right in self.wires:
+            if (left, right) in ((a, c), (c, a)):
+                continue
+            if mate and (left, right) in ((a[:-2], c[:-2]), (c[:-2], a[:-2])):
+                kept.append(mate if left == a[:-2] else mate[::-1])
+            else:
+                kept.append((left, right))
+        self.wires = kept
 
     def drop_dangling_wires(self) -> None:
-        """Wires to pins a block no longer has (a pair made single, fewer
-        S-parameter ports)."""
+        """Drop removed ports, but never silently lose a pair on a mode change.
+
+        If both legs were drawn by hand, a whole pair can follow the same
+        conversion as a compact wire. Independent routes stay visibly invalid
+        until the user reconnects them or restores differential mode.
+        """
         widths: dict[str, int] = {}
         for b in self.blocks:
             for pin, w in self.pins_of(b):
                 widths[f"{b.id}.{pin}"] = w
-        self.wires = [(a, c) for a, c in self.wires
-                      if self._pin_width(a, widths) is not None
-                      and self._pin_width(c, widths) is not None]
+        edges = set(self.wires)
+        kept = []
+        for a, c in self.wires:
+            if port_ref(a) not in widths or port_ref(c) not in widths:
+                continue
+            mate = mate_wire(a, c)
+            if (mate and (widths[port_ref(a)] == 1 or widths[port_ref(c)] == 1)
+                    and (mate in edges or mate[::-1] in edges)):
+                if a.endswith(".p"):
+                    kept.append((port_ref(a), port_ref(c)))
+            else:
+                kept.append((a, c))
+        self.wires = kept
 
     # --- JSON ------------------------------------------------------------------------
 
@@ -836,12 +970,17 @@ class Topology:
                     v = _relative(self.resolve(v) or Path(v), base)
                 params[k] = v
             d: dict[str, Any] = {"id": b.id, "type": b.type, "params": params}
+            if b.origin:
+                d["origin"] = copy.deepcopy(b.origin)
             if b.pos is not None:
                 d["pos"] = [round(b.pos[0], 1), round(b.pos[1], 1)]
             blocks.append(d)
         return {
             "format": FORMAT, "version": VERSION, "name": self.name,
             "notes": self.notes,
+            **({"board_key": self.board_key} if self.board_key else {}),
+            **({"board_reference": self.board_reference.to_dict(relative_to=base)}
+               if self.board_reference is not None else {}),
             "settings": copy.deepcopy(self.settings),
             "blocks": blocks,
             "wires": [list(w) for w in self.wires],
@@ -868,6 +1007,12 @@ class Topology:
                 settings[k] = v
         topo = cls(name=str(d.get("name") or (path.stem if path else "Untitled")),
                    settings=settings, notes=str(d.get("notes") or ""), path=path)
+        topo.board_key = str(d.get("board_key") or "")
+        ref = d.get("board_reference")
+        if ref is not None:
+            if not isinstance(ref, dict) or "board_reference" in ref:
+                raise ValueError("Invalid board reference in What-if file")
+            topo.board_reference = cls.from_dict(ref, path)
         for raw in d.get("blocks") or []:
             btype = str(raw.get("type", ""))
             if btype not in _SPECS:
@@ -882,8 +1027,12 @@ class Topology:
                                      f"{k!r}") from None
                 params[k] = coerce(p, v) if p.kind not in ("file", "text") else str(v)
             pos = raw.get("pos")
+            origin = raw.get("origin", {})
+            if not isinstance(origin, dict):
+                raise ValueError(f"block {raw.get('id')!r}: invalid board origin")
             topo.blocks.append(Block(str(raw.get("id") or topo.new_id(btype)), btype, params,
-                                     (float(pos[0]), float(pos[1])) if pos else None))
+                                     (float(pos[0]), float(pos[1])) if pos else None,
+                                     copy.deepcopy(origin)))
         for w in d.get("wires") or []:
             if len(w) != 2:
                 raise ValueError(f"a wire joins two pins: {w!r}")
@@ -904,7 +1053,7 @@ class Topology:
         except json.JSONDecodeError as e:
             raise ValueError(f"{p.name} is not valid JSON: {e}") from None
         topo = cls.from_dict(data, p.resolve())
-        for b in topo.blocks:
+        for b in [*topo.blocks, *(topo.board_reference.blocks if topo.board_reference else ())]:
             for k, v in b.params.items():
                 if v and spec(b.type, k).kind == "file":
                     refuse_other_share(str(v), p)
@@ -920,15 +1069,17 @@ class Topology:
         text = self.to_json(relative_to=p.parent)
         write_text(p, text + "\n")
         # File params now resolve against the new folder: store them as written.
-        self.path = p
-        for b in self.blocks:
-            for k, v in list(b.params.items()):
-                try:
-                    if spec(b.type, k).kind == "file" and v:
-                        b.params[k] = _relative(Path(v) if Path(v).is_absolute()
-                                                else p.parent / v, p.parent)
-                except KeyError:
-                    pass
+        for circuit in (self, self.board_reference):
+            if circuit is None:
+                continue
+            for b in circuit.blocks:
+                for k, v in list(b.params.items()):
+                    try:
+                        if spec(b.type, k).kind == "file" and v:
+                            b.params[k] = _relative(circuit.resolve(v) or Path(v), p.parent)
+                    except KeyError:
+                        pass
+            circuit.path = p
         return p
 
     def copy(self) -> Topology:
@@ -967,6 +1118,92 @@ COL_STEP = 200.0
 ROW_STEP = 160.0
 
 
+def bundle_pitch(n: int) -> float:
+    """Column pitch with space to fan out the outer conductors of a bundle."""
+    return COL_STEP + ((n - 1) // 2) * GRID
+
+
+def _parallel_positions(topo: Topology) -> dict[str, tuple[float, float]]:
+    """Centre shared symbols between independent, possibly unequal runs.
+
+    Walk each conductor from its driver. Pair and coupled sections
+    must occur on all paths in the same order. Branches and unrelated parts
+    are left to the general layout.
+    """
+    starts = [f"{b.id}.{pin}" for b in topo.blocks if b.type == "driver"
+              for pin, _ in physical_pins(b.pins())]
+    n = len(starts)
+    if not 2 <= n <= 8:
+        return {}
+    blocks = {b.id: b for b in topo.blocks}
+    shared = {b.id: 2 if b.is_diff else b.p("n_lines")
+              for b in topo.blocks if b.is_diff or b.type == "coupled"}
+    if not shared or set(shared.values()) != {n}:
+        return {}
+    links: dict[str, str] = {}
+    for a, c in topo.physical_wires():
+        if a in links or c in links:
+            return {}
+        links[a], links[c] = c, a
+
+    def follow(start: str) -> dict[str, str]:
+        path: dict[str, str] = {}
+        ref = start
+        while ref:
+            name, _, pin = ref.partition(".")
+            if name in path or name not in blocks:
+                return {}
+            path[name] = pin
+            if ref != start:
+                if blocks[name].type in ("receiver", "termination"):
+                    break
+                # Imported lines or series parts can face either way.
+                if not pin.startswith(("a", "b")):
+                    return {}
+                ref = name + (".b" if pin.startswith("a") else ".a") + pin[1:]
+            ref = links.get(ref, "")
+        return path
+
+    runs = [follow(start) for start in starts]
+    common = [k for k in runs[0] if k in shared]
+    if len(common) != len(shared) or any([k for k in run if k in shared] != common for run in runs):
+        return {}
+    # Opposite-direction neighbours need a driver on each side, even when
+    # there is just one coupled section and both paths visit it in order.
+    if any(len({run[k][:1] for run in runs}) != 1 for k in common):
+        return {}
+    # P before N, or channel 1 through N, independent of block or wire order.
+    pins = physical_pins(blocks[common[0]].pins())
+    order = {pin: i % n for i, (pin, _) in enumerate(pins)}
+    paths = {order.get(run[common[0]]): iter(run) for run in runs}
+    if paths.keys() != set(range(n)):
+        return {}
+
+    # Expand each split to a full row pitch so titles and values stay clear.
+    # Rejoin after the longer run, even if the other leg is a direct wire.
+    pos: dict[str, tuple[float, float]] = {}
+    x = 0.0
+    centre = (n - 2) * GRID   # additional coupled conductors have a two-grid pitch
+    pitch = bundle_pitch(n)
+    for end in [*common, None]:
+        next_x = x
+        for i in range(n):
+            row = centre + (i - (n - 1) / 2) * ROW_STEP
+            col = x
+            for name in paths[i]:
+                if name == end:
+                    break
+                if name in pos:
+                    return {}
+                pos[name] = (col, row)
+                col += pitch
+            next_x = max(next_x, col)
+        if end is not None:
+            pos[end] = (next_x, 0.0)
+            x = next_x + pitch
+    return pos if len(pos) == len(topo.blocks) else {}
+
+
 def _bus_positions(topo: Topology) -> dict[str, tuple[float, float]]:
     """Keep a regular bus on one row, its receiver drops on a second.
 
@@ -978,7 +1215,9 @@ def _bus_positions(topo: Topology) -> dict[str, tuple[float, float]]:
     drivers = [k for k in kind if kind[k] == "driver"]
     if len(drivers) != 1 or sum(t == "receiver" for t in kind.values()) < 2:
         return {}
-    if len(kind) != len(topo.blocks) or len(topo.wires) != len(kind) - 1:
+    paired = all(b.is_diff for b in topo.blocks)
+    n_wires = len(topo.physical_wires()) if paired else len(topo.wires)
+    if len(kind) != len(topo.blocks) or n_wires != (len(kind) - 1) * (2 if paired else 1):
         return {}
     if set(kind.values()) - {"driver", "tline", "via", "receiver", "termination", "resistor",
                              "capacitor", "inductor"}:
@@ -992,6 +1231,8 @@ def _bus_positions(topo: Topology) -> dict[str, tuple[float, float]]:
             name, _, pin = ref.partition(".")
             if name not in kind:
                 return {}
+            if paired:
+                pin = pin.partition(".")[0]
             if pin in ("out", "b"):
                 sources.append(name)
             elif pin in ("in", "a"):
@@ -1000,12 +1241,15 @@ def _bus_positions(topo: Topology) -> dict[str, tuple[float, float]]:
                 return {}
         if len(sources) != 1 or not sinks:
             return {}
+        if sources[0] in outputs and set(outputs[sources[0]]) != set(sinks):
+            return {}     # the two legs don't have matching taps
         outputs[sources[0]] = sinks
 
     # Each tap needs enough horizontal space for its stub, receiver and
     # margin badge before the next vertical wire descends from the trunk.
-    pitch = 9 * GRID
-    stub_pitch = 17 * GRID
+    pitch = 10 * GRID
+    stub_pitch = 20 * GRID
+    drop_y = ROW_STEP + GRID if paired else ROW_STEP
     pos: dict[str, tuple[float, float]] = {}
     current = drivers[0]
     x = 0.0
@@ -1020,9 +1264,9 @@ def _bus_positions(topo: Topology) -> dict[str, tuple[float, float]]:
         if len(drop) > 1 or len(trunk) > 1:
             return {}
         if drop:
-            pos[drop[0]] = (x + pitch, ROW_STEP)
+            pos[drop[0]] = (x + pitch, drop_y)
             if not direct:
-                pos[outputs[drop[0]][0]] = (x + 2 * pitch, ROW_STEP)
+                pos[outputs[drop[0]][0]] = (x + 2 * pitch, drop_y)
         if not trunk:
             return pos if len(pos) == len(kind) else {}
         current = trunk[0]
@@ -1031,15 +1275,16 @@ def _bus_positions(topo: Topology) -> dict[str, tuple[float, float]]:
 
 
 def auto_layout(topo: Topology, *, only_missing: bool = False) -> None:
-    """Align the drops on regular buses. Otherwise grow a tree from the
-    drivers. Each block goes one column right of its parent. The longest
-    branch continues along its parent's row and others start new rows
-    below. Ground symbols sit under their block."""
-    bus = _bus_positions(topo)
-    if bus:
+    """Align split pairs, regular buses and channels of coupled lines.
+    Otherwise grow a tree from the drivers. Each block goes one column
+    right of its parent. The longest branch continues along its parent's
+    row and others start new rows below. Ground symbols sit under their block."""
+    from fysa.prelayout.layout import channel_positions
+    structured = _parallel_positions(topo) or _bus_positions(topo) or channel_positions(topo)
+    if structured:
         for b in topo.blocks:
             if not only_missing or b.pos is None:
-                b.pos = bus[b.id]
+                b.pos = structured[b.id]
         return
     adj: dict[str, list[str]] = {b.id: [] for b in topo.blocks}
     for a, c in topo.wires:
@@ -1056,11 +1301,11 @@ def auto_layout(topo: Topology, *, only_missing: bool = False) -> None:
     parent: dict[str, str | None] = {}
 
     def grow(starts: list[str]) -> None:
-        queue = list(starts)
+        queue = deque(starts)
         for s0 in starts:
             parent[s0] = None
         while queue:
-            cur = queue.pop(0)
+            cur = queue.popleft()
             for nb in adj[cur]:
                 if nb not in parent and not is_gnd[nb]:
                     parent[nb] = cur
@@ -1077,26 +1322,25 @@ def auto_layout(topo: Topology, *, only_missing: bool = False) -> None:
             children[p].append(k)
     reach: dict[str, int] = {}
 
-    def depth_of(n: str) -> int:
-        if n not in reach:
-            reach[n] = 1 + max((depth_of(c) for c in children[n]), default=0)
-        return reach[n]
+    # Parents entered the breadth-first traversal before their children.
+    # Avoid recursion limits on boards with a long run of unmerged segments.
+    for n in reversed(parent):
+        reach[n] = 1 + max((reach[c] for c in children[n]), default=0)
     pos: dict[str, tuple[float, float]] = {}
-    next_row = [0]
-
-    def place(n: str, col: int, row: int) -> None:
+    next_row = 0
+    pending: list[tuple[str, int, int | None]] = [
+        (k, 0, None) for k in reversed(parent) if parent[k] is None]
+    while pending:
+        n, col, row = pending.pop()
+        if row is None:
+            row = next_row
+            next_row += 1
         pos[n] = (col * COL_STEP, row * ROW_STEP)
-        kids = sorted(children[n], key=lambda c: -depth_of(c))
-        # Stubs first, so the rows below fill in order along the trunk.
-        for c in kids[1:]:
-            next_row[0] += 1
-            place(c, col + 1, next_row[0])
+        kids = sorted(children[n], key=lambda c: -reach[c])
         if kids:
-            place(kids[0], col + 1, row)
-    for k, p in parent.items():
-        if p is None:
-            place(k, 0, next_row[0])
-            next_row[0] += 1
+            # Place stubs first, then continue along the longest branch.
+            pending.append((kids[0], col + 1, row))
+            pending.extend((c, col + 1, None) for c in reversed(kids[1:]))
     for b in topo.blocks:
         if only_missing and b.pos is not None:
             continue
@@ -1107,4 +1351,4 @@ def auto_layout(topo: Topology, *, only_missing: bool = False) -> None:
             continue
         host = next(iter(adj[b.id]), None)
         hp = topo.block(host).pos if host else None
-        b.pos = (hp[0] + 20.0, hp[1] + 100.0) if hp else (0.0, next_row[0] * ROW_STEP)
+        b.pos = (hp[0] + 20.0, hp[1] + 100.0) if hp else (0.0, next_row * ROW_STEP)

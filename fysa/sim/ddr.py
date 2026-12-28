@@ -20,6 +20,10 @@ For each interface that :mod:`fysa.ddr_roles` recognises:
   writes (at the memory) and reads (at the controller), with the lane's
   other nets coupled to it, and **the strobe's position against that eye**
   (:class:`StrobePosition`).
+* **The receiver's mask** (writes): each data eye against the memory's data
+  mask with its middle on the strobe (:func:`judge_masks`,
+  :mod:`fysa.sim.eye_mask`): the project's ``TdIVW_ui`` and ``VdIVW_v``, or
+  the built-in LPDDR4 figure for the data rate.
 * **Margins**: for each lane and direction the range of strobe positions
   in which every data net is valid (:func:`composite_window`), from the
   eyes, the strobe positions and the device's parameters; and the address
@@ -60,6 +64,7 @@ from fysa import ddr_data
 from fysa.ddr_roles import ACA, DM, DQ, DdrSetup, Interface, Lane, recognise
 from fysa.profiles import FAIL, INFO, PASS, WARN
 from fysa.sim import eye as eyemod
+from fysa.sim import eye_mask
 from fysa.sim import waveform as wf
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet
 from fysa.sim.netcircuit import active_pins, build_net_circuit
@@ -180,6 +185,11 @@ class BitEye:
     aggressors: int = 0
     #: The strobe's sampling instant less this eye's centre (as routed).
     strobe_offset_s: float | None = None
+    #: The eye against the memory's data mask about the strobe (writes).
+    mask: eye_mask.MaskResult | None = None
+    #: The simulated bits, without crosstalk, and the UI they are read from.
+    wave: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
+    wave_skip_ui: int = 0
 
     @property
     def height_net_v(self) -> float:
@@ -933,7 +943,7 @@ def simulate_lane(board, xnets, iface: Interface, lane: Lane, lt: LaneTiming,
                    receiver_pin=".".join(rx[n]), driver_model=desc, swing_v=swing,
                    eye_height_v=met.height_v,
                    eye_width_ui=met.width_ui if np.isfinite(met.width_ui) else 0.0,
-                   aggressors=len(aggs))
+                   aggressors=len(aggs), wave=wave, wave_skip_ui=start // spu)
         if aggs and c_dq is not None:
             # Peak distortion of the aggressors' bits (Casper et al., as
             # fysa.sim.eye): the sum of their cursors' magnitudes at the
@@ -1000,6 +1010,72 @@ def _static_quality(iface: Interface, lane: Lane, lt: LaneTiming, direction: str
                          offsets, "flight times") if offsets else None
     return LaneQuality(lane.index, direction, [], pos,
                        notes=["Not simulated: eyes are taken as fully open."])
+
+
+# --- the memory's data mask ------------------------------------------------------------
+
+def data_mask(t: Timing) -> eye_mask.Mask | None:
+    """The memory's data mask: the project's TdIVW and VdIVW where both are
+    set, else the built-in one of the standard at this data rate."""
+    if t.ui_s <= 0:
+        return None
+    w, h = t.terms.get("TdIVW"), t.terms.get("VdIVW")
+    if w is not None and h is not None:
+        x = 0.5 - w.value_s / t.ui_s / 2
+        return eye_mask.Mask(eye_mask.CUSTOM, "Typed-in mask", x, x, h.value_s / 2)
+    if t.standard != "lpddr4":
+        return None
+    rate = 1.0 / t.ui_s
+    return next((m for k, m in eye_mask.builtin_masks().items() if k.startswith("lpddr4_")
+                 and m.rate_bps and m.rate_bps[0] <= rate <= m.rate_bps[1]), None)
+
+
+def judge_masks(q: LaneQuality, t: Timing, training: dict[str, bool]) -> None:
+    """Hold each data eye of a simulated write to the memory's data mask.
+
+    The mask's middle is the strobe: on the bit's own centre where the
+    controller deskews each bit; as routed where it is set not to centre the
+    strobe; else with the strobe centred on the lane. Its middle voltage is
+    midway between that bit's own levels (a trained reference). The lane's
+    crosstalk is not in the simulated bits, so half of its worst peak to peak
+    is added to the mask's voltage each side, and what it takes off the eye's
+    width to the mask's width. The controller's data-to-strobe skew widens
+    the mask by itself on each side; without that figure, entering the mask
+    is a failure and clearing it is not judged."""
+    mask = data_mask(t)
+    if q.direction != WRITE or q.strobe is None or mask is None:
+        return
+    skew = t.terms.get("ctrl_tx_skew")
+    if training.get("per_bit_deskew"):
+        where = "with each bit deskewed"
+    elif training.get("write_centring") is False:
+        where = "with the strobe as routed"
+    else:
+        where = "with the strobe centred on the lane" + (
+            "" if training.get("write_centring") else " (assumed)")
+    for e in q.bits:
+        if e.net not in q.strobe.offsets_s or not e.wave.size:
+            continue
+        off = 0.0
+        if "as routed" in where:
+            off = q.strobe.offsets_s[e.net]
+        elif "lane" in where:
+            off = q.strobe.after_centring_s(e.net)
+        try:
+            eye = eyemod.eye_diagram(e.wave, _SPU, skip_ui=e.wave_skip_ui, max_traces=0)
+        except ValueError as err:
+            q.notes.append(f"{e.net}: no eye to hold to the mask ({err}).")
+            continue
+        m = eye_mask.judge(
+            eye, mask, diff=False, rate_bps=1.0 / t.ui_s, at_ui=off / t.ui_s,
+            jitter_ui=e.xtalk_width_ui + (2 * skew.value_s / t.ui_s if skew else 0.0),
+            grow_v=e.xtalk_v / 2)
+        m = replace(m, basis=f"Judged {where}, crosstalk included.")
+        if m.judged and m.status != FAIL and skew is None:
+            m = replace(m, status=eye_mask.NOT_JUDGED, why=(
+                f"it clears by {m.margin_pct:.0f} % for an ideal strobe, and the controller's "
+                "data-to-strobe output skew is not set (ctrl_tx_skew_ps)"))
+        e.mask = m
 
 
 # --- one interface ---------------------------------------------------------------------
@@ -1121,6 +1197,17 @@ def _checks(iface: Interface, t: Timing, lanes: Sequence[LaneTiming],
             out.append(DdrCheck(f"lane {q.lane} {q.direction} eye height over the mask",
                                 f"{m.height_v * 1e3:+.0f} mV", ">= 0",
                                 FAIL if m.height_v < 0 else PASS, ddr_data.TIER_USER))
+    for q in quality:
+        held = [(e.net, e.mask) for e in q.bits if e.mask is not None]
+        if not held:
+            continue
+        rank = {FAIL: 0, eye_mask.NOT_JUDGED: 1, WARN: 2, PASS: 3}
+        net, k = min(held, key=lambda nm: (rank[nm[1].status], nm[1].margin_pct))
+        out.append(DdrCheck(
+            f"lane {q.lane} {q.direction} data mask", f"{k.margin_text} at {net}",
+            f"clear of {k.mask.label}" + (f"; {k.why}" if k.why else ""),
+            k.status if k.judged else INFO,
+            ddr_data.TIER_USER if k.mask.id == eye_mask.CUSTOM else "quoted"))
     for ct in clock:
         if ct.ck_pair_skew_s is not None and pair:
             out.append(DdrCheck(
@@ -1244,6 +1331,7 @@ def analyse_interface(board, project, xnets, iface: Interface, *,
                         for n, off in q.strobe.offsets_s.items()]
                 height = min((e.height_net_v for e in q.bits), default=None)
                 q.margin = _data_margin(direction, bits, t, height)
+                judge_masks(q, t, iface.setup.training)
             quality.append(q)
     if not simulate:
         notes.append("Signal quality was not simulated: margins take every eye as fully "
@@ -1342,7 +1430,8 @@ def interface_doc(r: InterfaceResult) -> dict[str, Any]:
                           "aggressors": e.aggressors,
                           "eye_height_net_v": e.height_net_v,
                           "eye_width_net_ui": e.width_net_ui,
-                          "strobe_offset_ps": _ps(e.strobe_offset_s)} for e in q.bits],
+                          "strobe_offset_ps": _ps(e.strobe_offset_s),
+                          "eye_mask": e.mask.to_json() if e.mask else None} for e in q.bits],
                 "strobe": q.strobe.to_dict() if q.strobe is not None else None,
                 "margin": _margin_dict(q.margin, ui), "notes": list(q.notes)}
         lanes.append(d)
