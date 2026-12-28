@@ -21,6 +21,7 @@ impedance that changes through the edge.
 from __future__ import annotations
 
 import numpy as np
+from scipy.interpolate import CubicSpline
 
 from fysa.sim.circuit import GROUND, Circuit
 from fysa.prelayout.buffer import Buffer, linearise_driver, linearise_held, linearise_receiver
@@ -28,7 +29,10 @@ from fysa.prelayout.dc import element_high, operating_point
 from fysa.prelayout.netlist import Netlist, Source
 from fysa.prelayout.stimulus import Pattern, bits_for, edge_train, ramp_edge, ramp_state
 
+#: Harmonics solved without interpolating.
 MAX_DIRECT = 6000
+#: Interpolation error allowed over a whole waveform, as a share of the largest source swing.
+INTERP_TOL = 1e-3
 
 
 def k_shape(buf: Buffer):
@@ -57,32 +61,65 @@ def k_shape(buf: Buffer):
     return edge
 
 
-def _transfers(c: Circuit, freqs: np.ndarray, nodes: list[str], delay_s: float
-               ) -> tuple[np.ndarray, list[str]]:
-    """(F, nodes, sources) transfer, solved directly or on a reduced grid and
-    interpolated (with the bulk delay taken out)."""
+def _transfers(c: Circuit, freqs: np.ndarray, nodes: list[str], delay_s: float,
+               spec: np.ndarray) -> np.ndarray:
+    """(F, nodes, sources) transfer at the harmonics *freqs*. Up to MAX_DIRECT
+    are all solved. Beyond that a subset is solved and the rest interpolated
+    (with the bulk delay taken out), solving more wherever the interpolation
+    is off by enough to show in the waveform.
+
+    *spec* (F, sources) is the sources' spectrum over the number of samples.
+    It turns an error in the transfer into volts: a resonance matters where
+    the sources drive it. An unterminated net under a short, slow pattern has
+    resonances only a few harmonics wide, so a fixed grid can miss them."""
     names = [s.name for s in c.sources]
-    if len(freqs) <= MAX_DIRECT:
-        sol = c.solve(freqs)
-        return _pick(sol, nodes, names), names
-    fmax = float(freqs[-1])
-    n_lin = MAX_DIRECT * 3 // 4
-    lin = np.linspace(0.0, fmax, n_lin)
-    logs = np.geomspace(max(float(freqs[1]), 1.0), max(lin[1] * 4, float(freqs[1]) * 1.01),
-                        MAX_DIRECT - n_lin)
-    grid = np.unique(np.concatenate([lin, logs, [0.0]]))
-    sol = c.solve(grid)
-    h = _pick(sol, nodes, names)
+    F = len(freqs)
+    if F <= MAX_DIRECT:
+        return _pick(c.solve(freqs), nodes, names)
+    out = np.zeros((F, len(nodes), len(names)), complex)
+    turn = np.exp(2j * np.pi * freqs * delay_s)[:, None, None]
+    weight = np.abs(spec)
+
+    def solve(k: np.ndarray) -> None:
+        for part in np.array_split(k, len(k) // 4096 + 1):
+            out[part] = _pick(c.solve(freqs[part]), nodes, names) * turn[part]
+
+    # Every harmonic near DC, where skin effect bends the transfer most, then
+    # a grid fine enough for the ripple of the longest path's reflections.
+    stride = F // (MAX_DIRECT // 2) + 1
     if delay_s:
-        h = h * np.exp(2j * np.pi * grid * delay_s)[:, None, None]
-    out = np.empty((len(freqs), len(nodes), len(names)), complex)
-    for i in range(len(nodes)):
-        for j in range(len(names)):
-            out[:, i, j] = (np.interp(freqs, grid, h[:, i, j].real)
-                            + 1j * np.interp(freqs, grid, h[:, i, j].imag))
-    if delay_s:
-        out = out * np.exp(-2j * np.pi * freqs * delay_s)[:, None, None]
-    return out, names
+        stride = min(stride, max(1, int(1.0 / (16 * delay_s * freqs[1]))))
+    known = np.zeros(F, bool)
+    known[:64] = known[::stride] = known[-1] = True
+    solve(np.flatnonzero(known))
+    # Intervals still to be checked, by their end harmonics.
+    ends = np.flatnonzero(known)
+    lo, hi = ends[:-1], ends[1:]
+    budget = INTERP_TOL * float(np.ptp(np.fft.irfft(spec * F, axis=0), axis=0).max(initial=0.0))
+    while True:
+        gap = hi - lo > 1
+        lo, hi = lo[gap], hi[gap]
+        if not len(lo):
+            break
+        mid = (lo + hi) // 2
+        at = np.flatnonzero(known)
+        guess = CubicSpline(at, out[at])(mid)
+        solve(mid)
+        known[mid] = True
+        # Volts this interval could add if all its harmonics were this far off.
+        peak = np.stack([weight[mid], weight[lo], weight[hi]]).max(axis=0)
+        volts = 2 * (hi - lo) * (np.abs(out[mid] - guess) * peak[:, None, :]).sum(axis=2).max(axis=1)
+        bad = volts > budget * (hi - lo) / F
+        # A resonance can sit beside the midpoint, so take the neighbours too.
+        near = bad.copy()
+        near[1:] |= bad[:-1] & (lo[1:] == hi[:-1])
+        near[:-1] |= bad[1:] & (lo[1:] == hi[:-1])
+        lo, hi, mid = lo[near], hi[near], mid[near]
+        lo, hi = np.sort(np.concatenate([lo, mid])), np.sort(np.concatenate([mid, hi]))
+    at, rest = np.flatnonzero(known), np.flatnonzero(~known)
+    if len(rest):
+        out[rest] = CubicSpline(at, out[at])(rest)
+    return out / turn
 
 
 def _pick(sol, nodes: list[str], names: list[str]) -> np.ndarray:
@@ -167,12 +204,13 @@ def run_live(net: Netlist, pattern: Pattern, dt: float, *,
     probe_nodes = sorted({nd for a, b in net.probes.values() for nd in (a, b)
                           if nd is not None})
     freqs = np.arange(n // 2 + 1) / pattern.period_s
-    h, names = _transfers(c, freqs, probe_nodes, net.delay_total_s)
+    names = [s.name for s in c.sources]
     spec = np.zeros((len(freqs), len(names)), complex)
     for j, nm in enumerate(names):
         w = waves.get(nm)
         if w is not None:
             spec[:, j] = np.fft.rfft(w)
+    h = _transfers(c, freqs, probe_nodes, net.delay_total_s, spec / n)
     v = np.fft.irfft(np.einsum("fqs,fs->fq", h, spec), n, axis=0)
     t = np.arange(n) * dt
     out = {nd: v[:, i] for i, nd in enumerate(probe_nodes)}

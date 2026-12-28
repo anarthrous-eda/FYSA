@@ -221,6 +221,25 @@ def test_live_matched_line_closed_form():
     assert m.flight_s == pytest.approx(delay, rel=0.05)
 
 
+@pytest.mark.parametrize("edge_ps, rate_mbps, n_bits", [(50, 1000, 127), (100, 1000, 511),
+                                                        (50, 4000, 2047)])
+def test_live_fast_edges_on_a_resonant_net(monkeypatch, edge_ps, rate_mbps, n_bits):
+    """Past MAX_DIRECT harmonics Live solves some and interpolates the rest.
+    An unterminated net has resonances a few harmonics wide: a fixed grid
+    missed them and read the waveform up to 300 mV wrong."""
+    from fysa.prelayout import engine_linear
+
+    order = {127: 7, 511: 9, 2047: 11}[n_bits]
+    t = _link({"v_high_v": 3.3, "r_out_ohm": 15, "rise_ps": edge_ps, "fall_ps": edge_ps},
+              {"c_in_pf": 3}, {"z0_ohm": 50, "length_mm": 150},
+              {"kind": "prbs", "bit_rate_mbps": rate_mbps, "prbs_order": order, "n_bits": n_bits})
+    some = simulate(t, engine="live").cases[0].probes["U2.in"].v
+    monkeypatch.setattr(engine_linear, "MAX_DIRECT", 1 << 20)
+    every = simulate(t, engine="live").cases[0].probes["U2.in"].v
+    assert len(every) > 2 * 6000                     # the case does interpolate
+    assert float(np.abs(some - every).max()) < 1e-4
+
+
 def test_live_and_accurate_agree_on_ibis(synth):
     t = _link(_ibis(synth, "drv"), _ibis(synth, "rcv"),
               stim={"kind": "pattern", "pattern": "0000111100001111", "bit_rate_mbps": 400})
