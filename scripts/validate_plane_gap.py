@@ -1,6 +1,7 @@
 """FYSA's plane-gap model against stored openEMS (3D FDTD) results.
 
-    uv run python scripts/validate_plane_gap.py
+    uv run python scripts/validate_plane_gap.py            # the stored figures
+    uv run python scripts/validate_plane_gap.py --solve    # the pairs again (openEMS)
 
 For each slot or split solved with openEMS (the cross-check's ``slot`` and
 ``split``, and the extra slots of ``plane_gap_openems.py``) this builds the
@@ -17,6 +18,9 @@ compares what FYSA's line model then gives with *Model plane gaps* on:
   Microwave Engineering, table 4.1), each taken up to 2 GHz;
 * the delay added over the plain line: the slope of the phase of S21 over
   the plain line's between 0.5 and 5 GHz (as ``crosscheck_3d.py``).
+
+Two traces 1.2 mm apart over one opening are held to FYSA's own 3D solver at
+Fine (``tests/data/crosscheck/pair_gaps``), as the 4 ports at the crossing.
 
 The figures printed are the ones docs/validation.md quotes, and
 ``tests/test_plane_gap.py`` holds FYSA to them.
@@ -47,7 +51,7 @@ from fysa.importers.altium.extract import (  # noqa: E402
 )
 from fysa.sim.channel import export_sparams  # noqa: E402
 from fysa.sim.settings import SimSettings  # noqa: E402
-from fysa.sim.touchstone import read_touchstone  # noqa: E402
+from fysa.sim.touchstone import Network, read_touchstone, write_touchstone  # noqa: E402
 from fysa.solver2d.board_xsec import trace_impedance  # noqa: E402
 
 extra.register()
@@ -253,11 +257,7 @@ def openems_notes(name: str, r: dict) -> list[str]:
     m = f <= 20e9
     k = int(np.argmin(np.abs(o21[m])))
     out.append(f"openEMS, S21 is lowest ({db(o21[m][k]):.2f} dB) at {f[m][k] / 1e9:.1f} GHz.")
-    model = r["model"]
-    if model is not None and model.pair is not None:
-        out.append(f"FYSA: trace {r['z_fysa']:.1f} ohm, source radius r0 {model.pair[3]:.2f} mm.")
-    else:
-        out.append(f"FYSA: trace {r['z_fysa']:.1f} ohm.")
+    out.append(f"FYSA: trace {r['z_fysa']:.1f} ohm.")
     return out
 
 
@@ -270,6 +270,8 @@ def variants() -> list[str]:
     one_ghz = np.array([1e9])
     cap = model(slot_mm=(0.2, 0.0), split_nets=True, backing=False, caps=(("100n", 3.0),))
     z_cap = complex(cap.impedance(one_ghz)[0])
+    bare = model(slot_mm=(1.0, 0.0), backing=False)
+    z_bare = complex(bare.impedance(one_ghz)[0])
     both = model(slot_mm=(0.2, 0.0), split_nets=True, caps=(("100n", 3.0),))
     z_both = complex(both.impedance(one_ghz)[0])
     return [
@@ -283,7 +285,134 @@ def variants() -> list[str]:
         f"({z_cap.imag / (2 * math.pi) :.2f} nH, of which 0.60 nH is the capacitor's ESL)",
         f"- the same with the plane 1 mm beyond: {z_both.real:.2f} + j{z_both.imag:.1f} ohm "
         "at 1 GHz",
+        f"- 1 mm split with nothing beyond and no capacitor: {z_bare.real:.0f} + "
+        f"j{z_bare.imag:.0f} ohm at 1 GHz",
         ""]
+
+
+PAIRS = ROOT / "tests" / "data" / "crosscheck" / "pair_gaps"
+#: name: slot (width, length; 0: a split), its offset from the pair's middle.
+PAIR_CASES = {"pair_slot": ((1.0, 8.0), 0.0), "pair_slot_off": ((1.0, 8.0), 2.0),
+              "pair_split": ((1.0, 0.0), 0.0)}
+PAIR_W, PAIR_PITCH = 0.2, 1.2
+
+
+def pair_board(slot_mm: tuple[float, float] | None, offset_mm: float = 0.0,
+               pitch_mm: float = PAIR_PITCH, ends: tuple[int, int] = (1, 1)):
+    """Two traces, P and N, side by side over the L2 plane with a slot (length
+    0: a split; None: solid) in it, and a solid L3."""
+    from fysa.viewer.copper import build_copper
+    from tests.design_builder import DesignBuilder
+    rows, plies = stackup()
+    d = DesignBuilder(stackup=rows, plies=plies)
+    for k, (net, y) in enumerate((("P", pitch_mm / 2), ("N", -pitch_mm / 2))):
+        x = 6.0 * ends[k]                       # -1: drawn the other way round
+        d.part(f"J{k + 1}", "PORT", {"1": net}, at=(-6.0, y))
+        d.part(f"J{k + 3}", "PORT", {"1": net}, at=(6.0, y))
+        d.track(net, (-x, y), (x, y), width=PAIR_W, layer=L1)
+    gnd = d.net("GND")
+
+    def region(lid, x0, x1, holes=()):
+        box = (Pt2D(x0, -9.0), Pt2D(x1, -9.0), Pt2D(x1, 9.0), Pt2D(x0, 9.0))
+        d.regions.append(RawRegion(outline=box, holes=holes, layer_id=lid, net_index=gnd,
+                                   kind=0, is_polygon_outline=False, is_keepout=False,
+                                   is_board_cutout=False))
+    if slot_mm is None:
+        region(L2, -12.0, 12.0)
+    elif slot_mm[1] <= 0:
+        region(L2, -12.0, -slot_mm[0] / 2)
+        region(L2, slot_mm[0] / 2, 12.0)
+    else:
+        a, b = slot_mm[0] / 2, slot_mm[1] / 2
+        region(L2, -12.0, 12.0, ((Pt2D(-a, offset_mm - b), Pt2D(a, offset_mm - b),
+                                  Pt2D(a, offset_mm + b), Pt2D(-a, offset_mm + b)),))
+    region(L3, -12.0, 12.0)
+    board = d.board()
+    board.attach_copper(build_copper(board).shapes)
+    return board
+
+
+def solve_pairs() -> None:
+    """Solve the pairs at the crossing; ports P right, P left, N right, N left."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fysa.solver3d.extract import _build, _Exit
+    from fysa.solver3d.install import find_solver
+    from fysa.solver3d.mesh import MeshSettings
+    from fysa.solver3d.solve import solve
+    exe = find_solver()
+    if exe is None:
+        raise SystemExit("openEMS was not found: set FYSA_OPENEMS.")
+
+    def one(name: str) -> None:
+        slot, off = PAIR_CASES[name]
+        ex = [_Exit(n, i, L1, 0.0, y, a, PAIR_W)
+              for i, (n, y) in enumerate((("P", PAIR_PITCH / 2), ("N", -PAIR_PITCH / 2)))
+              for a in (0.0, math.pi)]
+        m = _build(pair_board(slot, off), name, [], ex, {"P", "N"}, f_max_hz=20e9, losses=False,
+                   centre=(0.0, 0.0), edges_near=slot[0] + 1.5, reach_mm=slot[0] / 2 + 1.5,
+                   side_mm=slot[1] / 2 + off + 1.5 if slot[1] else 0.0)
+        r = solve(m, exe, mesh=MeshSettings(cells=6.0), cpus=4)
+        order = sorted(range(4), key=lambda i: (r.port_nets[i] != "P", abs(r.port_angles[i]) > 1))
+        k = np.flatnonzero(r.freqs_hz <= 20e9)
+        k = k[::max(len(k) // 80, 1)]
+        write_touchstone(
+            PAIRS / f"{name}.s4p",
+            Network(r.freqs_hz[k], r.s[np.ix_(k, order, order)], np.full(4, r.z_ref),
+                    ports=["P right", "P left", "N right", "N left"]),
+            comments=[f"{name}: FYSA's 3D solve (openEMS) at Fine, lossless, at the crossing"])
+    PAIRS.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(one, PAIR_CASES))
+
+
+def pair_fysa(name: str, f: np.ndarray) -> np.ndarray:
+    """FYSA's S-parameters at the crossing, ports as :func:`solve_pairs`."""
+    from fysa.return_path import add_crossings
+    from fysa.sim.circuit import Circuit
+    from fysa.sim.netgraph import build_graph
+    board = pair_board(*PAIR_CASES[name])
+    g = build_graph(board, ["P", "N"], gaps=True)
+    c = Circuit()
+    add_crossings(c, g.gaps, lambda lid, w: trace_impedance(
+        board.stackup, lid, round(w, 4)).c_pf_per_mm * 1e-9)
+    nodes = [n for net in "PN" for p in g.gaps if p.net == net for n in (p.b, p.a)]
+    for n in nodes:
+        c.add_r(n, "0", 50.0)
+    return c.port_impedance(f, [(n, "0") for n in nodes]) / 25.0 - np.eye(4)
+
+
+def pair_figures(name: str) -> tuple[list[dict], float]:
+    """Rows of dB, each (3D, FYSA), and the RMS difference of all of S."""
+    net = read_touchstone(PAIRS / f"{name}.s4p")
+    mine = pair_fysa(name, net.freqs_hz)
+    even, odd = np.array([1, 1]) / math.sqrt(2), np.array([1, -1]) / math.sqrt(2)
+
+    def read(s: np.ndarray) -> dict:
+        thru, back = s[np.ix_([0, 2], [1, 3])], s[np.ix_([1, 3], [1, 3])]
+        return {"differential S21": odd @ thru @ odd, "differential S11": odd @ back @ odd,
+                "common S21": even @ thru @ even, "crosstalk": thru[0, 1]}
+    rows = []
+    for fg in F_GHZ:
+        i = int(np.argmin(np.abs(net.freqs_hz - fg * 1e9)))
+        a, b = read(net.s[i]), read(mine[i])
+        rows.append({"f_ghz": fg, **{k: (db(a[k]), db(b[k])) for k in a}})
+    return rows, float(np.sqrt(np.mean(np.abs(net.s - mine) ** 2)))
+
+
+def pair_report() -> list[str]:
+    out = []
+    for name, (slot, off) in PAIR_CASES.items():
+        rows, rms = pair_figures(name)
+        what = f"{slot[0]:g} mm split" if slot[1] <= 0 else (
+            f"{slot[0]:g} mm x {slot[1]:g} mm slot" + (f", {off:g} mm off its middle" if off else ""))
+        keys = [k for k in rows[0] if k != "f_ghz"]
+        out += [f"## Pair, {PAIR_PITCH:g} mm between centres, over a {what} (3D / FYSA, dB)", "",
+                "| f (GHz) | " + " | ".join(keys) + " |", "|---" * (len(keys) + 1) + "|"]
+        out += [f"| {r['f_ghz']:.0f} | " + " | ".join(f"{r[k][0]:.2f} / {r[k][1]:.2f}" for k in keys)
+                + " |" for r in rows]
+        out += ["", f"RMS difference of all S-parameters to 20 GHz: {rms:.3f}.", ""]
+    return out
 
 
 def report() -> str:
@@ -330,9 +459,13 @@ def report() -> str:
                          + ", ".join(f"{x:.2f}" for x in sp["s21_5"]) + " dB; at 10 GHz "
                          + ", ".join(f"{x:.2f}" for x in sp["s21_10"]) + " dB.")
         lines.append("")
+    lines += pair_report()
     lines += variants()
     return "\n".join(lines)
 
 
 if __name__ == "__main__":
+    if "--solve" in sys.argv:
+        solve_pairs()
+    sys.stdout.reconfigure(encoding="utf-8")
     print(report())

@@ -17,9 +17,9 @@ built (and are listed in the report's assumptions):
 * microstrip dispersion on for single traces (on the board measured to
   14 GHz the error drops in every band: docs/validation.md);
 * a trace crossing a slot, void or split in its reference plane gets the
-  opening's series impedance (:mod:`fysa.sim.planegap`; on because it is
-  within a few percent of a 3D solver for a slot at low frequency, and an
-  estimate on the pessimistic side for a split: docs/validation.md);
+  opening's series impedance (:mod:`fysa.sim.planegap`; on because it
+  follows a 3D solver through a slot's resonance and for a split:
+  docs/validation.md);
 * in-band noise is measured up to the victim's own filter corner
   (found from the circuit), unless a band is set;
 * a rail's estimated PDN models its plane pair as a cavity, each part at
@@ -222,9 +222,9 @@ class SimSettings:
     plane_gaps: bool = _f(True, "Model plane gaps", "", CHAN,
                           "Where a trace crosses a slot, a void or a split in its "
                           "reference plane, put the opening's series impedance into the "
-                          "line: an inductance for a closed opening, the plane pair beyond "
-                          "and the capacitors across for a split (needs the board's "
-                          "copper). Off: every trace is solved over a solid plane.")
+                          "line, solved as a slot line with what it radiates and the "
+                          "capacitors across it. Traces that cross one opening, such as "
+                          "a pair, couple through it (needs the board's copper). Off: every trace is solved over a solid plane.")
     steps: bool = _f(True, "Width steps and open ends", "", CHAN,
                      "Where a trace on an outer layer changes width (a pad included) or ends "
                      "open, add the small capacitance and inductance of the field there "

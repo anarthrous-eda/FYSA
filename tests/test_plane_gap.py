@@ -2,7 +2,8 @@
 void or a split in its reference plane.
 
 Three kinds of check: the solver against closed forms (Bethe's circular
-hole, the image series, the radial line's low-frequency limit); the
+hole, the image series, the radial line's low-frequency limit,
+and the two solutions against each other); the
 geometry read from copper polygons; and the whole chain against stored
 openEMS (3D FDTD) results, with the bounds docs/validation.md quotes. The
 openEMS files are written by scripts/crosscheck_3d_openems.py and
@@ -17,6 +18,7 @@ import pytest
 
 from fysa.return_path import SPLIT, VOID, check_segments, plane_gaps, ref_copper_of
 from fysa.sim import planegap as pg
+from fysa.sim import slotline as sl
 from fysa.sim.netgraph import build_graph
 from fysa.sim.settings import SimSettings
 from scripts import validate_plane_gap as v
@@ -97,21 +99,61 @@ def test_return_current_potential():
     assert pg.psi_sc(yy, 0.2, 0.4, 400.0) == pytest.approx(pg.psi_sc(yy, 0.2, 0.4), abs=1e-3)
 
 
-def test_return_spread():
-    assert pg.return_spread_mm(0.2, 0.0) == pytest.approx(0.4)
-    assert pg.return_spread_mm(0.2, 1e-6) == pytest.approx(0.4, rel=1e-3)
-    # A wide strip close to the plane: the strip's own GMD, w exp(-1.5).
-    assert pg.return_spread_mm(1e-4, 1.0) == pytest.approx(math.exp(-1.5), rel=0.01)
+UP = sl.Side(0.2, 4.2, plane=False)
+CORE = sl.Side(1.0, 4.2)
+TRACE = sl.Port(0.0, 0.4, 0.2)
 
 
-def test_plane_pair_edge_resistance_at_low_frequency():
-    """Twice the radial line's w mu h / 4: w mu h / 2 leaves into the planes."""
+@pytest.mark.parametrize(("gap", "length", "beyond", "tol"), [
+    (1.0, 8.0, 1.0, 0.02), (1.0, 4.0, 1.0, 0.02), (0.5, 12.0, 1.0, 0.02), (1.0, 8.0, None, 0.02),
+    (1.0, 30.0, 1.0, 0.02), (2.0, 6.0, 1.0, 0.06)])
+def test_slot_line_meets_the_static_solution(gap, length, beyond, tol):
+    """Two independent solutions of the same slot: the slot line at low
+    frequency, and the aperture's magnetic charge on patches."""
+    far = CORE if beyond else sl.Side(0.0, 1.0, plane=False)
+    o = sl.Opening(gap, (length / 2, length / 2), (UP, far))
+    f = 1e8
+    l_h = sl.impedance(o, (TRACE,), np.array([f]))[0, 0, 0].imag / (2 * math.pi * f)
+    assert l_h == pytest.approx(pg.slot_inductance(length, gap, 0.4, 0.2, None, beyond), rel=tol)
+
+
+def test_power_into_the_plane_pair_at_low_frequency():
+    """w mu h: twice (the two sides of the cut) the w mu h / 2 that an open
+    edge of an endless pair takes, itself twice a radial line's w mu h / 4."""
+    o = sl.Opening(1.0, None, (UP, CORE))
     f = np.array([1e8, 1e9])
-    z = pg.plane_pair_edge_z(f, 1.0, 4.2, 0.0, 0.4)
-    assert z.real == pytest.approx(2 * math.pi * f * MU0 * 1e-3 / 2, rel=0.02)
-    assert np.all(z.imag > z.real)
-    # Thinner dielectric, less impedance.
-    assert abs(pg.plane_pair_edge_z(f, 0.1, 4.2, 0.0, 0.4)[1]) < abs(z[1]) / 5
+    z = sl.impedance(o, (TRACE,), f)[:, 0, 0]
+    assert z.real == pytest.approx(2 * math.pi * f * MU0 * 1e-3, rel=0.1)
+    thin = sl.impedance(sl.Opening(1.0, None, (UP, sl.Side(0.1, 4.2))), (TRACE,), f)[:, 0, 0]
+    assert abs(thin[1]) < abs(z[1]) / 3
+
+
+def test_a_long_slot_with_loss_acts_as_a_split():
+    lossy = (sl.Side(0.2, 4.2, 0.1, plane=False), sl.Side(1.0, 4.2, 0.1))
+    f = np.array([1e10, 1.5e10])
+    a = sl.impedance(sl.Opening(1.0, (30.0, 30.0), lossy), (TRACE,), f)
+    b = sl.impedance(sl.Opening(1.0, None, lossy), (TRACE,), f)
+    assert a == pytest.approx(b, rel=0.05)
+
+
+def test_slot_line_is_passive_and_reciprocal():
+    ports = (TRACE, sl.Port(1.0, 0.2, 0.2), sl.Port(-2.5, 0.5))
+    f = np.linspace(0.2e9, 40e9, 60)
+    for ends in (None, (4.0, 6.0)):
+        z = sl.impedance(sl.Opening(1.0, ends, (UP, CORE)), ports, f)
+        assert np.allclose(z, z.transpose(0, 2, 1))
+        assert np.linalg.eigvalsh(z.real).min() > -1e-3 * np.abs(z).max()
+
+
+def test_capacitance_lost_over_the_opening():
+    """Read from openEMS as half the difference of its two inductances."""
+    for name in v.CASES:
+        r = v.compare(name)
+        _f, _a, _b, z0 = v.load(name, r["level"])
+        lo = r["openems_l_nh"]
+        theirs = (lo[1] - lo[2]) * 1e-9 / (2 * z0 * z0)
+        c = v.trace_impedance(v.gap_board(None).stackup, v.L1, 0.4).c_pf_per_mm * 1e-9
+        assert r["model"].lost_c(c) == pytest.approx(theirs, abs=0.008e-12), name
 
 
 def test_half_wave_frequency():
@@ -161,7 +203,7 @@ def test_split_geometry():
     assert g.is_open and g.cells is None and g.sides_mm == (math.inf, math.inf)
     assert g.beyond == pytest.approx((1.0, 4.2, 0.0))
     (g,) = _gaps(v.gap_board((1.0, 0.0), backing=False))
-    assert g.is_open and "no plane beyond" in g.why_not
+    assert g.is_open and g.beyond is None and not g.why_not
 
 
 def test_split_between_nets_finds_its_capacitors():
@@ -170,6 +212,7 @@ def test_split_between_nets_finds_its_capacitors():
     (g,) = _gaps(board)
     assert g.nets == ("GND", "VCC") and not g.why_not
     assert [(c.name, round(c.distance_mm, 2)) for c in g.caps] == [("C2", 3.0), ("C1", 6.0)]
+    assert [c.at_mm for c in g.caps] == pytest.approx([3.0, -6.0])
     m = build_graph(board, ["SIG"], gaps=True).gaps[0].model
     z = m.impedance(np.array([1e9]))[0]
     # Each branch: 0.6 nH ESL plus its stretch of gap; the nearer dominates.
@@ -180,7 +223,7 @@ def test_split_between_nets_finds_its_capacitors():
     # With the plane beyond as well, less again.
     both = build_graph(v.gap_board((0.2, 0.0), split_nets=True, caps=(("100n", 3.0),)),
                        ["SIG"], gaps=True).gaps[0].model
-    assert both.pair is not None and len(both.caps) == 1
+    assert both.beyond_mm == pytest.approx(1.0) and len(both.caps) == 1
     assert abs(both.impedance(np.array([1e9]))[0]) < abs(one.impedance(np.array([1e9]))[0])
 
 
@@ -200,16 +243,53 @@ def test_setting_off_is_the_solid_plane():
     _s11, s21, _z = v.fysa_sparams(board, F, gaps=False)
     assert np.abs(s21) == pytest.approx(1.0, abs=1e-6)
     _s11, s21, z = v.fysa_sparams(board, F, gaps=True)
-    l_h = build_graph(board, ["SIG"], gaps=True).gaps[0].model.l_h
-    x = 2 * math.pi * F * l_h / (2 * z)
-    assert np.abs(s21) == pytest.approx(1 / np.sqrt(1 + x * x), rel=1e-6)
+    m = build_graph(board, ["SIG"], gaps=True).gaps[0].model
+    # A series impedance, but for the little capacitance taken off beside it.
+    assert np.abs(s21) == pytest.approx(np.abs(1 / (1 + m.impedance(F) / (2 * z))), rel=0.02)
     assert SimSettings().plane_gaps is True
 
 
-def test_unmodelled_split_is_noted_not_inserted():
+def test_split_with_nothing_beyond_is_a_slot_line():
     g = build_graph(v.gap_board((1.0, 0.0), backing=False), ["SIG"], gaps=True)
-    assert g.gaps == []
-    assert any("not modelled" in n and "split" in n for n in g.notes)
+    (p,) = g.gaps
+    z = p.model.impedance(np.array([1e9]))[0]
+    # Far worse than with a plane beyond, and it says so.
+    assert z.real > 30 and "endless slot line" in p.model.describe()
+
+
+def test_a_pair_over_a_slot_couples_through_it():
+    """Inside a coupled stretch too, whichever way each trace is drawn."""
+    from fysa.coupling import run_scan
+    from tests.test_coupling import tagged
+
+    def s_of(ends, slot=(1.0, 8.0)):
+        board = v.pair_board(slot, pitch_mm=0.5, ends=ends)
+        found = run_scan(board, tagged(["P"], ["N"])).pairs
+        assert found and found[0].stretches
+        return v.export_sparams(
+            board, ["P", "N"], [("J1", "1"), ("J3", "1"), ("J2", "1"), ("J4", "1")],
+            None, freqs=F, stretches=found[0].stretches,
+            settings=SimSettings(losses=False, pads=False)).s
+    same = s_of((1, 1))
+    for ends in ((1, -1), (-1, 1), (-1, -1)):
+        assert s_of(ends) == pytest.approx(same, abs=2e-3)
+    solid = s_of((1, 1), None)
+
+    def through(s, odd):
+        t, x = s[-1, 1, 0], s[-1, 3, 0]
+        return abs(t - x if odd else t + x)
+    assert through(solid, True) - through(same, True) < 0.02
+    assert through(solid, False) - through(same, False) > 0.1
+
+
+@pytest.mark.parametrize("name", list(v.PAIR_CASES))
+def test_pair_over_an_opening_against_3d(name):
+    rows, rms = v.pair_figures(name)
+    assert rms < 0.025
+    for r in rows:
+        assert r["differential S21"][1] == pytest.approx(r["differential S21"][0], abs=0.1)
+        assert r["common S21"][1] == pytest.approx(r["common S21"][0], abs=0.4)
+        assert r["crosstalk"][1] == pytest.approx(r["crosstalk"][0], abs=1.0)
 
 
 def test_graph_without_gaps_is_unchanged():
@@ -303,7 +383,7 @@ def _stripline_board(split: bool):
     return board
 
 
-def test_stripline_slot_is_modelled_and_split_is_not():
+def test_stripline_slot_and_split():
     """A trace between two planes: a slot in one of them has less effect
     than under a microstrip the same height above it (part of the return
     current is on the other plane)."""
@@ -319,8 +399,12 @@ def test_stripline_slot_is_modelled_and_split_is_not():
     assert 0 < gap_model(g, 0.2).l_h < pg.slot_inductance(8.0, 1.0, 0.2, 0.2)
     board = _stripline_board(split=True)
     (g,) = plane_gaps(board, ref_copper_of(board), [(-6.0, 0.0), (6.0, 0.0)], v.L2, "SIG")
-    assert g.is_open and "stripline" in g.why_not
-    assert not gap_model(g, 0.2).modelled
+    m = gap_model(g, 0.2)
+    assert g.is_open and m.modelled
+    # The whole plane on the other side carries the return: far less than
+    # the same split under a microstrip.
+    (p,) = build_graph(v.gap_board((1.0, 0.0), backing=False), ["SIG"], gaps=True).gaps
+    assert abs(m.impedance(np.array([1e9]))[0]) < 0.7 * abs(p.model.impedance(np.array([1e9]))[0])
 
 
 # --- against openEMS -------------------------------------------------------------------
@@ -329,31 +413,18 @@ def _row(r: dict, f_ghz: float) -> dict:
     return next(x for x in r["rows"] if x["f_ghz"] == f_ghz)
 
 
-@pytest.mark.parametrize(("name", "l_tol", "delay_tol"), [
-    ("slot", 0.05, 0.05), ("slot_1x4", 0.03, 0.09), ("slot_0p5x12", 0.09, 0.14)])
-def test_slot_inductance_and_delay_against_openems(name, l_tol, delay_tol):
+@pytest.mark.parametrize("name", v.CASES)
+def test_openings_against_openems(name):
+    """Through a slot's resonance and for a split; the lumped inductance this
+    replaced was 0.88 dB out at 5 GHz and 3.45 dB at 10 GHz for ``slot``."""
     r = v.compare(name)
     assert r is not None
-    assert r["fysa_l_nh"][0] == pytest.approx(r["openems_l_nh"][0], rel=l_tol)
-    assert r["fysa_delay_ps"] == pytest.approx(r["openems_delay_ps"], rel=delay_tol)
-    # S21 within 0.1 dB to 2 GHz, and FYSA never shows more loss than the
-    # 3D result (it has the reflection, not the radiation).
-    for f in (1.0, 2.0):
+    assert r["fysa_l_nh"][0] == pytest.approx(r["openems_l_nh"][0], rel=0.03)
+    assert r["fysa_delay_ps"] == pytest.approx(r["openems_delay_ps"], abs=0.4)
+    for f, tol in ((1.0, 0.03), (2.0, 0.05), (3.0, 0.08), (5.0, 0.12), (10.0, 0.35)):
         row = _row(r, f)
-        assert 0.0 <= row["fysa_s21_db"] - row["openems_s21_db"] <= 0.11
-    # At a third of the half-wave frequency: within 0.35 dB.
-    t = r["third"]
-    assert 0.0 <= t["fysa_s21_db"] - t["openems_s21_db"] <= 0.35
-
-
-def test_slot_residual_at_5_and_10_ghz():
-    """What the lumped inductance misses near the slot's resonance: pinned
-    so that the document's figures stay true."""
-    r = v.compare("slot")
-    assert _row(r, 5.0)["fysa_s21_db"] - _row(r, 5.0)["openems_s21_db"] == pytest.approx(
-        0.88, abs=0.05)
-    assert _row(r, 10.0)["fysa_s21_db"] - _row(r, 10.0)["openems_s21_db"] == pytest.approx(
-        3.45, abs=0.1)
+        assert row["fysa_s21_db"] == pytest.approx(row["openems_s21_db"], abs=tol), f
+        assert row["fysa_s11_db"] == pytest.approx(row["openems_s11_db"], abs=1.2), f
 
 
 def test_openems_meshes_agree_on_the_slot_and_split():
@@ -363,19 +434,6 @@ def test_openems_meshes_agree_on_the_slot_and_split():
         assert max(sp["l_nh"]) - min(sp["l_nh"]) < 0.01
         assert max(sp["delay_ps"]) - min(sp["delay_ps"]) < 0.06
         assert max(sp["s21_10"]) - min(sp["s21_10"]) < 0.03
-
-
-def test_split_against_openems():
-    """The endless plane pair: the loss is right at 1 GHz and too large
-    above; the reactance (and so the delay) is too large throughout."""
-    r = v.compare("split")
-    assert r is not None
-    for f, low, high in ((1.0, -0.15, -0.08), (2.0, -0.40, -0.28), (3.0, -0.65, -0.50),
-                         (5.0, -1.10, -0.90), (10.0, -1.95, -1.65)):
-        row = _row(r, f)
-        assert low <= row["fysa_s21_db"] - row["openems_s21_db"] <= high
-    assert r["fysa_delay_ps"] == pytest.approx(10.1, abs=0.3)
-    assert r["openems_delay_ps"] == pytest.approx(4.4, abs=0.1)
 
 
 @pytest.mark.parametrize("scope", ["whole", "path", "segments"])

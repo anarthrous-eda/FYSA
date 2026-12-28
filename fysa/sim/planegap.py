@@ -5,9 +5,14 @@ The line model (:mod:`fysa.sim.netgraph`) solves every trace over solid
 planes. Where the plane under a trace has a slot, a void or a split, the
 return current cannot follow the trace; it goes round the opening, or
 across to another plane. Seen from the line that is an impedance **in
-series** at the crossing. Two models, by the kind of opening:
+series** at the crossing. The opening is a slot line that the trace drives
+(:mod:`fysa.sim.slotline`), which covers its inductance, its resonance, what
+it radiates, a split right across the plane, capacitors across it, and
+several traces over one opening. A closed opening may have any shape, so its
+inductance at low frequency is solved from its true outline, and the slot
+line of the same length and area is scaled to it:
 
-**A closed opening (slot, void, cut-out): a series inductance.** At low
+**The inductance of a closed opening (slot, void, cut-out).** At low
 frequency the opening is a magnetostatic aperture problem. With the opening
 closed, the trace's current I sets up a tangential magnetic field on the
 plane; in the plane of the opening that field is ``H = -grad(psi_sc)``
@@ -43,55 +48,51 @@ plane a distance h beyond, the space between two planes; the trace's side
 is a half space (microstrip) or the space between the trace's two reference
 planes (stripline, with the stripline form of ``psi_sc``).
 
-**A split with another plane beyond it: the plane pair.** Where the plane
-is cut right across, no current gets round. With a continuous plane on the
-next layer the return current goes from the edge of the cut plane into the
-space between the two planes, and back out on the far side of the cut. Each
-is a current fed into a pair of parallel planes at an open edge, which
-radiates a radial wave: ``E = A H0(2)(k r)``, ``H = (A / (j eta)) H1(2)(k r)``
-(S. Ramo, J. R. Whinnery and T. Van Duzer, Fields and Waves in
-Communication Electronics, 3rd ed., 1994, section 9.3, radial transmission
-lines), so a source of radius r0 on endless planes sees
-``Z = (j eta h / (2 pi r0)) H0(2)(k r0) / H1(2)(k r0)``, twice that at an
-open edge (the edge as a magnetic wall, the cavity model's assumption,
-T. Okoshi, Planar Circuits for Microwaves and Lightwaves, 1985), and twice
-again for the two sides of the cut. Its real part is ``w mu h`` at low
-frequency: power that leaves between the planes. The radius r0 is the
-geometric mean distance of the return current's spread on the plane from
-itself (the spread above, for a trace of the given width).
+**A split** has no ends here: the wave it guides runs off both ways for
+ever, and between its plane and a plane beyond it power leaves for good.
 
-**Stitching capacitors** across a split are parallel branches: each is the
-capacitor (C, ESR, ESL) in series with the inductance of the stretch of gap
-between the trace and the capacitor, taken as one side of a closed slot
-(twice the inductance of a slot twice that long, crossed at its middle).
+**Stitching capacitors** across a split are ports on the same slot line, a
+pad's width (:data:`CAP_WIDTH_MM`) wide, closed with C, ESR and ESL.
+
+**Several traces over one opening** act on each other through it
+(:func:`joint_impedance`): a pair in differential mode drives the slot one
+way with one trace and the other way with the other, and sees much less of it.
+
+**The capacitance the trace loses.** Its field falls into the opening
+instead of ending on the plane. A long slit of width g in a plane, with the
+field E0 on one side only, has the voltage ``e1 E0 / (e1 + e2) sqrt(g^2/4 -
+x^2)`` in it (Laplace's equation, e1 and e2 the permittivities on the two
+sides), so by reciprocity a trace of C' per length, whose field on the plane
+is ``E0 = C' h(y) / e1`` per volt, loses ::
+
+    dC = pi g^2 C'^2 / (8 (e1 + e2)) (1 / pi) integral h(ky)^2 q(ky g / 2) dky
+
+where q = 1 would be a field that is even along the slit. The trace's is not
+(it spreads over about its height d), and a field that changes along the slit
+has less voltage in it: keeping the same shape across, Galerkin's method gives
+``q(u) = 1/2 / integral (J1(t) / t)^2 sqrt(t^2 + u^2) dt`` from 0 on.
+It is taken off half on each side of the crossing.
 
 What it leaves out:
 
-* Everything not quasi-static about a slot. A slot resonates where it is
-  half a wavelength long and radiates (into the board between planes, and
-  off it); the series inductance is right well below that
-  (:func:`slot_half_wave_hz`) and too small a hindrance near it. Radiation
-  from a slot is not modelled at all.
-* The capacitance the trace loses over the opening (a small rise in
-  impedance over the gap's own width), and the trace's own copper as a
-  conductor in the aperture problem. The trace is taken as straight over the
-  opening and its current as uniform across its width.
-* A split's plane pair is endless: the resonances of the real, finite planes
-  either side (and the capacitance of a small island at low frequency) are
-  not in it, nor the wave that travels along the gap itself (a slot line),
-  nor coupling across a narrow gap. A split with no plane beyond and no
-  capacitor across it has no modelled return at all and is only flagged.
-* Other traces crossing the same opening (they couple through it), and loss
-  in the planes.
+* The trace's own copper as a conductor in the aperture problem. The trace is taken as straight over the opening and its current as
+  uniform across its width.
+* The ends of the real planes: a split's wave does not come back from the
+  board's edge, and a small island of copper has no capacitance of its own.
+* Coupling between traces on opposite sides of the plane through one opening,
+  the bends of an L-shaped slot, and loss in the planes. An opening longer
+  along the trace than across it is an inductance only.
 """
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 import numpy as np
-from scipy.special import hankel2, k0
+from scipy.special import j1, k0
+
+from fysa.sim import slotline
 
 MU0 = 4e-7 * math.pi
 EPS0 = 8.8541878128e-12
@@ -240,85 +241,89 @@ def slot_inductance(length_mm: float, gap_mm: float, width_mm: float, d_mm: floa
                                below_mm=below_mm)
 
 
-def return_spread_mm(d_mm: float, width_mm: float) -> float:
-    """Geometric mean distance from itself of the return current under a
-    microstrip: the density ``d / (pi (d^2 + y^2))`` of a line current
-    (see the module docstring) spread over the trace's width. The log mean
-    of ``|y - y'|`` over two such densities is that of ``|u + X|`` with u
-    the difference of two points on the width and X Lorentzian of half-width
-    2d, which is ``ln sqrt(u^2 + 4 d^2)`` (the GMD as used for inductance:
-    F. W. Grover, Inductance Calculations, 1946, chapter 3)."""
-    if width_mm <= 0:
-        return 2.0 * d_mm
-    u = np.linspace(0.0, width_mm, 801)
-    tri = 2.0 * (width_mm - u) / width_mm ** 2           # density of |u|
-    f = tri * 0.5 * np.log(u * u + 4.0 * d_mm * d_mm)
-    return float(math.exp(float(np.sum((f[1:] + f[:-1]) / 2.0) * (u[1] - u[0]))))
-
-
-def plane_pair_edge_z(f_hz: np.ndarray, h_mm: float, dk: float, tan_d: float,
-                      r0_mm: float) -> np.ndarray:
-    """Impedance (ohm) a current fed in at the open edge of an endless pair
-    of planes *h_mm* apart sees, from a source of radius *r0_mm* (see the
-    module docstring; twice the radial line's ``V / I`` at r0)."""
-    f = np.maximum(np.asarray(f_hz, float), 1.0)
-    eps = EPS0 * dk * (1.0 - 1j * tan_d)
-    k = 2.0 * math.pi * f * np.sqrt(MU0 * eps)
-    eta = np.sqrt(MU0 / eps)
-    x = k * r0_mm * 1e-3
-    return 1j * eta * h_mm / (math.pi * r0_mm) * hankel2(0, x) / hankel2(1, x)
-
-
 def slot_half_wave_hz(length_mm: float, dk: float) -> float:
     """Frequency at which a slot *length_mm* long, closed at both ends, is
     half a wavelength: its first resonance (the slot as the complement of a
     half-wave dipole: H. G. Booker, "Slot aerials and their relation to
     complementary wire aerials", J. IEE 93 part IIIA, 1946, 620-626), in a
-    dielectric of *dk* either side. The lumped inductance holds well below
-    it."""
+    dielectric of *dk* either side."""
     return C0 / (2.0 * length_mm * 1e-3 * math.sqrt(max(dk, 1.0)))
+
+
+#: Width of a stitching capacitor's pad, over which it feeds the split (mm).
+CAP_WIDTH_MM = 0.5
+#: Shorter openings than this (mm) are inductances at any frequency here.
+LUMPED_MM = 1.0
+
+
+@lru_cache(maxsize=1)
+def _slit_factor() -> tuple[np.ndarray, np.ndarray]:
+    """``(u, q(u))`` of the module docstring."""
+    u = np.concatenate([[0.0], np.geomspace(0.02, 200.0, 80)])
+    t = np.concatenate([[1e-6], np.geomspace(1e-4, 400.0, 12000)])
+    v = (j1(t) / t) ** 2 * np.sqrt(t * t + u[:, None] ** 2)
+    area = ((v[:, 1:] + v[:, :-1]) / 2.0 * np.diff(t)).sum(axis=1)
+    return u, area[0] / area
 
 
 @dataclass(frozen=True)
 class StitchCap:
-    """A capacitor across a split, *distance_mm* along the gap from the trace."""
+    """A capacitor across a split, *distance_mm* from the trace, *at_mm* along
+    the split (negative: to the other side)."""
     name: str
     distance_mm: float
     c_f: float
+    at_mm: float = 0.0
 
 
 @dataclass
 class GapModel:
     """What one crossing puts in series with the line."""
     kind: str                           # CLOSED or OPEN
-    #: Series inductance (closed openings; 0 otherwise).
+    #: Inductance at low frequency (closed openings; 0 otherwise).
     l_h: float = 0.0
-    #: Split: the plane pair beyond it (spacing mm, Dk, loss tangent,
-    #: source radius mm), or ``None``.
-    pair: tuple[float, float, float, float] | None = None
-    #: Split: capacitor branches ``(name, C, ESR, ESL + gap inductance)``.
-    caps: tuple[tuple[str, float, float, float], ...] = ()
+    #: The opening as a slot line, and the trace over it; None: ``l_h`` only.
+    opening: slotline.Opening | None = None
+    port: slotline.Port | None = None
+    #: Distance of a plane beyond the opening (mm), or None.
+    beyond_mm: float | None = None
+    #: Split: the capacitors across it, and what each has in series.
+    caps: tuple[StitchCap, ...] = ()
+    esr_ohm: float = 0.0
+    esl_h: float = 0.0
     #: Closed: where the opening is half a wavelength long (Hz); 0 unknown.
     f_half_hz: float = 0.0
     notes: list[str] = field(default_factory=list)
 
     @property
     def modelled(self) -> bool:
-        return self.l_h > 0 or self.pair is not None or bool(self.caps)
+        return self.l_h > 0 or self.opening is not None
 
     def impedance(self, f_hz: np.ndarray) -> np.ndarray:
         """Series impedance (ohm) at *f_hz*."""
-        f = np.maximum(np.asarray(f_hz, float), 1.0)
-        w = 2.0 * math.pi * f
-        if self.kind == CLOSED:
-            return 1j * w * self.l_h
-        y = np.zeros(f.shape, complex)
-        if self.pair is not None:
-            h, dk, tan_d, r0 = self.pair
-            y += 1.0 / (2.0 * plane_pair_edge_z(f, h, dk, tan_d, r0))
-        for _name, c, esr, l in self.caps:
-            y += 1.0 / (esr + 1j * w * l + 1.0 / (1j * w * c))
-        return 1.0 / y
+        return joint_impedance([self], [0.0], [1.0], f_hz)[:, 0, 0]
+
+    def lost_c(self, c_per_m: float) -> float:
+        """Capacitance (F) lost by a trace of *c_per_m* (F/m)."""
+        o, p = self.opening, self.port
+        if o is None or p is None:
+            return 0.0
+        ky = np.linspace(0.0, 12.0 / p.d_mm, 1201)
+        h2 = slotline.drive_ky(p, ky) ** 2 * np.interp(ky * o.gap_mm / 2.0, *_slit_factor())
+        c = c_per_m * 1e-3                               # per mm, as eps0 below
+        area = float(np.sum((h2[1:] + h2[:-1]) / 2.0)) * ky[1] / math.pi
+        lost = (math.pi * o.gap_mm ** 2 * c * c * area
+                / (8.0 * EPS0 * 1e-3 * (o.sides[0].dk + o.sides[1].dk)))
+        return min(lost, c * o.gap_mm)
+
+    @property
+    def scale(self) -> float:
+        """The true opening's inductance over that of its slot line."""
+        if self.kind == OPEN or self.opening is None or self.port is None:
+            return 1.0
+        f = 2.0 * slotline.F_LOW
+        x = slotline.impedance(self.opening, (self.port,), np.array([f]))[0, 0, 0].imag
+        return self.l_h * 2.0 * math.pi * f / x
 
     def describe(self, z0: float = 0.0) -> str:
         """The modelled value in words, for the issue list ("1.24 nH in
@@ -332,26 +337,40 @@ class GapModel:
                 # delay of L / 2Z0 (D. M. Pozar, Microwave Engineering,
                 # table 4.1, the series impedance's ABCD matrix).
                 text += f", +{self.l_h / (2.0 * z0) * 1e12:.1f} ps"
-            if self.f_half_hz > 0:
-                text += f" (holds well below {self.f_half_hz / 1e9:.1f} GHz)"
+            if self.opening is not None and self.f_half_hz > 0:
+                text += (f" at low frequency, and a resonant slot near "
+                         f"{self.f_half_hz / 1e9:.1f} GHz")
             return text
         z = complex(self.impedance(np.array([1e9]))[0])
         via = []
-        if self.pair is not None:
-            via.append(f"the plane {self.pair[0]:.2f} mm beyond")
+        if self.beyond_mm is not None:
+            via.append(f"the plane {self.beyond_mm:.2f} mm beyond")
         if self.caps:
-            via.append(", ".join(c[0] for c in self.caps[:3]))
-        return (f"modelled through {' and '.join(via)}: {z.real:.1f} "
+            via.append(", ".join(c.name for c in self.caps[:3]))
+        way = (f"through {' and '.join(via)}" if via else
+               "as an endless slot line, with no plane beyond and no capacitor across it")
+        return (f"modelled {way}: {z.real:.1f} "
                 f"{'+' if z.imag >= 0 else '-'} j{abs(z.imag):.1f} Ω in series at 1 GHz")
 
 
-def split_cap_branch(cap: StitchCap, gap_mm: float, width_mm: float, d_mm: float,
-                     below_mm: float | None, esr_ohm: float, esl_h: float
-                     ) -> tuple[str, float, float, float]:
-    """A stitching capacitor as a branch across the split: its C, ESR, and
-    its ESL plus the inductance of the gap between the trace and it (one
-    side of a slot: twice a slot twice as long, crossed at its middle)."""
-    reach = max(cap.distance_mm, gap_mm)
-    l_side = 2.0 * slot_inductance(round(2.0 * reach, 3), round(gap_mm, 3), round(width_mm, 4),
-                                   round(d_mm, 4), None, below_mm)
-    return cap.name, cap.c_f, esr_ohm, esl_h + l_side
+def joint_impedance(models: list[GapModel], at_mm: list[float], signs: list[float],
+                    f_hz: np.ndarray) -> np.ndarray:
+    """``(F, N, N)``: the series impedances (ohm) of N traces over one
+    opening, that of ``models[0]``. *at_mm* is each trace's place along it from
+    the first, and *signs* -1 for one that runs the other way."""
+    f = np.maximum(np.atleast_1d(np.asarray(f_hz, float)), 1.0)
+    w = 2.0 * math.pi * f
+    first, n = models[0], len(models)
+    if first.opening is None or any(m.port is None for m in models):
+        return 1j * w[:, None, None] * np.diag([m.l_h for m in models])
+    ports = tuple(replace(m.port, y_mm=round(y, 3))
+                  for m, y in zip(models, at_mm, strict=True) if m.port is not None)
+    ports += tuple(slotline.Port(round(c.at_mm, 3), CAP_WIDTH_MM) for c in first.caps)
+    z = slotline.impedance(first.opening, ports, f)
+    if first.caps:
+        own = np.stack([first.esr_ohm + 1j * w * first.esl_h + 1.0 / (1j * w * c.c_f)
+                        for c in first.caps], axis=1)
+        zc = z[:, n:, n:] + own[:, :, None] * np.eye(len(first.caps))
+        z = z[:, :n, :n] - z[:, :n, n:] @ np.linalg.solve(zc, z[:, n:, :n])
+    q = np.array([s * math.sqrt(m.scale) for m, s in zip(models, signs, strict=True)])
+    return z * q[:, None] * q[None, :]

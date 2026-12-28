@@ -10,6 +10,9 @@ from pathlib import Path
 
 import numpy as np
 
+from fysa.return_path import add_crossings
+from fysa.solver2d.board_xsec import trace_impedance
+
 from fysa.sim import waveform as wf
 from fysa.sim.circuit import GROUND, Circuit
 from fysa.sim.settings import SimSettings
@@ -49,7 +52,8 @@ def fast_s(board, t: Target, r: Result3D, freqs: np.ndarray, settings=None) -> n
         net, x, y = t.places[0]
         p = next(p for p in g.gaps if p.net == net and p.layer_id == t.layer_id
                  and same_place(p.x, p.y, x, y))
-        c.add_impedance(p.a, p.b, p.model.impedance)
+        add_crossings(c, [p], lambda lid, w: trace_impedance(
+            board.stackup, lid, round(w, 4)).c_pf_per_mm * 1e-9)
         nodes = [p.b, p.a]                 # port 0 leads on along the run
     else:
         vias = {i: v for i, v in enumerate(g.vias) for net, x, y in t.places

@@ -236,11 +236,12 @@ class _Builder:
         self.attach(p.b, f"{b.id}.b")
 
     def add_gap(self, p: GapPiece) -> None:
-        """A plane-gap crossing as an inductor in series. A closed opening
-        is one (:mod:`fysa.sim.planegap`); a split's impedance changes with
-        frequency, which no What-if block does, so it is sent as its
+        """A plane-gap crossing as an inductor in series: no What-if block
+        has the slot line of board mode (:mod:`fysa.sim.planegap`). A closed
+        opening is sent as its inductance at low frequency, a split as its
         resistance and reactance at 1 GHz, with a note."""
-        z = complex(p.model.impedance(np.array([1e9]))[0])
+        z = (complex(p.model.impedance(np.array([1e9]))[0]) if p.geometry.is_open
+             else 2j * np.pi * 1e9 * p.model.l_h)
         b = self.topo.add_block("inductor", params={
             "l_nh": round(z.imag / (2 * np.pi * 1e9) * 1e9, 4), "r_ohm": round(z.real, 4)},
             block_id=self.unique("L_SPLIT" if p.geometry.is_open else "L_SLOT"))
@@ -251,7 +252,8 @@ class _Builder:
         self.notes.append(f"{b.id}: {p.net} crosses a {what} in its reference plane at "
                           f"({p.x:.2f}, {p.y:.2f}): {p.model.describe()}."
                           + (" Sent as its value at 1 GHz (it changes with frequency in "
-                             "board mode)." if p.geometry.is_open else ""))
+                             "board mode)." if p.geometry.is_open else
+                             " Sent as that inductance alone."))
 
     def add_barrels(self, barrels: list[BarrelPiece], pad_caps: Sequence[PadCap] = ()) -> None:
         """Each section of a via between two used layers as a via block, with

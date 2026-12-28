@@ -37,7 +37,7 @@ planes further than one layer away, and coupling through the shared return.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -47,7 +47,8 @@ from shapely.geometry.base import BaseGeometry
 
 from fysa.board import NET_SIGNAL, Board
 from fysa.coupling import Seg
-from fysa.sim import planegap
+from fysa.sim import planegap, slotline
+from fysa.sim.slotline import Side
 from fysa.viewer.copper import BoardCopper
 from fysa.viewer.fypa_copies.via_kinds import via_layer_span
 
@@ -407,6 +408,11 @@ class PlaneGap:
     #: A solid plane beyond the opening: distance, Dk and loss tangent of
     #: the dielectric between, or None.
     beyond: tuple[float, float, float] | None = None
+    #: What lies on the trace's side of the plane, and beyond it.
+    sides: tuple[Side, Side] | None = None
+    #: The trace's direction over the opening, and the opening's outline.
+    along: tuple[float, float] = (1.0, 0.0)
+    aperture: BaseGeometry | None = field(default=None, repr=False, compare=False)
     #: Capacitors between the two nets, nearest first.
     caps: tuple[planegap.StitchCap, ...] = ()
     #: Closed openings: patch centres in the trace's frame, and their size.
@@ -538,7 +544,7 @@ def plane_gaps(board: Board, ref: RefCopper, pts, layer_id: int, net: str,
                 ux, uy = (q1.x - q0.x) / ln, (q1.y - q0.y) / ln
             gap = PlaneGap(net, layer_id, nb, a, b, mid.x, mid.y, max(b - a, NOMINAL_SPLIT_MM),
                            True, (before, after), d_mm=st.dielectric_between(layer_id, nb),
-                           dk=_gap_dielectric(st, layer_id, nb)[1])
+                           dk=_gap_dielectric(st, layer_id, nb)[1], along=(ux, uy))
             out.append(gap)
             # A stripline's other plane must be whole over the opening (a
             # neighbouring layer with no reference copper along the run is
@@ -561,6 +567,7 @@ def plane_gaps(board: Board, ref: RefCopper, pts, layer_id: int, net: str,
                                 None)
                 if aperture is not None and aperture.distance(box.exterior) > 1e-6:
                     gap.is_open = False
+                gap.aperture = aperture
             # A solid plane on the next layer beyond.
             k = order.index(nb) + (order.index(nb) - here)
             if 0 <= k < len(order) and order[k] in ref.union:
@@ -576,14 +583,24 @@ def plane_gaps(board: Board, ref: RefCopper, pts, layer_id: int, net: str,
                 elif cover > 1.0 - BEYOND_COVER:
                     gap.why_not = "the plane beyond the opening only partly covers it"
                     continue
+            if other:
+                near = Side(*_gap_dielectric(st, nb, other[0]))
+            else:
+                near = Side(*_gap_dielectric(st, layer_id, nb), plane=False)
+            step = 1 if k > order.index(nb) else -1
+            if gap.beyond is not None:
+                far = Side(*gap.beyond)
+            elif 0 <= k < len(order):             # dielectric to the board's face, then air
+                far = Side(*_gap_dielectric(st, nb, order[-1] if step > 0 else order[0]),
+                           plane=False)
+            else:
+                far = Side(0.0, 1.0, plane=False)
+            gap.sides = (near, far)
             if not gap.is_open and aperture is not None:
                 gap.cells, gap.cell_mm = _cells(aperture, mid.x, mid.y, ux, uy, gap.gap_mm)
                 across = gap.cells[:, 1] if len(gap.cells) else np.zeros(1)
                 gap.sides_mm = (float(max(-across.min(), 0.0)) + gap.cell_mm / 2,
                                 float(max(across.max(), 0.0)) + gap.cell_mm / 2)
-                continue
-            if gap.above_mm is not None:
-                gap.why_not = "a split under a stripline is not modelled"
                 continue
             na, nb_net = gap.nets
             if na and nb_net and na != nb_net:
@@ -597,12 +614,9 @@ def plane_gaps(board: Board, ref: RefCopper, pts, layer_id: int, net: str,
                     dist = math.hypot(cx - mid.x, cy - mid.y)
                     val = part_value(c)
                     if dist <= CAP_REACH_MM and val:
-                        caps.append(planegap.StitchCap(c.designator, dist, val))
+                        caps.append(planegap.StitchCap(
+                            c.designator, dist, val, (cy - mid.y) * ux - (cx - mid.x) * uy))
                 gap.caps = tuple(sorted(caps, key=lambda c: c.distance_mm)[:MAX_CAPS])
-            if gap.beyond is None and not gap.caps:
-                gap.why_not = ("the plane is cut right across, with no plane beyond it and no "
-                               "capacitor across it within "
-                               f"{CAP_REACH_MM:g} mm")
     out.sort(key=lambda g: g.s0)
     return out
 
@@ -619,31 +633,101 @@ def gap_model(gap: PlaneGap, width_mm: float, *, cap_esr_ohm: float = 15e-3,
         return planegap.GapModel(planegap.OPEN if gap.is_open else planegap.CLOSED,
                                  notes=[gap.why_not])
     below = gap.beyond[0] if gap.beyond else None
+    port = slotline.Port(0.0, round(width_mm, 4), round(gap.d_mm, 5), gap.above_mm)
+    assert gap.sides is not None
     if not gap.is_open:
-        m = planegap.GapModel(planegap.CLOSED)
-        if gap.cells is not None and len(gap.cells) >= 2:
-            key = (gap.cells.round(4).tobytes(), round(gap.cell_mm, 5), round(width_mm, 4),
-                   round(gap.d_mm, 5), gap.above_mm, below)
-            if key not in _SOLVED:
-                if len(_SOLVED) >= 512:
-                    _SOLVED.clear()
-                _SOLVED[key] = planegap.aperture_inductance(
-                    gap.cells, gap.cell_mm, width_mm=width_mm, d_mm=gap.d_mm,
-                    above_mm=gap.above_mm, below_mm=below)
-            m.l_h = _SOLVED[key]
-            # The slot's wave runs partly in each dielectric beside it (and
-            # in air on an outer layer); the highest Dk of them puts the
-            # resonance at its lowest.
-            m.f_half_hz = planegap.slot_half_wave_hz(
-                max(gap.length_mm, gap.gap_mm),
-                max(gap.dk, gap.beyond[1] if gap.beyond else 1.0))
-        else:
+        m = planegap.GapModel(planegap.CLOSED, beyond_mm=below)
+        if gap.cells is None or len(gap.cells) < 2:
             m.notes.append("the opening is too small to resolve")
+            return m
+        key = (gap.cells.round(4).tobytes(), round(gap.cell_mm, 5), round(width_mm, 4),
+               round(gap.d_mm, 5), gap.above_mm, below)
+        if key not in _SOLVED:
+            if len(_SOLVED) >= 512:
+                _SOLVED.clear()
+            _SOLVED[key] = planegap.aperture_inductance(
+                gap.cells, gap.cell_mm, width_mm=width_mm, d_mm=gap.d_mm,
+                above_mm=gap.above_mm, below_mm=below)
+        m.l_h = _SOLVED[key]
+        # The slot's wave runs partly in each dielectric beside it (and
+        # in air on an outer layer); the highest Dk of them puts the
+        # resonance at its lowest.
+        m.f_half_hz = planegap.slot_half_wave_hz(
+            max(gap.length_mm, gap.gap_mm), max(gap.dk, gap.beyond[1] if gap.beyond else 1.0))
+        wide = len(gap.cells) * gap.cell_mm ** 2 / gap.length_mm
+        if m.l_h > 0 and gap.length_mm >= max(planegap.LUMPED_MM, wide):
+            m.opening = slotline.Opening(round(wide, 3), (round(gap.sides_mm[0], 3),
+                                                          round(gap.sides_mm[1], 3)), gap.sides)
+            m.port = port
         return m
-    m = planegap.GapModel(planegap.OPEN)
-    if gap.beyond is not None:
-        h, dk, tan_d = gap.beyond
-        m.pair = (h, dk, tan_d, planegap.return_spread_mm(gap.d_mm, width_mm))
-    m.caps = tuple(planegap.split_cap_branch(c, gap.gap_mm, width_mm, gap.d_mm, below,
-                                             cap_esr_ohm, cap_esl_h) for c in gap.caps)
-    return m
+    return planegap.GapModel(
+        planegap.OPEN, opening=slotline.Opening(round(gap.gap_mm, 3), None, gap.sides), port=port,
+        beyond_mm=below, caps=gap.caps, esr_ohm=cap_esr_ohm, esl_h=cap_esl_h)
+
+
+def gap_groups(pieces) -> list[list[int]]:
+    """The crossings (:class:`fysa.sim.netgraph.GapPiece`) that share an
+    opening, side by side on one layer: lists of indices, the lone ones
+    included."""
+    groups: list[list[int]] = []
+    for i, p in enumerate(pieces):
+        for grp in groups:
+            if _same_opening(pieces[grp[0]], p):
+                grp.append(i)
+                break
+        else:
+            groups.append([i])
+    return groups
+
+
+def _same_opening(p, q) -> bool:
+    a, b = p.geometry, q.geometry
+    if (a.layer_id, a.ref_layer, a.is_open) != (b.layer_id, b.ref_layer, b.is_open):
+        return False
+    if a.aperture is None or b.aperture is None or p.model.opening is None \
+            or q.model.opening is None:
+        return False
+    if abs(a.along[0] * b.along[0] + a.along[1] * b.along[1]) < 0.9:
+        return False
+    if math.hypot(a.x - b.x, a.y - b.y) < 1e-3:
+        return False
+    if not a.is_open:
+        return bool(a.aperture.symmetric_difference(b.aperture).area < 0.01 * a.aperture.area)
+    return bool(a.aperture.buffer(0.01).contains(shapely.LineString([(a.x, a.y), (b.x, b.y)])))
+
+
+def group_impedance(pieces, f_hz: np.ndarray) -> np.ndarray:
+    """``(F, N, N)``: series impedances of the crossings *pieces* of one
+    opening (:func:`fysa.sim.planegap.joint_impedance`)."""
+    g0 = pieces[0].geometry
+    ux, uy = g0.along
+    at = [(p.geometry.y - g0.y) * ux - (p.geometry.x - g0.x) * uy for p in pieces]
+    signs = [math.copysign(1.0, p.geometry.along[0] * ux + p.geometry.along[1] * uy)
+             for p in pieces]
+    return planegap.joint_impedance([p.model for p in pieces], at, signs, f_hz)
+
+
+def add_crossings(circuit, pieces, c_per_m: Callable[[int, float], float]) -> list[str]:
+    """Put the plane-gap crossings *pieces* into *circuit*: the series
+    impedance between the two halves of each run (with the others that share
+    its opening), less the capacitance lost there. *c_per_m* gives a trace's
+    capacitance from its layer and width. Returns notes."""
+    notes: list[str] = []
+    for grp in gap_groups(pieces):
+        ps = [pieces[k] for k in grp]
+        if len(ps) == 1:
+            circuit.add_impedance(ps[0].a, ps[0].b, ps[0].model.impedance)
+        else:
+            def y(f: np.ndarray, ps=ps) -> np.ndarray:
+                q = np.linalg.inv(group_impedance(ps, f))
+                return np.block([[q, -q], [-q, q]])
+            circuit.add_block([p.a for p in ps] + [p.b for p in ps], y,
+                              label="shared plane opening")
+            notes.append(f"{', '.join(p.net for p in ps)} cross one opening near "
+                         f"({ps[0].x:.2f}, {ps[0].y:.2f}) and couple through it.")
+        for p in ps:
+            lost = p.model.lost_c(c_per_m(p.layer_id, p.width_mm))
+            if lost > 0:
+                circuit.add_c(p.a, "0", -lost / 2.0)
+                circuit.add_c(p.b, "0", -lost / 2.0)
+    return notes

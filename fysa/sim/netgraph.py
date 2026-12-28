@@ -64,9 +64,8 @@ and its solder are not modelled.
 crosses a slot, a void or a split in a reference plane
 (:func:`fysa.return_path.plane_gaps`), the run is cut at the middle of the
 crossing and the gap's series element (:mod:`fysa.sim.planegap`) joins the
-two halves (:class:`GapPiece`). A crossing inside a coupled stretch is not
-modelled (the traces share the opening, which this does not solve), and one
-with no modelled return path is only noted.
+two halves (:class:`GapPiece`), inside a coupled stretch as well; one that is
+not modelled is only noted.
 
 **Ground copper beside a trace** (with ``sides=True`` and the copper
 attached): every few tenths of a millimetre the distance from each edge of a
@@ -851,7 +850,6 @@ def _add_gaps(board, g: NetGraph, runs: list[_Run], cap_esr_ohm: float,
     if ref is None:
         return
     names = {c.layer_id: c.name for c in board.stackup.copper}
-    skipped = 0
     for r in runs:
         try:
             found = plane_gaps(board, ref, r.pts, r.layer_id, r.net)
@@ -862,9 +860,6 @@ def _add_gaps(board, g: NetGraph, runs: list[_Run], cap_esr_ohm: float,
             continue
         for gap in found:
             s = (gap.s0 + gap.s1) / 2
-            if any(lo - 1e-6 <= s <= hi + 1e-6 for lo, hi in r.coupled):
-                skipped += 1
-                continue
             try:
                 m = gap_model(gap, r.width_at(s), cap_esr_ohm=cap_esr_ohm,
                               cap_esl_h=cap_esl_h)
@@ -881,9 +876,6 @@ def _add_gaps(board, g: NetGraph, runs: list[_Run], cap_esr_ohm: float,
                 continue
             r.splits.add(s)
             r.gaps[s] = (gap, m)
-    if skipped:
-        g.notes.append(f"{skipped} plane-gap crossing(s) inside a coupled stretch were not "
-                       "modelled (traces sharing an opening are not solved).")
 
 
 def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
@@ -1251,6 +1243,24 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
     if sides and _copper_index(board) is not None:
         _add_sides(board, runs, _reference_nets(board, set(nets)))
 
+    def gap_at(r: _Run, s: float) -> float | None:
+        return next((x for x in r.gaps if abs(x - s) <= 2 * MIN_PIECE_MM), None)
+
+    def end_at(r: _Run, s: float, other: float) -> str:
+        """The node at *s* of the piece from *s* to *other*: past a plane gap
+        there, its far side."""
+        x = gap_at(r, s)
+        if x is None:
+            return node_at(r, s)
+        return node_at(r, x) + ("|gap" if other > s else "")
+
+    for r in runs:
+        for s, (gap, model) in sorted(r.gaps.items()):
+            na = node_at(r, s)
+            g.node_xy.setdefault(na + "|gap", (*r.point_at(s), r.layer_id))
+            g.gaps.append(GapPiece(na, na + "|gap", r.net, r.layer_id, *r.point_at(s),
+                                   r.width_at(s), gap, model))
+
     # Coupled sections, sliced along each victim run where any member run is
     # split or a stretch starts or ends: one aggressor beside the victim is a
     # coupled pair, several are a bundle.
@@ -1282,7 +1292,13 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 u = (x - a0) / (a1 - a0)
                 if 1e-6 < u < 1 - 1e-6:
                     vcuts.add(v0 + u * (v1 - v0))
-        cl = sorted(vcuts)
+        # Cuts that all but coincide (a slot both traces cross) are one.
+        cl: list[float] = []
+        for x in sorted(vcuts):
+            if not cl or x - cl[-1] >= MIN_PIECE_MM:
+                cl.append(x)
+            elif x == max(vcuts) and len(cl) > 1:
+                cl[-1] = x
         for xa, xb in zip(cl, cl[1:], strict=False):
             if xb - xa < MIN_PIECE_MM:
                 continue
@@ -1299,8 +1315,8 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 st_, _vr, _v0, _v1, ar, _a0, _a1 = e
                 sa_a, sa_b = to_a(e, xa), to_a(e, xb)
                 g.coupled.append(CoupledPiece(
-                    near=(node_at(ar, sa_a), node_at(vr, xa)),
-                    far=(node_at(ar, sa_b), node_at(vr, xb)),
+                    near=(end_at(ar, sa_a, sa_b), end_at(vr, xa, xb)),
+                    far=(end_at(ar, sa_b, sa_a), end_at(vr, xb, xa)),
                     nets=(ar.net, vr.net), layers=(ar.layer_id, vr.layer_id),
                     widths_mm=(ar.width_at((sa_a + sa_b) / 2), vr.width_at(mid)),
                     length_mm=length, k_l=st_.k_l, k_c=st_.k_c,
@@ -1317,8 +1333,10 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 for j in range(i + 1, len(members)):
                     kl[i, j], kc[i, j] = k_between(e, members[j], mid)
                     kl[j, i], kc[j, i] = kl[i, j], kc[i, j]
-            near = [node_at(e[4], to_a(e, xa)) for e in members] + [node_at(vr, xa)]
-            far = [node_at(e[4], to_a(e, xb)) for e in members] + [node_at(vr, xb)]
+            near = [end_at(e[4], to_a(e, xa), to_a(e, xb)) for e in members] + [
+                end_at(vr, xa, xb)]
+            far = [end_at(e[4], to_a(e, xb), to_a(e, xa)) for e in members] + [
+                end_at(vr, xb, xa)]
             widths = tuple([e[4].width_at(to_a(e, mid)) for e in members] + [vr.width_at(mid)])
             order: tuple[int, ...] = ()
             spacings: tuple[float, ...] = ()
@@ -1359,16 +1377,7 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
             mid = (sa + sb) / 2
             if any(lo - 1e-6 <= mid <= hi + 1e-6 for lo, hi in r.coupled):
                 continue
-            na, nb = node_at(r, sa), node_at(r, sb)
-            if sa in r.gaps:
-                # The far side of a plane gap: its series element joins the
-                # run's two halves.
-                gap, model = r.gaps[sa]
-                far = na + "|gap"
-                g.node_xy.setdefault(far, (*r.point_at(sa), r.layer_id))
-                g.gaps.append(GapPiece(na, far, r.net, r.layer_id, *r.point_at(sa),
-                                       r.width_at(sa), gap, model))
-                na = far
+            na, nb = end_at(r, sa, sb), end_at(r, sb, sa)
             if sb - sa < MIN_PIECE_MM:
                 uf.union(na, nb)
                 continue

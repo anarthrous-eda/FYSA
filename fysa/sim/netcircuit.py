@@ -334,11 +334,10 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
         if pc.via in in_3d:
             continue
         c.add_c(pc.node, GROUND, pc.c_pf * 1e-12)
-    for k, p in enumerate(g.gaps):
-        if k in gaps_3d:
-            continue
-        # A plane gap: its series impedance between the run's two halves.
-        c.add_impedance(p.a, p.b, p.model.impedance)
+    from fysa.return_path import add_crossings
+    crossings = [p for k, p in enumerate(g.gaps) if k not in gaps_3d]
+    notes += add_crossings(c, crossings, lambda lid, w: imp(lid, w)[2])
+    for p in crossings:
         notes.append(f"{p.net} at ({p.x:.2f}, {p.y:.2f}) crosses "
                      f"{'a split' if p.geometry.is_open else 'an opening'} in its reference "
                      f"plane: {p.model.describe(imp(p.layer_id, p.width_mm)[0])}.")
