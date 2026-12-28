@@ -49,6 +49,21 @@ def test_skew_on_the_n_leg(synth):
     assert any("[Diff Pin] skew 20 ps" in n for n in res.notes)
 
 
+@pytest.mark.parametrize("engine", ["live", "accurate"])
+def test_independent_breakout_lengths_change_the_common_mode(engine):
+    from fysa.prelayout.templates import make
+
+    t = make("split")
+    matched = simulate(t, engine=engine).cases[0]
+    assert matched.passed and matched.metrics[0].diff
+    assert np.ptp(matched.probes["RX.in"].vcm) < 1e-4
+    t.block("TX_N").params["length_mm"] *= 2
+    skewed = simulate(t, engine=engine).cases[0]
+    delays = skewed.line_delays_s
+    assert delays["TX_N"] == pytest.approx(2 * delays["TX_P"])
+    assert np.ptp(skewed.probes["RX.in"].vcm) > 0.05
+
+
 def test_other_and_quiet_data():
     from fysa.prelayout.stimulus import bits_for, make_pattern
     p = make_pattern({"kind": "prbs", "prbs_order": 7, "n_bits": 127, "bit_rate_mbps": 100})
@@ -165,6 +180,29 @@ def test_from_board_pair():
     assert next(b for b in t.blocks if b.type == "driver").is_diff
     m = simulate(t).cases[0].metrics[0]
     assert m.diff and m.passed and m.eye_height_v > 0.2
+
+
+def test_pair_drawn_from_receiver_faces_forward_without_changing_voltages():
+    from dataclasses import replace
+
+    from fysa.prelayout.from_board import topology_from_pair
+    from fysa.project_file import ProjectFile
+
+    from .test_sim_channel import pair_board
+
+    design = pair_board()
+    forward = topology_from_pair(design.board(), ProjectFile(), "LNK_P", "LNK_N")
+    design.tracks = [replace(t, a=t.b, b=t.a) for t in reversed(design.tracks)]
+    reverse = topology_from_pair(design.board(), ProjectFile(), "LNK_P", "LNK_N")
+    for topo in (forward, reverse):
+        for wire in topo.wires:
+            left, right = sorted(wire, key=lambda pin: topo.block(pin.split(".")[0]).pos[0])
+            assert left.partition(".")[2].startswith(("out.", "b"))
+            assert right.partition(".")[2].startswith(("in.", "a"))
+    original = simulate(forward).cases[0]
+    redrawn = simulate(reverse).cases[0]
+    for pin in ("U2_RX.in.p", "U2_RX.in.n"):
+        np.testing.assert_allclose(original.probes[pin].v, redrawn.probes[pin].v, atol=1e-9)
 
 
 # --- IBIS-AMI ---------------------------------------------------------------------------------

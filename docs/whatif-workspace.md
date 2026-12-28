@@ -20,14 +20,67 @@ In the **Inspector**, choose **Properties**, **Measurements** or **Receivers**.
 The tab stays selected as you click components, wires or pins, clear the
 selection or switch modes. Double-clicking a symbol opens its **Properties**.
 
+## Working from a board
+
+Open **Demo Board** in Board mode and select **SPI_CS**. Ctrl-click **SPI_MISO**
+to include that specific neighbour. Alternatively select just **SPI_CS** and
+ask for the three strongest aggressors. Choose **Signals > Create What-if
+Schematic** (Ctrl+Shift+W). The same command is on the board's right-click
+menu, the Signals list, the Nets table and Trace Properties.
+
+![SPI_CS and SPI_MISO on the demo board, with two coupled sections and two vias](whatif-workspace/spi-cs.png)
+
+To investigate one stretch of copper, Shift-click a track or arc. Shift-click
+more to add or remove them. Ctrl+Shift-click the last track to pick a connected
+run. Choose the scope that fits the question.
+
+| Scope | What you can investigate |
+|---|---|
+| Whole circuit | The default keeps drivers, loads, series parts, branches and stubs. Picked tracks stay separately editable, marked with amber corners. A via, tap or change in coupling can split one track into several blocks. |
+| Picked segments only | A continuous section with adjustable ideal source and load. Set the load to zero for high impedance. The rest of the circuit is omitted. |
+| Between two pins | The shortest route between the two selected pins, with attached active pin models where available. Branches and shunts outside the route are omitted. |
+
+Use **Keep every track and arc separate** to edit the entire route piece by piece.
+**Model surface pads** includes changes of width under surface pads. The whole
+circuit also includes the extra pad copper as open stubs. Double-click a **Via**
+to edit its barrel, antipad and stub lengths.
+In the whole circuit, choose a main signal and check any additional signals.
+Recognised pairs can bring both legs across series components. Coupled runs
+appear together on the schematic. Other drivers use independent patterns.
+
+Choose **Review circuit** to see exactly which endpoints and passive parts came
+through. Read the assumptions and fix any wrong pin roles or missing models in
+Board before extraction. Pull-ups use the voltage in the rail name. For rails
+such as VCC, FYSA flags the assumed signal swing. Check the supply driver's
+high level in What-if before relying on the results.
+**Open in What-if** opens a separate copy. The PCB
+stays unchanged. **Messages** keeps the extraction notes.
+
+1. Click an extracted block to highlight its original copper on an open board.
+   Click a P or N pin or a coupled-line pin to highlight just that conductor.
+   Right-click **Show on Board** to bring the board forward and zoom in.
+   Click copper or a pad on the board to select matching schematic blocks.
+   Reopening a saved extraction links it again when the same routing is open.
+2. Double-click a line. Change its length directly, or choose **Edit board
+   geometry** for a field solve with editable dimensions. Extracted electrical
+   values remain the starting point. For a coupled section, the Inspector
+   lists the board net for each line and marks your picks. Hover over a wire
+   or pin to see its original net. Some coupled cross-sections require
+   matrix values and cannot be edited as side-by-side traces.
+3. Try a shorter section or different termination and choose **Compare**.
+   **Simulate > Compare with Original Board** restores the extracted circuit as
+   A after replacing or clearing a comparison. FYSA saves the original circuit
+   with the edited copy and reruns it when needed. Each sweep point in B is
+   compared with this fixed board reference at the same corner. Keep the referenced IBIS
+   and model files available. Simulation results are not embedded.
+
 ## Draft
 
 Choose **Draft** to expand the drawing. Open **Blocks** to add components.
 Drop a resistor, capacitor, inductor, transmission line or via onto a highlighted
-single-ended wire to split that connection. When the target is ambiguous,
-on a differential pair or on one leg of a pair, the new block is placed
-without making connections. **Ctrl+Z** undoes an insertion and any movement
-needed to make space.
+wire to insert it in series. Only the highlighted conductor changes. At
+an ambiguous crossing, FYSA places the block without connecting it.
+**Ctrl+Z** undoes the insertion and any movement needed to make space.
 
 Select a component to edit its values above the canvas. For T3 you can
 adjust length, characteristic impedance and effective dielectric constant.
@@ -56,11 +109,43 @@ in the file. **Home** fits the drawing. Zoom or pan to keep a manual view.
 
 ![Draft with the S2 length control selected](whatif-workspace/draft.png)
 
-For a differential pair, the short leads between the component body and
-its pin are solid. The gap between the two blue strokes marks the wire
-between pins.
+### Route a differential link
+
+Choose **Differential driver**, **Differential line** and **Differential
+receiver** in **Blocks**, or enable **Differential** in a block's properties.
+The upper pin is P (+) and the lower pin is N (−). The polarity marks
+remain visible with pin names off.
+
+Drag between individual pins to wire one leg. **Shift-drag** from P to P
+or N to N to connect both legs in one edit. Older files with a single
+pair connection open with two selectable wires. Deleting one leaves
+the other connected.
 
 ![LVDS driver, transmission line and receiver](whatif-workspace/lvds.png)
+
+| Routing choice | How to draw it |
+| --- | --- |
+| Independent lines | Connect each leg to its own **Transmission line**. Set its length, Z0 and loss separately. |
+| One differential section | Use **Differential line**. Connect P and N at both ends. A simple model uses differential and common-mode impedance. |
+| Coupled conductors | Use **Coupled lines**. Connect each leg to a numbered channel and use its matching output, such as a1 to b1. A block supports two to eight channels. |
+
+To insert a differential line, differential via or two-channel coupled section into an
+existing pair, drag the block onto either straight-through connection
+between the same two differential ports. Both wires highlight before
+the drop. The coupled section uses channel 1 for P and channel 2 for N.
+
+Try **LVDS with breakouts** from the template menu or run
+`python FYSA.py gui --whatif split`. Change **TX_N** from 8 mm to 16 mm
+and leave **TX_P** at 8 mm. Select **RX** and choose **P, N and common mode**
+to see how unequal arrival times affect the common-mode voltage.
+
+![Independent breakouts on either side of a differential line](whatif-workspace/split.png)
+
+To model coupling explicitly, replace T1 with **Coupled lines**. Route
+P through a1 and b1, and N through a2 and b2. The diagonal dashes between
+channels indicate coupling. The two conductors stay electrically separate.
+
+![The same breakouts with a two-channel coupled line](whatif-workspace/coupled.png)
 
 ## Probe
 
@@ -81,7 +166,10 @@ between pins.
 **Measurements** reports the minimum and maximum of each waveform.
 Rise time (20–80%) and overshoot use receiver levels when available.
 For other pins FYSA estimates the low and high plateaus from the waveform.
-Differential values use Vp minus Vn.
+Select a differential block to see Vp minus Vn. Click a terminal to see
+its voltage to ground, for example `RX.in.p`. Shift-click `RX.in.n` to add
+the other leg. To measure propagation delay, select matching ends of the
+same conductor, such as `T1.a.p` and `T1.b.p`.
 
 **Model delay** is the line model’s one-way propagation time. **50% crossing**
 is the median time between rising midpoint crossings at `a` and `b` near
@@ -167,20 +255,33 @@ While this blocks a new run, the canvas and **Properties** show the configured
 impedance of the simple line. The previous run’s **Zdiff 100 Ω** no longer applies.
 
 To simulate the entire link as single-ended, clear **Differential pair** on
-TX and RX too. To tap just one leg of a pair, reconnect the wire and choose
-the positive or negative leg. **Messages** lists the connections to fix.
+TX and RX too. Independent routes that no longer match the selected
+component stay visible in red. Restore differential mode or delete the
+affected wires and drag from the pins you want. **Messages** lists the
+connections to fix.
 
 ![TX and T1 are single-ended while RX is still differential](whatif-workspace/single-ended.png)
 
 ### Change layer through a via
 
-Drop a **Via** where the signal changes layer. **Length** is the barrel
+Drop a **Via** where the signal changes layer. Use **Differential via** for
+two barrels with identical geometry, or place a separate via on each
+leg to adjust them independently. **Length** is the barrel
 between the two layers. **Hole**, **Antipad** and **Dk** set its impedance,
 or set **Defined by** to **impedance** and type one. **Stub beyond a** and
 **Stub beyond b** are the barrel left over past each layer. For a trace that
 goes from layer 1 to layer 3 of a 1.6 mm board, the length is the depth of
 layer 3 and stub b is the rest of the 1.6 mm. A back-drilled via has a stub
 of 0, or whatever the drill leaves.
+
+Open [differential-vias.whatif](whatif-workspace/differential-vias.whatif)
+to try this layout. Each leg has its own 50 Ω breakout at each end. V1 and V2
+carry both legs to and from the shared 100 Ω differential line. Change
+`TX_N` from 8 mm to 16 mm and compare the arrival times at `RX.in.p` and
+`RX.in.n`. With the rest of this example unchanged, the receiver's common-mode
+voltage goes from nearly flat to about 122 mV peak to peak.
+
+![Separate breakouts and paired vias on either side of a differential line](whatif-workspace/differential-vias.png)
 
 After a run the Inspector shows the barrel's impedance, the frequency at which
 the longer stub resonates (a quarter wave) and the delay. Sweep a stub with
@@ -216,8 +317,9 @@ delay per millimetre and total one-way delay.
 
 ![U2 failure with both voltage traces and margin differences](whatif-workspace/compare.png)
 
-A comparison matches the corner, exact sweep values and measured probe.
+A manually pinned comparison matches the corner, exact sweep values and measured probe.
 Missing matches have no A trace or numeric difference. The reference lives
 in the current window and is cleared when a new topology opens.
+Board extractions also retain their original circuit as described above.
 Saving a topology and exporting a report or CSV do not include the pinned
 simulation. **Cursors** controls the two time cursors independently.

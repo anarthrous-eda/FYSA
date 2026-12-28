@@ -96,7 +96,7 @@ and whether your fast signals arrive cleanly and on time.
 - Typical, slow-weak and fast-strong corners, and sweeps of any number:
   waveforms, eyes, and a pass / fail table of margins, overshoot and timing;
   a **PDF or HTML report** of it all.
-- From a board: **Signals > Send to What-if** turns a routed signal (with
+- **Signals > Create What-if Schematic** turns a routed signal (with
   its strongest aggressors, if you like) or differential pair into a
   topology to experiment on.
 
@@ -189,7 +189,7 @@ tested on. The **Help** tab (`F1`) has every shortcut and what each tab does.
 ## What-if mode
 
 On the launcher, the **What-if** card starts a new topology from a template
-(LVDS, single-ended, multi-drop bus, crosstalk or blank) or opens a
+(LVDS, LVDS with breakouts, single-ended, multi-drop bus, crosstalk or blank) or opens a
 `.whatif` file. No board is required. Try the [What-if walkthrough](docs/whatif-workspace.md)
 with `python FYSA.py gui --whatif multidrop` or `FYSA-WhatIf.cmd` on Windows.
 
@@ -197,6 +197,9 @@ with `python FYSA.py gui --whatif multidrop` or `FYSA-WhatIf.cmd` on Windows.
    Open *Blocks* to drag symbols onto the canvas. Wire pins by
    dragging from pin to pin. Three or more pins form a multi-drop junction.
    Drop a series component on a highlighted single-ended wire to insert it.
+   For differential links, wire P (+) and N (−) separately or Shift-drag
+   between matching pins to connect both. Try `python FYSA.py gui --whatif split`
+   to edit the two 50 Ω breakouts independently on either side of a 100 Ω pair.
 2. **Set it up.** Select a symbol to edit its values above the canvas.
    Drag a number horizontally or type a value with units and press Enter.
    The Inspector keeps your chosen tab across selections. Double-click a
@@ -265,15 +268,14 @@ More to try:
   a transmitter model alone. *AMI parameters* overrides the `.ami` defaults
   (`CTLE.Mode=2`). The library runs inside FYSA: use models from vendors
   you trust.
-- **From a board.** In board mode select a signal and choose *Signals > Send
-  to What-if* (Ctrl+Shift+W): its routing becomes RLGC lines from the field
-  solver, its vias *Via* blocks with their stubs, its series and shunt parts come
-  along, and its driver and receivers use the IBIS models assigned in the
-  project. It can bring the signal's three strongest aggressors too (found
-  by the coupling scan), each driving its own pattern, with the stretches
-  where they run beside it as coupled lines - a bundle of several as one
-  block. One leg of a differential pair can bring the whole pair, its
-  coupled stretches as coupled lines.
+- **From a board.** Choose one or several signals, or Shift-click the tracks
+  you want to edit. Choose **Signals > Create What-if Schematic** (Ctrl+Shift+W).
+  The default keeps the whole circuit and gives picked segments their own
+  marked blocks. Vias retain their holes, antipads and stubs. You can also
+  extract just a section or a pin-to-pin path.
+  Review the endpoints, parts, differential pairs and optional neighbours
+  before opening the copy. **Compare** uses the original circuit saved in
+  the `.whatif` file. See [Working from a board](docs/whatif-workspace.md#working-from-a-board).
 
 The file is JSON and can be written by hand or a script (parameter names
 carry their unit: `length_mm`, `rise_ps`):
@@ -287,6 +289,7 @@ python FYSA.py whatif ibis agilex_5_device_gpio.ibs --search "tds13 out" --drive
 python FYSA.py whatif run link.whatif --corner all --pdf link.pdf       # a PDF report
 python FYSA.py whatif run link.whatif --html link.html                  # or HTML
 python FYSA.py whatif from-board Board.PrjPcb clk.whatif --net CLK      # a board signal
+python FYSA.py whatif from-board Board.PrjPcb bus.whatif --net CS --net DATA --split-all
 python FYSA.py whatif from-board Board.PrjPcb ain.whatif --net AIN --aggressors 3
 python FYSA.py whatif from-board Board.PrjPcb lnk.whatif --pair LNK_P LNK_N
 python FYSA.py gui link.whatif                             # the schematic editor

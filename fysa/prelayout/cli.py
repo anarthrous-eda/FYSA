@@ -1,6 +1,6 @@
 """``FYSA whatif ...``: What-if topologies from the command line.
 
-    python FYSA.py whatif new  LINK.whatif [--template lvds|cmos|multidrop|blank]
+    python FYSA.py whatif new  LINK.whatif [--template lvds|split|cmos|multidrop|crosstalk|blank]
     python FYSA.py whatif check LINK.whatif
     python FYSA.py whatif run  LINK.whatif [--engine live|accurate] [--corner typ|min|max|all]
                                [--set BLOCK.key=VALUE ...] [--csv OUT.csv] [--plot OUT.png]
@@ -58,11 +58,15 @@ def add_parser(sub) -> None:
     sp.add_argument("design", type=Path, help="Altium .PrjPcb / .PcbDoc, KiCad .kicad_pcb or Allegro .brd")
     sp.add_argument("file", type=Path, help=f"The {EXTENSION} file to write")
     g = sp.add_mutually_exclusive_group(required=True)
-    g.add_argument("--net", help="A net of the signal (its extended net is taken)")
+    g.add_argument("--net", action="append", help="Named signal. Repeat for additional signals")
     g.add_argument("--pair", nargs=2, metavar=("POS", "NEG"), help="A differential pair")
     sp.add_argument("--aggressors", type=int, default=0, metavar="N",
-                    help="With --net: also its N most strongly coupled signals, as "
+                    help="Also take the N most strongly coupled signals as "
                          "aggressors on coupled lines (default 0)")
+    sp.add_argument("--split-all", action="store_true",
+                    help="Keep each source track or arc individually editable")
+    sp.add_argument("--pads", action="store_true", default=None,
+                    help="Include surface pad widths and open pad stubs")
     sp.add_argument("--force", action="store_true", help="Overwrite an existing file")
     sp = ws.add_parser("ibis", help="List an IBIS file's models (indexes a large file once)")
     sp.add_argument("file", type=Path)
@@ -258,7 +262,8 @@ def _schematic_png(topo: Topology, summaries: dict[str, str]) -> bytes | None:
 
 def _from_board(args) -> int:
     from fysa.board import load_board
-    from fysa.prelayout.from_board import topology_from_net, topology_from_pair
+    from fysa.cli_sim import _attach_copper
+    from fysa.prelayout.from_board import topology_from_selection
     from fysa.project_file import load_beside
     if args.file.exists() and not args.force:
         print(f"FYSA: {args.file} exists; --force to overwrite", file=sys.stderr)
@@ -269,11 +274,13 @@ def _from_board(args) -> int:
     project = load_beside(args.design)
     board = load_board(args.design, variant=project.variant)
     board.set_stackup_overrides(project.stackup_overrides)
+    _attach_copper(board)
     try:
-        if args.pair:
-            topo = topology_from_pair(board, project, args.pair[0], args.pair[1])
-        else:
-            topo = topology_from_net(board, project, args.net, aggressors=args.aggressors)
+        pairs = [(args.pair[0], args.pair[1])] if args.pair else []
+        topo = topology_from_selection(board, project, args.pair or args.net, pairs=pairs,
+                                       aggressors=args.aggressors, split_all=args.split_all,
+                                       pads=args.pads)
+        topo.keep_board_reference(board.routing_key)
     except (ValueError, KeyError) as e:
         print(f"FYSA: {str(e).strip(chr(39))}", file=sys.stderr)
         return 2

@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -464,10 +465,9 @@ class FysaWindow(TitledWindow):
         act.triggered.connect(self._on_clear_tags)
         s.addAction(act)
         s.addSeparator()
-        act = QAction("Send to &What-if…", self)
+        act = self.create_whatif_action = QAction("Create &What-if Schematic…", self)
         act.setShortcut("Ctrl+Shift+W")
-        act.setToolTip("Open the selected signal (or its differential pair) as a What-if "
-                       "topology: its routing as lines, its parts and buffers, to experiment on")
+        act.setToolTip("Send selected signals, pairs or trace segments to What-if")
         act.triggered.connect(self.send_to_whatif)
         s.addAction(act)
 
@@ -522,6 +522,7 @@ class FysaWindow(TitledWindow):
         self.canvas.set_projection("orthographic" if self.ortho_act.isChecked()
                                    else "perspective")
         self.canvas.clicked.connect(self._on_canvas_click)
+        self.canvas.contextRequested.connect(self._board_context)
         self.canvas.keyClicked.connect(self._refresh_canvas)
         self.canvas.hovered.connect(self._on_canvas_hover)
         # 3Dconnexion SpaceMouse (FYPA's controller): active while this window
@@ -592,6 +593,7 @@ class FysaWindow(TitledWindow):
         self.trace_panel.picked.connect(self._on_segments_picked)
         self.trace_panel.probe.connect(self._on_trace_probe)
         self.trace_panel.openImpedance.connect(self._on_open_impedance)
+        self.trace_panel.whatif_btn.clicked.connect(self.create_whatif_action.trigger)
         outer.addWidget(self.trace_panel)
 
         self._tab_board = self.tabs.addTab(self.board_page, "Board")
@@ -837,7 +839,7 @@ class FysaWindow(TitledWindow):
             "Describe the selected driver as in What-if: single-ended with its low and "
             "high levels, or differential with its open-circuit swing and common mode, "
             "and its resistance, rise and fall times. Click the driver's pad, then tick "
-            "Set up this driver. It is used by Noise, SI, Channels and Send to What-if, "
+            "Set up this driver. It is used by Noise, SI, Channels and Create What-if Schematic, "
             "before an IBIS model or the simulation settings.",
             self.driver_panel)
 
@@ -859,7 +861,12 @@ class FysaWindow(TitledWindow):
         self.signal_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.signal_list.currentItemChanged.connect(self._on_signal_list_pick)
         self.signal_list.itemSelectionChanged.connect(self._on_signal_list_multi)
+        self.signal_list.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        self.signal_list.addAction(self.create_whatif_action)
         lay.addWidget(self.signal_list, 1)
+        self.signal_whatif_btn = QPushButton("Create What-if Schematic…")
+        self.signal_whatif_btn.clicked.connect(self.create_whatif_action.trigger)
+        lay.addWidget(self.signal_whatif_btn)
         self.show_tags_box = QCheckBox("Show tags on board")
         self.show_tags_box.setChecked(True)
         self.show_tags_box.toggled.connect(self._refresh_canvas)
@@ -1180,6 +1187,11 @@ class FysaWindow(TitledWindow):
         self.nets_table.verticalHeader().setVisible(False)
         self.nets_table.itemSelectionChanged.connect(self._on_nets_table_pick)
         self.nets_table.cellDoubleClicked.connect(self._on_nets_table_double)
+        self.nets_table.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        self.nets_table.addAction(self.create_whatif_action)
+        self.nets_whatif_btn = QPushButton("Create What-if Schematic…")
+        self.nets_whatif_btn.clicked.connect(self.create_whatif_action.trigger)
+        bar.addWidget(self.nets_whatif_btn)
         self.nets_filter = TableColumnFilter(self.nets_table, numeric_cols=(5,))
         self.nets_filter.changed.connect(self._apply_nets_filter)
         self.nets_table.horizontalHeader().setSectionResizeMode(
@@ -1368,55 +1380,55 @@ class FysaWindow(TitledWindow):
         from fysa.viewer.launcher import close_to_launcher
         close_to_launcher(self)
 
+    def _board_context(self, x: float, y: float, pos) -> None:
+        """Keep a multi-selection or segment picks when right-clicking inside it."""
+        if self.copper is None or self.xnets is None:
+            return
+        for lid in self._pick_layers():
+            net = self.copper.net_at(lid, x, y)
+            if not net:
+                continue
+            try:
+                name = self.xnets.of(net).name
+            except KeyError:
+                name = None
+            if name not in self.selection_names() and self.selected_net != net:
+                self._on_canvas_click(x, y)
+            break
+        if not self.selection_names() and not self.trace_panel.segments:
+            return
+        menu = QMenu(self)
+        menu.addAction(self.create_whatif_action)
+        menu.exec(pos)
+        menu.deleteLater()
+
     def send_to_whatif(self, *, ask: bool = True, aggressors: int = 0):
-        """The selected signal (or the differential pair it belongs to) as a
-        What-if topology in a new window; returns the window (None when
-        nothing is selected or it can't be built)."""
-        if self.board is None or self.project is None:
+        """Review the selected copper and open a separate, editable What-if circuit."""
+        if self.board is None or self.project is None or self.xnets is None:
             return None
-        net = self.selected_net
-        if net is None and self.selected is not None:
-            x = self._xnet(self.selected)
-            net = x.nets[0] if x is not None else None
-        if net is None:
-            QMessageBox.information(self, "Send to What-if",
-                                    "Select a signal on the board or in a list first.")
+        names = self.selection_names()
+        segments = list(self.trace_panel.segments)
+        if not names and segments:
+            names = [segments[0].net]
+        if not names:
+            QMessageBox.information(self, "Create What-if Schematic",
+                                    "Select signals in a list or pick a trace on the board first.")
             return None
-        from fysa.importers.netclasses import design_classes
-        pair = next((p for p in design_classes(self.board).diff_pairs
-                     if net in (p.positive, p.negative)), None)
-        use_pair = pair is not None
-        if pair is not None and ask:
-            r = QMessageBox.question(
-                self, "Send to What-if",
-                plain(f"{net} is one leg of the pair {pair.name}. Send the pair?\n\n"
-                "Yes: both legs, with their coupled stretches, a differential driver and "
-                "receiver. No: this net alone."),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-                | QMessageBox.StandardButton.Cancel)
-            if r == QMessageBox.StandardButton.Cancel:
-                return None
-            use_pair = r == QMessageBox.StandardButton.Yes
-        if not use_pair and ask:
-            r = QMessageBox.question(
-                self, "Send to What-if",
-                plain(f"Also bring the signals coupled to {net} (its three strongest aggressors, "
-                "on coupled lines, each with its own pattern)?"),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-                | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.No)
-            if r == QMessageBox.StandardButton.Cancel:
-                return None
-            aggressors = 3 if r == QMessageBox.StandardButton.Yes else 0
-        from fysa.prelayout.from_board import topology_from_net, topology_from_pair
+        from fysa.viewer.board_extraction import ExtractionDialog, _extract
+        dialog = ExtractionDialog(self, names, segments, aggressors)
         try:
-            if use_pair and pair is not None:
-                topo = topology_from_pair(self.board, self.project, pair.positive, pair.negative)
+            if ask:
+                if not dialog.exec() or dialog.topology is None:
+                    return None
+                topo = dialog.topology
             else:
-                topo = topology_from_net(self.board, self.project, net,
-                                         aggressors=aggressors)
+                topo = _extract(board=self.board, project=self.project,
+                                progress=lambda _: None, **dialog.options())
         except (ValueError, KeyError) as e:
-            QMessageBox.warning(self, "Send to What-if", plain(str(e).strip("'\"")))
+            QMessageBox.warning(self, "Create What-if Schematic", plain(str(e).strip("'\"")))
             return None
+        finally:
+            dialog.deleteLater()
         from fysa.viewer.prelayout.window import open_whatif_window
         win = open_whatif_window(topology=topo)
         self.statusBar().showMessage(f"Sent {topo.name} to What-if ({len(topo.blocks)} blocks)",
@@ -1560,6 +1572,8 @@ class FysaWindow(TitledWindow):
         self.selected_many = []
         self.selected_pin = None
         self.canvas.find_point = None
+        self.canvas.link_points.clear()
+        self.canvas.link_tris.clear()
         self._refresh_title()
         for act in self.save_acts:
             act.setEnabled(True)
@@ -1812,6 +1826,8 @@ class FysaWindow(TitledWindow):
     def clear_selection(self) -> None:
         self.selected_pin = None
         self.canvas.find_point = None
+        self.canvas.link_points.clear()
+        self.canvas.link_tris.clear()
         self.select(None)
 
     def _on_escape(self) -> None:
@@ -2200,7 +2216,7 @@ class FysaWindow(TitledWindow):
 
     def _on_signal_list_multi(self) -> None:
         items = self.signal_list.selectedItems()
-        if len(items) > 1:
+        if len(items) > 1 or self.selected_many:
             self.select_many([it.data(Qt.ItemDataRole.UserRole) for it in items],
                              sync_lists=False)
 
@@ -2445,6 +2461,8 @@ class FysaWindow(TitledWindow):
     def _on_canvas_click(self, x: float, y: float) -> None:
         if self.board is None or self.copper is None or self.xnets is None:
             return
+        self.canvas.link_points.clear()
+        self.canvas.link_tris.clear()
         if not self.canvas.click_ctrl:
             self.canvas.find_point = None        # a click is a new selection: Find's ring goes
         for lid in self._pick_layers():
@@ -2456,13 +2474,16 @@ class FysaWindow(TitledWindow):
             except KeyError:
                 xn = None
             ref = segment_at(self.board, lid, net, x, y) if net else None
+            from fysa.viewer.board_link import follow_board
+            pin = model.pin_at(self.board, lid, x, y)
+            follow_board(self, ref, pin, net, x, y)
             if self.canvas.click_shift:
                 self._pick_segment(ref, xn, x)
                 return
             if self.canvas.click_ctrl and xn is not None:
                 self.toggle_in_selection(xn)
                 return
-            self.selected_pin = model.pin_at(self.board, lid, x, y)
+            self.selected_pin = pin
             self.select(xn, net)
             if ref is not None and self.board.net_role(net) != NET_SIGNAL:
                 self._pick_segment(ref, xn, x)

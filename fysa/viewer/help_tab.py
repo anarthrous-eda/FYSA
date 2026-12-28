@@ -292,7 +292,7 @@ They work with changes in voltage, so the common mode does not alter them.</li>
 <li><b>SI</b> uses the levels, resistance and both edges, and reports the worse edge. It
 runs each net by itself, so a pair's legs separately. <b>Run Accurate</b> takes the setup
 too, but needs an IBIS model on another pin of the net, such as the receiver.</li>
-<li><b>Send to What-if</b> takes the whole setup along.</li>
+<li><b>Create What-if Schematic</b> takes the whole setup along.</li>
 </ul>
 """),
     ("Scenarios", """
@@ -524,9 +524,13 @@ searched); lines are typed in, field-solved from a cross-section, RLGC or Touchs
 nonlinear IBIS. Run at one corner or all three, and sweep any number. Saved as a
 <kbd>.whatif</kbd> JSON file; <kbd>FYSA.py whatif run file.whatif</kbd> runs it from
 the command line. F1 in its window has the details.</p>
-<p><b>Signals &gt; Send to What-if</b> (Ctrl+Shift+W) opens the selected signal there
-(or its differential pair): its routing as lines from the field solver, its parts and
-its IBIS buffers, to try changes without touching the design.</p>
+<p><b>Signals &gt; Create What-if Schematic</b> (Ctrl+Shift+W) opens an editable copy
+of the selected signals. Ctrl+click to add a signal, or Shift+click the tracks to
+experiment on. The default keeps the whole circuit with picked tracks marked and
+separately editable. You can also isolate a continuous section or a path between pins.
+Choose neighbours and differential pairs, then review the endpoints and assumptions.</p>
+<p>Click a symbol to highlight its original copper or click the board to locate the
+symbol. <b>Compare</b> uses the original circuit saved in the What-if file.</p>
 <p class='muted'>The <b>Scenarios</b> tab here is the board-mode counterpart: it changes
 the stackup and widths of the loaded board.</p>
 """),

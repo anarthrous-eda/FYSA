@@ -15,8 +15,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from fysa.prelayout.run import Cancelled, Case, CaseResult, Probe
-from fysa.prelayout.templates import cmos, lvds, multidrop
-from fysa.prelayout.topology import Sweep
+from fysa.prelayout.templates import blank, cmos, lvds, multidrop, split
+from fysa.prelayout.topology import Sweep, Topology
 from fysa.viewer.prelayout import settings_tab
 from fysa.viewer.prelayout.measurements import crossing_delay, measure_pin
 from fysa.viewer.prelayout.window import PrelayoutWindow
@@ -246,9 +246,10 @@ def test_inspector_keeps_chosen_tab_while_selection_changes(win, app):
             assert win.inspector.block_id == bid
             assert win.pin_panel.refs == refs
         assert win.receiver_panel.active == "RX"
-        pin = view.mapFromScene(win.scene.blocks["T1"].pin_scene_pos("a"))
+        pin = view.mapFromScene(win.scene.blocks["T1"].pin_scene_pos("a.p"))
         QTest.mouseClick(view.viewport(), left, pos=pin)
-        assert tabs.currentWidget() is page and win.pin_panel.refs == ["T1.a"]
+        assert tabs.currentWidget() is page and win.pin_panel.refs == ["T1.a.p"]
+        assert [tr.name for tr in win.results.wave_plot.traces] == ["T1.a.p"]
         win.scene.wires[0].setSelected(True)
         assert tabs.currentWidget() is page
         win.scene.clearSelection()
@@ -382,6 +383,88 @@ def test_insert_is_one_edit_and_leaves_other_taps_intact(win):
     win.set_topology(lvds(), path=None)
     win._on_insert("capacitor", "TX.out", "T1.a", 100, 0)
     assert win.undo.count() == 0 and len(win.topo.blocks) == 3
+
+
+def test_differential_palette_presets_wire_individual_pins(win):
+    win.set_topology(blank(), path=None)
+    items = {win.block_palette.item(i).data(Qt.ItemDataRole.UserRole): win.block_palette.item(i)
+             for i in range(win.block_palette.count())}
+    for name in ("diff_driver", "diff_tline", "diff_receiver"):
+        win._add_from_palette(items[name])
+        bid, = win.scene.selected_block_ids()
+        assert win.topo.block(bid).is_diff and not items[name].icon().isNull()
+    for leg in ("p", "n"):
+        win._on_wire(f"U1.out.{leg}", f"T1.a.{leg}")
+        win._on_wire(f"T1.b.{leg}", f"U2.in.{leg}")
+    assert len(win.scene.wires) == 4
+    win._on_param("T1", "diff", False)
+    assert len(win.topo.problems()) == 2
+    assert all(not w.ok and not w.path().isEmpty() for w in win.scene.wires)
+    win.undo.undo()
+    assert len(win.scene.wires) == 4 and not win.topo.problems()
+
+
+def test_changing_a_split_pair_to_single_does_not_erase_independent_wires(win):
+    win.set_topology(split(), path=None)
+    before = win.topo.wires.copy()
+    win._on_param("TX", "diff", False)
+    assert win.topo.wires == before and len(win.topo.problems()) == 2
+    assert sum(not w.ok and not w.path().isEmpty() for w in win.scene.wires) == 2
+    win._on_param("TX", "diff", True)
+    assert win.topo.wires == before and not win.topo.problems()
+
+
+def test_delete_reconnect_and_insert_one_leg_of_saved_pair(win, tmp_path):
+    win.set_topology(lvds(), path=None)
+    before = win.topo.to_dict()
+    p, n = ("TX.out.p", "T1.a.p"), ("TX.out.n", "T1.a.n")
+    win._on_wire(*n)
+    assert win.undo.count() == 0
+    win.scene.wires[0].setSelected(True)
+    win._delete_selection()
+    assert n in win.topo.wires and p not in win.topo.physical_wires()
+    win._on_wire("TX.out", "T1.a")
+    assert len(win.scene.wires) == 4 and not win.scene._dots
+    win.undo.undo()
+    win.undo.undo()
+    assert win.topo.to_dict() == before
+    win._on_insert("tline", *n, 100, 20)
+    line, = win.scene.selected_block_ids()
+    assert win.topo.block(line).pos[1] > 0
+    wires = win.topo.wires
+    assert p in wires and ("T1.b", "RX.in") in wires
+    assert (n[0], line + ".a") in wires and (line + ".b", n[1]) in wires
+    assert not win.topo.problems() and win.wait_idle()
+    loaded = Topology.load(win.topo.save(tmp_path / "one-leg.whatif"))
+    assert loaded.wires == wires and len(loaded.physical_wires()) == 5
+    win._on_insert("resistor", n[0], line + ".a", 80, 40)
+    part, = win.scene.selected_block_ids()
+    assert win.topo.block(part).pos[1] == win.topo.block(line).pos[1]
+    assert p in win.topo.wires and (n[0], part + ".a") in win.topo.wires
+    win.undo.undo()
+    win.undo.undo()
+    assert win.topo.to_dict() == before
+
+
+@pytest.mark.parametrize("kind", ["diff_tline", "diff_via", "coupled"])
+def test_insert_both_conductors_as_one_edit(win, kind):
+    t = lvds()
+    # Also handle manually wired legs in opposite order.
+    t.wires[:1] = [("TX.out.p", "T1.a.p"), ("T1.a.n", "TX.out.n")]
+    win.set_topology(t, path=None)
+    before = win.topo.to_dict()
+    win._on_insert(kind, "T1.a.n", "TX.out.n", 100, 0)
+    bid, = win.scene.selected_block_ids()
+    assert win.undo.count() == 1
+    assert len(win.scene.wires) == 6 and not win.topo.problems()
+    assert all(w.ok and not w.path().isEmpty() for w in win.scene.wires)
+    for leg, i in (("p", 1), ("n", 2)):
+        suffix = str(i) if kind == "coupled" else f".{leg}"
+        assert (f"TX.out.{leg}", f"{bid}.a{suffix}") in win.topo.physical_wires()
+        assert (f"{bid}.b{suffix}", f"T1.a.{leg}") in win.topo.physical_wires()
+    assert win.wait_idle() and not win.result.cases[0].error
+    win.undo.undo()
+    assert win.topo.to_dict() == before
 
 
 def test_template_launcher():

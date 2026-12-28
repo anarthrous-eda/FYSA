@@ -68,6 +68,18 @@ def test_summary_gives_impedance_stub_resonance_and_delay():
     assert typed.impedance == 42 and "stub" not in typed.summary
 
 
+def test_reversing_a_via_in_a_pair_keeps_each_stub_on_its_layer():
+    bld = _Builder(None, None, SimSettings(), ModelSet())
+    via = bld.topo.add_block("via", block_id="V1", params=VIA.copy())
+    bld.attach("load", "V1.a")
+    bld.attach("source", "V1.b")
+    bld.orient_pair_lines(["source"])
+    assert bld.node_pins["source"] == ["V1.a"]
+    assert bld.node_pins["load"] == ["V1.b"]
+    assert via.p("stub_a_mm") == VIA["stub_b_mm"]
+    assert via.p("stub_b_mm") == VIA["stub_a_mm"]
+
+
 def test_a_pair_is_two_uncoupled_barrels():
     lm = via_line(Block("V1", "via", {**VIA, "diff": True}))
     assert lm.n == 2 and lm.L[0, 1] == 0 and lm.C[0, 1] == 0
@@ -109,7 +121,7 @@ def test_a_board_via_is_sent_as_a_via_block():
     (via,) = [b for b in topo.blocks if b.type == "via"]
     assert via_line(via).impedance == pytest.approx(g.barrels[0].z0, rel=1e-3)
     assert via.p("length_mm") == pytest.approx(g.barrels[0].length_mm, abs=1e-3)
-    assert via.p("antipad_mm") == pytest.approx(1.2, rel=0.02)
+    assert via.p("antipad_mm") == pytest.approx(1.0, rel=0.02)
     assert via.p("stub_a_mm") == via.p("stub_b_mm") == 0
 
 

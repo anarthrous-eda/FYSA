@@ -166,6 +166,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
 
     #: World position of a left click (not a drag).
     clicked = Signal(float, float)
+    contextRequested = Signal(float, float, object)
     #: A row of the key was clicked, so what it names was hidden or shown.
     keyClicked = Signal(str)
     #: True while :attr:`clicked` is emitted for a Ctrl+click.
@@ -229,6 +230,8 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         #: The trace segments picked for the Trace panel, as triangles (mm)
         #: per layer.
         self.segment_tris: dict[int, np.ndarray] = {}
+        self.link_points: list[tuple[float, float]] = []
+        self.link_tris: dict[int, np.ndarray] = {}
         #: Legend of the colour mode, drawn in the corner: a title and
         #: ``(colour, label)`` rows. Empty: no legend.
         self.legend_title = ""
@@ -853,7 +856,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         k = self._mm_per_px()
         ang = np.linspace(0, 2 * math.pi, 24, endpoint=False)
         tris: list = []
-        for point in (self.probe_point, self.find_point):
+        for point in (self.probe_point, self.find_point, *self.link_points):
             if point is None:
                 continue
             x, y = point
@@ -866,20 +869,23 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
 
     def _draw_segments(self, GL) -> None:
         """The picked segments, over the selection's own highlight."""
-        if self._dyn is None or not self.segment_tris:
+        if self._dyn is None or not (self.segment_tris or self.link_tris):
             return
         GL.glBindVertexArray(self._dyn.vao)
         GL.glBindBuffer(GL.GL_ARRAY_BUFFER, self._dyn.vbo)
-        GL.glUniform4f(self._uni["color"], *SEGMENT_RGBA)
-        for lid, v in self.segment_tris.items():
-            GL.glUniform1f(self._uni["z"], self.layer_z.get(lid, 0.0) if self.mode == "3d"
-                           else 0.0)
-            GL.glBufferData(GL.GL_ARRAY_BUFFER, v.nbytes, v, GL.GL_DYNAMIC_DRAW)
-            GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(v))
+        for strips, colour in ((self.segment_tris, SEGMENT_RGBA),
+                               (self.link_tris, (1.0, 0.7, 0.08, 1.0))):
+            GL.glUniform4f(self._uni["color"], *colour)
+            for lid, v in strips.items():
+                GL.glUniform1f(self._uni["z"], self.layer_z.get(lid, 0.0) if self.mode == "3d"
+                               else 0.0)
+                GL.glBufferData(GL.GL_ARRAY_BUFFER, v.nbytes, v, GL.GL_DYNAMIC_DRAW)
+                GL.glDrawArrays(GL.GL_TRIANGLES, 0, len(v))
 
     def _draw_overlay(self, GL) -> None:
         if self._dyn is None or (not len(self.overlay_lines) and not self.violations
-                                 and self.probe_point is None and self.find_point is None):
+                                 and self.probe_point is None and self.find_point is None
+                                 and not self.link_points):
             return
         bands, rings = self._overlay_tris()
         probe = self._probe_tris()
@@ -1225,8 +1231,14 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             self.clicked.emit(*self.screen_to_world(pos.x(), pos.y()))
             self.click_ctrl = self.click_shift = False
         if ev.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+            context = (ev.button() == Qt.MouseButton.RightButton
+                       and self._press is not None and not self._dragging)
             self._press = None
             self._dragging = False
+            if context:
+                pos = ev.position()
+                self.contextRequested.emit(*self.screen_to_world(pos.x(), pos.y()),
+                                           ev.globalPosition().toPoint())
         elif ev.button() == Qt.MouseButton.MiddleButton:
             self._mid_press = None
         ev.accept()

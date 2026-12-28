@@ -17,8 +17,8 @@ ground) and stamps each block:
   an open line for each stub; **R, L, C** and **terminations** are lumped;
   a termination to Vtt or a Thevenin pair has a DC source.
 
-Every block pin (and every die node) is a *probe*, so any waveform can be
-shown afterwards.
+Every block pin (and every die node) is a *probe*. A differential terminal
+has a pair probe for Vp - Vn and separate .p and .n probes for its pins.
 """
 from __future__ import annotations
 
@@ -192,13 +192,8 @@ def _conductors(topo: Topology) -> tuple[_Nodes, dict[str, int]]:
                 nodes.find(ref)
             if b.type == "ground":
                 nodes.ground.add(ref)
-    for a, c in topo.wires:
-        wa = widths.get(a, 1)
-        wc = widths.get(c, 1)
-        if wa == 2 and wc == 2:
-            nodes.join(f"{a}.p", f"{c}.p")
-            nodes.join(f"{a}.n", f"{c}.n")
-        elif wa == 1 and wc == 1:
+    for a, c in topo.physical_wires():
+        if widths.get(a, 1) == widths.get(c, 1) == 1:
             nodes.join(a, c)
     return nodes, widths
 
@@ -239,6 +234,10 @@ def build(topo: Topology, corner: str = "typ") -> Netlist:
 
     def probe(label: str, ns: list[str]) -> None:
         net.probes[label] = (ns[0], ns[1] if len(ns) > 1 else None)
+        if widths.get(label) == 2:
+            # Both aliases use the same solved node voltages as the pair.
+            net.probes[f"{label}.p"] = (ns[0], None)
+            net.probes[f"{label}.n"] = (ns[1], None)
 
     for b in topo.blocks:
         try:

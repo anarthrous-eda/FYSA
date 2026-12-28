@@ -287,7 +287,8 @@ def write_pdf(topo: Topology, res: RunResult, path: str | Path, *,
         f"{esc(ENGINE_LABELS.get(res.engine, res.engine))} engine, {res.elapsed_s:.2f} s.",
         body))
     if topo.notes:
-        story.append(Paragraph(esc(topo.notes.splitlines()[0]), muted))
+        for line in topo.notes.splitlines():
+            story.append(Paragraph(esc(line), muted))
     if schematic_png:
         story.append(Paragraph("Schematic", h2))
         story.append(image(schematic_png, width))
@@ -412,7 +413,7 @@ def write_html(topo: Topology, res: RunResult, path: str | Path, *,
         f"result(s) pass, {n_fail} fail{worst}. "
         f"{esc(ENGINE_LABELS.get(res.engine, res.engine))} engine, {res.elapsed_s:.2f} s.</p>"]
     if topo.notes:
-        parts.append(f'<p class="muted">{esc(topo.notes.splitlines()[0])}</p>')
+        parts.extend(f'<p class="muted">{esc(line)}</p>' for line in topo.notes.splitlines())
     if schematic_png:
         parts += ["<h2>Schematic</h2>", img(schematic_png, "schematic")]
     setup = [["Engine", ENGINE_LABELS.get(res.engine, res.engine)],

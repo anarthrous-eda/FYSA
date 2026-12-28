@@ -116,6 +116,31 @@ def test_legs_of_a_pair():
     net = build(t)
     a, b = net.probes["T1.b"]
     assert net.probes["R1.a"][0] == a and net.probes["R2.a"][0] == b
+    assert net.probes["T1.b.p"] == (a, None) and net.probes["T1.b.n"] == (b, None)
+
+
+@pytest.mark.parametrize("engine", ["live", "accurate"])
+def test_pair_probes_across_independent_and_coupled_sections(engine):
+    t = _link({"diff": True}, {"diff": True}, {"diff": True})
+    t.add_block("tline", block_id="P", params={"length_mm": 20})
+    t.add_block("tline", block_id="N", params={"length_mm": 75})
+    t.add_block("coupled", block_id="X")
+    t.wires = [("U1.out.p", "P.a"), ("U1.out.n", "N.a"),
+               ("P.b", "X.a1"), ("N.b", "X.a2"),
+               ("X.b1", "T1.a.p"), ("X.b2", "T1.a.n"), ("T1.b", "U2.in")]
+    case = simulate(t, engine=engine).cases[0]
+    assert not case.error and case.metrics[0].probe == "U2.in"
+    probes = case.probes
+    for name in ("U1.out", "T1.a", "T1.b", "U2.in"):
+        p, n = probes[f"{name}.p"], probes[f"{name}.n"]
+        assert not p.diff and not n.diff
+        assert p.v is probes[name].vp and n.v is probes[name].vn
+        np.testing.assert_array_equal(probes[name].v, p.v - n.v)
+    for a, b in t.physical_wires():
+        np.testing.assert_array_equal(probes[a].v, probes[b].v)
+    assert np.ptp(probes["U2.in"].v) > 0.5
+    # Unequal lengths turn some differential swing into common mode.
+    assert np.ptp(probes["U2.in"].vcm) > 0.05
 
 
 # --- IBIS additions and the index --------------------------------------------------------
@@ -341,6 +366,32 @@ def test_lossless_part_passes_dc(synth, engine, middle, ibis):
         assert np.median(far[n * 2 // 5: n // 2]) == pytest.approx(0.0, abs=0.01)
     for part in (slice(0, n // 5), slice(n * 2 // 5, n // 2)):
         assert np.median(near[part]) == pytest.approx(np.median(far[part]), abs=0.01)
+
+
+@pytest.mark.parametrize(("kind", "params"), [
+    ("tline", {"length_mm": 0.4}), ("tline", {"length_mm": 1.6}), ("tline", {"length_mm": 10}),
+    ("tline", {"length_mm": 100}), ("inductor", {"l_nh": 0.3, "r_ohm": 0.0}),
+    ("via", {"stub_b_mm": 1.0})])
+def test_accurate_settles_to_the_dc_level(synth, kind, params):
+    """However short the part, and at the default time step: a part shorter
+    than a sample used to leave the load up to 27 mV off."""
+    def run(per_edge: int):
+        t = Topology.from_dict({
+            "settings": {"stimulus": {"kind": "step", "window_ns": 40},
+                         "samples_per_edge": per_edge},
+            "blocks": [{"id": "U1", "type": "driver", "params": _ibis(synth, "drv", invert=True)},
+                       {"id": "X", "type": kind, "params": params},
+                       {"id": "RT", "type": "termination", "params": {"r_ohm": 50}}],
+            "wires": [["U1.out", "X.a"], ["X.b", "RT.a"]]})
+        c = simulate(t, engine="accurate").cases[0]
+        assert not c.error
+        return c.t, c.probes
+    t, p = run(12)
+    tf, pf = run(96)
+    low = slice(len(t) * 2 // 5, len(t) // 2)
+    for pin in ("U1.out", "RT.a"):
+        assert np.max(np.abs(p[pin].v[low])) < 1e-4
+        assert np.max(np.abs(p[pin].v - np.interp(t, tf, pf[pin].v))) < 3e-3
 
 
 @pytest.mark.parametrize("engine", ["live", "accurate"])

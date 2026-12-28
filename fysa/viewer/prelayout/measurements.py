@@ -45,12 +45,14 @@ def measure_pin(case: CaseResult, ref: str) -> PinReading:
     return PinReading(mx, mn, rise_time(case.t, v, lo, hi), max(0.0, mx - hi), (lo + hi) * 0.5)
 
 
-def crossing_delay(case: CaseResult, bid: str, pins: dict[str, PinReading]) -> float:
+def crossing_delay(case: CaseResult, bid: str, pins: dict[str, PinReading],
+                   suffix: str = "") -> float:
     """Median delay between rising midpoints near the model's one-way delay.
 
+    Use matching ends of a pair, a single leg (.p or .n), or a coupled conductor.
     Discard ambiguous matches (ringback) and edges outside the recorded interval.
     """
-    start, end = f"{bid}.a", f"{bid}.b"
+    start, end = f"{bid}.a{suffix}", f"{bid}.b{suffix}"
     if start not in pins or end not in pins or bid not in case.line_delays_s:
         return math.nan
     mid_a, mid_b = pins[start].midpoint, pins[end].midpoint
@@ -170,9 +172,14 @@ class MeasurementsPanel(QScrollArea):
                                      if len(self.refs) > 2 else 0))
         if bid and bid in case.line_delays_s:
             lines = ["Model delay    " + _fmt(case.line_delays_s[bid] * 1e12, "ps")]
-            if f"{bid}.a" in self.refs and f"{bid}.b" in self.refs:
-                measured = crossing_delay(case, bid, self._cache)
-                lines.append("50% crossing    a → b    " + _fmt(measured * 1e12, "ps"))
+            for ref in self.refs:
+                if not ref.startswith(f"{bid}.a"):
+                    continue
+                suffix = ref.removeprefix(f"{bid}.a")
+                if f"{bid}.b{suffix}" in self.refs:
+                    measured = crossing_delay(case, bid, self._cache, suffix)
+                    lines.append(f"50% crossing    a{suffix} → b{suffix}    "
+                                 + _fmt(measured * 1e12, "ps"))
             self.delay.setText(plain("\n".join(lines)))
             self.delay.show()
         prefix = "Pairs show Vp − Vn. " if any(case.probes[r].diff for r in self.refs) else ""

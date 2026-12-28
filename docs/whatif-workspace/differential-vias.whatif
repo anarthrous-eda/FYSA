@@ -1,0 +1,194 @@
+{
+  "format": "fysa-whatif",
+  "version": 1,
+  "name": "LVDS with breakouts and differential vias",
+  "notes": "",
+  "settings": {
+    "corner": "typ",
+    "engine": "live",
+    "stimulus": {
+      "kind": "prbs",
+      "bit_rate_mbps": 800.0,
+      "prbs_order": 7,
+      "n_bits": 127,
+      "clock_mhz": 100.0,
+      "duty_pct": 50.0,
+      "pattern": "0110",
+      "window_ns": 0.0
+    },
+    "max_runs": 200,
+    "samples_per_edge": 12,
+    "max_samples": 131072,
+    "ami_enabled": true
+  },
+  "blocks": [
+    {
+      "id": "TX",
+      "type": "driver",
+      "params": {
+        "diff": true,
+        "vod_v": 0.7,
+        "vcm_v": 1.2,
+        "r_out_ohm": 40.0,
+        "rise_ps": 250.0,
+        "fall_ps": 250.0
+      },
+      "pos": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "T1",
+      "type": "tline",
+      "params": {
+        "diff": true,
+        "zdiff_ohm": 100.0,
+        "zcomm_ohm": 30.0,
+        "length_mm": 150.0,
+        "eps_eff": 3.6,
+        "loss_db_per_mm": 0.008,
+        "loss_at_ghz": 1.0
+      },
+      "pos": [
+        600.0,
+        0.0
+      ]
+    },
+    {
+      "id": "RX",
+      "type": "receiver",
+      "params": {
+        "diff": true,
+        "r_diff_ohm": 100.0,
+        "c_in_pf": 1.5,
+        "vth_diff_v": 0.1
+      },
+      "pos": [
+        1200.0,
+        0.0
+      ]
+    },
+    {
+      "id": "TX_P",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "length_mm": 8.0
+      },
+      "pos": [
+        200.0,
+        -80.0
+      ]
+    },
+    {
+      "id": "RX_P",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "length_mm": 8.0
+      },
+      "pos": [
+        1000.0,
+        -80.0
+      ]
+    },
+    {
+      "id": "TX_N",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "length_mm": 8.0
+      },
+      "pos": [
+        200.0,
+        80.0
+      ]
+    },
+    {
+      "id": "RX_N",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "length_mm": 8.0
+      },
+      "pos": [
+        1000.0,
+        80.0
+      ]
+    },
+    {
+      "id": "V1",
+      "type": "via",
+      "params": {
+        "diff": true
+      },
+      "pos": [
+        400.0,
+        0.0
+      ]
+    },
+    {
+      "id": "V2",
+      "type": "via",
+      "params": {
+        "diff": true
+      },
+      "pos": [
+        800.0,
+        0.0
+      ]
+    }
+  ],
+  "wires": [
+    [
+      "TX.out.p",
+      "TX_P.a"
+    ],
+    [
+      "RX_P.b",
+      "RX.in.p"
+    ],
+    [
+      "TX.out.n",
+      "TX_N.a"
+    ],
+    [
+      "RX_N.b",
+      "RX.in.n"
+    ],
+    [
+      "TX_P.b",
+      "V1.a.p"
+    ],
+    [
+      "V1.b.p",
+      "T1.a.p"
+    ],
+    [
+      "TX_N.b",
+      "V1.a.n"
+    ],
+    [
+      "V1.b.n",
+      "T1.a.n"
+    ],
+    [
+      "T1.b.p",
+      "V2.a.p"
+    ],
+    [
+      "V2.b.p",
+      "RX_P.a"
+    ],
+    [
+      "T1.b.n",
+      "V2.a.n"
+    ],
+    [
+      "V2.b.n",
+      "RX_N.a"
+    ]
+  ],
+  "sweeps": []
+}

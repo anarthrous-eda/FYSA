@@ -102,6 +102,8 @@ class RunResult:
     elapsed_s: float = 0.0
     #: the eye mask the receivers' eyes were last held to
     mask_choice: MaskChoice = field(default_factory=MaskChoice)
+    # An unswept original board is a fixed control for every edit at its corner.
+    original_board: bool = False
 
     def rows(self) -> list[dict]:
         """One row per case and receiver, for the results table and CSV."""
