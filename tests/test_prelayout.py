@@ -464,6 +464,31 @@ def test_unconnected_line_stays_near_ground(engine, line, load):
             assert abs(np.median(v[part])) < 0.1
 
 
+@pytest.mark.parametrize("engine", ["live", "accurate"])
+def test_far_end_crosstalk_has_enough_steps_on_its_edge(engine, monkeypatch):
+    """Far-end crosstalk is the edge's slope, so its peak suffers first from a
+    coarse time step: the default is within 1 % of one four times finer."""
+    from fysa.prelayout import stimulus
+    topo = Topology.from_dict({
+        "settings": {"stimulus": {"kind": "step", "window_ns": 6}},
+        "blocks": [
+            {"id": "U1", "type": "driver", "params": {"r_out_ohm": 50, "rise_ps": 100}},
+            {"id": "X", "type": "coupled", "params": {
+                "definition": "rlgc", "length_mm": 100, "l_matrix": "0.33 0.06; 0.06 0.33",
+                "c_matrix": "0.13 -0.01; -0.01 0.13"}},
+            *({"id": k, "type": "termination", "params": {"r_ohm": 50}}
+              for k in ("R1", "R2", "R3"))],
+        "wires": [["U1.out", "X.a1"], ["X.b1", "R1.a"], ["X.a2", "R2.a"], ["X.b2", "R3.a"]]})
+
+    def peak() -> float:
+        cr = simulate(topo, engine=engine).cases[0]
+        assert cr.error is None
+        return float(np.abs(cr.probes["R3.a"].v).max())
+    got = peak()
+    monkeypatch.setattr(stimulus, "CROSSTALK_PER_EDGE", 192)
+    assert got == pytest.approx(peak(), rel=0.01) and got > 0.05
+
+
 # --- command line -------------------------------------------------------------------------
 
 def test_cli_new_check_run(tmp_path, capsys):
