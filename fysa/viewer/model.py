@@ -94,6 +94,9 @@ class PinHit:
 
 
 def _pad_contains(p: RawPad, x: float, y: float) -> bool:
+    if p.custom_outlines:                # its size is only its anchor's
+        from fysa.viewer.features import pad_polygon
+        return bool(shapely.intersects_xy(pad_polygon(p), x, y))
     a = math.radians(-p.rotation_deg)
     dx, dy = x - p.center.x, y - p.center.y
     lx = dx * math.cos(a) - dy * math.sin(a)

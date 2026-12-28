@@ -34,8 +34,8 @@ pad takes the pad's width across the run, and the copper the run does not
 cover (past a run that ends at the pad's centre) is an open **pad stub** of
 that width there. Together they have the pad's area, so its capacitance is
 that of a line as wide as the pad; the fringing at the pad's two ends is not
-in it. A stretch coupled to another net keeps its own width, and the pad's
-extra area there goes into the stub. A pad with a cut-out in the plane next
+in it. A custom pad is taken as a rectangle of its outline's area. A stretch
+coupled to another net keeps its own width, and the pad's extra area there goes into the stub. A pad with a cut-out in the plane next
 to it (less than :data:`PAD_PLANE_MIN` covered, with the copper attached) is
 left at the trace's width, with a note. Through-hole and via pads, the part
 and its solder are not modelled.
@@ -329,6 +329,13 @@ def _pad_lookup(board) -> dict[tuple[str, str], object]:
 def _inside_pad(pad, x: float, y: float, margin: float) -> bool:
     if pad is None:
         return False
+    if pad.custom_outlines:
+        import shapely
+
+        from fysa.geometry.altium_geometry import _pad_polygon
+        shape = _pad_polygon(pad)
+        if shape is not None:
+            return shape.distance(shapely.Point(x, y)) <= margin
     dx, dy = x - pad.center.x, y - pad.center.y
     r = math.radians(-getattr(pad, "rotation_deg", 0.0))
     lx = dx * math.cos(r) - dy * math.sin(r)
@@ -465,6 +472,30 @@ def _pad_size(pad) -> tuple[float, float]:
     return w * k, h * k
 
 
+def _custom_as_rectangle(pad):
+    """A custom pad as the rectangle its outline fits in, shrunk to the
+    outline's area: the size it is stored with is only its anchor's. Any
+    other pad as it is."""
+    if not pad.custom_outlines:
+        return pad
+    from dataclasses import replace
+
+    from fysa.geometry.altium_geometry import _pad_polygon
+    from fysa.importers.altium.extract import Pt2D
+    shape = _pad_polygon(pad)
+    if shape is None:
+        return pad
+    box = shape.minimum_rotated_rectangle
+    if box.geom_type != "Polygon" or box.area <= 0:
+        return pad
+    a, b, c = box.exterior.coords[:3]
+    k = math.sqrt(shape.area / box.area)
+    return replace(pad, center=Pt2D(box.centroid.x, box.centroid.y),
+                   width_mm=math.dist(a, b) * k, height_mm=math.dist(b, c) * k,
+                   rotation_deg=math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])),
+                   shape=2, corner_radius_pct=0, custom_outlines=())
+
+
 def _inside_rect(r: _Run, pad, w: float, h: float
                  ) -> list[tuple[float, float, float, float]]:
     """The stretches of *r* inside *pad* taken as *w* x *h*: from, to, and
@@ -520,6 +551,7 @@ def _add_pads(board, g: NetGraph, by_net_layer, node_at) -> None:
     order = [c.layer_id for c in st.copper]
     unplaned = []
     for i, pad in enumerate(ex.pads):
+        pad = _custom_as_rectangle(pad)
         if pad.net_index < 0 or pad.is_through_hole or pad.hole_mm > 0 \
                 or min(pad.width_mm, pad.height_mm) <= 0:
             continue

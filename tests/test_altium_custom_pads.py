@@ -4,6 +4,8 @@
 The pad's shape must come from that region, not from the anchor's size."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from fysa.geometry.altium_geometry import MULTI_LAYER_PAD_LAYER_ID as MULTI_LAYER_ID
@@ -60,3 +62,117 @@ def test_custom_pad_outline_read_from_a_pcbdoc(tmp_path):
     g = _pad_polygon(pad, 1)
     assert g.area == pytest.approx(120 * 60 * 0.0254 ** 2, rel=1e-3)
     assert g.centroid.x == pytest.approx(1000 * 0.0254, abs=1e-3)
+
+
+def _led_board():
+    """The LED of FYTA's issue 1 (both pads custom, their anchors on one
+    line), with a trace running into each pad and stopping short of its
+    anchor, to U1 and U2."""
+    from .design_builder import DesignBuilder
+    from .test_coupling import four_layer_stackup
+
+    d = DesignBuilder(stackup=four_layer_stackup())
+    d.part("D1", "LED", {"1": "A", "2": "K"}, at=(0, 0))
+    d.part("U1", "IC", {"1": "A"}, at=(20, 0.8))
+    d.part("U2", "IC", {"1": "K"}, at=(20, -0.9))
+    a, k = _custom_pad("1", 0.0, 0.8, 1.6, 0.9), _custom_pad("2", 0.0, -0.9, 2.6, 1.8)
+    d.pads[:2] = [replace(p, net_index=q.net_index)
+                  for p, q in zip((a, k), d.pads[:2], strict=True)]
+    d.track("A", (0.5, 0.8), (20, 0.8), width=0.15)
+    d.track("K", (0.5, -0.9), (20, -0.9), width=0.15)
+    return d.board()
+
+
+def test_part_and_pads_are_drawn_at_the_custom_pads_size():
+    from fysa.viewer.board_scene import part_boxes
+    from fysa.viewer.features import TOP, build_features, pad_polygon
+
+    board = _led_board()
+    assert pad_polygon(board.extract.pads[0]).area == pytest.approx(1.6 * 0.9)
+    box = next(b for b in part_boxes(board) if b["designator"] == "D1")["bbox"]
+    assert box == pytest.approx((-1.3, -1.8, 1.3, 1.25))
+    drawn = build_features(board).meshes[("components", TOP, "")]
+    assert len(drawn.nets) == 3
+
+
+def test_a_click_anywhere_on_a_custom_pad_finds_its_pin():
+    from fysa.viewer.model import pin_at
+
+    hit = pin_at(_led_board(), 1, 1.0, -1.5)
+    assert hit is not None and (hit.designator, hit.pin) == ("D1", "2")
+    assert pin_at(_led_board(), 1, 1.0, 0.9) is None      # beside pad 1
+
+
+def test_the_interconnect_model_takes_a_custom_pads_own_size():
+    from fysa.sim.netgraph import build_graph
+
+    g = build_graph(_led_board(), ["A", "K"], pads=True)
+    # The trace ends inside the pad, clear of the anchor: still the pin.
+    assert not [n for n in g.notes if "D1" in n], g.notes
+    for name, area in (("D1.1", 1.6 * 0.9), ("D1.2", 2.6 * 1.8)):
+        got = sum(p.width_mm * p.length_mm for p in [*g.lines, *g.pad_stubs]
+                  if p.pad == name)
+        assert got == pytest.approx(area, rel=0.05), name
+
+
+# --- KiCad custom pads: an anchor with primitives drawn on it ----------------
+_KICAD_LED = """(kicad_pcb (version 20241229) (net 0 "") (net 1 "A") (net 2 "K")
+ (general (thickness 1.6))
+ (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+ (footprint "t:LED" (layer "F.Cu") (at 10 10 %(turn)s)
+  (property "Reference" "D1" (at 0 0) (layer "F.SilkS"))
+  (pad "1" %(kind)s custom (at 0 -0.8 %(turn)s) (size 0.1 0.1) %(layers)s
+   (options (clearance outline) (anchor rect))
+   (primitives (gr_poly (pts (xy -0.8 -0.45) (xy 0.8 -0.45) (xy 0.8 0.45) (xy -0.8 0.45))
+    (width %(width)s) (fill yes))) (net 1 "A"))
+  (pad "2" smd rect (at 0 0.9 %(turn)s) (size 2.6 1.8) (layers "F.Cu") (net 2 "K"))))"""
+
+
+def _kicad_led(tmp_path, *, turn=0, width=0, through=False):
+    from fysa.importers.kicad.extract import extract_kicad_project
+
+    path = tmp_path / "led.kicad_pcb"
+    path.write_text(_KICAD_LED % {
+        "turn": turn, "width": width, "kind": "thru_hole" if through else "smd",
+        "layers": '(drill 0.05) (layers "*.Cu")' if through else '(layers "F.Cu")'},
+        encoding="utf-8")
+    return extract_kicad_project(path)
+
+
+def test_kicad_custom_pad_is_its_anchor_and_primitives(tmp_path):
+    pad = _kicad_led(tmp_path).pads[0]
+    assert pad.width_mm == pytest.approx(0.1)             # the record keeps the anchor
+    g = _pad_polygon(pad, 1)
+    assert g.area == pytest.approx(1.6 * 0.9)
+    assert g.bounds == pytest.approx((9.2, -9.65, 10.8, -8.75))      # Y up
+
+
+def test_kicad_custom_pad_takes_its_primitives_line_width(tmp_path):
+    g = _pad_polygon(_kicad_led(tmp_path, width=0.2).pads[0], 1)
+    assert g.bounds == pytest.approx((9.1, -9.75, 10.9, -8.65))
+
+
+def test_kicad_custom_pad_turns_with_its_part(tmp_path):
+    g = _pad_polygon(_kicad_led(tmp_path, turn=90).pads[0], 1)
+    x0, y0, x1, y1 = g.bounds
+    assert (x1 - x0, y1 - y0) == pytest.approx((0.9, 1.6))
+
+
+def test_kicad_through_hole_custom_pad_has_its_outline_on_every_layer(tmp_path):
+    pad = _kicad_led(tmp_path, through=True).pads[0]
+    assert [lid for lid, _o, _h in pad.custom_outlines] == [1, 32]
+    assert _pad_polygon(pad, 32).area == pytest.approx(1.6 * 0.9)
+
+
+def test_kicad_custom_pad_outline_matches_the_copper_drawn_for_it(tmp_path):
+    # The pad and its primitives are one shape: together they are no larger.
+    import shapely
+    from fysa.geometry.altium_geometry import _track_polygon
+
+    proj = _kicad_led(tmp_path, turn=30, width=0.2)
+    copper = shapely.union_all(
+        [_track_polygon(t) for t in proj.tracks]
+        + [shapely.Polygon([(v.pos.x, v.pos.y) for v in r.outline])
+           for r in proj.shape_based_regions])
+    pad = _pad_polygon(proj.pads[0], 1)
+    assert shapely.symmetric_difference(pad, copper).area < 1e-9
