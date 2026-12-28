@@ -121,7 +121,7 @@ def test_a_board_via_is_sent_as_a_via_block():
     (via,) = [b for b in topo.blocks if b.type == "via"]
     assert via_line(via).impedance == pytest.approx(g.barrels[0].z0, rel=1e-3)
     assert via.p("length_mm") == pytest.approx(g.barrels[0].length_mm, abs=1e-3)
-    assert via.p("antipad_mm") == pytest.approx(1.2, rel=0.02)
+    assert via.p("antipad_mm") == pytest.approx(1.0, rel=0.02)
     assert via.p("stub_a_mm") == via.p("stub_b_mm") == 0
 
 

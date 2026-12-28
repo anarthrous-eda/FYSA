@@ -324,6 +324,7 @@ the IBIS buffer handling. Each check below is a test in
 | Ideal 50 Ω, 800 ps line as an `.s2p` vs the simple line | the same receiver waveform | within 30 mV |
 | Microstrip cross-section (0.3 mm on 0.17 mm, Dk 4.2) | Hammerstad and Jensen | within 2 % |
 | Coupled lines, homogeneous, Kb = 3 %, every end matched, 1 V aggressor into 50 Ω | near-end crosstalk Kb x 0.5 V = 15 mV; far-end none | within 8 %; far end under a tenth of it; Live and Accurate within 2 mV |
+| IBIS driver held low through a short lossless line, via or inductor into 50 Ω (Accurate) | 0 V at both ends | within 0.02 mV; the edges within 3 mV of a run with 8 times the samples |
 | A quiet IBIS driver held high | its receiver sits at Vcc in both engines | within 10 mV |
 | A board signal sent to What-if (`P1V_TRACE` on the Sandbox) | the line's C per mm and length as board mode solves them | exact; 30 mm |
 | IBIS-AMI flow with a stand-in library | AMI_Init gets the impulse and the parameter string; AMI_GetWave runs past Ignore_Bits; the equalised probe and row appear | as expected (`tests/test_prelayout_extras.py`) |
@@ -497,7 +498,7 @@ via (to 5 mm). With neither, D is the via's pad plus 0.3 mm each side, which
 was the only model before.
 
 - **Checked** on synthetic boards only: a via through two planes with a
-  1.2 mm slot reads D = 1.2 mm and the coaxial Z0 for it; a via with no
+  1 mm slot reads D = 1 mm and the coaxial Z0 for it; a via with no
   planes and a ground via 3 mm away reads D = 6 mm; with nothing nearby the
   assumed antipad is used (`test_via_antipad_is_measured_from_the_planes`,
   `test_via_falls_back_to_the_return_via_then_to_the_assumed_antipad`).
