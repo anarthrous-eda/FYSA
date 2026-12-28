@@ -252,9 +252,13 @@ def spawn_kwargs() -> dict:
 
 def run_openems(exe: Path, folder: Path, xml: str, *, threads: int = 0, end_db: float = 40.0,
                 progress: Callable[[float], None] | None = None,
-                cancel: threading.Event | None = None, timeout_s: float = 3600.0) -> RunStats:
+                cancel: threading.Event | None = None, timeout_s: float = 3600.0,
+                expected_s: float = 0.0, stepping: threading.Event | None = None) -> RunStats:
     """Run *xml* in *folder*. *progress* gets 0..1, from how far the energy
-    in the box has decayed towards *end_db*."""
+    in the box has decayed towards *end_db*, and from the time gone by when
+    *expected_s* is given: openEMS itself reports only every few seconds. The
+    two are not in order; the caller keeps the larger. *stepping* is set when
+    the set-up is over."""
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "ABORT").unlink(missing_ok=True)
     (folder / MODEL_FILE).write_text(xml, encoding="utf-8")
@@ -277,6 +281,13 @@ def run_openems(exe: Path, folder: Path, xml: str, *, threads: int = 0, end_db: 
         looked = time.monotonic()
         told = False
         while not done.wait(0.2):
+            if stepping is not None and not stepping.is_set() and any(folder.glob("u*")):
+                stepping.set()                       # the first record is there
+            if progress is not None and expected_s > 0:
+                # Slows down as it nears the end, so a run that takes longer
+                # than expected still moves and never reads as finished.
+                gone = time.monotonic() - t0
+                progress(0.95 * (1.0 - math.exp(-1.5 * gone / expected_s)))
             if not told and time.monotonic() - looked > 1.0:
                 looked = time.monotonic()
                 if ports_quiet(folder):
@@ -296,13 +307,14 @@ def run_openems(exe: Path, folder: Path, xml: str, *, threads: int = 0, end_db: 
     log: list[str] = []
     try:
         assert proc.stdout is not None
-        for line in proc.stdout:
-            log.append(line)
-            if (k := _STEP.search(line)):
-                st.steps, st.speed_mcells = int(k[1]), float(k[2])
-                st.final_db = float(k[3])
-                if progress is not None:
-                    progress(min(st.final_db / end_db, 0.99))
+        with proc.stdout:
+            for line in proc.stdout:
+                log.append(line)
+                if (k := _STEP.search(line)):
+                    st.steps, st.speed_mcells = int(k[1]), float(k[2])
+                    st.final_db = float(k[3])
+                    if progress is not None:
+                        progress(min(st.final_db / end_db, 0.99))
         code = proc.wait()
     finally:
         done.set()

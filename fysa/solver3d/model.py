@@ -16,7 +16,7 @@ from shapely.geometry.base import BaseGeometry
 
 #: Changes when the way a model is meshed, written or read back changes, so
 #: that a kept result of an older FYSA is not taken for a current one.
-MODEL_VERSION = 1
+MODEL_VERSION = 2
 
 
 @dataclass(frozen=True)

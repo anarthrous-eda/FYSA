@@ -43,9 +43,9 @@ page; the address, size and SHA-256 are fixed in `fysa/solver3d/install.py`
 and a file that differs is refused. The environment variable `FYSA_OPENEMS`
 names another program.
 
-**Not yet run on Windows.** Everything below was done with openEMS v0.37.0
-built for Linux. The Windows package's contents were checked, but its program
-was not run.
+The Windows package has been run through FYSA on one Windows PC: the download,
+the solves and the tests passed, and an earlier mesh's accuracy table came out
+the same as on Linux. The table's times are from openEMS v0.37.0 built for Linux.
 
 ## How far it can be trusted
 
@@ -58,10 +58,10 @@ including 12 mm of trace (4 cores):
 
 | Structure | Fast model S11 / S21 | 3D quick | 3D normal | 3D fine | Time, normal |
 |---|---|---|---|---|---|
-| Via, return vias beside it | 0.188 / 0.069 | 0.044 / 0.015 | 0.029 / 0.019 | 0.020 / 0.030 | 6 s |
-| Via without return vias | 0.304 / 0.136 | 0.039 / 0.019 | 0.026 / 0.009 | 0.014 / 0.022 | 6 s |
-| Via with a stub | 0.242 / 0.133 | 0.053 / 0.059 | 0.028 / 0.032 | 0.019 / 0.021 | 6 s |
-| 1 mm x 8 mm slot | 0.242 / 0.337 | 0.019 / 0.024 | 0.021 / 0.025 | 0.021 / 0.025 | 6 s |
+| Via, return vias beside it | 0.188 / 0.069 | 0.040 / 0.007 | 0.033 / 0.017 | 0.022 / 0.022 | 5 s |
+| Via without return vias | 0.304 / 0.136 | 0.031 / 0.009 | 0.029 / 0.011 | 0.018 / 0.016 | 6 s |
+| Via with a stub | 0.242 / 0.133 | 0.044 / 0.050 | 0.033 / 0.037 | 0.015 / 0.018 | 5 s |
+| 1 mm x 8 mm slot | 0.242 / 0.337 | 0.022 / 0.027 | 0.020 / 0.026 | 0.022 / 0.027 | 4 s |
 
 The reference runs use the **same solver** with an independently written
 geometry and mesh. The table therefore checks FYSA's cutting-out, meshing and
@@ -83,12 +83,21 @@ the grid points inside it and comes out too thin.
 
 ### Time
 
-On a dense 14-layer board, 4 cores, to 30 GHz with losses:
+On a dense 14-layer board, to 30 GHz with losses, a pair's two vias (4 ports)
+at Normal take about 1 min 55 s on 4 cores under Linux. Before the mesh far
+from the via was made leaner (14 % less work, result changed by at most 0.01),
+these were the times:
 
 | | Quick | Normal |
 |---|---|---|
-| One via (2 ports) | 22 s | 45 s |
-| A pair's two vias (4 ports) | 73 s | 149 s |
+| One via (2 ports), Linux, 4 cores | 22 s | 45 s |
+| One via (2 ports), Windows, 20 cores | 25 to 30 s | 45 s |
+| A pair's two vias (4 ports), Linux, 4 cores | 73 s | 149 s |
+| A pair's two vias (4 ports), Windows, 20 cores | 66 s | 132 s |
+
+More cores gain little: on the Windows PC one via took 35 s with 4 threads,
+27 s with 8 and 25 s with 20. Setting up inside openEMS, before the fields are
+stepped, took 6.6 s of 25.9 s there.
 
 One run is needed per port. Structures with more ports or larger boxes take
 longer. The time shown in the window uses the speed of the last solve on the

@@ -85,15 +85,19 @@ def solve(m: Model3D, exe: Path, *, mesh: MeshSettings | None = None,
     at_once, threads = plan_runs(n, cpus or cpu_count())
     done = [0.0] * n
     lock = threading.Lock()
+    stepping = threading.Event()
 
     def tell(k: int, x: float) -> None:
         with lock:
-            done[k] = x
+            done[k] = max(done[k], x)          # never backwards
             total = sum(done) / n
         if progress is not None:
-            progress(total, f"{g.cells / 1e6:.2f} million cells, {n} runs")
+            # openEMS says nothing while it sets up (seconds on a dense board).
+            what = "" if stepping.is_set() else "Setting up: "
+            progress(total, f"{what}{g.cells / 1e6:.2f} million cells, {n} runs")
 
     stop = cancel or threading.Event()
+    expected = 2.0 + _work(m, mesh) / (SPEED_MCELLS * 1e6)
     root = Path(keep) if keep else Path(tempfile.mkdtemp(prefix="fysa3d_"))
     try:
         folders = [root / f"run{k}" for k in range(n)]
@@ -101,7 +105,8 @@ def solve(m: Model3D, exe: Path, *, mesh: MeshSettings | None = None,
         def one(k: int) -> RunStats:
             return run_openems(exe, folders[k], model_xml(m, g, k, end_db=end_db),
                                threads=threads, end_db=end_db, cancel=stop,
-                               progress=lambda x: tell(k, x))
+                               progress=lambda x: tell(k, x), expected_s=expected,
+                               stepping=stepping)
         with ThreadPoolExecutor(at_once) as pool:
             stats = list(pool.map(one, range(n)))
         f = np.linspace(m.f_max_hz / F_POINTS, m.f_max_hz, F_POINTS)

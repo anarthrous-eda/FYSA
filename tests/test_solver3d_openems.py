@@ -27,7 +27,7 @@ def test_the_program_says_its_version():
 
 
 @pytest.mark.parametrize(("name", "s11", "s21"), [
-    ("via_through", 0.03, 0.05), ("via_stub", 0.08, 0.09), ("slot", 0.03, 0.04)])
+    ("via_through", 0.04, 0.05), ("via_stub", 0.08, 0.09), ("slot", 0.03, 0.04)])
 def test_board_to_result_to_circuit_matches_the_fine_runs(name, s11, s21, tmp_path):
     """RMS error of the whole link (12 mm of trace) to 20 GHz."""
     b = board(name, tmp_path)
@@ -42,6 +42,30 @@ def test_board_to_result_to_circuit_matches_the_fine_runs(name, s11, s21, tmp_pa
                        z_ref=trace_impedance(b.stackup, 1, 0.4).z0)
     assert np.sqrt(np.mean(np.abs(n.s[k, 0, 0] - o11[k]) ** 2)) < s11
     assert np.sqrt(np.mean(np.abs(n.s[k, 1, 0] - o21[k]) ** 2)) < s21
+
+
+def test_progress_keeps_moving_and_the_program_output_is_closed(tmp_path):
+    """openEMS reports every few seconds; the bar must move between."""
+    import gc
+    import time
+    import warnings
+    b = board("via_through", tmp_path)
+    m = model_for(b, find_targets(b, ["SIG"], PLAIN)[0], PLAIN)
+    seen: list[tuple[float, float]] = []
+    said: list[str] = []
+
+    def tell(x: float, text: str) -> None:
+        seen.append((time.monotonic(), x))
+        said.append(text)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ResourceWarning)
+        solve_at(m, EXE, "quick", progress=tell)
+        gc.collect()
+    x = [v for _t, v in seen]
+    assert x == sorted(x) and x[-1] == 1.0
+    moved = [t for (t, v), (_t, w) in zip(seen[1:], seen, strict=False) if v > w]
+    assert max(np.diff(moved)) < 1.5
+    assert said[0].startswith("Setting up") and not said[-1].startswith("Setting up")
 
 
 def test_a_solve_can_be_stopped(tmp_path):

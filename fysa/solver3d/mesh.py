@@ -30,7 +30,7 @@ import numpy as np
 from fysa.solver3d.model import LinePort, Model3D
 
 C0 = 299_792_458.0
-GROWTH = 0.3
+GROWTH = 0.4
 MERGE = 0.6
 #: An interval this much longer than a whole number of cells is not given one
 #: more: its cells are stretched a little instead of all being made short.
@@ -51,7 +51,7 @@ class MeshSettings:
     """``cells`` across the thinnest dielectric a signal trace sits on."""
     cells: float = 3.5
     #: Cells per wavelength (in the densest dielectric, at f_max) far away.
-    per_wavelength: float = 15.0
+    per_wavelength: float = 12.0
     max_cells: int = 12_000_000
 
 
