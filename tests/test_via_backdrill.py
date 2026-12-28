@@ -250,7 +250,7 @@ def test_pads_on_a_stub_lower_its_resonance_and_drilled_pads_are_gone():
     board = via_board(GAPS, planes, exit_layer=3)
     # Only the end pad on the stub (unused inner pads off): one section
     # with the bottom pad's capacitance on its open end.
-    g = build_graph(board, ["SIG"], via_options=ViaOptions(pads=True, unused_pads=False))
+    g = build_graph(board, ["SIG"], via_options=ViaOptions(fields=False, pads=True, unused_pads=False))
     v = g.vias[0]
     pads = dict(v["pads"])
     assert sorted(pads) == [1, 3, 32]
@@ -262,7 +262,7 @@ def test_pads_on_a_stub_lower_its_resonance_and_drilled_pads_are_gone():
     assert v["stub_res_hz"] < quarter_wave_hz(3 * PITCH)
     # Drilled through layer 5: the pads on 5 and 32 are gone with the barrel.
     cut = build_graph(via_board(GAPS, planes, exit_layer=3, backdrill_bottom_layer=5),
-                      ["SIG"], via_options=ViaOptions(pads=True))
+                      ["SIG"], via_options=ViaOptions(fields=False, pads=True))
     assert [p.layer_id for p in cut.pad_caps] == [1, 2, 3, 4]
     assert cut.vias[0]["stub_mm"] == pytest.approx(2 * PITCH)
 

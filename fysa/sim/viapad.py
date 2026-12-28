@@ -1,6 +1,7 @@
 """The capacitance a via's pad adds to its barrel.
 
-FYSA's via is a coaxial line for its barrel (:mod:`fysa.sim.netgraph`). A
+For FYSA's coaxial via (:mod:`fysa.sim.netgraph`), which is what it uses with
+*Vias from their fields* off; :mod:`fysa.sim.viafields` has the pads in it. A
 pad is a disc on the barrel, wider than the drilled hole, that faces the
 reference planes above and below it and the edge of any plane on its own
 layer. Its capacitance to them is a lumped load on the barrel at that

@@ -101,6 +101,7 @@ class _Builder:
         self.selected: frozenset[SegmentKey] = frozenset()
         self.split_all = False
         self.pads = False
+        self.by_fields = 0                     # vias sent from their field solution
         self._ids: set[str] = set()
         self._next_suffix: dict[str, int] = {}
 
@@ -268,16 +269,19 @@ class _Builder:
 
         def plain(q: BarrelPiece, node: str) -> bool:
             """The stub *q* hanging from *node* ends open, with nothing on it."""
-            return touches[q.b if q.a == node else q.a] == 1
+            return not q.parts and touches[q.b if q.a == node else q.a] == 1
 
         for p in barrels:
             if p.stub:
                 continue
             params = {"length_mm": p.length_mm, "er": p.dk,
                       "drill_mm": p.drill_mm, "antipad_mm": p.antipad_mm}
-            if p.antipad_mm <= p.drill_mm or p.drill_mm <= 0:
+            if p.parts or p.antipad_mm <= p.drill_mm or p.drill_mm <= 0:
                 params = {"definition": "impedance", "z0_ohm": p.z0,
-                          "length_mm": params["length_mm"], "er": params["er"]}
+                          "length_mm": params["length_mm"], "er": max(params["er"], 1.0)}
+            if p.parts:
+                self.by_fields += 1                # its size stays, for the other definition
+                params |= {"drill_mm": p.drill_mm, "antipad_mm": p.antipad_mm}
             for end, node in (("a", p.a), ("b", p.b)):
                 stub = next((q for q in stubs if q.via == p.via and node in (q.a, q.b)
                              and plain(q, node)), None)
@@ -895,6 +899,10 @@ def _build_pieces(bld: _Builder, g) -> None:
 def _finish(bld: _Builder, g) -> Topology:
     bld.wire_nodes()
     bld.notes += list(g.notes)
+    if bld.by_fields:
+        bld.notes.append("Vias are sent as the line with the inductance (at 1 GHz) and "
+                         "capacitance of their field solution: its Dk gives that line's delay, and "
+                         "is not the board's.")
     if bld.notes:
         bld.topo.notes += "\n" + "\n".join(bld.notes)
     auto_layout(bld.topo)

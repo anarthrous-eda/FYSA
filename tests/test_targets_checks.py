@@ -19,6 +19,7 @@ from fysa.sim.netgraph import (
     ANTIPAD_ASSUMED,
     ANTIPAD_MEASURED,
     ANTIPAD_RETURN_VIA,
+    ViaOptions,
     build_graph,
 )
 from fysa.sim.settings import SimSettings
@@ -430,7 +431,7 @@ def via_board(pours: bool, return_via: float | None):
 
 def test_via_antipad_is_measured_from_the_planes():
     board = via_board(pours=True, return_via=None)
-    v = build_graph(board, ["SIG"]).vias[0]
+    v = build_graph(board, ["SIG"], via_options=ViaOptions(fields=False)).vias[0]
     assert v["antipad_source"] == ANTIPAD_MEASURED
     assert v["antipad_mm"] == pytest.approx(1.0, rel=0.02)
     assert v["z0"] == pytest.approx(60 / np.sqrt(v["dk"]) * np.log(1.0 / 0.3), rel=0.02)

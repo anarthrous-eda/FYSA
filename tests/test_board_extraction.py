@@ -92,9 +92,15 @@ def test_spi_cs_preserves_measured_antipads_in_saved_schematic():
     vias = [b for b in topo.blocks if "via" in b.origin]
     assert len(vias) == 2
     for b in vias:
-        assert b.type == "via" and b.p("definition") == "geometry"
+        assert b.type == "via" and b.p("definition") == "impedance"
         assert b.origin["geometry"]["antipad_source"] == "measured"
         assert b.p("antipad_mm") == pytest.approx(1.094, abs=0.001)
+        # No ground via within 13 mm of either: far more inductance than the
+        # coaxial line's 37 ohm has.
+        assert via_line(b).impedance == pytest.approx(68.0, abs=2.0)
+    old = topology_from_net(board, ProjectFile(sim_settings={"via_fields": False}), "SPI_CS")
+    for b in (b for b in old.blocks if "via" in b.origin):
+        assert b.p("definition") == "geometry"
         assert via_line(b).impedance == pytest.approx(37.147, abs=0.01)
 
 

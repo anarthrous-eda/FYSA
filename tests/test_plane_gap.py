@@ -399,5 +399,5 @@ def test_every_what_if_extraction_keeps_slots_and_via_pads(scope):
     assert kinds.count("inductor") == 1 and kinds.count("tline") == 2
     assert "inductor" not in send(slot, SimSettings(plane_gaps=False))
     via = via_board([0.2, 1.0, 0.2], {2: 1.0, 3: 1.0})
-    assert send(via, SimSettings(via_pads=True)).count("capacitor") == 4
+    assert send(via, SimSettings(via_fields=False, via_pads=True)).count("capacitor") == 4
     assert "capacitor" not in send(via, SimSettings())

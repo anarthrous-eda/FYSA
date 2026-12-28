@@ -149,7 +149,7 @@ def _whole_via_pf(pads: list[float]) -> float:
 @pytest.fixture(scope="module")
 def reference_via():
     """The reference via through FYSA, pads on: ``{layer: pF}`` and the via."""
-    g = build_graph(via_board(GAPS, PLANES), ["SIG"], via_options=ViaOptions(pads=True))
+    g = build_graph(via_board(GAPS, PLANES), ["SIG"], via_options=ViaOptions(fields=False, pads=True))
     return dict(g.vias[0]["pads"]), g.vias[0]
 
 
@@ -223,7 +223,7 @@ def test_johnson_graham_constant_is_the_coaxial_one():
 
 def test_pads_are_off_by_default_and_the_barrel_is_unchanged(reference_via):
     assert SimSettings().via_pads is False and ViaOptions().pads is False
-    off = build_graph(via_board(GAPS, PLANES), ["SIG"])
+    off = build_graph(via_board(GAPS, PLANES), ["SIG"], via_options=ViaOptions(fields=False))
     assert off.pad_caps == [] and off.vias[0]["pad_c_pf"] == 0
     assert off.vias[0]["z0_pads"] == pytest.approx(off.vias[0]["z0"])
     assert all(p.pad_c_pf == 0 and p.z_apparent == p.z0 for p in off.barrels)
@@ -234,7 +234,7 @@ def test_pads_are_off_by_default_and_the_barrel_is_unchanged(reference_via):
 
 def test_pads_sit_on_their_layers_of_the_barrel(reference_via):
     pads, v = reference_via
-    g = build_graph(via_board(GAPS, PLANES), ["SIG"], via_options=ViaOptions(pads=True))
+    g = build_graph(via_board(GAPS, PLANES), ["SIG"], via_options=ViaOptions(fields=False, pads=True))
     assert [p.layer_id for p in g.pad_caps] == [1, 2, 3, 32]
     assert all(g.node_xy[p.node][2] == p.layer_id for p in g.pad_caps)
     # The barrel is split at each pad, and every pad's capacitance is counted
@@ -253,20 +253,20 @@ def test_pads_sit_on_their_layers_of_the_barrel(reference_via):
 
 def test_unused_pads_can_be_left_out_and_cleared_layers_have_none():
     kept = build_graph(via_board(GAPS, PLANES), ["SIG"],
-                       via_options=ViaOptions(pads=True, unused_pads=False))
+                       via_options=ViaOptions(fields=False, pads=True, unused_pads=False))
     assert [p.layer_id for p in kept.pad_caps] == [1, 32]
     # A via whose importer says layer 2 has no pad (KiCad's remove unused
     # layers, an Allegro plane it does not join).
     cleared = build_graph(via_board(GAPS, PLANES, unconnected_layer_ids=(2,)), ["SIG"],
-                          via_options=ViaOptions(pads=True))
+                          via_options=ViaOptions(fields=False, pads=True))
     assert [p.layer_id for p in cleared.pad_caps] == [1, 3, 32]
 
 
 def test_no_copper_or_no_planes_means_no_pad_capacitance():
     bare = build_graph(via_board(GAPS, PLANES, copper=False), ["SIG"],
-                       via_options=ViaOptions(pads=True))
+                       via_options=ViaOptions(fields=False, pads=True))
     assert bare.pad_caps == []
-    none = build_graph(via_board(GAPS, {}), ["SIG"], via_options=ViaOptions(pads=True))
+    none = build_graph(via_board(GAPS, {}), ["SIG"], via_options=ViaOptions(fields=False, pads=True))
     assert none.pad_caps == []
 
 
@@ -286,8 +286,8 @@ def test_pads_add_their_capacitance_to_the_circuit(reference_via):
     # 0.140 pF * 25 ohm = 3.5 ps here, in the S-parameters FYSA exports.
     _pads, v = reference_via
     board = via_board(GAPS, PLANES)
-    off = _delay_ps(board, SimSettings(losses=False))
-    on = _delay_ps(board, SimSettings(losses=False, via_pads=True))
+    off = _delay_ps(board, SimSettings(losses=False, via_fields=False))
+    on = _delay_ps(board, SimSettings(losses=False, via_fields=False, via_pads=True))
     assert (on - off) == pytest.approx(v["pad_c_pf"] * 25.0, rel=0.01)
     assert (on - off)[0] == pytest.approx(3.5, abs=0.05)
 
@@ -299,7 +299,7 @@ def test_pads_lower_the_vias_impedance_and_add_delay_in_the_path_profile(referen
 
     def via_section(on: bool):
         proj = ProjectFile()
-        proj.sim_settings = {"via_pads": on}
+        proj.sim_settings = {"via_fields": False, "via_pads": on}
         prof = net_path_profile(board, proj, ["SIG"], with_tdr=False)
         assert prof is not None
         secs = [s for s in prof.sections if s.kind == "via"]
@@ -326,9 +326,10 @@ def test_pads_are_capacitors_in_the_what_if_topology(reference_via):
     proj = ProjectFile()
     proj.set_pin_role("U1", "1", "driver")
     proj.set_pin_role("U2", "1", "receiver")
+    proj.sim_settings = {"via_fields": False}
     off, _ = net_topology(board, proj, "SIG")
     assert not [b for b in off.blocks if b.id.startswith("C_VIA_PAD")]
-    proj.sim_settings = {"via_pads": True}
+    proj.sim_settings = {"via_fields": False, "via_pads": True}
     on, _ = net_topology(board, proj, "SIG")
     caps = [b for b in on.blocks if b.id.startswith("C_VIA_PAD")]
     assert sorted(float(b.p("c_pf")) for b in caps) == pytest.approx(
@@ -345,11 +346,12 @@ def test_a_stub_with_a_pad_on_it_stays_a_line_in_the_what_if_topology():
     proj = ProjectFile()
     proj.set_pin_role("U1", "1", "driver")
     proj.set_pin_role("U2", "1", "receiver")
+    proj.sim_settings = {"via_fields": False}
     off, _ = net_topology(board, proj, "SIG")
     assert not [b for b in off.blocks if b.id.startswith("VIA_STUB")]
     assert sum(float(b.p("stub_a_mm")) + float(b.p("stub_b_mm"))
                for b in off.blocks if b.type == "via") > 0
-    proj.sim_settings = {"via_pads": True}
+    proj.sim_settings = {"via_fields": False, "via_pads": True}
     on, _ = net_topology(board, proj, "SIG")
     stubs = [b for b in on.blocks if b.id.startswith("VIA_STUB")]
     assert len(stubs) == 1
@@ -364,8 +366,8 @@ def test_a_stub_with_a_pad_on_it_stays_a_line_in_the_what_if_topology():
 
 def test_like_pads_share_one_solve():
     viapad._solve.cache_clear()
-    build_graph(via_board(GAPS, PLANES), ["SIG"], via_options=ViaOptions(pads=True))
+    build_graph(via_board(GAPS, PLANES), ["SIG"], via_options=ViaOptions(fields=False, pads=True))
     first = viapad._solve.cache_info()
-    build_graph(via_board(GAPS, PLANES), ["SIG"], via_options=ViaOptions(pads=True))
+    build_graph(via_board(GAPS, PLANES), ["SIG"], via_options=ViaOptions(fields=False, pads=True))
     again = viapad._solve.cache_info()
     assert again.misses == first.misses and again.hits > first.hits

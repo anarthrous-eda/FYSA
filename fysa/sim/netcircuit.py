@@ -41,6 +41,7 @@ from fysa.sim.circuit import GROUND, Circuit, coupled_lc, coupled_lc_n
 from fysa.sim.dispersion import DISPERSION_NOTE, Microstrip, add_dispersion
 from fysa.sim.models import DRIVER, PASSIVE, ModelSet, PinModel, part_kind
 from fysa.sim.netgraph import CoupledPiece, NetGraph, ViaOptions, build_graph
+from fysa.sim.viafields import add_barrels
 from fysa.sim.settings import SimSettings
 from fysa.solver2d.board_xsec import Sides, layer_df, pair_loss, trace_impedance
 from fysa.xnets import part_value, two_terminal_elements
@@ -314,11 +315,7 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
         rf, gf = bundle_fns(st, p, C, imp, s) if use_loss else (None, None)
         c.add_mtl(list(p.near), list(p.far), L, C, p.length_mm * 1e-3, r_per_m=rf,
                   g_per_m=gf, label=f"bundle {'/'.join(p.nets)}")
-    for p in g.barrels:
-        if p.via in in_3d:
-            continue
-        c.add_tline(p.a, p.b, p.z0, p.length_mm * 1e-3 * math.sqrt(p.dk) / C0,
-                    label=f"{p.net} via")
+    add_barrels(c, [p for p in g.barrels if p.via not in in_3d])
     for pc in g.pad_caps:                      # each via pad, at its layer of the barrel
         if pc.via in in_3d:
             continue

@@ -192,13 +192,18 @@ class SimSettings:
                     "The trace inside a surface pad takes the pad's width, and pad copper "
                     "past the trace's end hangs there as a short open line: a pad is a brief "
                     "dip in impedance. Off: a pad is only the point where a part connects.")
+    via_fields: bool = _f(True, "Vias from their fields", "", CHAN,
+                          "With the copper loaded, a via's inductance follows its return "
+                          "current through the vias that join the planes it passes, and its "
+                          "capacitance is a field solution of its barrel, its pads and the "
+                          "holes in the planes. Off: a coaxial line as wide as the antipad.")
     via_pads: bool = _f(False, "Via pad capacitance", "", CHAN,
-                        "Adds the capacitance of each via pad to the reference planes "
+                        "Only with Vias from their fields off. Adds the capacitance of each via pad to the reference planes "
                         "round it (a field solve of the pad, its barrel and the planes' "
                         "holes as measured from the copper) as a load on the barrel at "
                         "that layer. Off by default: see docs/validation.md, Via pads.")
     via_unused_pads: bool = _f(True, "Unused via pads are present", "", CHAN,
-                               "With via pad capacitance on: count the pads on layers "
+                               "With either of the two settings above on: count the pads on layers "
                                "where the net has no track (non-functional pads) as the "
                                "design file has them. Off: only the pads the net uses and "
                                "the via's two end pads, for a fabricator who removes the "

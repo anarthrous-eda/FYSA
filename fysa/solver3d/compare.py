@@ -5,7 +5,6 @@ Both are S-parameters at the same ports, at 50 ohm, right at the structure
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -13,8 +12,8 @@ import numpy as np
 
 from fysa.sim import waveform as wf
 from fysa.sim.circuit import GROUND, Circuit
-from fysa.sim.netcircuit import C0
 from fysa.sim.settings import SimSettings
+from fysa.sim.viafields import add_barrels
 from fysa.solver3d.block import dc_s, s_function
 from fysa.solver3d.extract import graph_for
 from fysa.solver3d.solve import Result3D
@@ -55,9 +54,7 @@ def fast_s(board, t: Target, r: Result3D, freqs: np.ndarray, settings=None) -> n
     else:
         vias = {i: v for i, v in enumerate(g.vias) for net, x, y in t.places
                 if v["net"] == net and same_place(v["x"], v["y"], x, y)}
-        for b in g.barrels:
-            if b.via in vias:
-                c.add_tline(b.a, b.b, b.z0, b.length_mm * 1e-3 * math.sqrt(b.dk) / C0)
+        add_barrels(c, [b for b in g.barrels if b.via in vias])
         for pc in g.pad_caps:
             if pc.via in vias:
                 c.add_c(pc.node, GROUND, pc.c_pf * 1e-12)

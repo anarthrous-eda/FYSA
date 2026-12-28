@@ -40,7 +40,7 @@ from fysa.importers.altium.extract import (  # noqa: E402
     RawStackupLayer,
 )
 from fysa.sim.channel import export_sparams  # noqa: E402
-from fysa.sim.netgraph import build_graph  # noqa: E402
+from fysa.sim.netgraph import ViaOptions, build_graph  # noqa: E402
 from fysa.sim.settings import SimSettings  # noqa: E402
 from fysa.sim.touchstone import read_touchstone  # noqa: E402
 from fysa.solver2d.board_xsec import trace_impedance  # noqa: E402
@@ -95,6 +95,8 @@ def fysa_board(s: geo.Structure):
     via = s.kind in ("via_through", "via_stub")
     if via:
         d.via("SIG", 0.0, 0.0, start=L1, end=L4, diameter=geo.PAD_MM, hole=geo.DRILL_MM)
+        if not s.end_pad:
+            d.vias[-1] = replace(d.vias[-1], unconnected_layer_ids=(L4,))
         if s.ground_vias:
             for y in (-geo.GROUND_VIA_Y_MM, geo.GROUND_VIA_Y_MM):
                 d.via("GND", 0.0, y, start=L1, end=L4, diameter=geo.PAD_MM, hole=geo.DRILL_MM)
@@ -126,20 +128,21 @@ def fysa_sparams(s: geo.Structure, f: np.ndarray):
     """``(S11, S21, via record or None)`` of structure *s* from FYSA's
     models, losses off, normalised to FYSA's own impedance of the trace.
 
-    Three settings are off so that this stays the comparison the document
+    Four settings are off so that this stays the comparison the document
     describes. *Model surface pads*: J1 and J2 only mark the reference
     planes, and the openEMS structures have no pad there. *Model plane
     gaps*: the document's slot and split rows are FYSA's line over a solid
     plane; the gap model against the same openEMS runs is
     ``scripts/validate_plane_gap.py``. *Microstrip dispersion*: the figures
     are what the via or opening adds to the trace, normalised to the trace's
-    low-frequency impedance."""
+    low-frequency impedance. *Unused via pads are present*: the 3D vias have
+    pads on the outer layers only."""
     board = fysa_board(s)
     z_line = trace_impedance(board.stackup, L1, geo.TRACE_W_MM).z0
     net = export_sparams(board, ["SIG"], [("J1", "1"), ("J2", "1")], None, freqs=f,
                          z_ref=z_line, settings=SimSettings(losses=False, pads=False, plane_gaps=False,
-                                              dispersion=False))
-    vias = build_graph(board, ["SIG"]).vias
+                                              dispersion=False, via_unused_pads=False))
+    vias = build_graph(board, ["SIG"], via_options=ViaOptions(unused_pads=False)).vias
     return net.s[:, 0, 0], net.s[:, 1, 0], (vias[0] if vias else None)
 
 

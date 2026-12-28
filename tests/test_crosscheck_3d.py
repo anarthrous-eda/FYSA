@@ -69,47 +69,42 @@ def test_openems_results_are_settled_across_three_meshes():
 
 
 def test_via_delay_and_insertion_loss_to_20_ghz():
-    """Through via with two ground vias: FYSA's delay is 3 to 6 % short
-    (the spread is openEMS's own, between meshes) and its |S21| within
-    0.6 dB of openEMS to 20 GHz, always on the high side (FYSA has no power
-    going into the plane pair)."""
+    """Through via with two ground vias: FYSA's delay is about 5 % short and
+    its |S21| within 0.35 dB of openEMS to 20 GHz."""
     r = result("via_through")
-    assert r["fysa_excess_delay_ps"] / r["openems_excess_delay_ps"] == pytest.approx(0.955, abs=0.03)
-    assert r["max_s21_db_diff_to_20ghz"] < 0.6
-    assert all(row["fysa_s21_db"] > row["openems_s21_db"] for row in r["rows"])
+    assert r["fysa_excess_delay_ps"] / r["openems_excess_delay_ps"] == pytest.approx(0.945, abs=0.03)
+    assert r["max_s21_db_diff_to_20ghz"] < 0.35
 
 
-def test_via_impedance_gap_is_as_documented():
-    """The coaxial barrel reads about 28 % below the effective impedance of
-    the 3D via, and 44 % below with no ground via: FYSA shows a capacitive
-    via where the 3D one is inductive."""
+def test_via_impedance_is_as_documented():
+    """The via's effective impedance is 6 % under the 3D run's, and 4 % under
+    with no ground via; both are inductive, as in 3D."""
     r = result("via_through")
     assert r["fysa_z_eff"] == pytest.approx(r["via"]["z0"], rel=0.02)   # the figure means Z0
-    assert r["fysa_z_eff"] / r["openems_z_eff"] == pytest.approx(0.72, abs=0.03)
-    assert r["fysa_series_l_nh"] < 0 < r["openems_series_l_nh"]
+    assert r["fysa_z_eff"] / r["openems_z_eff"] == pytest.approx(0.94, abs=0.02)
+    assert 0 < r["fysa_series_l_nh"] < r["openems_series_l_nh"]
     alone = result("via_through_noreturn")
-    assert alone["fysa_z_eff"] / alone["openems_z_eff"] == pytest.approx(0.56, abs=0.03)
+    assert alone["fysa_z_eff"] / alone["openems_z_eff"] == pytest.approx(0.957, abs=0.02)
 
 
-def test_power_into_the_plane_pair_is_not_in_fysa():
+def test_power_into_the_plane_pair_is_in_fysa():
     r = at(result("via_through")["rows"], 20.0)
     assert 0.10 < r["openems_power_lost"] < 0.18
-    alone = at(result("via_through_noreturn")["rows"], 10.0)
-    assert 0.20 < alone["openems_power_lost"] < 0.30
-    assert alone["fysa_s21_db"] - alone["openems_s21_db"] > 1.0
+    for f_ghz in (1.0, 5.0, 10.0):
+        alone = at(result("via_through_noreturn")["rows"], f_ghz)
+        assert alone["fysa_s21_db"] == pytest.approx(alone["openems_s21_db"], abs=0.25)
+    alone = at(result("via_through_noreturn")["rows"], 20.0)
+    assert 0.6 < alone["openems_s21_db"] - alone["fysa_s21_db"] < 1.1
 
 
-def test_stub_null_gap_is_as_documented():
-    """FYSA puts the 1.4 mm stub's null at c / (4 L sqrt(Dk)) = 26 GHz; the
-    3D result is 20.2 to 20.8 GHz. Without the pad at the stub's end it is
-    22.7 GHz (same mesh as the 20.2), so the pad is under half of the gap."""
+def test_stub_null_is_as_documented():
+    """FYSA puts the 1.4 mm stub's null at 19.1 GHz, the 3D result at 20.8;
+    with no pad at the stub's end at 20.9 against 22.7."""
     r = result("via_stub")
-    assert r["fysa_null"][0] / 1e9 == pytest.approx(26.0, abs=0.2)
-    assert r["fysa_null"][0] / r["openems_null"][0] == pytest.approx(1.27, abs=0.04)
-    assert r["fysa_shunt_c_ff"] / r["openems_shunt_c_ff"] == pytest.approx(1.76, abs=0.1)
+    assert r["fysa_null"][0] / r["openems_null"][0] == pytest.approx(0.917, abs=0.02)
+    assert r["fysa_shunt_c_ff"] / r["openems_shunt_c_ff"] == pytest.approx(1.61, abs=0.1)
     bare = result("via_stub_nopad", "medium")
-    padded = result("via_stub", "medium")
-    assert padded["openems_null"][0] < bare["openems_null"][0] < r["fysa_null"][0]
+    assert bare["fysa_null"][0] / bare["openems_null"][0] == pytest.approx(0.92, abs=0.02)
     assert bare["openems_null"][0] / 1e9 == pytest.approx(22.7, abs=0.3)
 
 

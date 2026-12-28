@@ -68,7 +68,7 @@ from fysa.sim import eye_mask
 from fysa.sim import waveform as wf
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet
 from fysa.sim.netcircuit import active_pins, build_net_circuit
-from fysa.sim.netgraph import NetGraph, build_graph
+from fysa.sim.netgraph import NetGraph, ViaOptions, build_graph
 from fysa.sim.settings import SimSettings
 from fysa.sim.si import path_delays
 
@@ -544,7 +544,8 @@ def net_flights(board, x, role: str, controller: str, memories: Sequence[str],
                 ) -> tuple[list[PinFlight], NetTopology | None]:
     """The flight of extended net *x* from *controller* to each of
     *memories* it reaches, and how it is routed when it reaches several."""
-    g = build_graph(board, x.nets, measure_vias=s.via_measured, pads=s.pads, sides=s.side_copper)
+    g = build_graph(board, x.nets, via_options=ViaOptions.from_settings(s), pads=s.pads,
+                    sides=s.side_copper)
     pins: dict[str, tuple[str, str]] = {}
     for (d, p), _node in g.pins.items():
         if d == controller or d in memories:

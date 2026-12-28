@@ -132,12 +132,24 @@ def axisym_capacitance_pf(signal: Sequence[Box], ground: Sequence[Box], *, r_max
                           max_nodes: int = 60_000) -> float:
     """Capacitance (pF) between the *signal* and *ground* bodies of
     revolution inside the cylinder ``r <= r_max``, ``z_lo <= z <= z_hi``."""
+    _xy, q = axisym_charges_pf(signal, ground, r_max=r_max, z_lo=z_lo, z_hi=z_hi, slabs=slabs,
+                               tol=tol, max_passes=max_passes, max_nodes=max_nodes)
+    return float(q.sum())
+
+
+def axisym_charges_pf(signal: Sequence[Box], ground: Sequence[Box], *, r_max: float,
+                      z_lo: float, z_hi: float, slabs: Sequence[DielectricSlab] = (),
+                      tol: float = 2e-3, max_passes: int = 8,
+                      max_nodes: int = 60_000) -> tuple[np.ndarray, np.ndarray]:
+    """Where the charge of :func:`axisym_capacitance_pf` is: the points
+    ``(r, z)`` of the signal bodies' surface and the charge at each (pC at
+    1 V, so pF). They add up to the capacitance."""
     import shapely
     domain = shapely.box(0.0, z_lo, r_max, z_hi)
     sig = _union(signal).intersection(domain)
     gnd = _union(ground).intersection(domain)
     if sig.is_empty or gnd.is_empty:
-        return 0.0
+        return np.zeros((0, 2)), np.zeros(0)
     if sig.intersects(gnd):
         raise ValueError("signal and ground bodies touch")
     free = domain.difference(sig).difference(gnd)
@@ -148,7 +160,6 @@ def axisym_capacitance_pf(signal: Sequence[Box], ground: Sequence[Box], *, r_max
     m = tr.triangulate(_pslg(free, sig, gnd, slabs, r_max, feat), "pq30Q")
     tol_xy = 1e-6 * max(r_max, z_hi - z_lo)
     prev = None
-    c_pf = 0.0
     for _ in range(max_passes):
         xy, tris = m["vertices"], m["triangles"]
         cen = xy[tris].mean(axis=1)
@@ -164,7 +175,8 @@ def axisym_capacitance_pf(signal: Sequence[Box], ground: Sequence[Box], *, r_max
         phi = np.zeros(len(xy))
         phi[on_sig] = 1.0
         phi[free_n] = spla.splu(K[free_n][:, free_n].tocsc()).solve(-(K[free_n] @ phi))
-        c_pf = float((K @ phi)[on_sig].sum()) * 2.0 * np.pi * EPS0 * 1e-3 * 1e12
+        charge = (K @ phi)[on_sig] * 2.0 * np.pi * EPS0 * 1e-3 * 1e12
+        c_pf = float(charge.sum())
         if prev is not None and abs(c_pf - prev) <= tol * abs(c_pf):
             break
         if len(xy) > max_nodes:
@@ -184,4 +196,4 @@ def axisym_capacitance_pf(signal: Sequence[Box], ground: Sequence[Box], *, r_max
         thresh = np.quantile(energy, 0.85)
         m = tr.triangulate({**m, "triangle_max_area": np.where(energy > thresh, area / 4.0, area)},
                            "rpq30aQ")
-    return c_pf
+    return xy[on_sig], charge
