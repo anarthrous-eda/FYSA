@@ -225,6 +225,11 @@ class SimSettings:
                           "line: an inductance for a closed opening, the plane pair beyond "
                           "and the capacitors across for a split (needs the board's "
                           "copper). Off: every trace is solved over a solid plane.")
+    steps: bool = _f(True, "Width steps and open ends", "", CHAN,
+                     "Where a trace on an outer layer changes width (a pad included) or ends "
+                     "open, add the small capacitance and inductance of the field there "
+                     "(published formulas). Coupled traces, junctions of three traces and "
+                     "inner layers go without. Off: widths are joined at a point.")
     side_copper: bool = _f(True, "Ground copper beside traces", "", CHAN,
                            "Where ground or supply copper is poured close beside a single trace, "
                            "solve the trace with it: it lowers the impedance (needs the board's "

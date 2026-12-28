@@ -85,7 +85,7 @@ def test_capacitance_of_the_net_is_the_traces_plus_the_pads():
     board = line_board().board()
 
     def farads(**kw) -> float:
-        s = SimSettings(losses=False, **kw)
+        s = SimSettings(losses=False, steps=False, **kw)
         nc = build_net_circuit(board, ["SIG"], settings=s, depth=0, include_pins=False)
         f = np.array([1e6])
         z = nc.circuit.port_impedance(f, [(nc.pin_nodes[("U1", "1")], "0")])[0, 0, 0]

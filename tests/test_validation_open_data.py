@@ -81,12 +81,12 @@ def test_stepped_line_is_predicted_from_a_fit_on_the_plain_line(stepped):
     assert line["fysa"]["z_ohm"] == pytest.approx(48.20, abs=0.15)
     # The prediction: 8 mm and 1 mm sections, connectors de-embedded.
     low, full = r["stepped_line_rms_error"]["0.01-2 GHz"], r["stepped_line_rms_error"]["0.01-5 GHz"]
-    assert low["S11"] == pytest.approx(0.028, abs=0.004) and low["S21"] == pytest.approx(0.015, abs=0.004)
-    assert full["S11"] == pytest.approx(0.057, abs=0.006) and full["S21"] == pytest.approx(0.043, abs=0.006)
-    # FYSA's first transmission minimum is 6 % high: it has no model of a width step.
+    assert low["S11"] == pytest.approx(0.023, abs=0.004) and low["S21"] == pytest.approx(0.015, abs=0.004)
+    assert full["S11"] == pytest.approx(0.057, abs=0.006) and full["S21"] == pytest.approx(0.053, abs=0.006)
+    # FYSA's first transmission minimum is 4 % high (6 % with the widths joined at a point).
     dip = r["stepped_line_first_S21_minimum"]
     assert dip["measured_GHz"] == pytest.approx(1.93, abs=0.011)
-    assert dip["fysa_GHz"] == pytest.approx(2.04, abs=0.03)
+    assert dip["fysa_GHz"] == pytest.approx(2.00, abs=0.02)
     assert dip["fysa_abs_S21"] == pytest.approx(dip["measured_abs_S21"], abs=0.03)
 
 
@@ -130,8 +130,8 @@ def test_stub_resonances_and_reflection(stubs):
     short, long_ = r["stubs"]["stub_short"], r["stubs"]["stub_long"]
     assert short["measured_resonance_GHz"] == pytest.approx(5.147, abs=0.001)
     assert long_["measured_resonance_GHz"] == pytest.approx(1.994, abs=0.001)
-    # Nothing fitted: FYSA's stubs resonate 0 and 3 % low.
-    assert short["ports"]["J9"]["resonance_error_percent"] == pytest.approx(-2.9, abs=0.5)
+    # Nothing fitted: FYSA's stubs resonate 0.3 and 3.5 % low.
+    assert short["ports"]["J9"]["resonance_error_percent"] == pytest.approx(-3.5, abs=0.4)
     assert long_["ports"]["J7"]["resonance_error_percent"] == pytest.approx(0.0, abs=0.5)
     for case, part in ((short, "J9"), (long_, "J7")):
         err = case["ports"][part]["abs_S11_rms_error"]

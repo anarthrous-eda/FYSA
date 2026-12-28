@@ -1,0 +1,52 @@
+{
+  "steps": [
+    {
+      "wide_mm": 0.4,
+      "narrow_mm": 0.2,
+      "c_ff": 2.11,
+      "l_ph": 0.32
+    },
+    {
+      "wide_mm": 0.8,
+      "narrow_mm": 0.4,
+      "c_ff": 5.16,
+      "l_ph": 3.52
+    },
+    {
+      "wide_mm": 0.8,
+      "narrow_mm": 0.2,
+      "c_ff": 8.95,
+      "l_ph": 12.4
+    },
+    {
+      "wide_mm": 1.6,
+      "narrow_mm": 0.4,
+      "c_ff": 21.19,
+      "l_ph": 22.27
+    },
+    {
+      "wide_mm": 1.2,
+      "narrow_mm": 0.15,
+      "c_ff": 18.58,
+      "l_ph": 25.53
+    }
+  ],
+  "ends": [
+    {
+      "width_mm": 0.4,
+      "c_ff": 10.46,
+      "c_ff_meshes": [
+        14.01,
+        12.43
+      ]
+    },
+    {
+      "width_mm": 1.6,
+      "c_ff": 38.41,
+      "c_ff_meshes": [
+        47.4,
+        43.4
+      ]
+    }
+  ]
+}

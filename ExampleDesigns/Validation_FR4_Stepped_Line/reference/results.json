@@ -15,24 +15,24 @@
   },
   "stepped_line_rms_error": {
     "0.01-2 GHz": {
-      "S11": 0.0281,
-      "S21": 0.0156,
-      "S22": 0.0228,
-      "S11_magnitude_only": 0.0204,
-      "S21_magnitude_only": 0.0114
+      "S11": 0.0226,
+      "S21": 0.0141,
+      "S22": 0.0265,
+      "S11_magnitude_only": 0.0138,
+      "S21_magnitude_only": 0.0076
     },
     "0.01-5 GHz": {
-      "S11": 0.0572,
-      "S21": 0.0435,
-      "S22": 0.0693,
-      "S11_magnitude_only": 0.0434,
-      "S21_magnitude_only": 0.0191
+      "S11": 0.058,
+      "S21": 0.0533,
+      "S22": 0.0717,
+      "S11_magnitude_only": 0.0367,
+      "S21_magnitude_only": 0.0158
     }
   },
   "stepped_line_first_S21_minimum": {
-    "fysa_GHz": 2.04,
+    "fysa_GHz": 2.0,
     "measured_GHz": 1.93,
-    "fysa_abs_S21": 0.535,
+    "fysa_abs_S21": 0.5353,
     "measured_abs_S21": 0.5175
   },
   "lines_mean_0.5-5GHz": {

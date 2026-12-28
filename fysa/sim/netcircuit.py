@@ -38,6 +38,7 @@ import numpy as np
 
 from fysa.sim import loss as lossmod
 from fysa.sim.circuit import GROUND, Circuit, coupled_lc, coupled_lc_n
+from fysa.sim.discontinuity import Extras, Section, extras_of
 from fysa.sim.dispersion import DISPERSION_NOTE, Microstrip, add_dispersion
 from fysa.sim.models import DRIVER, PASSIVE, ModelSet, PinModel, part_kind
 from fysa.sim.netgraph import CoupledPiece, NetGraph, ViaOptions, build_graph
@@ -292,11 +293,24 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
             imp_cache[key] = (ti.z0, ti.eps_eff, ti.c_pf_per_mm * 1e-9)
         return imp_cache[key]
 
+    more = Extras()
+    if s.steps:
+        def section(layer: int, width: float) -> Section | None:
+            _z0, ee, cpm = imp(layer, width)
+            m = microstrip_of(st, layer, width, ee)
+            return Section(m.height_m, m.dk, ee, cpm) if m is not None else None
+        more = extras_of(g, section)
+    for node, farad in more.caps:
+        c.add_c(node, GROUND, farad)
+    for na, nb, henry in more.coils:
+        c.add_l(na, nb, henry)
+
     for p in [*g.lines, *g.pad_stubs]:
         z0, ee, cpm = imp(p.layer_id, p.width_mm, p.sides_mm)
         lpm = z0 * z0 * cpm
         rf, gf = line_fns(st, p.layer_id, p.width_mm, lpm, cpm, ee, s, use_loss, p.sides_mm)
-        c.add_mtl([p.a], [p.b], np.array([[lpm]]), np.array([[cpm]]), p.length_mm * 1e-3,
+        na, nb = more.ends(p)
+        c.add_mtl([na], [nb], np.array([[lpm]]), np.array([[cpm]]), p.length_mm * 1e-3,
                   r_per_m=rf, g_per_m=gf, label=f"{p.net} L{p.layer_id}")
     for p in g.coupled:
         (za, ea, _), (zv, ev, _) = (imp(lid, w) for lid, w in
