@@ -61,18 +61,19 @@ def k_shape(buf: Buffer):
     return edge
 
 
-def _transfers(c: Circuit, freqs: np.ndarray, nodes: list[str], delay_s: float,
-               spec: np.ndarray) -> np.ndarray:
-    """(F, nodes, sources) transfer at the harmonics *freqs*. Up to MAX_DIRECT
+def transfers(c: Circuit, freqs: np.ndarray, nodes: list[str], names: list[str],
+              delay_s: float, spec: np.ndarray, swing_v: float) -> np.ndarray:
+    """(F, nodes, names) transfer at the harmonics *freqs*, from the sources
+    *names* to *nodes*; both engines use it. Up to MAX_DIRECT
     are all solved. Beyond that a subset is solved and the rest interpolated
     (with the bulk delay taken out), solving more wherever the interpolation
     is off by enough to show in the waveform.
 
-    *spec* (F, sources) is the sources' spectrum over the number of samples.
+    *spec* (F, names) is the sources' spectrum over the number of samples and
+    *swing_v* the largest source swing, which sets the error allowed.
     It turns an error in the transfer into volts: a resonance matters where
     the sources drive it. An unterminated net under a short, slow pattern has
     resonances only a few harmonics wide, so a fixed grid can miss them."""
-    names = [s.name for s in c.sources]
     F = len(freqs)
     if F <= MAX_DIRECT:
         return _pick(c.solve(freqs), nodes, names)
@@ -95,7 +96,7 @@ def _transfers(c: Circuit, freqs: np.ndarray, nodes: list[str], delay_s: float,
     # Intervals still to be checked, by their end harmonics.
     ends = np.flatnonzero(known)
     lo, hi = ends[:-1], ends[1:]
-    budget = INTERP_TOL * float(np.ptp(np.fft.irfft(spec * F, axis=0), axis=0).max(initial=0.0))
+    budget = INTERP_TOL * swing_v
     while True:
         gap = hi - lo > 1
         lo, hi = lo[gap], hi[gap]
@@ -210,7 +211,8 @@ def run_live(net: Netlist, pattern: Pattern, dt: float, *,
         w = waves.get(nm)
         if w is not None:
             spec[:, j] = np.fft.rfft(w)
-    h = _transfers(c, freqs, probe_nodes, net.delay_total_s, spec / n)
+    swing = max((float(np.ptp(w)) for w in waves.values()), default=0.0)
+    h = transfers(c, freqs, probe_nodes, names, net.delay_total_s, spec / n, swing)
     v = np.fft.irfft(np.einsum("fqs,fs->fq", h, spec), n, axis=0)
     t = np.arange(n) * dt
     out = {nd: v[:, i] for i, nd in enumerate(probe_nodes)}

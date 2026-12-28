@@ -240,6 +240,29 @@ def test_live_fast_edges_on_a_resonant_net(monkeypatch, edge_ps, rate_mbps, n_bi
     assert float(np.abs(some - every).max()) < 1e-4
 
 
+@pytest.mark.parametrize("ibis", [False, True])
+def test_accurate_fast_edges_on_a_resonant_net(monkeypatch, synth, ibis):
+    """Accurate takes its impulse responses from the same refined transfer.
+    On a fixed grid it read this net up to 1.7 % of the swing wrong."""
+    from fysa.prelayout import engine_linear
+
+    drv = _ibis(synth, "drv") if ibis else {"v_high_v": 3.3, "r_out_ohm": 15,
+                                            "rise_ps": 50, "fall_ps": 50}
+    rcv = _ibis(synth, "rcv") if ibis else {"c_in_pf": 3}
+    t = _link(drv, rcv, {"z0_ohm": 50, "length_mm": 150},
+              {"kind": "prbs", "bit_rate_mbps": 100 if ibis else 1000, "prbs_order": 7,
+               "n_bits": 127})
+    solved = []
+    real = engine_linear.transfers
+    monkeypatch.setattr("fysa.prelayout.engine_nonlinear.transfers",
+                        lambda c, f, *a: solved.append(len(f)) or real(c, f, *a))
+    some = simulate(t, engine="accurate").cases[0].probes["U2.in"].v
+    monkeypatch.setattr(engine_linear, "MAX_DIRECT", 1 << 20)
+    every = simulate(t, engine="accurate").cases[0].probes["U2.in"].v
+    assert solved[0] > 6000                          # the case does interpolate
+    assert float(np.abs(some - every).max()) < 1e-3
+
+
 def test_live_and_accurate_agree_on_ibis(synth):
     t = _link(_ibis(synth, "drv"), _ibis(synth, "rcv"),
               stim={"kind": "pattern", "pattern": "0000111100001111", "bit_rate_mbps": 400})

@@ -39,6 +39,7 @@ import numpy as np
 
 from fysa.sim.circuit import GROUND, Circuit
 from fysa.prelayout.dc import operating_point
+from fysa.prelayout.engine_linear import transfers
 from fysa.prelayout.netlist import Netlist
 from fysa.prelayout.supply import SupplyTables, exact_dc, rail_kernels
 from fysa.prelayout.stimulus import (
@@ -52,7 +53,6 @@ from fysa.prelayout.stimulus import (
 
 _V_POINTS = 4001
 _HEAD = 1024
-_MAX_FREQS = 8000
 
 
 class _Tables:
@@ -180,7 +180,8 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     freqs = np.arange(nf) / (m * dt)
     targets = list(dict.fromkeys([*port_nodes, *probe_nodes]))
     src_names = [f"port{i}" for i in range(P)] + list(src_waves)
-    H = _solve(c, freqs, targets, src_names, net.delay_total_s)
+    spec, swing = _spectra(net, src_waves, KU, KD, P, m)
+    H = transfers(c, freqs, targets, src_names, net.delay_total_s, spec, swing)
     # Ideal sources: their change from DC, through the circuit.
     v_src = np.zeros((len(targets), n))
     for j, name in enumerate(src_names[P:], start=P):
@@ -236,36 +237,22 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     return t, out, notes
 
 
-def _solve(c: Circuit, freqs: np.ndarray, targets: list[str], names: list[str],
-           delay_s: float) -> np.ndarray:
-    """(F, targets, sources) transfer, reduced grid and interpolated when the
-    grid is long."""
-    def pick(sol) -> np.ndarray:
-        out = np.zeros((len(sol.freqs), len(targets), len(names)), complex)
-        for i, nd in enumerate(targets):
-            for j, nm in enumerate(names):
-                out[:, i, j] = sol.transfer(nd, nm)
-        return out
-    if len(freqs) <= _MAX_FREQS:
-        return pick(c.solve(freqs))
-    fmax = float(freqs[-1])
-    n_lin = _MAX_FREQS * 3 // 4
-    lin = np.linspace(0.0, fmax, n_lin)
-    logs = np.geomspace(max(float(freqs[1]), 1.0), max(lin[1] * 4, float(freqs[1]) * 1.01),
-                        _MAX_FREQS - n_lin)
-    grid = np.unique(np.concatenate([lin, logs]))
-    h = pick(c.solve(grid))
-    if delay_s:
-        h = h * np.exp(2j * np.pi * grid * delay_s)[:, None, None]
-    flat = h.reshape(len(grid), -1)
-    out = np.empty((len(freqs), flat.shape[1]), complex)
-    for k in range(flat.shape[1]):
-        out[:, k] = np.interp(freqs, grid, flat[:, k].real) + 1j * np.interp(freqs, grid,
-                                                                             flat[:, k].imag)
-    out = out.reshape(len(freqs), len(targets), len(names))
-    if delay_s:
-        out = out * np.exp(-2j * np.pi * freqs * delay_s)[:, None, None]
-    return out
+def _spectra(net: Netlist, src_waves: dict[str, np.ndarray], KU: np.ndarray,
+             KD: np.ndarray, P: int, m: int) -> tuple[np.ndarray, float]:
+    """``(spectrum (F, ports then sources), swing)`` that say where an error
+    in the transfer shows (:func:`~fysa.prelayout.engine_linear.transfers`).
+    The ports' currents are not known until the run is stepped. Each is taken
+    as the largest swing over the least reference resistance (20 ohm),
+    with the strongest spectrum of anything that switches."""
+    waves = list(src_waves.values())
+    vs = [abs(d.buffer.vcc - d.buffer.vlo) for d in net.devices]
+    drive = [np.abs(np.fft.rfft(w, m)) for w in waves]
+    for i, d in enumerate(net.devices):
+        if d.driving:
+            drive += [vs[i] * np.abs(np.fft.rfft(k[i] - k[i, 0], m)) for k in (KU, KD)]
+    swing = max([*(float(np.ptp(w)) for w in waves), *vs], default=0.0)
+    port = np.max(drive, axis=0) / 20.0 if drive else np.zeros(m // 2 + 1)
+    return np.column_stack([port] * P + drive[:len(waves)]) / m, swing
 
 
 def _rail_ringing(sup: SupplyTables, Wp: np.ndarray) -> list[str]:
