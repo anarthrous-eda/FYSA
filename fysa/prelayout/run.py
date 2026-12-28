@@ -476,7 +476,8 @@ def run_case(topo: Topology, case: Case, engine: str,
         pattern = make_pattern(stim, delay_s=net.delay_total_s, edge_s=net.edge_min_s)
         dt, spu, notes = time_step(pattern, net.edge_min_s,
                                    per_edge=int(topo.setting("samples_per_edge") or 12),
-                                   max_samples=int(topo.setting("max_samples") or 131072))
+                                   max_samples=int(topo.setting("max_samples") or 131072),
+                                   crosstalk=net.crosstalk)
         cr.notes += notes + net.notes
         if engine == "accurate":
             t, v, notes = run_accurate(net, pattern, dt, progress=sub)

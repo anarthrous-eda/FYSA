@@ -162,11 +162,22 @@ def ramp_state(v_low: float, v_high: float) -> Callable[[bool], np.ndarray]:
     return lambda high: np.array([v_high if high else v_low])
 
 
+#: Samples on the fastest edge for coupled lines, where they fit. Far-end
+#: crosstalk is the edge's slope, so its corners need them: against ngspice it
+#: is 3.9 % off with 12 samples on the edge and 0.8 % with 48.
+CROSSTALK_PER_EDGE = 48
+
+
 def time_step(pattern: Pattern, edge_s: float, *, per_edge: int = 12,
-              max_samples: int = 1 << 17) -> tuple[float, int, list[str]]:
+              max_samples: int = 1 << 17, crosstalk: bool = False) -> tuple[float, int, list[str]]:
     """``(dt, samples per UI, notes)``: about *per_edge* samples on the
-    fastest edge, a whole number per UI, the pattern within *max_samples*."""
+    fastest edge, a whole number per UI, the pattern within *max_samples*.
+    With *crosstalk* up to CROSSTALK_PER_EDGE on the edge, as far as
+    *max_samples* allows."""
     notes: list[str] = []
+    if crosstalk:
+        fits = max_samples // len(pattern.bits) * edge_s / pattern.ui_s
+        per_edge = max(per_edge, min(CROSSTALK_PER_EDGE, int(fits)))
     target = max(edge_s / per_edge, 0.2e-12)
     spu = max(8, int(math.ceil(pattern.ui_s / target)))
     if spu * len(pattern.bits) > max_samples:

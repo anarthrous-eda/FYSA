@@ -193,6 +193,8 @@ class Netlist:
     line_sections: dict[str, LineParams] = field(default_factory=dict)
     #: the two ends of every line conductor (joined at DC)
     conductors: list[tuple[str, str]] = field(default_factory=list)
+    #: a coupled-lines block: crosstalk follows the slope of the edges
+    crosstalk: bool = False
     #: supply rail blocks that feed at least one IBIS driver
     rails: list[Rail] = field(default_factory=list)
 
@@ -440,6 +442,7 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
     elif t == "coupled":
         from fysa.prelayout.lines import coupled_line
         lm = coupled_line(b)
+        net.crosstalk = True
         near = [pin_nodes(b, f"a{i + 1}")[0] for i in range(lm.n)]
         far = [pin_nodes(b, f"b{i + 1}")[0] for i in range(lm.n)]
         for i in range(lm.n):
