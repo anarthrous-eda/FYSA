@@ -471,8 +471,8 @@ command line: <code>FYSA whatif run link.whatif --corner all --pdf link.pdf</cod
 the last run's notes (cautions as warnings) - filter by level or by any column.
 <b>Settings</b>: the engine, corner, time step, stimulus and IBIS-AMI switch are
 saved with the topology (and can be undone); whether Live re-runs after each edit,
-and the IBIS index cache, are this computer's. <b>File &gt; Close</b> (Ctrl+W)
-returns to the launcher; the window's close button or <b>File &gt; Exit</b>
+and the IBIS index cache, are this computer's. <b>File &gt; Close What-if</b>
+(Ctrl+W) returns to the launcher; the window's close button or <b>File &gt; Exit</b>
 (Ctrl+Q) quits.</p>
 """
 
@@ -711,8 +711,9 @@ class PrelayoutWindow(TitledWindow):
         self._act(f, "Open &Board Design…", self._open_board,
                   tip="Board mode: open an Altium or KiCad design")
         f.addSeparator()
-        self._act(f, "&Close", self._close_to_launcher, QKeySequence.StandardKey.Close,
+        self._act(f, "&Close What-if", self._close_to_launcher, QKeySequence.StandardKey.Close,
                   tip="Close this topology and go back to the launcher")
+        f.addSeparator()
         self._act(f, "E&xit", _quit, QKeySequence.StandardKey.Quit, tip="Quit FYSA (every window)")
 
         e = mb.addMenu("&Edit")

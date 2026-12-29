@@ -202,8 +202,9 @@ On Linux or macOS, or to work on the code, see
    widths and compare the impedances - and, if you tick them, the coupling,
    noise and signal integrity - with the design as it is.
 
-*File > Close* (Ctrl+W) closes a design or What-if topology and returns to
-the launcher; *File > Exit* (Ctrl+Q) quits FYSA.
+*File > Close Project* (Ctrl+W) closes a design and returns to the launcher; in
+a What-if window the same item is *File > Close What-if*. *File > Exit* (Ctrl+Q)
+quits FYSA.
 
 To try it without your own board, click **Try an example board…** on the
 launcher's Board card, or **Try an example What-if…** on its What-if card (or
