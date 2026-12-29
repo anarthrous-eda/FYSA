@@ -147,7 +147,8 @@ left.</li>
 <li><b>Board features</b>: components, pads, overlay, designators, vias and holes,
 everywhere or on the selected and tagged signals only. A via shows on the layers it
 reaches, so layers in front of a buried one cover it. <i>Show via span</i> writes each via's
-copper layers in its hole: 1:2 joins layers 1 and 2, 3:6 is buried. Zoom in to read them.
+copper layers in its hole: 1:2 joins layers 1 and 2, 3:6 is buried. Two that meet
+on the layer in view are written one above the other. Zoom in to read them.
 The realistic board has a <b>Copper</b> row. Click its swatch for <i>Bare copper</i> (as it is
 under the mask, where the finish never reaches), <i>Match pads</i> (a board made with no mask,
 so the finish covers all of it) or a colour of your own. Hide the solder mask to see it.</li>

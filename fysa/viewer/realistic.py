@@ -248,14 +248,12 @@ class RealisticBoard:
         self.outer = dict(outer)
         self.holes = holes or {}
         self.inner_holes: dict[int, dict[str, tuple[str, str, bool]]] = {}
-        #: The layer each inner hole ends on, seen from each side.
-        self.hole_ends: dict[str, dict[str, int]] = {}
         self.walls: dict[float, np.ndarray] = {}
 
     def add_inner(self, lid: int, shapes, tris: np.ndarray | None) -> None:
         """Build layer *lid* as a face the board can be cut back to: its
-        copper (*tris*, when it is triangulated already) and the holes
-        through it."""
+        copper (*tris*, when it is triangulated already) and the holes of
+        every via that joins it, those that end on it too."""
         if lid in self.inner_holes:
             return
         copper = _layer_copper(shapes, lid)
@@ -268,7 +266,6 @@ class RealisticBoard:
             if lid in span:                       # one buffer serves every layer it is in
                 name = f"holes:{span[0]}-{span[-1]}:{key}:{kind}"
                 names[name] = (key, kind, False)
-                self.hole_ends[name] = {TOP: span[-1], BOTTOM: span[0]}
                 if name not in self.verts:
                     self.verts[name] = flat_vertices(mesh.tris)
 
@@ -387,8 +384,6 @@ class RealisticBoard:
 
             holes = self.drills[side] if inner is None else self.inner_holes[inner]
             for name, (key, kind, tented) in holes.items():
-                if inner is not None and self.hole_ends[name][side] == inner:
-                    continue                      # it came down to this layer's copper
                 hole = style(key, kind)
                 rgb = np.asarray(hole.rgb)
                 if tented and np.array_equal(rgb, _hex(HOLE)):

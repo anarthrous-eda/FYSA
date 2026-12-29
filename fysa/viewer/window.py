@@ -801,8 +801,8 @@ class FysaWindow(TitledWindow):
         self.via_span_box.setChecked(view_option("via_spans"))
         self.via_span_box.setToolTip(
             "Write each via's copper layers in its hole, counted from the top: 1:8 is layer 1 "
-            "to layer 8, 1:2 a blind via or microvia, 3:4 a buried one. Of vias stacked at one "
-            "place, the one nearest the view. Zoom in until the holes are large enough to read.")
+            "to layer 8, 1:2 a blind via or microvia, 3:4 a buried one. Two that meet on the "
+            "layer in view are written one above the other. Zoom in until the holes are large enough to read.")
         self.via_span_box.toggled.connect(self._on_via_spans)
         self.canvas.show_via_spans = self.via_span_box.isChecked()
         self.canvas.realistic_styles = self.realistic_panel.styles
