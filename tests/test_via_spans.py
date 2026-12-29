@@ -67,6 +67,25 @@ def test_a_via_belongs_to_the_shown_layers_it_reaches():
     assert shown_layers(meshes["2:3"], ORDER, [1, 2, 3]) == [2, 3]
 
 
+def test_a_board_cut_back_to_an_inner_layer_shows_the_holes_that_go_on_from_it():
+    import numpy as np
+    from shapely import box
+
+    from fysa.viewer.realistic import RealisticBoard, RealisticLook
+    board = _board()
+    real = RealisticBoard(np.zeros((0, 2)), box(-1, -1, 7, 1), {}, None,
+                          {"top": 1, "bottom": 32}, holes=rf.holes_by_span(board))
+    real.add_inner(2, {}, None)
+
+    def holes(side):
+        draws = real.draws(RealisticLook(), [(side, 0.0)], three_d=False, layers={side: 2})
+        return {d.key[1].split(":")[1] for d in draws if d.key[1].startswith("holes:")}
+
+    # Layer 2 from above: the 1:2 via ends on its copper. From below it is the 2:3 that does.
+    assert holes("top") == {"1-32", "2-3"}
+    assert holes("bottom") == {"1-32", "1-2"}
+
+
 @pytest.fixture(scope="module")
 def window(tmp_path_factory):
     from PySide6.QtWidgets import QApplication
@@ -139,6 +158,9 @@ def test_spans_are_written_for_the_vias_in_view(window):
         c.flip_board()
         assert spans() == ["1:4", "3:4"]
         c.flip_board()
+        c.faces = {"top": (2, -0.2), "bottom": (32, -0.6)}  # cut back to layer 2
+        assert spans() == ["1:4", "2:3", "2:3"]
+        c.faces = {}
         c.realistic_styles = lambda: {("vias", "micro"): rf.FeatureStyle(None, (0, 0, 0))}
         assert spans() == ["1:4"]
         c.realistic_styles, c.surface_draws = None, []

@@ -55,7 +55,9 @@ def _shown_vias(canvas) -> list[tuple[FeatureMesh, np.ndarray | None, int]]:
         styles = canvas.realistic_styles() if canvas.realistic_styles is not None else {}
         for (key, _side, _span), mesh in features.meshes.items():
             style = styles.get(("vias", mesh.kind))
-            if (key == "vias" and near in span_layers(mesh, order)
+            span = span_layers(mesh, order) if key == "vias" else []
+            # A via that ends on the layer in view came from the ones cut away.
+            if (near in span and near != span[-1 if canvas.from_bottom else 0]
                     and (style is None or (style.vis is not None and style.alpha > 0))):
                 out.append((mesh, None, near))
         return out
