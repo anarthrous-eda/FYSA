@@ -25,7 +25,7 @@ from fysa.report.model import (
     SignalEntry,
     WhatIfEntry,
 )
-from fysa.tags import resolve_tags
+from fysa.signals import SignalRules, resolve_signals
 from fysa.whatif import ANALYSIS_METRIC, WhatIf, WhatIfResult, run_whatif
 from fysa.xnets import XnetRules, build_extended_nets
 
@@ -97,7 +97,8 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
     r = project.xnet_rules
     xnets = build_extended_nets(board, XnetRules(r.get("max_series_ohm", 1000.0),
                                                  r.get("min_series_farad", 10e-9)))
-    tags = resolve_tags(project.net_tags, xnets)
+    tags = resolve_signals(board, xnets, project.net_tags,
+                           SignalRules.from_dict(project.signal_rules))
     if rows is None:
         say("Solving impedances…")
         rows = impedance_rows(board)

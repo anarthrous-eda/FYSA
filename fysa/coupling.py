@@ -49,7 +49,7 @@ from fysa.board import Board
 from fysa.project_file import ProjectFile
 from fysa.solver2d.board_xsec import trace_impedance
 from fysa.solver2d.coupling_xsec import CouplingCurves, load_curves, save_curves
-from fysa.tags import resolve_tags, suggest_aggressors
+from fysa.tags import suggest_aggressors
 from fysa.xnets import XnetResult, XnetRules, build_extended_nets
 
 log = logging.getLogger(__name__)
@@ -240,23 +240,23 @@ def _overlap(a: Seg, v: Seg, cos_tol: float) -> tuple[float, float, tuple, tuple
 def choose_signals(board: Board, project: ProjectFile, xnets: XnetResult
                    ) -> tuple[list[str], str, list[str], str]:
     """Aggressors and victims, each with where they came from. Tags and the
-    project's signal rules (net classes, name patterns) are combined; with
-    neither, aggressors are suggested from names and every other signal is
+    project's signal rules (net classes, name patterns) are combined, a
+    signal's own tag before a rule; with neither, aggressors are suggested from names and every other signal is
     a victim."""
-    from fysa.signals import SignalRules, rule_xnets
-    tags = resolve_tags(project.net_tags, xnets)
-    rules = SignalRules.from_dict(project.signal_rules)
-    r_aggs, r_vics = rule_xnets(board, xnets, rules)
-    aggs = list(dict.fromkeys([*tags.aggressors, *r_aggs]))
-    agg_from = ("tags and rules" if tags.aggressors and r_aggs
-                else "rules" if r_aggs else "tags")
+    from fysa.signals import SignalRules, resolve_signals
+    tags = resolve_signals(board, xnets, project.net_tags,
+                           SignalRules.from_dict(project.signal_rules))
+
+    def came_from(names: list[str]) -> str:
+        ruled = sum(n in tags.from_rules for n in names)
+        return "tags" if not ruled else "rules" if ruled == len(names) else "tags and rules"
+    aggs = tags.aggressors
+    agg_from = came_from(aggs)
     if not aggs:
         aggs = [s.xnet for s in suggest_aggressors(board, xnets, tags.by_xnet)]
         agg_from = "suggested"
-    agg_set = set(aggs)
-    vics = [v for v in dict.fromkeys([*tags.victims, *r_vics]) if v not in agg_set]
-    vic_from = ("tags and rules" if tags.victims and r_vics
-                else "rules" if r_vics else "tags")
+    vics = tags.victims
+    vic_from = came_from(vics)
     if not vics:
         vics = [x.name for x in xnets.xnets if x.name not in set(aggs)]
         vic_from = "all other signals"
