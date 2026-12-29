@@ -362,7 +362,8 @@ value, or pick a layer and a trace width to redraw at another width.</li>
 <li>Tick <b>Coupling</b>, <b>Noise</b> or <b>Signal integrity</b> to compare those too, with
 the tags, models and settings of their own tabs. Noise takes longest. The base design is run
 once and kept for the next scenario.</li>
-<li><b>Show on Board</b> colours each net by its impedance change.</li>
+<li><b>Show on Board</b> colours each net by its impedance change, as <i>Scenario change</i>
+in the board view's list does. That entry is greyed out while there are no scenarios.</li>
 <li><b>Make this the base&hellip;</b> copies the scenario's stackup to the Stackup tab. A
 scenario that changes trace widths can't become the base: change the widths in the layout.</li>
 </ul>

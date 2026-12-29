@@ -374,6 +374,54 @@ def test_whatif_tab(window, tmp_path):
     assert tab.status_of(s) == "Solved" and tab.overview.rowCount() == 2
 
 
+def test_scenario_change_is_greyed_out_without_scenarios(window):
+    from fysa.viewer import board_colours as bc
+    from fysa.viewer.canvas_controls import NO_SCENARIOS_TIP
+    tab, combo = window.whatif_tab, window.colour_combo
+    idx = combo.findData(bc.MODE_SCENARIO)
+
+    def menu_entry():
+        window.canvas_controls._fill_mode_menu()
+        return window.canvas_controls.mode.menu().actions()[idx]
+
+    def offered(on):
+        entry = menu_entry()
+        assert entry.isEnabled() is on
+        assert (entry.toolTip() == NO_SCENARIOS_TIP) is not on
+
+    offered(False)
+    for step in (+1, -1):                        # M and Shift+M step over it
+        seen = []
+        for _ in range(combo.count() - 1):
+            window._step_colour_mode(step)
+            seen.append(window.colour_mode())
+        assert set(seen) == {key for key, _label in bc.MODES} - {bc.MODE_SCENARIO}
+        assert window.colour_mode() == bc.MODE_TAGS
+
+    # One that has not been run is enough, and the board says to run it.
+    first, second = tab.new_scenario("First"), tab.new_scenario("Second")
+    offered(True)
+    menu_entry().trigger()
+    assert window.colour_mode() == bc.MODE_SCENARIO
+    assert "run a scenario" in window._result_colours()[1][0][1]
+
+    # The mode stays until the last scenario goes.
+    tab.delete(first)
+    offered(True)
+    assert window.colour_mode() == bc.MODE_SCENARIO
+    tab.delete(second)
+    offered(False)
+    assert window.colour_mode() == bc.MODE_TAGS and window.canvas.legend == []
+
+    # A project's saved scenarios count as soon as it is opened.
+    tab.set_board(window.board, [{"name": "Saved"}])
+    offered(True)
+    window.set_colour_mode(bc.MODE_SCENARIO)
+    tab.set_board(window.board, [])
+    offered(False)
+    assert window.colour_mode() == bc.MODE_TAGS
+
+
 def _stack_item(table, name, col):
     return table.item(next(r for r in range(table.rowCount())
                            if table.item(r, 0).text() == name), col)

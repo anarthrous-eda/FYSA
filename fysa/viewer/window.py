@@ -1993,7 +1993,14 @@ class FysaWindow(TitledWindow):
 
     def _step_colour_mode(self, step: int) -> None:
         combo = self.colour_combo
-        combo.setCurrentIndex((combo.currentIndex() + step) % combo.count())
+        idx = (combo.currentIndex() + step) % combo.count()
+        while not self.colour_mode_offered(combo.itemData(idx)):
+            idx = (idx + step) % combo.count()
+        combo.setCurrentIndex(idx)
+
+    def colour_mode_offered(self, mode: str) -> bool:
+        """Scenario change needs a scenario, run or not."""
+        return mode != bc.MODE_SCENARIO or bool(self.whatif_tab.scenarios)
 
     def set_colour_mode(self, mode: str) -> None:
         idx = self.colour_combo.findData(mode)
@@ -2060,8 +2067,12 @@ class FysaWindow(TitledWindow):
         self.tabs.setCurrentWidget(self.board_page)
 
     def _on_scenario_shown(self) -> None:
-        if self.colour_mode() == bc.MODE_SCENARIO:
+        if self.colour_mode() != bc.MODE_SCENARIO:
+            return
+        if self.colour_mode_offered(bc.MODE_SCENARIO):
             self._refresh_canvas()
+        else:                                # the last scenario went
+            self.set_colour_mode(bc.MODE_TAGS)
 
     def _tag_colour(self, tag: str) -> str:
         return load_tag_colour(tag)
