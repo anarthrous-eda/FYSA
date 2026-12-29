@@ -21,7 +21,7 @@ from fysa.targets import Target  # noqa: E402
 from fysa.viewer import board_colours as bc  # noqa: E402
 from fysa.viewer import board_key as bk  # noqa: E402
 
-from .conftest import KICAD_SANDBOX, SANDBOX  # noqa: E402
+from .conftest import SANDBOX  # noqa: E402
 
 
 # --- colour buckets (no Qt) -----------------------------------------------------------
@@ -353,25 +353,72 @@ def test_class_targets_dialog_writes_the_project(qapp, monkeypatch):
 def test_launcher_offers_the_examples(qapp, monkeypatch):
     from PySide6.QtWidgets import QPushButton
 
-    from fysa.examples import example_designs
+    from fysa.viewer import example_open
     from fysa.viewer.launcher import LauncherWindow
-    examples = example_designs()
-    assert [p.name for _l, p, _d in examples] == [
-        "Demo_Board.kicad_pcb", SANDBOX.name, KICAD_SANDBOX.name, "FR4_Microstrip.kicad_pcb",
-        "Textbook_Lines.kicad_pcb"]
     lw = LauncherWindow()
     lw.show()
-    btn = next(b for b in lw.tabs.widget(0).findChildren(QPushButton)
-               if b.objectName() == "moreBoard")
-    assert "example" in btn.text().lower()
-    from PySide6.QtWidgets import QMenu
-    ex = next(m for m in lw.findChildren(QMenu) if m.title() == "Open &Example")
-    assert [a.text() for a in ex.actions()] == [label for label, _p, _d in examples]
-    opened = []
-    monkeypatch.setattr(lw, "open_design", lambda p, clean=False: opened.append(p))
-    ex.actions()[0].trigger()
-    assert opened == [examples[0][1]]
+    asked = []
+    monkeypatch.setattr(example_open, "choose_example",
+                        lambda w, whatif=False: asked.append((w, whatif)))
+    for name in ("moreBoard", "moreWhatif"):
+        btn = next(b for b in lw.tabs.widget(0).findChildren(QPushButton)
+                   if b.objectName() == name)
+        assert "example" in btn.text().lower()
+        btn.click()
+    assert asked == [(lw, False), (lw, True)]
     lw.close()
+
+
+def test_every_example_is_there_and_tagged():
+    from fysa.examples import _EXAMPLES, TAGS, example_designs
+    examples = example_designs()
+    assert len(examples) == len(_EXAMPLES)
+    assert len({e.label for e in examples}) == len(examples)
+    for e in examples:
+        assert e.tags and set(e.tags) <= set(TAGS)
+    # Every board and What-if design in a validation folder is offered.
+    root = SANDBOX.parents[1]
+    offered = {e.path for e in examples}
+    for pattern in ("Validation_*/*.kicad_pcb", "Validation_*/WhatIf/*.whatif"):
+        found = set(root.glob(pattern))
+        assert found and found <= offered
+
+
+@pytest.mark.parametrize("whatif", [False, True])
+def test_examples_dialog_opens_the_chosen_one(qapp, monkeypatch, whatif):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDialog, QLabel, QWidget
+
+    from fysa.examples import TAGS, example_designs
+    from fysa.viewer import example_open
+    dlg = example_open.ExamplesDialog(whatif=whatif)
+    rows = [dlg.list.item(i) for i in range(dlg.list.count())]
+    paths = [r.data(Qt.ItemDataRole.UserRole) for r in rows]
+    examples = {str(e.path): e for e in example_designs()}
+    assert sorted(p for p in paths if p) == sorted(examples)
+    for row, path in zip(rows, paths, strict=True):
+        if path:
+            shown = {x.text() for x in dlg.list.itemWidget(row).findChildren(QLabel)}
+            assert {TAGS[tag][0] for tag in examples[path].tags} <= shown
+    # The first example is ready to open, of the kind asked for.
+    first = dlg.chosen()
+    assert first is not None and (first.suffix == ".whatif") == whatif
+    assert dlg.open_button.isEnabled()
+
+    class Window(QWidget):
+        opened: list = []
+
+        def open_design(self, path):
+            self.opened.append(path)
+    w = Window()
+    monkeypatch.setattr(example_open.ExamplesDialog, "exec",
+                        lambda self: QDialog.DialogCode.Accepted)
+    example_open.choose_example(w, whatif=whatif)
+    assert w.opened == [first]
+    monkeypatch.setattr(example_open.ExamplesDialog, "exec",
+                        lambda self: QDialog.DialogCode.Rejected)
+    example_open.choose_example(w)
+    assert w.opened == [first]
 
 
 # --- command line: JSON and exit codes ---------------------------------------------------

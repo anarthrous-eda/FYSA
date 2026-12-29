@@ -157,17 +157,11 @@ class LauncherWindow(TitledWindow):
         act.setToolTip("Recent designs, projects and What-ifs")
         act.triggered.connect(lambda: RecentDialog(self).exec())
         m.addAction(act)
-        from fysa.examples import example_designs
-        from fysa.viewer.example_open import open_example
-        examples = example_designs()
-        if examples:
-            ex = m.addMenu("Open &Example")
-            for label, path, desc in examples:
-                a = QAction(label, self)
-                a.setToolTip(plain(desc))
-                a.triggered.connect(lambda _c=False, p=path: open_example(self, p))
-                ex.addAction(a)
-            ex.setToolTipsVisible(True)
+        from fysa.viewer.example_open import choose_example
+        act = QAction("Open &Example…", self)
+        act.setToolTip("The examples that ship with FYSA: demos, and cases to check it against")
+        act.triggered.connect(lambda: choose_example(self))
+        m.addAction(act)
         m.addSeparator()
         from fysa.prelayout.templates import TEMPLATES
         new = m.addMenu("&New What-if")
@@ -238,8 +232,8 @@ class LauncherWindow(TitledWindow):
               lambda _b: self.pick_design(clean=False)),
              ("Open (Clean)…", "Ctrl+Shift+L: read the design again, without the caches",
               lambda _b: self.pick_design(clean=True))],
-            more=("Try an example board…", "Open one of the small boards that ship with "
-                  "FYSA", self._example_menu)))
+            more=("Try an example board…", "Open one of the boards that ship with FYSA",
+                  lambda _b: self._choose_example())))
         cards.addSpacing(18)
         cards.addWidget(self._mode_card(
             "What-if", "modes/mark_whatif.svg", "modes/hero_whatif.svg",
@@ -247,7 +241,9 @@ class LauncherWindow(TitledWindow):
             "schematic, ideal or IBIS, at every corner and over sweeps.",
             [("New…", "Start from a template (LVDS, single-ended, crosstalk, multi-drop, "
               "blank)", self._new_whatif_menu),
-             ("Open…", "Open a .whatif topology", lambda _b: self.pick_whatif())]))
+             ("Open…", "Open a .whatif topology", lambda _b: self.pick_whatif())],
+            more=("Try an example What-if…", "Open one of the What-if designs that ship with "
+                  "FYSA", lambda _b: self._choose_example(whatif=True))))
         cards.addStretch(1)
         lay.addLayout(cards)
         note = QLabel(f"<p style='color:{t['fg_dim']}; font-size:smaller; font-style:italic;"
@@ -334,27 +330,9 @@ class LauncherWindow(TitledWindow):
             v.addWidget(b)
         return card
 
-    def _example_menu(self, button: QPushButton | None = None) -> None:
-        from fysa.examples import example_designs
-        examples = example_designs()
-        if not examples:
-            from PySide6.QtWidgets import QMessageBox
-            QMessageBox.information(
-                self, "Examples", "The example designs (the ExampleDesigns folder) are not "
-                "in this copy of FYSA.")
-            return
-        menu = QMenu(self)
-        for label, path, desc in examples:
-            a = menu.addAction(label)
-            a.setToolTip(plain(desc))
-            a.setData(str(path))
-        menu.setToolTipsVisible(True)
-        pos = button.mapToGlobal(button.rect().bottomLeft()) if button is not None else \
-            self.mapToGlobal(self.rect().center())
-        chosen = menu.exec(pos)
-        if chosen is not None:
-            from fysa.viewer.example_open import open_example
-            open_example(self, Path(str(chosen.data())))
+    def _choose_example(self, *, whatif: bool = False) -> None:
+        from fysa.viewer.example_open import choose_example
+        choose_example(self, whatif=whatif)
 
     def _new_whatif_menu(self, button: QPushButton | None = None) -> None:
         from fysa.prelayout.templates import TEMPLATES

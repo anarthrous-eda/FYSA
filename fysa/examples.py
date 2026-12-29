@@ -4,14 +4,15 @@
 """The example designs that ship with FYSA.
 
 ``ExampleDesigns/`` holds a small Altium board and its KiCad twin (FYPA's
-sandboxes), a board with published measurements to validate against (its README
-has the measured values), a board of worked cases from a textbook (with What-if
-designs beside it), and a made-up demo board that comes with its setup
-(``tools/make_example_board.py`` writes it). They sit beside the ``fysa`` package: at the
+sandboxes), boards with published measurements to validate against (each README
+has the comparison), a board and What-if designs of worked cases from a textbook,
+and a made-up demo board that comes with its setup
+(``tools/make_example_board.py`` writes it). Each has tags (:data:`TAGS`) that say
+what it is for. They sit beside the ``fysa`` package: at the
 repository root in a working copy, and in the application folder of a packaged
-build (``packaging/FYSA.spec`` copies the demo board and the sandboxes). The launcher's Board card
-and the board window's File menu open them, so FYSA can be tried without a
-design of one's own.
+build (``packaging/FYSA.spec`` copies them). The launcher's cards and the board
+window's File menu open them (:mod:`fysa.viewer.example_open`), so FYSA can be tried
+without a design of one's own.
 
 A packaged FYSA opens a copy of the example (:func:`working_copy`), because an
 update replaces the program folder and anything saved in it.
@@ -23,21 +24,69 @@ import json
 import shutil
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from fysa.app_dirs import user_data_dir
 
-#: ``(label, path under ExampleDesigns, what it is)``
-_EXAMPLES = (
+#: tag -> ``(its name, what it says about an example)``
+TAGS: dict[str, tuple[str, str]] = {
+    "demo": ("Demo", "Shows what FYSA does"),
+    "tutorial": ("Tutorial", "Used by the tutorials on the website"),
+    "guide": ("User guide", "Used by the user guide on the website"),
+    "validation": ("Validation", "Has published measurements to compare FYSA with"),
+    "verification": ("Verification", "Has known answers, from theory or another solver, to "
+                     "check FYSA against"),
+}
+
+
+class Example(NamedTuple):
+    label: str
+    path: Path
+    #: What it is, in a line
+    desc: str
+    #: Keys of :data:`TAGS`
+    tags: tuple[str, ...]
+
+    @property
+    def is_whatif(self) -> bool:
+        return self.path.suffix == ".whatif"
+
+
+_TEXTBOOK = "Validation_Textbook/WhatIf/"
+
+#: ``(label, path under ExampleDesigns, what it is, tags)``
+_EXAMPLES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("Demo board", "Demo_Board/Demo_Board.kicad_pcb",
-     "A small KiCad board set up so that every analysis has a result: press Run"),
+     "A small KiCad board set up so that every analysis has a result: press Run",
+     ("demo", "tutorial", "guide")),
     ("Sandbox (Altium)", "Sandbox/Sandbox.PrjPcb",
-     "A four-layer Altium board of test traces, pours and vias"),
+     "A four-layer Altium board of test traces, pours and vias", ("demo",)),
     ("Sandbox (KiCad)", "KiCad_Sandbox/KiCad_Sandbox.kicad_pcb",
-     "The same kind of test board as a KiCad project"),
-    ("Validation: FR4 microstrip lines", "Validation_FR4_Microstrip/FR4_Microstrip.kicad_pcb",
-     "50 and 90 ohm lines on bare FR4, measured 0.1 - 14 GHz (Hatab 2023)"),
-    ("Validation: textbook lines", "Validation_Textbook/Textbook_Lines.kicad_pcb",
-     "Microstrip and stripline crosstalk cases worked in a textbook"),
+     "The same kind of test board as a KiCad project", ("demo",)),
+    ("FR4 microstrip lines", "Validation_FR4_Microstrip/FR4_Microstrip.kicad_pcb",
+     "50 and 90 ohm lines on bare FR4, measured 0.1 - 14 GHz (Hatab 2023)", ("validation",)),
+    ("FR4 stepped line", "Validation_FR4_Stepped_Line/FR4_Stepped.kicad_pcb",
+     "A wide then a narrow microstrip, measured 0.01 - 5 GHz (scikit-rf)", ("validation",)),
+    ("FR4 coplanar line", "Validation_FR4_Stepped_Line/FR4_GCPW.kicad_pcb",
+     "A line with ground copper beside it, measured 0.01 - 5 GHz (scikit-rf)",
+     ("validation",)),
+    ("Stubs on thin microstrip", "Validation_Thin_Microstrip_Stubs/SI_Test_Board.kicad_pcb",
+     "Antmicro's signal integrity test board, measured 0.2 - 6 GHz", ("validation",)),
+    ("Textbook lines", "Validation_Textbook/Textbook_Lines.kicad_pcb",
+     "Microstrip and stripline crosstalk cases worked in a textbook", ("verification",)),
+    ("Ringing on an open line", _TEXTBOOK + "01_Ringing_Open_Line.whatif",
+     "A strong driver into an open line: each reflection's voltage is known",
+     ("verification",)),
+    ("Capacitive receiver", _TEXTBOOK + "02_Capacitive_Receiver.whatif",
+     "How 2, 5 and 10 pF at the receiver slow the edge", ("verification",)),
+    ("Capacitor in the middle of a line", _TEXTBOOK + "03_Mid_Line_Capacitor.whatif",
+     "How much 2, 5 and 10 pF part way along a line delay the edge", ("verification",)),
+    ("Loaded line", _TEXTBOOK + "04_Loaded_Line.whatif",
+     "3 pF every inch: a lower impedance and a longer delay", ("verification",)),
+    ("Bus noise, one aggressor", _TEXTBOOK + "05_Bus_Noise_1_Aggressor.whatif",
+     "Crosstalk on the quiet line of a five-line bus", ("verification",)),
+    ("Bus noise, four aggressors", _TEXTBOOK + "06_Bus_Noise_4_Aggressors.whatif",
+     "The same bus with every other line switching", ("verification",)),
 )
 
 
@@ -50,16 +99,21 @@ def _roots() -> list[Path]:
     return roots
 
 
-def example_designs() -> list[tuple[str, Path, str]]:
-    """``(label, path, description)`` of each example that is present."""
+def example_designs() -> list[Example]:
+    """Each example that is present."""
     out = []
-    for label, rel, desc in _EXAMPLES:
+    for label, rel, desc, tags in _EXAMPLES:
         for root in _roots():
             p = root / "ExampleDesigns" / rel
             if p.is_file():
-                out.append((label, p, desc))
+                out.append(Example(label, p, desc, tags))
                 break
     return out
+
+
+def _folder(path: Path) -> Path:
+    """The example's own folder: the one directly under ``ExampleDesigns``."""
+    return next((p for p in path.parents if p.parent.name == "ExampleDesigns"), path.parent)
 
 
 #: Beside each copied example: the SHA-256 of every file as it was copied.
@@ -84,9 +138,9 @@ def working_copy(path: Path, root: Path | None = None) -> Path:
     """
     if not getattr(sys, "frozen", False):
         return path
-    source = path.parent
+    source = _folder(path)
     folder = (root or user_data_dir() / "ExampleDesigns") / source.name
-    target = folder / path.name
+    target = folder / path.relative_to(source)
     shipped = _hashes(source)
     if folder.exists():
         try:

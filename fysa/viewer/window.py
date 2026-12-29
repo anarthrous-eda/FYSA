@@ -324,17 +324,11 @@ class FysaWindow(TitledWindow):
         act.setToolTip("Recent designs (the launcher's Recent list)")
         act.triggered.connect(self._on_open_recent)
         m.addAction(act)
-        from fysa.examples import example_designs
-        from fysa.viewer.example_open import open_example
-        examples = example_designs()
-        if examples:
-            ex = m.addMenu("Open &Example")
-            for label, path, desc in examples:
-                act = QAction(label, self)
-                act.setToolTip(plain(desc))
-                act.triggered.connect(lambda _c=False, p=path: open_example(self, p))
-                ex.addAction(act)
-            ex.setToolTipsVisible(True)
+        from fysa.viewer.example_open import choose_example
+        act = QAction("Open &Example…", self)
+        act.setToolTip("The examples that ship with FYSA: demos, and cases to check it against")
+        act.triggered.connect(lambda: choose_example(self))
+        m.addAction(act)
         self.reload_act = QAction("Re&load Design", self)
         self.reload_act.setToolTip("Read the design again, ignoring the extract cache")
         self.reload_act.triggered.connect(lambda: self._reload(clean=True))
