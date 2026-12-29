@@ -766,6 +766,16 @@ class FysaWindow(TitledWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.features_panel)
         lay.addWidget(self.realistic_panel)
+        self.via_span_box = QCheckBox("Show via span")
+        self.via_span_box.setChecked(view_option("via_spans"))
+        self.via_span_box.setToolTip(
+            "Write each via's copper layers in its hole, counted from the top: 1:8 is layer 1 "
+            "to layer 8, 1:2 a blind via or microvia, 3:4 a buried one. Of vias stacked at one "
+            "place, the one nearest the view. Zoom in until the holes are large enough to read.")
+        self.via_span_box.toggled.connect(self._on_via_spans)
+        self.canvas.show_via_spans = self.via_span_box.isChecked()
+        self.canvas.realistic_styles = self.realistic_panel.styles
+        lay.addWidget(self.via_span_box)
 
         self.features_section = add_section(
             side, "features", "Board Features", "pins",
@@ -1425,6 +1435,7 @@ class FysaWindow(TitledWindow):
         self.realistic_act.setChecked(view_option("realistic"))
         self.bodies_act.setChecked(view_option("bodies", True))
         self.captions_box.setChecked(view_option("captions"))
+        self.via_span_box.setChecked(view_option("via_spans"))
         look = saved_look()
         for key, combo in self.look_combos.items():
             combo.setCurrentIndex(combo.findData(getattr(look, key)))
@@ -2559,6 +2570,11 @@ class FysaWindow(TitledWindow):
     def _on_board_origin(self, on: bool) -> None:
         save_view_option("board_origin", on)
         self.canvas.show_board_origin = on
+        self.canvas.update()
+
+    def _on_via_spans(self, on: bool) -> None:
+        save_view_option("via_spans", on)
+        self.canvas.show_via_spans = on
         self.canvas.update()
 
     def _on_captions(self, on: bool) -> None:

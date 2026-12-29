@@ -142,7 +142,9 @@ it.</p>
 <li><b>Physical layers</b>: show, colour, fade or outline each copper layer; Shift+click
 an eye isolates that layer. Click a layer's swatch to change its colour.</li>
 <li><b>Board features</b>: components, pads, overlay, designators, vias and holes,
-everywhere or on the selected and tagged signals only.</li>
+everywhere or on the selected and tagged signals only. A via shows on the layers it
+reaches, so layers in front of a buried one cover it. <i>Show via span</i> writes each via's
+copper layers in its hole: 1:2 joins layers 1 and 2, 3:6 is buried. Zoom in to read them.</li>
 <li><b>Selection</b>: what is selected, the tag buttons, and driver / receiver for a
 pin.</li>
 <li><b>Signals</b>: every signal; <kbd>Ctrl</kbd> or <kbd>Shift</kbd>+click selects several.

@@ -21,7 +21,9 @@ buffer (:class:`fysa.viewer.copper.LayerMesh`) drawn at the layer's height
 far side first with the active layer last, then the highlighted nets on top.
 In 3D each layer is drawn back to front with its own highlights, and the
 board features on the far side go before the layers, so transparency reads
-correctly from either side. Driver / receiver markers are
+correctly from either side. A via is drawn on the shown layers it reaches, so
+the layers in front of a buried one cover it (:mod:`fysa.viewer.via_spans`).
+Driver / receiver markers are
 right-pointing solid triangles of a fixed size on screen: purple for a
 driver, yellow for a receiver, named in the key at the top right
 (:mod:`fysa.viewer.board_key`).
@@ -31,6 +33,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -42,7 +45,9 @@ from PySide6.QtGui import (
 
 from fysa.viewer.backdrop import Backdrop, link_program
 from fysa.viewer import board_key as bk
+from fysa.viewer import via_spans
 from fysa.viewer.copper import BoardCopper
+from fysa.viewer.features import FeatureMesh
 from fysa.viewer.fypa_copies.theme import current_theme
 from fysa.viewer.lit_surface import LitSurfacePass, SurfaceDraw
 from fysa.viewer.navlib_adapter import NavlibMixin
@@ -267,6 +272,10 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         self.message = ""
         self.show_scale_bar = True
         self.show_board_origin = False
+        #: Each via's layer span written in its hole (fysa.viewer.via_spans),
+        #: and how the realistic board draws its rows, for the vias it hides.
+        self.show_via_spans = False
+        self.realistic_styles: Callable[[], dict] | None = None
         # 2D view: centre (mm) and scale (mm per logical pixel).
         self.cx = 0.0
         self.cy = 0.0
@@ -587,6 +596,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             # Text over the GL frame, painted into the same framebuffer (so a
             # grab of the canvas includes it).
             self._paint_texts()
+            via_spans.paint_span_labels(self)
             self._paint_board_origin()
             self._paint_scale_bar()
             self._paint_legend()
@@ -728,12 +738,17 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         if self.mode == "2d":
             for lid in order:
                 self._draw_layer(GL, lid, base=True, highlights=False)
+                self._draw_covered_vias(GL, lid, order)
+            nets = frozenset().union(*(nets for nets, _colour in self.highlights))
             for lid in order:
                 self._draw_layer(GL, lid, base=False, highlights=True)
+                if nets:                     # brought forward with their nets
+                    self._draw_covered_vias(GL, lid, order, nets)
         else:
             self._draw_features(GL, near=False)
             for lid in order:
                 self._draw_layer(GL, lid, base=True, highlights=True)
+                self._draw_covered_vias(GL, lid, order)
             self._draw_edge_on_layers(GL, order)
         self._draw_features(GL, near=True)
         if self._outline_gpu is not None and self._features is None:
@@ -774,11 +789,46 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             return [max(zs) + eps, min(zs) - eps]
         return sorted({max(out) + eps, min(out) - eps})
 
+    def _draw_covered_vias(self, GL, lid: int, order: list[int],
+                           nets: frozenset[str] | None = None) -> None:
+        """The vias whose nearest (in 3D, or farthest) shown layer is *lid*,
+        drawn before the layers in front of it, which cover them. *nets*: only
+        theirs. The first and last layer's are left to :meth:`_draw_features`."""
+        if self._features is None or lid == order[-1] or (self.mode == "3d" and lid == order[0]):
+            return
+        for d in self.feature_draws:
+            m = self._features.meshes.get(d.key)
+            if d.key[0] != "vias" or m is None:
+                continue
+            hits = via_spans.shown_layers(m, self.layer_order, order)
+            if hits and (lid == hits[-1] or (self.mode == "3d" and lid == hits[0])):
+                items = d.items
+                if nets is not None:
+                    on = m.items_on(nets)
+                    items = on if items is None else np.intersect1d(items, on)
+                self._draw_vias(GL, d, m, lid, items)
+
+    def _draw_vias(self, GL, d: FeatureDraw, m: FeatureMesh, lid: int,
+                   items: np.ndarray | None) -> None:
+        """The *items* (None: all) of the via mesh *m*, at layer *lid*."""
+        bufs = self._feat_gpu.get(d.key)
+        if bufs is None or bufs[0].n == 0 or (items is not None and not len(items)):
+            return
+        GL.glBindVertexArray(bufs[0].vao)
+        GL.glUniform4f(self._uni["color"], *d.rgba)
+        GL.glUniform1f(self._uni["z"], self.layer_z.get(lid, 0.0) if self.mode == "3d" else 0.0)
+        if items is None:
+            GL.glDrawArrays(GL.GL_TRIANGLES, 0, bufs[0].n)
+        else:
+            GL.glMultiDrawArrays(GL.GL_TRIANGLES, m.tri_first[items].astype(np.int32),
+                                 m.tri_count[items].astype(np.int32), len(items))
+
     def _draw_features(self, GL, near: bool) -> None:
         """The board features on the side facing the camera (*near*) or the
         far one. In 2D every feature is drawn in the near pass."""
         if self._features is None:
             return
+        order = self._draw_order()
         # feature_draws run bottom side first.
         draws = reversed(self.feature_draws) if self.from_bottom else self.feature_draws
         middle = sum(self._stack_z()) / 2
@@ -786,6 +836,11 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             bufs = self._feat_gpu.get(d.key)
             m = self._features.meshes.get(d.key)
             if bufs is None or m is None:
+                continue
+            if d.key[0] == "vias":
+                hits = via_spans.shown_layers(m, self.layer_order, order)
+                if hits and (hits[-1] == order[-1] if near else hits[0] == order[0]):
+                    self._draw_vias(GL, d, m, hits[-1 if near else 0], d.items)
                 continue
             tri_buf, edge_buf = bufs
             buf = tri_buf if d.solid else edge_buf
