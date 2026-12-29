@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 
 
 class _Worker(QObject):
-    progress = Signal(str)
+    progress = Signal(object)            # a line of text, or what the job reports
     done = Signal(object)
     failed = Signal(str)
 
@@ -37,7 +37,7 @@ class _Worker(QObject):
 
 
 class BackgroundRun(QObject):
-    """One run at a time. *owner* provides ``_on_progress(str)``,
+    """One run at a time. *owner* provides ``_on_progress(object)``,
     ``_on_done(object)``, ``_on_failed(str)`` and ``_on_finished()``."""
 
     def __init__(self, owner) -> None:

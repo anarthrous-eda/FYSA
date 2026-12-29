@@ -27,7 +27,6 @@ import math
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from functools import lru_cache
 
 import numpy as np
 import shapely
@@ -38,14 +37,15 @@ from fysa.impedance_sections import LegPiece, _pad_areas, leg_pieces
 from fysa.sim import loss as lossmod
 from fysa.sim.settings import SimSettings
 from fysa.sim.tdr import PAD, VIA, PathProfile
+from fysa.solver2d.batch import SolveStep, steps
 from fysa.solver2d.board_xsec import TraceImpedance, pair_impedance, pair_loss, trace_impedance
 from fysa.solver2d.coupling_xsec import CouplingCurves
-from fysa.stackup import Stackup
 from fysa.targets import Target, net_targets
 from fysa.trace_props import (
     _ON_PATH_MM,
     LONG_SHARE,
     LOSS_HZ,
+    PAIR_STEPS,
     WITHIN_OK,
     NetBase,
     PadTotals,
@@ -57,6 +57,7 @@ from fysa.trace_props import (
     net_segments,
     pair_of,
     reference_cover,
+    solve_widths,
 )
 
 log = logging.getLogger(__name__)
@@ -183,11 +184,6 @@ def pair_to_view(board: Board, net: str) -> tuple[str, str] | None:
     return p.positive, p.negative
 
 
-@lru_cache(maxsize=2)
-def _curves(st: Stackup) -> CouplingCurves:
-    return CouplingCurves(st)
-
-
 @dataclass(frozen=True)
 class _Odd:
     """One leg beside the other, driven oppositely, per mm."""
@@ -302,24 +298,30 @@ def _pair_target(board: Board, project, nets: tuple[str, str]) -> tuple[Target |
 
 
 def pair_view(board: Board, project, net: str, base: NetBase | None = None, *,
-              stopped: Callable[[], bool] = lambda: False) -> PairView | None:
+              stopped: Callable[[], bool] = lambda: False,
+              progress: Callable[[SolveStep], None] | None = None) -> PairView | None:
     """The properties of the pair *net* is in, the same whichever leg *net*
     is. None when it has none with both legs routed, or once *stopped* says
     the answer is no longer wanted. *base* is an earlier answer's of
-    :func:`fysa.trace_props.trace_props`."""
-    from fysa.sim.channel import pair_sections
+    :func:`fysa.trace_props.trace_props`. *progress* is told how far the field
+    solves have got."""
+    from fysa.sim.channel import pair_sections, solve_gaps
     nets = pair_to_view(board, net)
     if nets is None:
         return None
     st = board.stackup
     settings = SimSettings.from_dict(project.sim_settings if project else None)
+    leg_count, curve_count, gap_count = steps(progress, PAIR_STEPS)
+    widths = {n: _widths(board, n) for n in nets}
+    solve_widths(board, [(*k, None) for n in nets for k in widths[n]], leg_count, stopped)
     if base is None or base.net != nets[0]:
-        base = net_base(board, project, nets[0])
+        base = net_base(board, project, nets[0], leg_count, stopped)
     if not base.pair_done:
-        base = add_pair(board, project, base)
+        base = add_pair(board, project, base, leg_count, curve_count, stopped)
     if stopped():
         return None
 
+    solve_gaps(board, base.stretches, gap_count, stopped)
     found = []
     for s in base.stretches:
         found += [(s, sec) for sec in pair_sections(board, [s])]
@@ -328,7 +330,7 @@ def pair_view(board: Board, project, net: str, base: NetBase | None = None, *,
     coupling = PairCoupling(nets[0], nets[1], tuple(found))
     names = {c.layer_id: c.name for c in st.copper}
     pads = _pad_areas(board, set(nets))
-    curves = _curves(st)
+    curves = CouplingCurves(st, count=curve_count)
     odd: dict[tuple, _Odd] = {}
     pieces: list[list[LegPiece]] = []
     alone: list[dict[tuple[int, float], TraceImpedance]] = []
@@ -336,7 +338,7 @@ def pair_view(board: Board, project, net: str, base: NetBase | None = None, *,
     sums = []                                           # C, L, delay, delay alone, R, loss
     paths = (base.path, base.partner_path)
     for i, n in enumerate(nets):
-        solved = {k: trace_impedance(st, *k) for k in _widths(board, n)}
+        solved = {k: trace_impedance(st, *k) for k in widths[n]}
         if stopped():
             return None
         mine = leg_pieces(board, coupling, n, {k: z.z0 for k, z in solved.items()}, curves)

@@ -45,6 +45,7 @@ length is unit-free in 2D, returned in F/m.
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -55,6 +56,9 @@ import triangle as tr
 log = logging.getLogger(__name__)
 
 EPS0 = 8.8541878128e-12       # F/m
+
+#: Triangle keeps its state in globals: one mesh at a time.
+_MESHING = threading.Lock()
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +146,8 @@ class Capacitance:
     n_nodes: int
     passes: int
     mesh: tuple[np.ndarray, np.ndarray] | None = field(default=None, repr=False)
+    #: On a *mesh* given: the node potentials, a column per strip at 1 V.
+    phi: np.ndarray | None = field(default=None, repr=False)
 
 
 # --- mesh --------------------------------------------------------------------
@@ -303,27 +309,17 @@ def _recession(xs: CrossSection, xy: np.ndarray) -> np.ndarray:
     return d
 
 
-def recession_slope(xs: CrossSection, xy: np.ndarray, tris: np.ndarray) -> np.ndarray | None:
+def recession_slope(xs: CrossSection, xy: np.ndarray, tris: np.ndarray, phi: np.ndarray
+                    ) -> np.ndarray | None:
     """``dC / dn`` (F/m per unit length) of the section in air as every copper
     surface recedes by ``n``: what Wheeler's incremental inductance rule needs.
     The energy at fixed voltages is stationary in the potential, so to first
-    order only the element matrices change and no further solve is needed.
+    order only the element matrices change and no further solve is needed:
+    *phi* is the potentials of the section in air (:attr:`Capacitance.phi`).
     None for copper of no thickness, which cannot recede."""
     if any(s.thin for s in xs.metal):
         return None
     one = np.ones(len(tris))
-    K = _stiffness(xy, tris, one)
-    ground, conds = _node_sets(xs, xy)
-    fixed = np.zeros(len(xy), bool)
-    fixed[ground] = True
-    for c in conds:
-        fixed[c] = True
-    free = np.nonzero(~fixed)[0]
-    lu = spla.splu(K[free][:, free].tocsc())
-    phi = np.zeros((len(xy), len(conds)))
-    for i, c in enumerate(conds):
-        phi[c, i] = 1.0
-        phi[free, i] = lu.solve(-(K[free] @ phi[:, i]))
     # A step far below the smallest triangle, so none turns over.
     p = xy[tris]
     side = np.sqrt(min(float(np.min(np.sum((p[:, i] - p[:, i - 1]) ** 2, axis=1)))
@@ -336,7 +332,8 @@ def recession_slope(xs: CrossSection, xy: np.ndarray, tris: np.ndarray) -> np.nd
 
 def _solve_once(xs: CrossSection, xy: np.ndarray, tris: np.ndarray
                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Capacitance (complex if lossy) and per-triangle field energy."""
+    """Capacitance (complex if lossy), per-triangle field energy, and the
+    node potentials, a column per strip at 1 V."""
     mid = xy[tris].mean(axis=1)
     er, td = xs.er_at(mid[:, 0], mid[:, 1])
     lossy = bool(np.any(td > 0))
@@ -354,11 +351,13 @@ def _solve_once(xs: CrossSection, xy: np.ndarray, tris: np.ndarray
     m = len(conds)
     Cm = np.zeros((m, m), complex if lossy else float)
     energy = np.zeros(len(tris))
+    phis = np.zeros((n, m), Kff.dtype)
     for i in range(m):
         phi = np.zeros(n, Kff.dtype)
         phi[conds[i]] = 1.0
         rhs = -(K[free] @ phi)
         phi[free] = lu.solve(rhs)
+        phis[:, i] = phi
         q = K @ phi
         for j in range(m):
             Cm[j, i] = q[conds[j]].sum()
@@ -372,7 +371,12 @@ def _solve_once(xs: CrossSection, xy: np.ndarray, tris: np.ndarray
         gy = (ph[:, 0] * (p[:, 2, 0] - p[:, 1, 0]) + ph[:, 1] * (p[:, 0, 0] - p[:, 2, 0])
               + ph[:, 2] * (p[:, 1, 0] - p[:, 0, 0])) / area2
         energy += er * (gx * gx + gy * gy) * np.abs(area2) / 2
-    return Cm * EPS0, energy, np.abs(xy[tris][:, :, 0]).max(axis=1)
+    return Cm * EPS0, energy, phis
+
+
+def _triangulate(m: dict, options: str) -> dict:
+    with _MESHING:
+        return tr.triangulate(m, options)
 
 
 def solve_capacitance(xs: CrossSection, *, tol: float = 1e-3, max_passes: int = 10,
@@ -384,13 +388,13 @@ def solve_capacitance(xs: CrossSection, *, tol: float = 1e-3, max_passes: int = 
     if not xs.strips:
         raise ValueError("cross-section has no conductors")
     if mesh is not None:
-        Cm, _, _ = _solve_once(xs, mesh[0], mesh[1])
+        Cm, _, phi = _solve_once(xs, mesh[0], mesh[1])
         return Capacitance(names=tuple(s.name for s in xs.strips), C=Cm.real,
                            G_per_omega=-Cm.imag if np.iscomplexobj(Cm) else np.zeros(Cm.shape),
-                           n_nodes=len(mesh[0]), passes=1, mesh=mesh)
+                           n_nodes=len(mesh[0]), passes=1, mesh=mesh, phi=phi)
     # Quality mesh of the graded PSLG; no global area limit (the grading
     # rings already put small triangles where the field varies fastest).
-    m = tr.triangulate(_pslg(xs), "pq30Q")
+    m = _triangulate(_pslg(xs), "pq30Q")
     prev: np.ndarray | None = None
     Cm = None
     passes = 0
@@ -414,7 +418,7 @@ def solve_capacitance(xs: CrossSection, *, tol: float = 1e-3, max_passes: int = 
                             - (p[:, 2, 0] - p[:, 0, 0]) * (p[:, 1, 1] - p[:, 0, 1]))
         thresh = np.quantile(energy, 0.85)
         max_area = np.where(energy > thresh, area / 4.0, area * 1.0)
-        m = tr.triangulate({**m, "triangle_max_area": max_area}, "rpq30aQ")
+        m = _triangulate({**m, "triangle_max_area": max_area}, "rpq30aQ")
     assert Cm is not None
     C = Cm.real
     Gw = -Cm.imag if np.iscomplexobj(Cm) else np.zeros_like(C)

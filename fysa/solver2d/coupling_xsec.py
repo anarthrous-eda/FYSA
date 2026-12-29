@@ -6,8 +6,9 @@ spacing, so for every (layer, width) it solves a short curve of the
 inductive and capacitive coupling coefficients ``kL``, ``kC`` against the
 gap (same layer, edge to edge) or the lateral offset (broadside, adjacent
 layers, centre to centre), and interpolates on it (log of k against gap).
-Curves are cached in memory and on disk (keyed on the stackup), so a
-design's second scan solves nothing.
+Curves are cached in memory, for every :class:`CouplingCurves` of the same
+stackup, and on disk (keyed on the stackup), so a design's second scan solves
+nothing.
 
 Simplifications, stated with the results:
 
@@ -26,6 +27,8 @@ import hashlib
 import logging
 import math
 import pickle
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -33,6 +36,7 @@ import numpy as np
 
 from fysa.atomic_write import replacing
 from fysa.importers.altium.extract import STACK_PLY_COPPER, STACK_PLY_SOLDERMASK
+from fysa.solver2d.batch import Count, run_all
 from fysa.solver2d.board_xsec import build_trace_section
 from fysa.solver2d.fem import CrossSection, Slab, Strip, conformal_mask
 from fysa.solver2d.lines import solve_lines
@@ -48,6 +52,8 @@ GAP_FACTORS = (0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0)
 OFFSET_FACTORS = (0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0)
 _K_FLOOR = 1e-6
 CACHE_NAME = "coupling-curves.pkl"
+#: Curves kept in memory (a few numbers each).
+_KEEP = 2000
 
 
 @dataclass
@@ -65,6 +71,31 @@ class Curve:
         lc = np.interp(v, self.x, np.log(np.maximum(self.kc, _K_FLOOR)))
         kl, kc = math.exp(lk), math.exp(lc)
         return (0.0 if kl <= _K_FLOOR * 1.01 else kl, 0.0 if kc <= _K_FLOOR * 1.01 else kc)
+
+
+_solved: dict[tuple, Curve] = {}
+_solved_lock = threading.Lock()
+
+
+def _solve_curve(key: tuple, xs: list[float], section: Callable[[float], CrossSection],
+                 count: Count | None) -> tuple[Curve, int]:
+    """The curve through *xs*, and how many solves it took: none when this
+    session has solved *key* (the stackup, layers and width) before."""
+    with _solved_lock:
+        found = _solved.get(key)
+    if found is not None:
+        return found, 0
+
+    def one(x: float) -> tuple[float, float]:
+        return solve_lines(section(x), tol=COUPLING_TOL, resistance=False).coupling()
+    k = run_all([lambda x=x: one(x) for x in xs], count)
+    cur = Curve(np.array(xs), np.array([max(kl, 0.0) for kl, _kc in k]),
+                np.array([max(kc, 0.0) for _kl, kc in k]))
+    with _solved_lock:
+        while len(_solved) >= _KEEP:
+            _solved.pop(next(iter(_solved)))
+        _solved[key] = cur
+    return cur, len(xs)
 
 
 def stackup_key(st: Stackup) -> str:
@@ -154,6 +185,8 @@ class CouplingCurves:
     same: dict[tuple[int, float], Curve] = field(default_factory=dict)
     broad: dict[tuple[int, int, float], Curve] = field(default_factory=dict)
     solves: int = 0
+    #: Told how far the curve being solved has got.
+    count: Count | None = None
 
     def _height(self, lid: int) -> float:
         c = self.st.layer(lid)
@@ -165,17 +198,11 @@ class CouplingCurves:
         cur = self.same.get(key)
         if cur is None:
             h = self._height(lid)
-            xs, kls, kcs = [], [], []
-            for f in GAP_FACTORS:
-                g = h * f
-                sec = build_trace_section(self.st, lid, (key[1], key[1]), (g,)).section
-                p = solve_lines(sec, tol=COUPLING_TOL)
-                kl, kc = p.coupling()
-                xs.append(g)
-                kls.append(max(kl, 0.0))
-                kcs.append(max(kc, 0.0))
-                self.solves += 1
-            cur = Curve(np.array(xs), np.array(kls), np.array(kcs))
+            cur, n = _solve_curve(
+                (self.st, *key), [h * f for f in GAP_FACTORS],
+                lambda g: build_trace_section(self.st, lid, (key[1], key[1]), (g,)).section,
+                self.count)
+            self.solves += n
             self.same[key] = cur
         return cur
 
@@ -185,17 +212,11 @@ class CouplingCurves:
         if cur is None:
             a, b = self.st.layer(upper), self.st.layer(lower)
             sep = max(b.z_top_mm - (a.z_top_mm + a.thickness_mm), 0.02)
-            xs, kls, kcs = [], [], []
-            for f in OFFSET_FACTORS:
-                off = sep * f
-                p = solve_lines(build_broadside_section(self.st, upper, lower, key[2], off),
-                                tol=COUPLING_TOL)
-                kl, kc = p.coupling()
-                xs.append(off)
-                kls.append(max(kl, 0.0))
-                kcs.append(max(kc, 0.0))
-                self.solves += 1
-            cur = Curve(np.array(xs), np.array(kls), np.array(kcs))
+            cur, n = _solve_curve(
+                (self.st, *key), [sep * f for f in OFFSET_FACTORS],
+                lambda off: build_broadside_section(self.st, upper, lower, key[2], off),
+                self.count)
+            self.solves += n
             self.broad[key] = cur
         return cur
 

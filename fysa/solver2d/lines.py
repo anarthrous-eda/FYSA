@@ -89,17 +89,20 @@ class LineParams:
         return (kc - kl) / (2.0 * v)
 
 
-def solve_lines(xs: CrossSection, *, tol: float = 1e-3) -> LineParams:
+def solve_lines(xs: CrossSection, *, tol: float = 1e-3, resistance: bool = True) -> LineParams:
     """Solve the section with its dielectrics (refining the mesh), then with
-    air on the same mesh, and combine."""
+    air on the same mesh, and combine. Without *resistance*
+    :attr:`LineParams.rac_per_rs` is left out."""
     real = solve_capacitance(xs, tol=tol, keep_mesh=True)
     air_xs = replace(xs, slabs=tuple(replace(s, er=1.0, tand=0.0) for s in xs.slabs))
     air = solve_capacitance(air_xs, mesh=real.mesh)
     L = MU0 * EPS0 * np.linalg.inv(air.C)
     # Wheeler's incremental inductance rule, R = (Rs / mu0) dL/dn, with every
     # copper surface receding by n (lengths in mm here, so 1e3 per metre).
-    assert real.mesh is not None
-    dc = recession_slope(xs, *real.mesh)
+    dc = None
+    if resistance:
+        assert real.mesh is not None and air.phi is not None
+        dc = recession_slope(xs, *real.mesh, air.phi)
     rac = None if dc is None else -L @ dc @ L / (MU0 * EPS0) / MU0 * 1e3
     return LineParams(names=real.names, C=real.C, C0=air.C, L=L,
                       G_per_omega=real.G_per_omega, n_nodes=real.n_nodes, rac_per_rs=rac)

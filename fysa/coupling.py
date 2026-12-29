@@ -361,7 +361,8 @@ def stretches_between(board: Board, xnets: XnetResult, names: Sequence[str], *,
 
 def run_scan(board: Board, project: ProjectFile, settings: ScanSettings | None = None,
              *, cache_dir=None, progress: Callable[[str], None] | None = None,
-             xnets: XnetResult | None = None) -> ScanResult:
+             xnets: XnetResult | None = None,
+             curves: CouplingCurves | None = None) -> ScanResult:
     s = settings or ScanSettings.from_dict(project.viewer_settings.get("coupling_scan"))
     say = progress or (lambda _m: None)
     if xnets is None:
@@ -370,7 +371,8 @@ def run_scan(board: Board, project: ProjectFile, settings: ScanSettings | None =
                                                      r.get("min_series_farad", 10e-9)))
     aggs, agg_from, vics, vic_from = choose_signals(board, project, xnets)
     st = board.stackup
-    curves: CouplingCurves = load_curves(st, cache_dir)
+    if curves is None:
+        curves = load_curves(st, cache_dir)
     say(f"Scanning {len(aggs)} aggressors against {len(vics)} victims…")
     pairs = _scan_pairs(board, segments_of(board, xnets, aggs),
                         segments_of(board, xnets, vics), curves, s, say)

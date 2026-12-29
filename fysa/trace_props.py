@@ -30,6 +30,7 @@ Segments are the design's own tracks and arcs, named by :class:`SegRef`.
 """
 from __future__ import annotations
 
+import contextlib
 import heapq
 import logging
 import math
@@ -46,7 +47,8 @@ from fysa.sim.loss import NP_TO_DB, dc_resistance
 from fysa.sim.models import ModelSet
 from fysa.sim.settings import SimSettings
 from fysa.sim.tdr import PAD, VIA, PathProfile, PathSection, path_pins, path_sections, reach
-from fysa.solver2d.board_xsec import TraceImpedance, trace_impedance
+from fysa.solver2d.batch import Count, SolveStep, run_all, steps
+from fysa.solver2d.board_xsec import Sides, TraceImpedance, trace_impedance
 from fysa.targets import Target, net_targets
 from fysa.traces import Segment
 
@@ -65,6 +67,8 @@ WITHIN_OK = 0.95
 LONG_SHARE = 1.0 / 6.0
 _MIN_MM = 1e-3
 _ON_PATH_MM = 0.02
+#: What a pair's figures take, in the order it is worked out.
+PAIR_STEPS = ("each leg on its own", "how the legs couple", "the pair at each gap")
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,14 +317,35 @@ def _open_ends(pins: dict, adj: dict) -> tuple[str, str] | None:
     return (start, end) if end != start else None
 
 
-def net_path(board: Board, project, net: str, models: ModelSet | None = None
+def solve_widths(board: Board, keys: Iterable[tuple[int, float, Sides | None]],
+                 count: Count | None = None,
+                 stopped: Callable[[], bool] = lambda: False) -> None:
+    """Solve traces, each ``(layer, width, ground beside it)``, several at
+    once, for :func:`trace_impedance` to have them ready. One that fails is
+    left for it to report."""
+    def solve(lid: int, w: float, sides: Sides | None) -> None:
+        with contextlib.suppress(Exception):
+            trace_impedance(board.stackup, lid, w, sides)
+    run_all([lambda k=k: solve(*k) for k in dict.fromkeys(keys)], count, stopped)
+
+
+def net_path(board: Board, project, net: str, models: ModelSet | None = None,
+             count: Count | None = None, stopped: Callable[[], bool] = lambda: False
              ) -> tuple[PathProfile | None, ViaTotals | None, PadTotals | None, list[str]]:
-    """The net's path from end to end, its vias, its pads, and notes."""
+    """The net's path from end to end, its vias, its pads, and notes: none of
+    them once *stopped*."""
     from fysa.sim.netgraph import ViaOptions, build_graph
     from fysa.sim.tdr import _edges, copper_ends
     s = SimSettings.from_dict(project.sim_settings if project else None)
     g = build_graph(board, [net], pads=s.pads, sides=s.side_copper,
                     via_options=ViaOptions.from_settings(s))
+    needed = [(p.layer_id, round(p.width_mm, 4), p.sides_mm) for p in g.lines]
+    needed += [(p.layer_id, round(w, WIDTH_ROUND), None) for p in g.lines if p.pad
+               for w in (p.width_mm, p.trace_width_mm)]
+    needed += [(p.layer_id, round(p.width_mm, WIDTH_ROUND), None) for p in g.pad_stubs]
+    solve_widths(board, needed, count, stopped)
+    if stopped():
+        return None, None, None, []
     adj = _edges(board, g, net)
     pins = {k: n for k, n in g.pins.items() if n in adj}
     found = path_pins(board, project, net, models or ModelSet(), pins, adj)
@@ -382,13 +407,15 @@ def pair_of(board: Board, net: str) -> DiffPair | None:
         return None
 
 
-def net_base(board: Board, project, net: str) -> NetBase:
-    """The parts of the properties that don't depend on the segments picked."""
+def net_base(board: Board, project, net: str, count: Count | None = None,
+             stopped: Callable[[], bool] = lambda: False) -> NetBase:
+    """The parts of the properties that don't depend on the segments picked.
+    Not to be used once *stopped*."""
     s = SimSettings.from_dict(project.sim_settings if project else None)
     models = ModelSet.from_dict(project.models if project else None)
     if board.net_role(net) != NET_SIGNAL:
         return NetBase(net, None, None)      # no path through a supply's planes
-    path, vias, pads, notes = net_path(board, project, net, models)
+    path, vias, pads, notes = net_path(board, project, net, models, count, stopped)
     base = NetBase(net, path, vias, edge_s=s.rise_s, notes=notes, pads=pads)
     if path is not None and "." in path.tx:
         base.edge_s = models.rise_s(*path.tx.split(".", 1)) or s.rise_s
@@ -399,14 +426,22 @@ def net_base(board: Board, project, net: str) -> NetBase:
     return base
 
 
-def add_pair(board: Board, project, base: NetBase) -> NetBase:
+def add_pair(board: Board, project, base: NetBase, legs: Count | None = None,
+             coupling: Count | None = None,
+             stopped: Callable[[], bool] = lambda: False) -> NetBase:
     """*base* with its differential pair's coupled stretches: slower than the
-    rest, so the panel asks for it second."""
+    rest, so the panel asks for it second. *legs* and *coupling* are told how
+    far the first two of :data:`PAIR_STEPS` have got. Not to be used once
+    *stopped*."""
     from fysa.sim.channel import pair_stretches
+    from fysa.solver2d.coupling_xsec import CouplingCurves
     models = ModelSet.from_dict(project.models if project else None)
-    path, vias, pads, notes = net_path(board, project, base.partner, models)
+    path, vias, pads, notes = net_path(board, project, base.partner, models, legs, stopped)
+    if stopped():
+        return base
+    curves = CouplingCurves(board.stackup, count=coupling)
     return replace(base, pair_done=True,
-                   stretches=pair_stretches(board, base.net, base.partner),
+                   stretches=pair_stretches(board, base.net, base.partner, curves),
                    partner_path=path, partner_vias=vias, partner_pads=pads, partner_notes=notes)
 
 
@@ -482,9 +517,9 @@ def _on_path(board: Board, path: PathProfile, segs: Iterable[SegRef]
 
 
 def _pair_props(board: Board, base: NetBase, segs: Sequence[SegRef],
-                stopped: Callable[[], bool]) -> tuple[PairProps, list]:
+                count: Count, stopped: Callable[[], bool]) -> tuple[PairProps, list]:
     """The pair's figures (over *segs*, when given) and its coupled sections."""
-    from fysa.sim.channel import pair_sections
+    from fysa.sim.channel import pair_sections, solve_gaps
     stretches = base.stretches
     if segs:
         lines = [(r.layer_id, _line(segment(board, r))) for r in segs]
@@ -495,6 +530,7 @@ def _pair_props(board: Board, base: NetBase, segs: Sequence[SegRef],
             mid = shapely.Point((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
             return any(lid == layer and ln.distance(mid) <= _ON_PATH_MM for layer, ln in lines)
         stretches = [s for s in stretches if touches(s)]
+    solve_gaps(board, stretches, count, stopped)
     secs = []
     for s in stretches:
         if stopped():
@@ -532,17 +568,25 @@ def _within(target: Target | None, sections: list[Section], coupled: list) -> fl
 
 def trace_props(board: Board, project, net: str, segs: Sequence[SegRef] = (),
                 base: NetBase | None = None, *, pair: bool = True,
-                stopped: Callable[[], bool] = lambda: False) -> TraceProps | None:
+                stopped: Callable[[], bool] = lambda: False,
+                progress: Callable[[SolveStep], None] | None = None) -> TraceProps | None:
     """The properties of *net*, or of its segments *segs*. None when it has
     no routed trace, or once *stopped* says the answer is no longer wanted.
     *base* is an earlier answer's, for the same net. Without *pair* a
-    differential pair's coupled figures are left out."""
+    differential pair's coupled figures are left out. *progress* is told how
+    far the field solves have got."""
     st = board.stackup
     segs = tuple(segs)
     chosen = list(segs) or net_segments(board, net)
     if not chosen:
         return None
-    base = base if base is not None and base.net == net else net_base(board, project, net)
+    legs, coupling, gaps = steps(progress, PAIR_STEPS)
+    if not pair:
+        legs, = steps(progress, ("the trace",))
+    if base is None or base.net != net:
+        base = net_base(board, project, net, legs, stopped)
+        if stopped():
+            return None
     settings = SimSettings.from_dict(project.sim_settings if project else None)
 
     lengths: dict[tuple[int, float], float] = {}
@@ -550,6 +594,7 @@ def trace_props(board: Board, project, net: str, segs: Sequence[SegRef] = (),
         s = segment(board, r)
         key = (r.layer_id, round(s.width_mm, WIDTH_ROUND))
         lengths[key] = lengths.get(key, 0.0) + s.length_mm
+    solve_widths(board, [(*k, None) for k in lengths], legs, stopped)
     solved = {}
     for k in lengths:
         if stopped():
@@ -580,8 +625,10 @@ def trace_props(board: Board, project, net: str, segs: Sequence[SegRef] = (),
     pair_props, coupled = None, []
     if base.partner and pair:
         if not base.pair_done:
-            base = add_pair(board, project, base)
-        pair_props, coupled = _pair_props(board, base, segs, stopped)
+            base = add_pair(board, project, base, legs, coupling, stopped)
+            if stopped():
+                return None
+        pair_props, coupled = _pair_props(board, base, segs, gaps, stopped)
         if stopped():
             return None
     target = None

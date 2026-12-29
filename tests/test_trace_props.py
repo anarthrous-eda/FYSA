@@ -696,3 +696,67 @@ def test_names_from_the_design_are_not_markup(window):
     panel = window.trace_panel
     panel.show_net(None, note="<b>x</b> is a net")
     assert "&lt;b&gt;" in panel.sub.text()
+
+
+# --- several solves at once, and their progress ----------------------------------------------
+
+def test_solves_run_together_give_the_same_figures(demo, monkeypatch):
+    from fysa.pair_props import pair_view
+    from fysa.solver2d import batch, board_xsec, coupling_xsec
+    board, project = demo
+    said = {}
+    for workers in (1, 4):
+        monkeypatch.setattr(batch, "WORKERS", workers)
+        board_xsec._cached.cache_clear()
+        coupling_xsec._solved.clear()
+        steps = []
+        said[workers] = repr(pair_view(board, project, "LINK_P", progress=steps.append))
+        assert [s.step for s in steps] == sorted(s.step for s in steps)
+        assert {s.step for s in steps} == {1, 2, 3} and steps[-1].share == 1.0
+        assert max(s.total for s in steps if s.step == 2) == len(coupling_xsec.GAP_FACTORS)
+    assert said[1] == said[4]
+
+
+def test_a_batch_keeps_its_order_stops_and_raises(monkeypatch):
+    from fysa.solver2d import batch
+    for workers in (1, 3):
+        monkeypatch.setattr(batch, "WORKERS", workers)
+        told = []
+        assert batch.run_all([lambda i=i: i * i for i in range(6)],
+                             lambda done, total, told=told: told.append((done, total))) == [
+                                 0, 1, 4, 9, 16, 25]
+        assert told == [(i, 6) for i in range(7)]
+        assert batch.run_all([lambda: 1] * 6, stopped=lambda: True) == []
+        with pytest.raises(ZeroDivisionError):
+            batch.run_all([lambda: 1, lambda: 1 // 0])
+
+
+def test_the_panel_shows_how_far_a_pair_has_got(window, monkeypatch):
+    from fysa.solver2d import board_xsec, coupling_xsec
+    from fysa.viewer import trace_panel
+    w, panel = window, window.trace_panel
+    board_xsec._cached.cache_clear()
+    coupling_xsec._solved.clear()
+    monkeypatch.setattr(panel, "_as_pair", True)
+    panel._late.setInterval(0)
+    seen = []
+
+    def watch(value):
+        seen.append((value, panel.busy_bar.format(), panel.busy_text.text()))
+    try:
+        _click(w, net_segments(w.board, "LINK_P")[1])
+        assert panel.working
+        panel.busy_bar.valueChanged.connect(watch)
+        panel._show_busy()
+        assert not panel.busy.isHidden() and panel.sub.isHidden()
+        assert panel.wait()
+    finally:
+        panel.busy_bar.valueChanged.disconnect(watch)
+        panel._late.setInterval(trace_panel.PROGRESS_AFTER_MS)
+    values = [v for v, _f, _t in seen]
+    assert values == sorted(values) and values[-1] == panel.busy_bar.maximum()
+    assert any(f == "Solving 3 / 7" and "Step 2 of 3" in t for _v, f, t in seen)
+    # Gone with the answer, and not back for figures already worked out.
+    assert panel.pair is not None and panel.busy.isHidden() and not panel.sub.isHidden()
+    panel._on_pair_btn()
+    assert panel.wait() and panel.busy.isHidden() and panel.props.pair is not None

@@ -4,6 +4,7 @@ A click on a trace shows its net's figures; Shift+click picks single segments
 of it and the figures become theirs. :mod:`fysa.trace_props` works them out,
 off the GUI thread: the field solver takes up to a second for each new width.
 A differential pair's coupled figures take longer and follow on their own.
+A bar shows how many of the solves are done.
 For one leg of a pair a button turns the panel to both legs together
 (:mod:`fysa.pair_props`) and back.
 Nothing is worked out while the panel is folded away or another tab shows.
@@ -16,13 +17,14 @@ from dataclasses import replace
 from typing import NamedTuple
 
 import numpy as np
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import (
 from fysa.board import NET_SIGNAL
 from fysa.impedance import FAIL, PASS
 from fysa.pair_props import PairStretch, PairView, pair_to_view, pair_view
+from fysa.solver2d.batch import SolveStep
 from fysa.trace_props import (
     REF_OK,
     RefCover,
@@ -370,14 +373,17 @@ def _paragraphs(said: list[str]) -> str:
     return "".join(f"<p style='color:{_T()['fg_dim']};'>{html.escape(x)}</p>" for x in said)
 
 
+#: An answer that comes sooner than this shows no progress (ms).
+PROGRESS_AFTER_MS = 150
+
+
 def _job(*, board, project, net, segs, base, pair, stopped, progress):
-    progress(net)
-    return trace_props(board, project, net, segs, base, pair=pair, stopped=stopped)
+    return trace_props(board, project, net, segs, base, pair=pair, stopped=stopped,
+                       progress=progress)
 
 
 def _pair_job(*, board, project, net, base, stopped, progress):
-    progress(net)
-    return pair_view(board, project, net, base, stopped=stopped)
+    return pair_view(board, project, net, base, stopped=stopped, progress=progress)
 
 
 class TracePanel(_ClickAbsorbingPanel):
@@ -413,6 +419,10 @@ class TracePanel(_ClickAbsorbingPanel):
         self._ticket = 0                     # raised by every change of what is asked for
         self._running = -1
         self.runner = BackgroundRun(self)
+        self._late = QTimer(self)            # the work has taken long enough to show
+        self._late.setSingleShot(True)
+        self._late.setInterval(PROGRESS_AFTER_MS)
+        self._late.timeout.connect(self._show_busy)
         self._build()
         self._render()
 
@@ -435,6 +445,18 @@ class TracePanel(_ClickAbsorbingPanel):
         self.sub.setWordWrap(True)
         themed_style(self.sub, lambda t: f"QLabel {{ color: {t['fg_dim']}; }}")
         box.addWidget(self.sub)
+        self.busy = QWidget()
+        col = QVBoxLayout(self.busy)
+        col.setContentsMargins(0, 2, 0, 4)
+        col.setSpacing(4)
+        self.busy_text = QLabel()
+        self.busy_text.setWordWrap(True)
+        self.busy_bar = QProgressBar()
+        self.busy_bar.setRange(0, 1000)
+        col.addWidget(self.busy_text)
+        col.addWidget(self.busy_bar)
+        self.busy.hide()
+        box.addWidget(self.busy)
         self.pair_btn = QPushButton()
         self.pair_btn.clicked.connect(self._on_pair_btn)
         box.addWidget(self.pair_btn)
@@ -584,6 +606,7 @@ class TracePanel(_ClickAbsorbingPanel):
         self.probe.emit(float("nan"), float("nan"))
         self.pairShown.emit(self.partner)
         self._render()
+        self._reset_busy()
         self._start()
 
     @property
@@ -635,8 +658,54 @@ class TracePanel(_ClickAbsorbingPanel):
         super().showEvent(event)
         self._start()
 
-    def _on_progress(self, _msg: str) -> None:
-        pass
+    @property
+    def working(self) -> bool:
+        """Figures are being worked out for what is shown, or are due."""
+        return self._wanted or (self.runner.busy and self._running == self._ticket)
+
+    def _reset_busy(self) -> None:
+        """Progress from the start, for figures that are now due."""
+        self.busy_bar.setValue(0)
+        self.busy_bar.setFormat("Starting")
+        self.busy_text.setText(self._busy_line())
+        if not self.working:
+            self._late.stop()
+            self._show_busy()
+        elif self.busy.isHidden():
+            self._late.start()
+        else:
+            self._show_busy()
+
+    def _busy_line(self, step: SolveStep | None = None) -> str:
+        pair = self.showing_pair or self._pair
+        line = f"<b>Working out the {'pair' if pair else 'trace'}</b>"
+        if step is not None and step.steps > 1:
+            line += f"<br>Step {step.step} of {step.steps}: {html.escape(step.text)}"
+        return line
+
+    def _show_busy(self) -> None:
+        working = self.working
+        self.busy.setVisible(working)
+        # With no figures yet, the line under the title would only say the same.
+        self.sub.setVisible(not working or self._shown is not None)
+
+    @property
+    def _shown(self) -> TraceProps | PairView | None:
+        """The figures of just what is asked for, once there."""
+        if self.showing_pair:
+            return self.pair
+        p = self.props
+        return p if p is not None and p.segments == tuple(self.segments) else None
+
+    def _on_progress(self, step: SolveStep) -> None:
+        if self._running != self._ticket:
+            return
+        done = round(step.share * self.busy_bar.maximum())
+        if done < self.busy_bar.value():
+            return                               # more to solve than was known: never back
+        self.busy_bar.setFormat(f"Solving {step.done} / {step.total}" if step.total else "Solving")
+        self.busy_text.setText(self._busy_line(step))
+        self.busy_bar.setValue(done)
 
     def _on_done(self, res: TraceProps | PairView | None) -> None:
         if self._running != self._ticket:
@@ -658,6 +727,7 @@ class TracePanel(_ClickAbsorbingPanel):
             self._base = res.base
             if res.base.partner and res.pair is None:
                 self._wanted = self._pair = True      # now the pair's figures
+                self._reset_busy()
         self._render()
 
     def _on_failed(self, msg: str) -> None:
@@ -669,6 +739,8 @@ class TracePanel(_ClickAbsorbingPanel):
 
     def _on_finished(self) -> None:
         self._start()
+        if not self.working:
+            self._reset_busy()
 
     def wait(self, timeout_s: float = 120.0) -> bool:
         """Block (processing events) until nothing more is due. For tests."""

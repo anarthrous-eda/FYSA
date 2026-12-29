@@ -34,6 +34,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 from collections.abc import Callable, Sequence
@@ -62,6 +63,7 @@ from fysa.sim.netparams import single_to_mixed, z_to_s
 from fysa.sim.settings import SimSettings
 from fysa.sim.stateye import StatEye, ber_contour
 from fysa.sim.touchstone import Network, write_touchstone
+from fysa.solver2d.batch import Count, run_all
 from fysa.solver2d.board_xsec import pair_impedance, trace_impedance
 
 log = logging.getLogger(__name__)
@@ -190,16 +192,33 @@ def _ends(board, project, nets: Sequence[str], models: ModelSet
 
 # --- pair geometry ------------------------------------------------------------------
 
-def pair_stretches(board, pos: str, neg: str) -> list:
+def pair_stretches(board, pos: str, neg: str, curves=None) -> list:
     """Coupled stretches between the two legs (the coupling scan with one
-    leg as aggressor and the other as victim)."""
+    leg as aggressor and the other as victim). *curves*: the coupling curves
+    to use (:class:`fysa.solver2d.coupling_xsec.CouplingCurves`)."""
     from fysa.coupling import ScanSettings, run_scan
     from fysa.project_file import ProjectFile
     p = ProjectFile()
     p.set_net_tag(pos, "aggressor")
     p.set_net_tag(neg, "victim")
-    res = run_scan(board, p, ScanSettings(rise_time_ns=0.05))
+    res = run_scan(board, p, ScanSettings(rise_time_ns=0.05), curves=curves)
     return [s for pr in res.pairs for s in pr.stretches]
+
+
+def _pair_width(s) -> float:
+    return (s.agg_width_mm + s.vic_width_mm) / 2 or 0.1
+
+
+def solve_gaps(board, stretches: Sequence, count: Count | None = None,
+               stopped: Callable[[], bool] = lambda: False) -> None:
+    """Solve the cross-sections :func:`pair_sections` needs for *stretches*,
+    several at once. One that fails is left for it to report."""
+    def solve(lid: int, w: float, gap: float) -> None:
+        with contextlib.suppress(Exception):
+            pair_impedance(board.stackup, lid, w, gap)
+    keys = dict.fromkeys((s.agg_layer, round(_pair_width(s), 5), round(s.spacing_mm, 5))
+                         for s in stretches if s.agg_layer == s.vic_layer)
+    run_all([lambda k=k: solve(*k) for k in keys], count, stopped)
 
 
 def pair_sections(board, stretches: Sequence) -> list[PairSection]:
@@ -207,7 +226,7 @@ def pair_sections(board, stretches: Sequence) -> list[PairSection]:
     for s in stretches:
         if s.agg_layer != s.vic_layer:
             continue
-        w = (s.agg_width_mm + s.vic_width_mm) / 2 or 0.1
+        w = _pair_width(s)
         try:
             zd = pair_impedance(board.stackup, s.agg_layer, w, s.spacing_mm).zdiff
         except Exception as e:  # noqa: BLE001
