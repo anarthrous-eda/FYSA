@@ -385,14 +385,20 @@ def test_insert_is_one_edit_and_leaves_other_taps_intact(win):
     assert win.undo.count() == 0 and len(win.topo.blocks) == 3
 
 
-def test_differential_palette_presets_wire_individual_pins(win):
+def test_ticking_differential_on_palette_blocks_wires_individual_pins(win, app):
     win.set_topology(blank(), path=None)
     items = {win.block_palette.item(i).data(Qt.ItemDataRole.UserRole): win.block_palette.item(i)
              for i in range(win.block_palette.count())}
-    for name in ("diff_driver", "diff_tline", "diff_receiver"):
+    assert not any("ifferential" in item.text() for item in items.values())
+    for name in ("driver", "tline", "receiver", "via"):
+        assert "tick Differential" in items[name].toolTip()
         win._add_from_palette(items[name])
         bid, = win.scene.selected_block_ids()
-        assert win.topo.block(bid).is_diff and not items[name].icon().isNull()
+        win.inspector._edits["diff"].click()
+        app.processEvents()
+        # Exactly what the old "Differential ..." palette entries made.
+        assert win.topo.block(bid).params == {"diff": True} and win.topo.block(bid).is_diff
+        assert not items[name].icon().isNull()
     for leg in ("p", "n"):
         win._on_wire(f"U1.out.{leg}", f"T1.a.{leg}")
         win._on_wire(f"T1.b.{leg}", f"U2.in.{leg}")

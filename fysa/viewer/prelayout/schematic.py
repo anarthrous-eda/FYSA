@@ -69,16 +69,14 @@ from fysa.viewer.prelayout.routing import Point, Rect, Router, Segment, intersec
 from fysa.viewer.viewer_icons import icon
 
 BLOCK_MIME = "application/x-fysa-block"
-# Palette presets use the ordinary block types and their existing diff parameter.
-PALETTE = {
-    "driver": BLOCK_LABELS["driver"], "diff_driver": "Differential driver",
-    "receiver": BLOCK_LABELS["receiver"], "diff_receiver": "Differential receiver",
-    "tline": BLOCK_LABELS["tline"], "diff_tline": "Differential line",
-    "via": BLOCK_LABELS["via"], "diff_via": "Differential via",
-    **{kind: BLOCK_LABELS[kind] for kind in
-       ("coupled", "termination", "resistor", "capacitor", "inductor", "nport", "rail", "ground")},
-}
-PAIR_INSERTS = ("diff_tline", "diff_via", "coupled")
+# One entry per block type. A pair is the same block with Differential ticked.
+PALETTE = {kind: BLOCK_LABELS[kind] for kind in
+           ("driver", "receiver", "tline", "via", "coupled", "termination", "resistor",
+            "capacitor", "inductor", "nport", "rail", "ground")}
+#: Blocks that can go into both wires of a pair at once: a line or via dropped
+#: with Shift held (as Shift-drag wires both legs), and coupled lines always.
+BOTH_LEGS = {"tline": "diff_tline", "via": "diff_via"}
+PAIR_INSERTS = (*BOTH_LEGS.values(), "coupled")
 SINGLE_INSERTS = ("resistor", "inductor", "capacitor", "tline", "via")
 #: FYSA's transmitter / receiver colours (the board canvas's pin markers,
 #: :data:`fysa.viewer.canvas.DRIVER_COLOUR` / ``RECEIVER_COLOUR``).
@@ -190,9 +188,10 @@ def _polarity(p: QPainter, x: float) -> None:
     p.drawLine(QPointF(x, _PAIR_Y[0] - 4), QPointF(x, _PAIR_Y[0] + 4))
 
 
-def _tube(p: QPainter, r: QRectF, pen: QPen, fill: QColor) -> None:
-    """One transmission-line conductor, with an elliptical end."""
-    radius = 8 if r.height() > 30 else 5
+def _tube(p: QPainter, r: QRectF, pen: QPen, fill: QColor, radius: float | None = None) -> None:
+    """A transmission line, with an elliptical end."""
+    if radius is None:
+        radius = 8 if r.height() > 30 else 5
     end = QRectF(r.right() - 2 * radius, r.top(), 2 * radius, r.height())
     path = QPainterPath()
     path.moveTo(r.left() + radius, r.top())
@@ -205,6 +204,24 @@ def _tube(p: QPainter, r: QRectF, pen: QPen, fill: QColor) -> None:
     p.drawPath(path)
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawEllipse(end)
+
+
+def _pair_tube(p: QPainter, r: QRectF, pen: QPen, fill: QColor) -> None:
+    """A coupled pair: one tube, its two conductors showing in the open end."""
+    radius = 12.0
+    _tube(p, r, pen, fill, radius)
+    x = r.right() - radius
+    for y in _PAIR_Y:
+        # The tube's end curves away from the pins: carry each lead up to it on
+        # the left, and to its own conductor on the right.
+        bulge = radius * math.sqrt(1 - ((y - r.center().y()) / (r.height() / 2)) ** 2)
+        p.drawLine(QPointF(r.left(), y), QPointF(r.left() + radius - bulge, y))
+        p.drawLine(QPointF(x, y), QPointF(r.right(), y))
+    p.setBrush(pen.color())
+    for y in _PAIR_Y:
+        p.drawEllipse(QPointF(x, y), 3.5, 5.5)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    _polarity(p, r.left() + 14)
 
 
 def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int,
@@ -249,10 +266,7 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
             p.drawRect(r.adjusted(-3, -3, 3, 3))
     elif block_type == "tline":
         if diff:
-            for y in _PAIR_Y:
-                _tube(p, QRectF(r.left(), y - 11, r.width(), 22), pen, col["fill"])
-            _polarity(p, r.left() + 13)
-            _polarity(p, r.right() - 23)
+            _pair_tube(p, r, pen, col["fill"])
         else:
             _tube(p, r, pen, col["fill"])
         defn = block.p("definition") if block is not None else "simple"
@@ -1414,8 +1428,13 @@ class SchematicScene(QGraphicsScene):
         matches = [w for w in self.wires if w.ok and (w.a, w.b) in (mate, mate[::-1])]
         return matches[0] if len(matches) == 1 else None
 
-    def _insertion(self, kind: str, pos: QPointF) -> tuple[WireItem, str, QPointF] | None:
-        """Single elements split one conductor. Pair elements require both."""
+    def _insertion(self, kind: str, pos: QPointF, both: bool = False,
+                   ) -> tuple[WireItem, str, QPointF] | None:
+        """Single elements split one conductor. Pair elements require both.
+
+        *both*: a line or via goes in as a pair, across P and N."""
+        if both:
+            kind = BOTH_LEGS.get(kind, kind)
         paired = kind in PAIR_INSERTS
         if not paired and kind not in SINGLE_INSERTS:
             return None
@@ -1441,7 +1460,7 @@ class SchematicScene(QGraphicsScene):
     def dragMoveEvent(self, event) -> None:  # noqa: N802
         if event.mimeData().hasFormat(BLOCK_MIME):
             kind = bytes(event.mimeData().data(BLOCK_MIME).data()).decode()
-            self._insert = self._insertion(kind, event.scenePos())
+            self._insert = self._insertion(kind, event.scenePos(), _shift(event))
             self.update()
             event.acceptProposedAction()
         else:
@@ -1458,15 +1477,19 @@ class SchematicScene(QGraphicsScene):
             sp = event.scenePos()
             self._insert = None
             self.update()
-            insert = self._insertion(t, sp)
+            insert = self._insertion(t, sp, _shift(event))
             if insert is not None:
-                wire, _, pos = insert
-                self.insert_requested.emit(t, wire.a, wire.b, pos.x(), pos.y())
+                wire, kind, pos = insert
+                self.insert_requested.emit(kind, wire.a, wire.b, pos.x(), pos.y())
             else:
                 self.add_requested.emit(t, snap(sp.x() - 30), snap(sp.y() - 30))
             event.acceptProposedAction()
         else:
             super().dropEvent(event)
+
+
+def _shift(event) -> bool:
+    return bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
 
 
 def _both_legs(pin: str, other: str, modifiers: Qt.KeyboardModifier) -> bool:

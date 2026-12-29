@@ -151,7 +151,7 @@ _PACKAGE = (
 
 _SPECS: dict[str, tuple[Param, ...]] = {
     "driver": (
-        Param("diff", "Differential", False, "bool"),
+        Param("diff", "Differential", False, "bool", help="Drive a pair, from a P and an N pin"),
         Param("source", "Model", "ideal", "choice", choices=("ideal", "ibis")),
         Param("v_low_v", "Low level", 0.0, unit="V", when=_all(_ideal, _single), minimum=None),
         Param("v_high_v", "High level", 3.3, unit="V", when=_all(_ideal, _single), minimum=None),
@@ -188,7 +188,7 @@ _SPECS: dict[str, tuple[Param, ...]] = {
               "IBIS pair's [Diff Pin] tdelay at the corner is added to it"),
     ),
     "receiver": (
-        Param("diff", "Differential", False, "bool"),
+        Param("diff", "Differential", False, "bool", help="Receive a pair, on a P and an N pin"),
         Param("source", "Model", "ideal", "choice", choices=("ideal", "ibis")),
         Param("c_in_pf", "Input capacitance", 2.0, unit="pF", scale=1e-12, when=_ideal),
         Param("r_in_ohm", "Input resistance to ground", 0.0, unit="ohm", when=_ideal,
@@ -222,7 +222,8 @@ _SPECS: dict[str, tuple[Param, ...]] = {
               "Zero flags any excursion."),
     ),
     "tline": (
-        Param("diff", "Differential pair", False, "bool"),
+        Param("diff", "Differential pair", False, "bool",
+              help="Two coupled conductors, with P and N pins at each end"),
         Param("definition", "Defined by", "simple", "choice",
               choices=("simple", "stackup", "rlgc", "touchstone")),
         Param("length_mm", "Length", 100.0, unit="mm", scale=1e-3,
