@@ -97,6 +97,8 @@ with that setup. If the design has moved, FYSA asks where it is.</p>
   <tr><td>Left or right drag</td><td>Pan; in 3D, <kbd>Shift</kbd>+drag orbits about the
   point under the cursor</td></tr>
   <tr><td>Wheel, or middle drag up / down</td><td>Zoom about the cursor</td></tr>
+  <tr><td>Drag the left edge of the trace properties, or the strip beside it</td><td>Make
+  the panel wider or narrower</td></tr>
 </table>
 <h3>Views</h3>
 <p>The <b>turn button</b> at the bottom right of the board (or View &gt; Turn Board Over)

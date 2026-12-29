@@ -12,7 +12,7 @@ import html
 import math
 
 import numpy as np
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -30,7 +30,7 @@ from fysa.board import NET_SIGNAL
 from fysa.impedance import FAIL, PASS
 from fysa.trace_props import REF_OK, SegRef, TraceProps, net_segments, trace_props
 from fysa.viewer.fypa_copies.theme import _T
-from fysa.viewer.fypa_copies.widgets import HelpBadge
+from fysa.viewer.fypa_copies.widgets import HelpBadge, _ClickAbsorbingPanel
 from fysa.viewer.kpi import STATUS_GLYPH, WARN, status_colour
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
@@ -181,8 +181,9 @@ def _job(*, board, project, net, segs, base, pair, stopped, progress):
     return trace_props(board, project, net, segs, base, pair=pair, stopped=stopped)
 
 
-class TracePanel(QWidget):
-    """:meth:`show_net` and :meth:`toggle_segment` say what to show."""
+class TracePanel(_ClickAbsorbingPanel):
+    """:meth:`show_net` and :meth:`toggle_segment` say what to show. The left
+    edge is FYPA's resize grip, as on FYTA's right-hand panel."""
 
     #: The segments picked changed: a list of SegRef.
     picked = Signal(object)
@@ -192,7 +193,7 @@ class TracePanel(QWidget):
     openImpedance = Signal(str)
 
     def __init__(self, notify=None, parent=None) -> None:
-        super().__init__(parent)
+        super().__init__(parent, absorb_wheel=False)
         self.notify = notify or (lambda _m: None)
         self.board = None
         self.project = None
@@ -211,7 +212,7 @@ class TracePanel(QWidget):
 
     def _build(self) -> None:
         box = QVBoxLayout(self)
-        box.setContentsMargins(4, 0, 0, 0)
+        box.setContentsMargins(self._GRIP_W + 2, 0, 0, 0)     # clear of the grip
         box.setSpacing(6)
         row = QHBoxLayout()
         self.title = QLabel()
@@ -271,6 +272,18 @@ class TracePanel(QWidget):
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         box.addWidget(self.scroll_area, 1)
+
+    # --- its width ---------------------------------------------------------------------
+
+    def set_panel_width(self, w: int, smallest: int) -> None:
+        """Be *w* wide. Not a fixed width: that would keep the window from
+        being made narrower than the panel and the rest of the page need."""
+        self.setMinimumWidth(min(w, smallest))
+        self.setMaximumWidth(w)
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt override)
+        return QSize(self.maximumWidth(), super().sizeHint().height())
 
     # --- what to show ------------------------------------------------------------------
 

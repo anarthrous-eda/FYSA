@@ -225,6 +225,16 @@ def _item(text: str, *, number: float | None = None, editable: bool = False) -> 
     return it
 
 
+class _BoardPage(QWidget):
+    """The Board tab's page: says when its size changes."""
+
+    resized = Signal()
+
+    def resizeEvent(self, e) -> None:  # noqa: N802 (Qt override)
+        super().resizeEvent(e)
+        self.resized.emit()
+
+
 class FysaWindow(TitledWindow):
     """The main window. ``open_design`` loads a design in the background;
     ``show_loaded`` puts a loaded design on screen (tests call it directly)."""
@@ -235,10 +245,11 @@ class FysaWindow(TitledWindow):
     _SIDEBAR_MIN_W = 180
     _SIDEBAR_MAX_W = 520
     _SIDEBAR_SCROLLBAR_W = 18
-    # The Trace panel on the right of the board.
+    # The Trace panel on the right of the board: as FYTA's editor panel, it
+    # can be widened until the board view is at its smallest. Narrower than
+    # MIN its buttons and graph are cut off.
     _TRACE_DEFAULT_W = 340
     _TRACE_MIN_W = 290
-    _TRACE_MAX_W = 700
 
     loaded = Signal()
 
@@ -549,7 +560,7 @@ class FysaWindow(TitledWindow):
             self.spacemouse = None
 
         self.scene = BoardScene(self)
-        self.board_page = QWidget()
+        self.board_page = _BoardPage()
         outer = QHBoxLayout(self.board_page)
         outer.setContentsMargins(8, 8, 8, 8)
         side_widget = self._build_sidebar()
@@ -601,7 +612,10 @@ class FysaWindow(TitledWindow):
         self._trace_toggle_btn.resizedBy.connect(self._on_trace_panel_resized_by)
         outer.addWidget(self._trace_toggle_btn)
         self.trace_panel = TracePanel(notify=lambda m: self.statusBar().showMessage(m, 6000))
-        self.trace_panel.setFixedWidth(self._TRACE_DEFAULT_W)
+        self._trace_requested_w = self._TRACE_DEFAULT_W
+        self.trace_panel.set_panel_width(self._TRACE_DEFAULT_W, self._TRACE_MIN_W)
+        self.trace_panel.leftEdgeResized.connect(self._on_trace_panel_resized)
+        self.board_page.resized.connect(self._fit_trace_panel)
         self.trace_panel.setVisible(False)       # until a trace is clicked
         self.trace_panel.picked.connect(self._on_segments_picked)
         self.trace_panel.probe.connect(self._on_trace_probe)
@@ -904,6 +918,7 @@ class FysaWindow(TitledWindow):
         was_visible = self.sidebar.isVisible()
         self.sidebar.setVisible(not was_visible)
         self._sidebar_toggle_btn.setCollapsed(was_visible)
+        self._fit_trace_panel()
 
     def _on_sidebar_resized_by(self, delta_px: int) -> None:
         start = getattr(self, "_sidebar_drag_start_w", self._SIDEBAR_DEFAULT_W)
@@ -911,6 +926,7 @@ class FysaWindow(TitledWindow):
         self._sidebar_requested_w = w
         self._sidebar_widget.setFixedWidth(w)
         self.sidebar.setFixedWidth(w + self._SIDEBAR_SCROLLBAR_W)
+        self._fit_trace_panel()
 
     # --- the Trace panel (fysa.viewer.trace_panel) ----------------------------------
 
@@ -941,8 +957,32 @@ class FysaWindow(TitledWindow):
 
     def _on_trace_panel_resized_by(self, delta_px: int) -> None:
         start = getattr(self, "_trace_drag_start_w", self._TRACE_DEFAULT_W)
-        self.trace_panel.setFixedWidth(
-            max(self._TRACE_MIN_W, min(self._TRACE_MAX_W, start - int(delta_px))))
+        self._on_trace_panel_resized(start - int(delta_px))
+
+    def _on_trace_panel_resized(self, proposed: int) -> None:
+        """A dragged panel width, from the handle or the panel's own edge."""
+        self._trace_requested_w = max(self._TRACE_MIN_W,
+                                      min(int(proposed), self._trace_panel_room()))
+        self._fit_trace_panel()
+
+    def _trace_panel_room(self) -> int:
+        """The widest the panel can be with the board view at its smallest."""
+        lay = self.board_page.layout()
+        if lay is None:
+            return self._TRACE_MIN_W
+        m = lay.contentsMargins()
+        beside = [w for w in (self.sidebar, self._sidebar_toggle_btn, self._trace_toggle_btn)
+                  if not w.isHidden()]
+        used = (m.left() + m.right() + sum(w.width() for w in beside)
+                + lay.spacing() * (len(beside) + 1))
+        return max(self._TRACE_MIN_W,
+                   self.board_page.width() - used - self.canvas.minimumWidth())
+
+    def _fit_trace_panel(self) -> None:
+        """The width asked for, or what there is room for: a panel narrowed
+        with the window gets its width back with it."""
+        self.trace_panel.set_panel_width(
+            min(self._trace_requested_w, self._trace_panel_room()), self._TRACE_MIN_W)
 
     def _show_trace(self, x: ExtendedNet | None, net: str | None) -> None:
         """The selection's trace in the panel: *net*, else the net of the

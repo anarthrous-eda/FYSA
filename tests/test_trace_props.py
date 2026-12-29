@@ -250,6 +250,71 @@ def test_shift_click_picks_segments(window):
     assert w.selected is None and panel.net is None
 
 
+def _drag(widget, x, dx):
+    """Press at *x* on *widget*, move by *dx* in steps, release."""
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+    start = widget.mapToGlobal(QPoint(x, 300))
+
+    def send(kind, at, button, buttons):
+        QApplication.sendEvent(widget, QMouseEvent(
+            kind, QPointF(widget.mapFromGlobal(at)), QPointF(at), button, buttons,
+            Qt.KeyboardModifier.NoModifier))
+        for _ in range(3):
+            QApplication.processEvents()
+
+    send(QEvent.Type.MouseButtonPress, start, left, left)
+    for i in range(1, 6):
+        send(QEvent.Type.MouseMove, start + QPoint(dx * i // 5, 0), none, left)
+    send(QEvent.Type.MouseButtonRelease, start + QPoint(dx, 0), left, none)
+
+
+def test_the_panel_is_resized_by_its_edge_and_its_handle(window, qapp):
+    from PySide6.QtCore import QPoint, Qt
+    w, panel, handle = window, window.trace_panel, window._trace_toggle_btn
+    size = w.size()
+
+    def settle():
+        for _ in range(10):
+            qapp.processEvents()
+
+    w.resize(w.minimumSizeHint().width() + 500, 900)
+    w._set_trace_panel(True)
+    w._on_trace_panel_resized(w._TRACE_DEFAULT_W)
+    settle()
+    try:
+        grip = panel.childAt(QPoint(3, 300))
+        assert grip is not None and grip.cursor().shape() == Qt.CursorShape.SizeHorCursor
+        for grab, x in ((panel, 2), (handle, 7)):
+            before, board = panel.width(), w.canvas.width()
+            _drag(grab, x, -60)
+            assert (panel.width(), w.canvas.width()) == (before + 60, board - 60)
+        assert panel.isVisible()                          # a drag does not fold it
+
+        _drag(panel, 2, -5000)                            # until the board is at its smallest
+        widest = panel.width()
+        assert w.canvas.width() == w.canvas.minimumWidth() and widest > 700
+        w.resize(w.width() - 200, 900)                    # it does not hold the window open
+        settle()
+        assert panel.width() == widest - 200
+        w.resize(w.width() + 200, 900)
+        settle()
+        assert panel.width() == widest
+        w._toggle_trace_panel()
+        w._toggle_trace_panel()
+        settle()
+        assert panel.width() == widest
+
+        _drag(handle, 7, 5000)
+        assert panel.width() == w._TRACE_MIN_W
+    finally:
+        w._on_trace_panel_resized(w._TRACE_DEFAULT_W)
+        w.resize(size)
+        settle()
+
+
 def test_ctrl_click_still_selects_several_signals(window):
     w = window
     _click(w, net_segments(w.board, "SPI_MOSI")[0])
