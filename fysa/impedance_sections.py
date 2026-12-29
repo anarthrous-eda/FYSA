@@ -97,6 +97,27 @@ class _Chord:
         return min(max(s, 0.0), ln)
 
 
+@dataclass(frozen=True)
+class LegPiece:
+    """A straight piece of one leg of a pair, with one impedance."""
+    layer_id: int
+    width_mm: float
+    a: tuple[float, float]
+    b: tuple[float, float]
+    zdiff: float
+    #: Smallest and largest distance to the other leg, edge to edge; None
+    #: where it is out of reach or on another layer (Zdiff is then twice Z0).
+    gap_mm: tuple[float, float] | None
+    #: Beside the other leg, not at an angle to it.
+    parallel: bool
+    k_l: float
+    k_c: float
+
+    @property
+    def length_mm(self) -> float:
+        return math.dist(self.a, self.b)
+
+
 def _chords(board: Board, net: str) -> list[_Chord]:
     """The net's trace as straight pieces, cut as the coupling scan cuts it."""
     out = []
@@ -126,20 +147,34 @@ def _pad_areas(board: Board, nets: set[str]) -> dict[tuple[str, int], BaseGeomet
     return {k: shapely.union_all(v) for k, v in found.items()}
 
 
+def _mean_of(run: list[tuple[float, float, float, float]], reach: float
+             ) -> tuple[float, tuple[float, float] | None, bool, float, float]:
+    """Steps ``(Zdiff, gap, kL, kC)`` as one piece's figures."""
+    n = len(run)
+    z, gap, kl, kc = zip(*run, strict=True)
+    return (sum(z) / n, (min(gap), max(gap)) if max(gap) <= reach else None, False,
+            sum(kl) / n, sum(kc) / n)
+
+
 def _leg_pieces(leg: list[_Chord], other: list[_Chord], coupled: list[tuple],
                 z0: Mapping[tuple[int, float], float], curves: CouplingCurves
-                ) -> list[tuple[_Chord, float, float, float]]:
-    """*leg* as ``(chord, from, to, Zdiff)``. *coupled*: its coupled
-    stretches as ``(gap, layer, start, end, Zdiff)``."""
+                ) -> list[LegPiece]:
+    """*leg* in pieces of one impedance. *coupled*: its coupled stretches as
+    ``(gap, layer, start, end, Zdiff, kL, kC)``."""
     trees: dict[int, tuple[shapely.STRtree, list[_Chord]]] = {}
     for lid in {c.layer_id for c in other}:
         on = [c for c in other if c.layer_id == lid]
         trees[lid] = shapely.STRtree([shapely.LineString([c.a, c.b]) for c in on]), on
     out = []
+
+    def add(c: _Chord, x: float, y: float, z: float, gap: tuple[float, float] | None,
+            parallel: bool = False, kl: float = 0.0, kc: float = 0.0) -> None:
+        out.append(LegPiece(c.layer_id, c.width_mm, c.at(x), c.at(y), z, gap, parallel, kl, kc))
+
     for c in leg:
         free = [(0.0, c.length_mm)]
         # The nearest first: a leg can run beside two stretches of the other.
-        for _gap, lid, p, q, z in sorted(coupled, key=lambda x: x[0]):
+        for gap, lid, p, q, z, kl, kc in sorted(coupled, key=lambda x: x[0]):
             if lid != c.layer_id or (s0 := c.place(p)) is None or (s1 := c.place(q)) is None:
                 continue
             lo, hi = min(s0, s1), max(s0, s1)
@@ -149,31 +184,46 @@ def _leg_pieces(leg: list[_Chord], other: list[_Chord], coupled: list[tuple],
                 if b - a <= 1e-6:
                     rest.append((x, y))
                     continue
-                out.append((c, a, b, z))
+                add(c, a, b, z, (gap, gap), True, kl, kc)
                 rest += [(u, v) for u, v in ((x, a), (b, y)) if v - u > 1e-6]
             free = rest
         apart = 2.0 * z0[(c.layer_id, c.width_mm)]
         for x, y in free:
             if c.layer_id not in trees:
-                out.append((c, x, y, apart))
+                add(c, x, y, apart, None)
                 continue
             tree, on = trees[c.layer_id]
             cuts = np.linspace(x, y, max(math.ceil((y - x) / STEP_MM), 1) + 1)
             pts = shapely.points([c.at((a + b) / 2) for a, b in zip(cuts, cuts[1:], strict=False)])
             near, dist = tree.query_nearest(pts, return_distance=True, all_matches=False)
-            start, zs = float(cuts[0]), []
+            reach = curves.max_gap(c.layer_id)
+            run: list[tuple[float, float, float, float]] = []        # z, gap, kL, kC
+            start = float(cuts[0])
             for i, (j, d) in enumerate(zip(near[1].tolist(), dist.tolist(), strict=True)):
                 gap = max(d - (c.width_mm + on[j].width_mm) / 2, 1e-3)
-                z = apart
-                if gap <= curves.max_gap(c.layer_id):
+                z, kl, kc = apart, 0.0, 0.0
+                if gap <= reach:
                     kl, kc = curves.same_layer(c.layer_id, c.width_mm).at(gap)
                     z = apart * math.sqrt(max(1.0 - kl, 1e-6) / (1.0 + kc))
-                if zs and abs(z - zs[0]) > SAME_Z * zs[0]:
-                    out.append((c, start, float(cuts[i]), sum(zs) / len(zs)))
-                    start, zs = float(cuts[i]), []
-                zs.append(z)
-            out.append((c, start, y, sum(zs) / len(zs)))
+                if run and abs(z - run[0][0]) > SAME_Z * run[0][0]:
+                    add(c, start, float(cuts[i]), *_mean_of(run, reach))
+                    start, run = float(cuts[i]), []
+                run.append((z, gap, kl, kc))
+            add(c, start, y, *_mean_of(run, reach))
     return out
+
+
+def leg_pieces(board: Board, pair: PairCoupling, net: str,
+               z0: Mapping[tuple[int, float], float], curves: CouplingCurves) -> list[LegPiece]:
+    """The trace of *net*, one leg of *pair*, divided where the pair's
+    impedance changes, trace inside pads included. *z0*: its impedance alone,
+    per layer and width; other widths are left out."""
+    first = net == pair.positive
+    coupled = [(s.spacing_mm, sec.layer_id, *((s.a0, s.a1) if first else (s.v0, s.v1)),
+                sec.zdiff, s.k_l, s.k_c) for s, sec in pair.stretches]
+    leg = [c for c in _chords(board, net) if (c.layer_id, c.width_mm) in z0]
+    return _leg_pieces(leg, _chords(board, pair.negative if first else pair.positive), coupled,
+                       z0, curves)
 
 
 def trace_stretches(board: Board, rows: Iterable[ImpedanceRow],
@@ -199,15 +249,12 @@ def trace_stretches(board: Board, rows: Iterable[ImpedanceRow],
     done: set[str] = set()
     curves = CouplingCurves(board.stackup)
     for p in pairs:
-        for net, partner, i in ((p.positive, p.negative, 0), (p.negative, p.positive, 1)):
+        for net in (p.positive, p.negative):
             if net not in z0 or net in done:
                 continue
             done.add(net)
-            coupled = [(s.spacing_mm, sec.layer_id, *((s.a0, s.a1) if i == 0 else (s.v0, s.v1)),
-                        sec.zdiff) for s, sec in p.stretches]
-            leg = [c for c in _chords(board, net) if (c.layer_id, c.width_mm) in z0[net]]
-            for c, a, b, z in _leg_pieces(leg, _chords(board, partner), coupled, z0[net], curves):
-                add(net, c.layer_id, c.width_mm, shapely.LineString([c.at(a), c.at(b)]), z)
+            for q in leg_pieces(board, p, net, z0[net], curves):
+                add(net, q.layer_id, q.width_mm, shapely.LineString([q.a, q.b]), q.zdiff)
     lines: dict[tuple[str, int, float], list] = defaultdict(list)
     for (net, lid), runs in board.traces.items():
         if net in z0 and net not in done:

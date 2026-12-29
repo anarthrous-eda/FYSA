@@ -46,7 +46,9 @@ and whether your fast signals arrive cleanly and on time.
   the position on the board.
 - **Trace properties** on the board: click a trace, or pick segments of it, for
   its impedance, capacitance, inductance, delay, resistance and loss, per unit
-  length and in total, and how much of it really runs over a plane.
+  length and in total, and how much of it really runs over a plane. A leg of a
+  differential pair can be turned to the **pair**: differential figures, the
+  skew, and the differential impedance along it.
 - Reflections at every receiver, with a suggested series termination.
 - A trace that crosses a **slot, void or split in its reference plane** is
   modelled, not only flagged: a slot adds its inductance in series (within a

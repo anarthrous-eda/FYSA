@@ -35,6 +35,7 @@ import logging
 import math
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
 import numpy as np
 import shapely
@@ -48,6 +49,9 @@ from fysa.sim.tdr import PAD, VIA, PathProfile, PathSection, path_pins, path_sec
 from fysa.solver2d.board_xsec import TraceImpedance, trace_impedance
 from fysa.targets import Target, net_targets
 from fysa.traces import Segment
+
+if TYPE_CHECKING:
+    from fysa.importers.netclasses import DiffPair
 
 log = logging.getLogger(__name__)
 
@@ -226,9 +230,12 @@ class NetBase:
     pair_done: bool = False
     stretches: list = field(default_factory=list)
     partner_path: PathProfile | None = None
+    partner_vias: ViaTotals | None = None
+    partner_pads: PadTotals | None = None
     edge_s: float = 1e-9
     notes: list[str] = field(default_factory=list)
     pads: PadTotals | None = None
+    partner_notes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -365,6 +372,17 @@ def net_path(board: Board, project, net: str, models: ModelSet | None = None
     return path, vias, pads, list(g.notes)
 
 
+def pair_of(board: Board, net: str) -> DiffPair | None:
+    """The differential pair *net* is one leg of, both legs being on the board."""
+    try:
+        from fysa.importers.netclasses import design_classes
+        return next((p for p in design_classes(board).diff_pairs if net in (p.positive, p.negative)
+                     and p.positive in board.nets and p.negative in board.nets), None)
+    except Exception:  # noqa: BLE001 - classes are optional
+        log.exception("Differential pairs failed")
+        return None
+
+
 def net_base(board: Board, project, net: str) -> NetBase:
     """The parts of the properties that don't depend on the segments picked."""
     s = SimSettings.from_dict(project.sim_settings if project else None)
@@ -375,17 +393,10 @@ def net_base(board: Board, project, net: str) -> NetBase:
     base = NetBase(net, path, vias, edge_s=s.rise_s, notes=notes, pads=pads)
     if path is not None and "." in path.tx:
         base.edge_s = models.rise_s(*path.tx.split(".", 1)) or s.rise_s
-    try:
-        from fysa.importers.netclasses import design_classes
-        pair = next((p for p in design_classes(board).diff_pairs
-                     if net in (p.positive, p.negative)), None)
-    except Exception:  # noqa: BLE001 - classes are optional
-        log.exception("Differential pairs failed")
-        pair = None
+    pair = pair_of(board, net)
     if pair is not None:
-        other = pair.negative if net == pair.positive else pair.positive
-        if other in board.nets:
-            base.pair_name, base.partner = pair.name, other
+        base.pair_name = pair.name
+        base.partner = pair.negative if net == pair.positive else pair.positive
     return base
 
 
@@ -394,9 +405,10 @@ def add_pair(board: Board, project, base: NetBase) -> NetBase:
     rest, so the panel asks for it second."""
     from fysa.sim.channel import pair_stretches
     models = ModelSet.from_dict(project.models if project else None)
+    path, vias, pads, notes = net_path(board, project, base.partner, models)
     return replace(base, pair_done=True,
                    stretches=pair_stretches(board, base.net, base.partner),
-                   partner_path=net_path(board, project, base.partner, models)[0])
+                   partner_path=path, partner_vias=vias, partner_pads=pads, partner_notes=notes)
 
 
 # --- the pieces of the answer --------------------------------------------------------------

@@ -327,6 +327,9 @@ class PairImpedance:
     z_odd: float
     k_l: float
     k_c: float
+    #: One trace's inductance and capacitance with the pair driven oppositely.
+    l_odd_nh_per_mm: float = 0.0
+    c_odd_pf_per_mm: float = 0.0
 
     @property
     def zdiff(self) -> float:
@@ -348,7 +351,9 @@ def pair_impedance(st: Stackup, layer_id: int, width_mm: float, gap_mm: float
     ze, zo = p.even_odd()
     kl, kc = p.coupling()
     return PairImpedance(layer_id=layer_id, width_mm=w, gap_mm=g, kind=ts.kind,
-                         refs=ts.refs, z_even=ze, z_odd=zo, k_l=kl, k_c=kc)
+                         refs=ts.refs, z_even=ze, z_odd=zo, k_l=kl, k_c=kc,
+                         l_odd_nh_per_mm=float(p.L[0, 0] - p.L[0, 1]) * 1e6,
+                         c_odd_pf_per_mm=float(p.C[0, 0] - p.C[0, 1]) * 1e9)
 
 
 @dataclass(frozen=True)

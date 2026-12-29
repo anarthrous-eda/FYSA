@@ -4,12 +4,15 @@ A click on a trace shows its net's figures; Shift+click picks single segments
 of it and the figures become theirs. :mod:`fysa.trace_props` works them out,
 off the GUI thread: the field solver takes up to a second for each new width.
 A differential pair's coupled figures take longer and follow on their own.
+For one leg of a pair a button turns the panel to both legs together
+(:mod:`fysa.pair_props`) and back.
 Nothing is worked out while the panel is folded away or another tab shows.
 """
 from __future__ import annotations
 
 import html
 import math
+from dataclasses import replace
 from typing import NamedTuple
 
 import numpy as np
@@ -29,8 +32,10 @@ from PySide6.QtWidgets import (
 
 from fysa.board import NET_SIGNAL
 from fysa.impedance import FAIL, PASS
+from fysa.pair_props import PairStretch, PairView, pair_to_view, pair_view
 from fysa.trace_props import (
     REF_OK,
+    RefCover,
     Section,
     SegRef,
     TraceProps,
@@ -65,6 +70,12 @@ HELP = (
     "<p><b>Capacitance</b> is summed over all the net's trace. <b>Inductance, delay, resistance "
     "and loss</b> are summed from one end to the other, so branches off that path are left out. "
     "The inductance is that of the loop the trace makes with its planes.</p>"
+    "<p><b>View differential pair</b> is there when the net is one leg of a pair. The figures "
+    "are then differential, for opposite signals on the two legs, unless they say <i>each leg</i>. "
+    "The choice stays for the next pair you click. Z<sub>diff</sub> is taken stretch by stretch, "
+    "as the board's impedance colours are. The Impedance tab judges the pair on its average, "
+    "and its path plot takes the legs as fully apart wherever they aren't parallel, so it can "
+    "read higher at a bend or where the legs spread.</p>"
     "<p><b>Loss</b> is for a matched line, with the losses and copper roughness set on the "
     "Simulation tab. <b>Vias</b> are a reduced model, good to about 25&nbsp;%.</p>")
 
@@ -119,6 +130,19 @@ def section_group(p: TraceProps, s: Section) -> Group:
         ("Delay", f"{num(z.delay_ps_per_mm)} ps/mm", ""),
         ("Effective Dk", f"{z.eps_eff:.2f}", ""),
         ("Speed", f"{100 / math.sqrt(z.eps_eff):.0f} % of light", "")])
+
+
+def _reference_rows(refs: list[RefCover]) -> list[Row]:
+    rows: list[Row] = []
+    for r in refs:
+        where = f"{r.layer} to {r.ref}" if len({x.layer for x in refs}) > 1 else r.ref
+        if r.share is None:
+            rows.append((where, "copper not known", ""))
+        else:
+            nets = ", ".join(r.nets[:2]) + (" …" if len(r.nets) > 2 else "")
+            rows.append((where, f"{r.share * 100:.0f} %" + (f"  {nets}" if nets else ""),
+                         "" if r.share >= REF_OK else WARN))
+    return rows
 
 
 def property_groups(p: TraceProps) -> list[Group]:
@@ -187,15 +211,7 @@ def property_groups(p: TraceProps) -> list[Group]:
             rows.append(("Delay", f"{num(p.base.path.delay_s * 1e12)} ps", ""))
         out.append(Group(f"Total with its {apart}", rows))
 
-    rows = []
-    for r in p.refs:
-        where = f"{r.layer} to {r.ref}" if len({x.layer for x in p.refs}) > 1 else r.ref
-        if r.share is None:
-            rows.append((where, "copper not known", ""))
-        else:
-            nets = ", ".join(r.nets[:2]) + (" …" if len(r.nets) > 2 else "")
-            rows.append((where, f"{r.share * 100:.0f} %" + (f"  {nets}" if nets else ""),
-                         "" if r.share >= REF_OK else WARN))
+    rows = _reference_rows(p.refs)
     if one is not None and one.height_mm > 0:
         rows.append(("Height over plane", f"{one.height_mm:.3f} mm", ""))
     if rows:
@@ -219,6 +235,121 @@ def property_groups(p: TraceProps) -> list[Group]:
     return out
 
 
+def _gap(s: PairStretch) -> str:
+    if s.gap_mm is None:
+        return "legs apart"
+    a, b = (f"{g:.3g}" for g in s.gap_mm)
+    gap = f"gap {a} mm" if a == b else f"gap {a} to {b} mm"
+    return gap if s.parallel else f"legs not parallel, {gap}"
+
+
+def pair_section_name(s: PairStretch) -> str:
+    share = s.share * 100
+    return (f"{s.width_mm:.3g} mm on {s.layer}, {_gap(s)}, "
+            + (f"{share:.0f} %" if share >= 1 else "under 1 %") + " of the pair")
+
+
+def pair_section_group(s: PairStretch) -> Group:
+    """The differential figures per unit length of one section."""
+    lo, hi = (f"{z:.1f}" for z in s.z_range)
+    rows = [("Zdiff here", f"{s.zdiff:.1f} Ω  (± {s.alone.accuracy_pct:g} %)", "")]
+    if lo != hi:
+        rows = [("Zdiff here", f"{lo} to {hi} Ω", ""), ("Zdiff, mean", f"{s.zdiff:.1f} Ω", "")]
+    return Group("Differential, per unit length", [
+        *rows,
+        ("Length", f"{s.length_mm:.2f} mm of each leg", ""),
+        ("Capacitance", f"{num(s.c_pf_per_mm)} pF/mm", ""),
+        ("Inductance", f"{num(s.l_nh_per_mm)} nH/mm", ""),
+        ("Delay", f"{num(s.delay_ps_per_mm)} ps/mm", ""),
+        ("Effective Dk", f"{s.eps_eff:.2f}", ""),
+        ("Speed", f"{100 / math.sqrt(s.eps_eff):.0f} % of light", ""),
+        ("Z₀, each leg alone", f"{s.alone.z0:.1f} Ω", "")])
+
+
+def pair_groups(v: PairView) -> list[Group]:
+    """A pair's other figures, the impedance first, in plain text."""
+    out: list[Group] = []
+    acc = max(s.alone.accuracy_pct for s in v.sections)
+    lo, hi = v.z_range
+    if f"{lo:.1f}" == f"{hi:.1f}":
+        rows: list[Row] = [("Zdiff", f"{lo:.1f} Ω  (± {acc:g} %)", "")]
+    else:
+        rows = [("Zdiff, most of it", f"{v.main.zdiff:.1f} Ω  (± {acc:g} %)", ""),
+                ("Zdiff, all of it", f"{lo:.1f} to {hi:.1f} Ω", "")]
+    if v.target is not None and v.within is not None:
+        rows += [("Target", v.target.describe(), ""),
+                 ("On target", f"{v.within * 100:.0f} % of its length",
+                  v.status if v.status in (PASS, FAIL) else "")]
+        if v.off_mm >= 0.005 and v.worst_pct is not None:
+            rows.append(("Off target", f"{v.off_mm:.2f} mm of each leg, up to {v.worst_pct:+.1f} %",
+                         WARN))
+    if v.pad_range is not None:
+        rows.append(("In its pads", f"{_range(*v.pad_range)} Ω", ""))
+    vias = [g.vias for g in v.legs if g.vias is not None]
+    pads = [g.pads for g in v.legs if g.pads is not None]
+    apart = " and ".join(w for w, there in (("pads", pads), ("vias", vias)) if there)
+    out.append(Group("Impedance, differential", rows, "Between the two legs"
+                     + (f", not in their {apart}." if apart else ".")))
+
+    rows = [("Capacitance", f"{num(v.c_pf)} pF", ""), ("Inductance", f"{num(v.l_nh)} nH", ""),
+            ("Delay", f"{num(v.delay_ps)} ps", ""),
+            ("DC resistance", f"{num(v.r_ohm * 1e3, 3)} mΩ at 20 °C, out and back", "")]
+    rows += [(f"Loss at {f / 1e9:g} GHz", f"{num(db, 3)} dB", "") for f, db in v.loss_db.items()]
+    out.append(Group("Total of the pair, differential", rows, "Delay and loss are the mean of the legs."
+                     + (f" Their {apart} are listed below." if apart else "")))
+    if vias:
+        out.append(Group("Vias, not in the total above", [
+            ("Number", f"{sum(x.count for x in vias)} on both legs", ""),
+            ("Capacitance", f"{num(v.vias_c_pf, 2)} pF", "")]))
+    if pads:
+        out.append(Group("Pads, not in the total above", [
+            ("Number", f"{sum(x.count for x in pads)} on both legs", ""),
+            ("Added capacitance", f"{num(v.pads_c_pf, 2)} pF", "")]))
+    if apart:
+        out.append(Group(f"Total with its {apart}", [
+            ("Capacitance", f"{num(v.c_pf + v.vias_c_pf + v.pads_c_pf)} pF", ""),
+            ("Delay", f"{num(v.delay_all_ps)} ps", "")]))
+
+    rows = [(f"Length, {g.net}", f"{g.length_mm:.2f} mm", "") for g in v.legs]
+    if v.length_diff_mm is not None:
+        rows.append(("Length skew", f"{v.length_diff_mm:+.3f} mm", ""))
+    rows += [(f"Delay, {g.net}", f"{num(g.delay_ps)} ps", "") for g in v.legs]
+    if v.delay_diff_ps is not None:
+        rows.append(("Delay skew", f"{v.delay_diff_ps:+.2f} ps", ""))
+    rows += [(f"Z₀, {g.net}", f"{_range(*g.z0)} Ω", "") for g in v.legs]
+    rows.append(("Coupled length", f"{v.coupled_mm:.2f} mm", ""))
+    out.append(Group("Each leg on its own", rows,
+                     f"End to end, single-ended. The skew is {v.nets[0]} less {v.nets[1]}."))
+
+    rows = _reference_rows(v.refs)
+    if rows:
+        out.append(Group("Reference copper along both legs", rows))
+    ends = [f"{g.path.tx} to {g.path.rx}" for g in v.legs if g.path is not None]
+    if ends:
+        out.append(Group("Signal", [
+            *((f"Path, {g.net}", f"{g.path.tx} to {g.path.rx}", "")
+              for g in v.legs if g.path is not None),
+            ("Against the edge", f"{v.delay_all_ps * 1e-12 / v.edge_s * 100:.0f} % of "
+                                 f"{num(v.edge_s * 1e9, 3)} ns", ""),
+            ("Behaves as", "a transmission line" if v.is_long else "a short connection", "")]))
+    return out
+
+
+def pair_as_text(v: PairView) -> str:
+    """The pair's figures, tab separated, for the clipboard."""
+    lines = [f"{' / '.join(v.nets)} (differential pair {v.name})", "",
+             "Differential, per unit length",
+             "\t".join(("Section", "Layer", "Width mm", "Length mm", "Zdiff ohm", "Lowest ohm",
+                        "Highest ohm", "pF/mm", "nH/mm", "ps/mm", "Effective Dk"))]
+    lines += ["\t".join((_gap(s), s.layer, f"{s.width_mm:g}", f"{s.length_mm:.3f}",
+                         f"{s.zdiff:.2f}", *(f"{z:.2f}" for z in s.z_range), num(s.c_pf_per_mm),
+                         num(s.l_nh_per_mm), num(s.delay_ps_per_mm), f"{s.eps_eff:.2f}"))
+              for s in v.sections]
+    for title, rows, note in pair_groups(v):
+        lines += ["", title, *([note] if note else []), *(f"{a}\t{b}" for a, b, _v in rows)]
+    return "\n".join([*lines, *([""] + v.notes if v.notes else [])])
+
+
 def as_text(p: TraceProps) -> str:
     """Everything in the panel, tab separated, for the clipboard, with every
     section's figures per unit length."""
@@ -235,9 +366,18 @@ def as_text(p: TraceProps) -> str:
     return "\n".join([*lines, *([""] + p.notes if p.notes else [])])
 
 
+def _paragraphs(said: list[str]) -> str:
+    return "".join(f"<p style='color:{_T()['fg_dim']};'>{html.escape(x)}</p>" for x in said)
+
+
 def _job(*, board, project, net, segs, base, pair, stopped, progress):
     progress(net)
     return trace_props(board, project, net, segs, base, pair=pair, stopped=stopped)
+
+
+def _pair_job(*, board, project, net, base, stopped, progress):
+    progress(net)
+    return pair_view(board, project, net, base, stopped=stopped)
 
 
 class TracePanel(_ClickAbsorbingPanel):
@@ -248,6 +388,8 @@ class TracePanel(_ClickAbsorbingPanel):
     picked = Signal(object)
     #: A point on the board under the profile's cursor (NaN: none).
     probe = Signal(float, float)
+    #: The other leg of the pair shown, or None: the board outlines it too.
+    pairShown = Signal(object)
     #: Open this net on the Impedance tab.
     openImpedance = Signal(str)
 
@@ -260,6 +402,10 @@ class TracePanel(_ClickAbsorbingPanel):
         self.segments: list[SegRef] = []
         self.props: TraceProps | None = None
         self._section: tuple[str, int, float] | None = None    # the one chosen (None: main)
+        self.pair: PairView | None = None    # of pair_nets, once worked out
+        self.pair_nets: tuple[str, str] | None = None    # the pair net is in
+        self._as_pair = False                # the user's choice, kept from pair to pair
+        self._pair_section: tuple | None = None
         self._note = ""
         self._base = None                    # what the net's last figures found
         self._wanted = False                 # figures are due for net and segments
@@ -289,6 +435,9 @@ class TracePanel(_ClickAbsorbingPanel):
         self.sub.setWordWrap(True)
         themed_style(self.sub, lambda t: f"QLabel {{ color: {t['fg_dim']}; }}")
         box.addWidget(self.sub)
+        self.pair_btn = QPushButton()
+        self.pair_btn.clicked.connect(self._on_pair_btn)
+        box.addWidget(self.pair_btn)
         self.whatif_btn = QPushButton("Create What-if Schematic…")
         self.whatif_btn.setToolTip(
             "Keep the whole signal with picked segments individually editable, "
@@ -322,9 +471,6 @@ class TracePanel(_ClickAbsorbingPanel):
         # The impedance, one section's figures per unit length, the rest.
         self.imp_body, self.section_body, self.body = (self._text() for _ in range(3))
         self.section_box = QComboBox()
-        self.section_box.setToolTip(
-            "Which part of the trace these figures are of. The one most of it is routed at "
-            "comes first, then its other widths and layers, then its pads")
         # As narrow as the panel, however long the names are.
         self.section_box.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -410,7 +556,7 @@ class TracePanel(_ClickAbsorbingPanel):
         if self.board is None or self.net is None:
             return
         known = set(net_segments(self.board, self.net))
-        self.props = None
+        self.props = self.pair = None
         self._ask(self.net, [s for s in self.segments if s in known])
 
     def _ask(self, net: str | None, segs: list[SegRef]) -> None:
@@ -418,16 +564,57 @@ class TracePanel(_ClickAbsorbingPanel):
         if net != self.net:
             self.props = None
             self._section = None
+        pair = (pair_to_view(self.board, net) if self.board is not None and net is not None
+                and self.board.net_role(net) == NET_SIGNAL else None)
+        if pair != self.pair_nets:
+            self.pair_nets, self.pair, self._pair_section = pair, None, None
         self.net, self.segments = net, segs
         if net is not None:
             self._note = ""
         self._base = old.base if old is not None and old.net == net else None
-        self._ticket += 1
         self._wanted, self._pair = net is not None, False
-        self.probe.emit(float("nan"), float("nan"))
+        if self.showing_pair:
+            self._wanted = self.pair is None
         self.picked.emit(list(segs))
+        self._changed()
+
+    def _changed(self) -> None:
+        """What is asked for changed: show it, and work out what it needs."""
+        self._ticket += 1
+        self.probe.emit(float("nan"), float("nan"))
+        self.pairShown.emit(self.partner)
         self._render()
         self._start()
+
+    @property
+    def showing_pair(self) -> bool:
+        """Both legs together. Segments picked are always shown on their own."""
+        return self._as_pair and self.pair_nets is not None and not self.segments
+
+    @property
+    def partner(self) -> str | None:
+        """The other leg, while the pair is shown."""
+        if not self.showing_pair or self.pair_nets is None:
+            return None
+        return next(n for n in self.pair_nets if n != self.net)
+
+    def _on_pair_btn(self) -> None:
+        self._as_pair = not self.showing_pair
+        if self.segments:
+            self._ask(self.net, [])              # the pair is of whole traces
+            return
+        self._note = ""
+        self._want()
+        self._changed()
+
+    def _want(self) -> None:
+        """Ask for what the view needs and doesn't have yet."""
+        p = self.props
+        if self.showing_pair:
+            self._wanted = self.pair is None
+        else:
+            self._pair = p is not None           # then only the coupled figures can be missing
+            self._wanted = p is None or bool(p.base.partner and p.pair is None)
 
     # --- the background run ---------------------------------------------------------------
 
@@ -436,6 +623,10 @@ class TracePanel(_ClickAbsorbingPanel):
             return
         self._wanted = False
         ticket = self._running = self._ticket
+        if self.showing_pair:
+            self.runner.start(_pair_job, board=self.board, project=self.project, net=self.net,
+                              base=self._base, stopped=lambda: ticket != self._ticket)
+            return
         self.runner.start(_job, board=self.board, project=self.project, net=self.net,
                           segs=tuple(self.segments), base=self._base, pair=self._pair,
                           stopped=lambda: ticket != self._ticket)
@@ -447,9 +638,19 @@ class TracePanel(_ClickAbsorbingPanel):
     def _on_progress(self, _msg: str) -> None:
         pass
 
-    def _on_done(self, res: TraceProps | None) -> None:
+    def _on_done(self, res: TraceProps | PairView | None) -> None:
         if self._running != self._ticket:
             return
+        if self.showing_pair:
+            assert not isinstance(res, TraceProps)
+            self.pair = res
+            if res is None:                      # no trace of it outside its pads
+                self.pair_nets = None
+                self._want()
+                self.pairShown.emit(None)
+            self._render()
+            return
+        assert not isinstance(res, PairView)
         self.props = res
         if res is None:
             self._note = "This net has no trace: it is joined by pads or poured copper only."
@@ -462,7 +663,8 @@ class TracePanel(_ClickAbsorbingPanel):
     def _on_failed(self, msg: str) -> None:
         if self._running == self._ticket:
             self._note = f"The properties could not be worked out: {msg}"
-            self.props = None
+            if not self.showing_pair:
+                self.props = None
             self._render()
 
     def _on_finished(self) -> None:
@@ -487,6 +689,16 @@ class TracePanel(_ClickAbsorbingPanel):
         self._render()
 
     def _render(self) -> None:
+        paired = self.showing_pair
+        self.pair_btn.setVisible(self.pair_nets is not None)
+        self.pair_btn.setText("View single" if paired else "View differential pair")
+        both = " and ".join(self.pair_nets or ())
+        self.pair_btn.setToolTip(plain(
+            "Show this leg of the pair on its own" if paired
+            else f"Show the figures of {both} together, as a differential pair"))
+        if paired:
+            self._render_pair()
+            return
         p, net = self.props, self.net
         fresh = p is not None and p.segments == tuple(self.segments)
         self.title.setText(f"<b>{html.escape(net)}</b>" if net else "<b>Trace properties</b>")
@@ -522,6 +734,41 @@ class TracePanel(_ClickAbsorbingPanel):
             self._show_section(p, dim=not fresh)
         self._draw_profile(p)
 
+    def _render_pair(self) -> None:
+        v, nets = self.pair, self.pair_nets
+        assert nets is not None
+        both = " / ".join(nets)
+        self.title.setText(f"<b>{html.escape(both)}</b>")
+        self.title.setToolTip(plain(both))
+        self.whatif_btn.setVisible(True)
+        for b in (self.imp_btn, self.copy_btn):
+            b.setVisible(True)
+            b.setEnabled(v is not None)
+        self.whole_btn.setVisible(False)
+        if v is None:
+            self.sub.setText(plain(self._note or "Working out the pair's figures…"))
+        else:
+            where = ", ".join(dict.fromkeys(s.layer for s in v.sections))
+            w = [s.width_mm for s in v.sections]
+            width = f"{min(w):.3g}" + (f" to {max(w):.3g}" if max(w) > min(w) else "")
+            self.sub.setText(plain(f"Differential pair {v.name}, both legs. {width} mm wide on "
+                                   f"{where}."))
+        for x in (self.imp_body, self.section_title, self.section_body, self.body):
+            x.setVisible(v is not None)
+        self.section_box.setVisible(False)
+        if v is not None:
+            groups = pair_groups(v)
+            self.imp_body.setText(self._table(groups[:1], False))
+            self.body.setText(self._table(groups[1:], False) + self._pair_remarks(v))
+            at = next((i for i, s in enumerate(v.sections) if s.key == self._pair_section), 0)
+            s = v.sections[at]
+            self._show_one([pair_section_name(x) for x in v.sections], at, pair_section_group(s),
+                           f"{s.width_mm:.3g} mm on {s.layer}, {_gap(s)}")
+            self.section_box.setToolTip(
+                "Which part of the pair these figures are of, by width, layer and the gap "
+                "between the legs. The one most of it is routed at comes first")
+        self._draw_pair_profile(v)
+
     @staticmethod
     def _text() -> QLabel:
         w = QLabel()
@@ -536,18 +783,25 @@ class TracePanel(_ClickAbsorbingPanel):
         when there are several."""
         offered = choices(p)
         at = next((i for i, s in enumerate(offered) if s.key == self._section), 0)
-        self.section_box.clear()
-        for s in offered:
-            self.section_box.addItem(section_name(p, s))
-        self.section_box.setCurrentIndex(at)
-        several = len(offered) > 1
-        self.section_box.setVisible(several)
-        title, rows, _note = section_group(p, offered[at])
         s = offered[at]
+        self._show_one([section_name(p, x) for x in offered], at, section_group(p, s),
+                       f"{s.width_mm:.3g} mm on {s.layer}", dim)
+        self.section_box.setToolTip(
+            "Which part of the trace these figures are of. The one most of it is routed at "
+            "comes first, then its other widths and layers, then its pads")
+
+    def _show_one(self, names: list[str], at: int, group: Group, only: str,
+                  dim: bool = False) -> None:
+        """Section *at* of those *names* offers; *only* says which when there
+        is no other."""
+        self.section_box.clear()
+        self.section_box.addItems(names)
+        self.section_box.setCurrentIndex(at)
+        several = len(names) > 1
+        self.section_box.setVisible(several)
         self.section_title.setText("<b>" + html.escape(
-            title + (" of this section" if several else f", {s.width_mm:.3g} mm on {s.layer}"))
-            + "</b>")
-        self.section_body.setText(self._table([Group("", rows)], dim))
+            group.title + (" of this section" if several else f", {only}")) + "</b>")
+        self.section_body.setText(self._table([Group("", group.rows)], dim))
 
     @staticmethod
     def _table(groups: list[Group], dim: bool) -> str:
@@ -577,7 +831,50 @@ class TracePanel(_ClickAbsorbingPanel):
             said.append("Where the trace has no plane under it its real impedance is higher "
                         "than shown.")
         said += [*p.notes, "Solved over solid planes on the neighbouring layers."]
-        return "".join(f"<p style='color:{_T()['fg_dim']};'>{html.escape(x)}</p>" for x in said)
+        return _paragraphs(said)
+
+    @staticmethod
+    def _pair_remarks(v: PairView) -> str:
+        said = []
+        if any(r.share is not None and r.share < REF_OK for r in v.refs):
+            said.append("Where the pair has no plane under it its real impedance is higher "
+                        "than shown.")
+        said += [*v.notes,
+                 "A single-ended target, the largest Z₀ step, the figures of one pad and picked "
+                 "segments do not apply to a pair: View single has them.",
+                 "Zdiff is taken stretch by stretch, as the board's impedance colours are. The "
+                 "Impedance tab judges the pair on its average, and its path plot takes the legs "
+                 "as fully apart where they aren't parallel.",
+                 "Vias and pads are taken as uncoupled. Solved over solid planes on the "
+                 "neighbouring layers."]
+        return _paragraphs(said)
+
+    def _draw_pair_profile(self, v: PairView | None) -> None:
+        """Zdiff from one end to the other, along the positive leg."""
+        path = v.legs[0].path if v is not None else None
+        parts = v.profile if v is not None else []
+        changes = len({round(z, 1) for _a, _b, z in parts}) > 1
+        self.plot.setVisible(changes)
+        if v is None or path is None or not changes:
+            return
+        a, b, z = (np.array(c) for c in zip(*parts, strict=True))
+        t = v.target
+        vias = [s for s in path.sections if s.kind == "via"]
+        # The readout compares the section under the cursor with the target.
+        route = [s for s in path.sections if s.kind in ("via", "pad")]
+        for s in path.sections:
+            if s.kind not in ("via", "pad"):
+                route += [replace(s, start_mm=x, length_mm=y - x, z=zd) for x, y, zd in parts
+                          if s.start_mm - 1e-3 <= x and y <= s.end_mm + 1e-3]
+        route.sort(key=lambda s: s.start_mm)
+        self.plot.set_traces(
+            f"{path.tx} → {path.rx}, along {v.nets[0]}",
+            [Trace("Zdiff", a, z, ends=b, emphasis=True)],
+            x_label=f"Distance from {path.tx}", x_unit="mm", y_label="Zdiff", unit="Ω",
+            route=route,
+            band=(*t.window, f"{t.z_ohm:g} Ω ± {t.tol_pct:g}%") if t is not None else None,
+            vertical=[((s.start_mm + s.end_mm) / 2, f"Via {i}") for i, s in enumerate(vias, 1)],
+            xlim=(0.0, max(path.length_mm, 1e-3)))
 
     def _draw_profile(self, p: TraceProps | None) -> None:
         """Z₀ from one end to the other, for a trace that isn't the same all
@@ -611,7 +908,10 @@ class TracePanel(_ClickAbsorbingPanel):
     # --- the user --------------------------------------------------------------------------
 
     def _on_probe(self, x: float) -> None:
-        path = self.props.base.path if self.props is not None else None
+        if self.showing_pair:
+            path = self.pair.legs[0].path if self.pair is not None else None
+        else:
+            path = self.props.base.path if self.props is not None else None
         at = path.point_at(x) if path is not None else None
         if at is not None:
             self.probe.emit(at[0], at[1])
@@ -623,7 +923,11 @@ class TracePanel(_ClickAbsorbingPanel):
         self._ask(self.net_box.itemData(index), [])
 
     def _on_section_box(self, index: int) -> None:
-        if self.props is not None:
+        if self.showing_pair:
+            if self.pair is not None:
+                self._pair_section = self.pair.sections[index].key
+                self._render_pair()
+        elif self.props is not None:
             self._section = choices(self.props)[index].key
             self._show_section(self.props)
 
@@ -632,6 +936,10 @@ class TracePanel(_ClickAbsorbingPanel):
             self.openImpedance.emit(self.net)
 
     def _on_copy(self) -> None:
-        if self.props is not None:
+        if self.showing_pair:
+            if self.pair is not None:
+                QApplication.clipboard().setText(pair_as_text(self.pair))
+                self.notify("Differential pair properties copied.")
+        elif self.props is not None:
             QApplication.clipboard().setText(as_text(self.props))
             self.notify("Trace properties copied.")

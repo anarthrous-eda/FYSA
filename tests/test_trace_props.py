@@ -149,6 +149,108 @@ def test_differential_pair(demo):
     assert p.pair.length_diff_mm == pytest.approx(p.length_mm - q.length_mm)
 
 
+@pytest.fixture(scope="module")
+def pair(demo):
+    from fysa.pair_props import pair_view
+    board, project = demo
+    return pair_view(board, project, "LINK_P")
+
+
+def test_a_pairs_figures_are_differential(demo, pair):
+    board, project = demo
+    legs = [trace_props(board, project, n, pair=False) for n in ("LINK_P", "LINK_N")]
+    assert pair.nets == ("LINK_P", "LINK_N") and pair.target.diff and pair.target.z_ohm == 100.0
+    s = pair.main
+    assert s.parallel and s.gap_mm == pytest.approx((0.17, 0.17)) and s.share > 0.9
+    for q in pair.sections:
+        # sqrt(L / C) is Zdiff and sqrt(L C) the delay, between the legs too.
+        assert math.sqrt(q.l_nh_per_mm / q.c_pf_per_mm * 1e3) == pytest.approx(q.zdiff, rel=0.01)
+        assert math.sqrt(q.l_nh_per_mm * q.c_pf_per_mm * 1e3) == pytest.approx(
+            q.delay_ps_per_mm, rel=0.01)
+        assert q.zdiff < 2 * q.alone.z0
+    assert sum(q.share for q in pair.sections) == pytest.approx(1.0)
+    # Coupling takes from the loop's inductance and adds to the capacitance.
+    assert 0.8 < pair.l_nh / sum(p.l_nh for p in legs) < 0.9
+    assert 1.05 < pair.c_pf / (sum(p.c_pf for p in legs) / 4) < 1.15
+    assert pair.r_ohm == pytest.approx(sum(p.r_ohm for p in legs), rel=1e-3)
+    assert pair.delay_ps == pytest.approx(sum(p.delay_ps for p in legs) / 2, rel=0.07)
+    assert 0.8 < pair.loss_db[5e9] / legs[0].loss_db[5e9] < 1.2
+    # Skew as the single view gives it.
+    one = trace_props(board, project, "LINK_P").pair
+    assert pair.length_diff_mm == pytest.approx(one.length_diff_mm)
+    assert pair.delay_diff_ps == pytest.approx(one.delay_diff_ps)
+    assert pair.coupled_mm == pytest.approx(one.coupled_mm)
+
+
+def test_a_pair_agrees_with_the_boards_impedance_colours(demo, pair):
+    from fysa.impedance import impedance_rows, pair_coupling
+    from fysa.impedance_sections import trace_stretches
+    board, _project = demo
+    nets = {"LINK_P", "LINK_N"}
+    drawn = trace_stretches(board, impedance_rows(board, nets), pair_coupling(board, nets))
+    z = [s.zdiff for s in drawn]
+    assert pair.z_range == pytest.approx((min(z), max(z))) and max(z) == pytest.approx(112.7, abs=0.5)
+    lo, hi = pair.target.window
+    total = sum(s.length_mm for s in drawn)
+    red = sum(s.length_mm for s in drawn if not lo <= s.zdiff <= hi)
+    assert pair.within == pytest.approx(1 - red / total, abs=1e-4)
+    assert pair.off_mm == pytest.approx(red / 2, abs=1e-3) and pair.status == "PASS"
+    assert pair.worst_pct == pytest.approx(12.7, abs=0.5)
+    # The graph covers the path from end to end, once, with its pads.
+    p = pair.profile
+    assert p[0][0] == 0.0 and p[-1][1] == pytest.approx(pair.legs[0].path.length_mm)
+    assert all(a[1] == pytest.approx(b[0], abs=1e-3) for a, b in zip(p, p[1:], strict=False))
+    assert p[0][2] == pytest.approx(2 * pair.legs[0].pads.z[0])
+
+
+def test_a_pair_is_the_same_from_either_leg(demo, pair):
+    from fysa.pair_props import pair_to_view, pair_view
+    board, project = demo
+    other = pair_view(board, project, "LINK_N")
+    assert other.sections == pair.sections and other.nets == pair.nets
+    assert (other.c_pf, other.length_diff_mm) == (pair.c_pf, pair.length_diff_mm)
+    assert pair_to_view(board, "SPI_CS") is None and pair_view(board, project, "SPI_CS") is None
+    assert pair_view(board, project, "LINK_P", stopped=lambda: True) is None
+
+
+def _pair_board():
+    """A pair that changes layer, one leg with a branch; one with a leg
+    unrouted; one whose legs are on different layers."""
+    from .design_builder import DesignBuilder
+    from .test_coupling import four_layer_stackup
+    d = DesignBuilder(stackup=four_layer_stackup())
+    pins = {"1": "A_P", "2": "A_N", "3": "B_P", "4": "B_N", "5": "C_P", "6": "C_N"}
+    d.part("U1", "PHY", pins, at=(0, 0))
+    d.part("U2", "PHY", pins, at=(40, 0))
+    ys = {"A_P": 5.0, "A_N": 5.3}
+    for n, y in ys.items():
+        d.track(n, (0, y), (20, y), width=0.15)
+        d.track(n, (20, y), (40, y), width=0.15)
+    d.track("A_P", (10, 5), (10, 1), width=0.15)
+    d.track("B_P", (0, 12), (40, 12), width=0.15)
+    d.track("C_P", (0, 20), (40, 20), width=0.15)
+    d.track("C_N", (0, 20), (40, 20), width=0.15, layer=32)
+    return d.board()
+
+
+def test_pairs_with_a_branch_an_unrouted_leg_and_legs_on_two_layers():
+    from fysa.pair_props import pair_to_view, pair_view
+    from fysa.project_file import ProjectFile
+    board = _pair_board()
+    assert pair_to_view(board, "B_P") is None               # nothing to show together
+    a = pair_view(board, ProjectFile(), "A_P")
+    assert a.target is None and a.within is None
+    assert a.main.gap_mm == pytest.approx((0.15, 0.15)) and a.main.zdiff < 2 * a.main.alone.z0
+    # The branch is in the capacitance, not in what runs from end to end.
+    assert a.length_diff_mm == pytest.approx(0.0, abs=0.02)
+    assert a.r_ohm == pytest.approx(2 * a.legs[1].r_ohm, rel=1e-3)
+    assert a.c_pf > 1.02 * a.legs[1].length_mm * a.main.c_pf_per_mm
+    c = pair_view(board, ProjectFile(), "C_N")
+    assert all(s.gap_mm is None and not s.parallel for s in c.sections)
+    assert c.main.zdiff == pytest.approx(2 * c.main.alone.z0)
+    assert any("different layers" in n for n in c.notes)
+
+
 def test_segment_under_the_cursor_and_runs(demo):
     board, _project = demo
     refs = net_segments(board, "LINK_P")
@@ -485,6 +587,81 @@ def test_the_per_unit_length_figures_say_what_they_are_of(window):
     assert panel.wait() and box.isHidden() and "0.19 mm on F.Cu" in panel.section_title.text()
     _click(w, net_segments(w.board, "SPI_MOSI")[0])
     assert panel.wait() and box.currentIndex() == 0
+
+
+def test_a_pair_is_shown_together_and_back(window):
+    from PySide6.QtWidgets import QApplication
+    w, panel = window, window.trace_panel
+    btn = panel.pair_btn
+    p, n = (net_segments(w.board, x) for x in ("LINK_P", "LINK_N"))
+    _click(w, net_segments(w.board, "SPI_MOSI")[0])
+    assert btn.isHidden()                                   # not in a pair
+    _click(w, p[1])
+    assert not btn.isHidden() and btn.text() == "View differential pair"
+    assert panel.wait() and w.canvas.selected_nets == {"LINK_P"}
+    btn.click()
+    assert btn.text() == "View single" and panel.wait()
+    assert "LINK_P / LINK_N" in panel.title.text()
+    assert w.canvas.selected_nets == {"LINK_P", "LINK_N"} and w.selected == "LINK_P"
+    text = panel.imp_body.text()
+    assert "98.9 Ω" in text and "98.9 to 112.7 Ω" in text and "+12.7 %" in text
+    assert "100 Ω diff ± 10 %" in text and "98 % of its length" in text
+    assert "Length&nbsp;skew" in panel.body.text() and "+0.546 mm" in panel.body.text()
+    box = panel.section_box
+    assert [box.itemText(i) for i in range(box.count())] == [
+        "0.15 mm on F.Cu, gap 0.17 mm, 94 % of the pair",
+        "0.15 mm on F.Cu, gap 0.19 mm, 2 % of the pair",
+        "0.15 mm on F.Cu, legs not parallel, gap 0.171 to 0.515 mm, 2 % of the pair",
+        "0.15 mm on F.Cu, gap 0.65 mm, 1 % of the pair"]
+    box.setCurrentIndex(3)
+    box.activated.emit(3)
+    assert "112.7 Ω" in panel.section_body.text() and box.currentIndex() == 3
+    # The graph is of Zdiff against the pair's own target.
+    assert not panel.plot.isHidden() and panel.plot.traces[0].name == "Zdiff"
+    assert panel.plot.band[:2] == pytest.approx((90.0, 110.0))
+    outside = panel.plot._outside()
+    assert outside and all(s.z > 110.0 for s in outside)
+    panel._on_probe(5.0)
+    assert w.canvas.probe_point is not None
+    panel._on_copy()
+    assert "Zdiff, all of it\t98.9 to 112.7 Ω" in QApplication.clipboard().text()
+    # The other leg is the same pair; the figures are there at once.
+    _click(w, n[1])
+    assert w.selected == "LINK_N" and panel.showing_pair and not panel.runner.busy
+    assert w.canvas.selected_nets == {"LINK_P", "LINK_N"} and box.currentIndex() == 3
+    btn.click()
+    assert btn.text() == "View differential pair" and w.canvas.selected_nets == {"LINK_N"}
+    assert panel.wait() and "<b>LINK_N</b>" in panel.title.text()
+    assert "57.5 Ω" in panel.imp_body.text() and panel.plot.traces[0].name == "Z₀"
+
+
+def test_the_pair_view_is_kept_for_the_next_pair_but_not_for_segments(window):
+    w, panel = window, window.trace_panel
+    p = net_segments(w.board, "LINK_P")
+    _click(w, p[1])
+    panel.pair_btn.click()
+    assert panel.wait() and panel.showing_pair
+    _click(w, net_segments(w.board, "SPI_MOSI")[0])
+    assert panel.pair_btn.isHidden() and w.canvas.selected_nets == {"SPI_MOSI"}
+    assert panel.wait() and "3.549 pF" in panel.body.text()
+    _click(w, p[1])
+    assert panel.showing_pair and panel.wait() and panel.pair is not None
+    # A segment picked is shown alone; the button goes back to the pair.
+    _click(w, p[1], shift=True)
+    assert not panel.showing_pair and w.canvas.selected_nets == {"LINK_P"}
+    assert panel.pair_btn.text() == "View differential pair" and panel.wait()
+    assert "Total of 1 segment" in panel.body.text()
+    panel.pair_btn.click()
+    assert panel.showing_pair and panel.segments == [] and not w.canvas.segment_tris
+    panel.refresh()                                         # the setup changed
+    assert panel.pair is None and panel.wait() and panel.pair is not None
+    # Turned back while still being worked out.
+    panel.refresh()
+    panel.pair_btn.click()
+    assert panel.wait() and not panel.showing_pair
+    assert panel.props.net == "LINK_P" and panel.props.pair is not None
+    w.clear_selection()
+    assert panel.pair_btn.isHidden() and not w.canvas.selected_nets
 
 
 def test_folded_by_hand_it_stays_folded(window):

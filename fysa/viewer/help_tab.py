@@ -174,6 +174,16 @@ it then stays away until you open it again.</p>
 <li><b>Impedance</b>: Z&#8320; with its typical accuracy, the target and how much of the
 length meets it, and the largest step on the way. A differential pair's coupled
 Z<sub>diff</sub> follows a few seconds later.</li>
+<li><b>View differential pair</b> appears when the net is one leg of a pair. The figures, the
+graph and the outline on the board are then of both legs together, and <b>View single</b> goes
+back. Figures are differential, for opposite signals on the two legs: Z<sub>diff</sub> against
+the pair's own target, and per unit length for each gap between the legs. Those of one leg say
+so, and the skew is the positive leg less the negative. The choice stays for the next pair you
+click; a segment picked is always shown on its own. The share on target is of all the trace outside
+the pads, divided as the <i>Impedance deviation</i> colours are; <b>View single</b> counts only the
+stretches where the legs run side by side, inside the pads too, so the two differ a little.
+The Impedance tab judges the pair on its average, and its path plot takes the legs as fully
+apart wherever they aren't parallel, so it reads higher there.</li>
 <li>A <b>graph</b> of Z&#8320; from one end to the other appears when the width or the layer
 changes, or the trace runs into a pad: a surface pad is wider than its trace, so Z&#8320; dips
 there (<i>Model surface pads</i> on the Simulation tab turns this off). A pad is so short that

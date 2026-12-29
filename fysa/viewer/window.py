@@ -21,6 +21,7 @@ Esc clear the selection.
 """
 from __future__ import annotations
 
+import contextlib
 import html
 import logging
 from dataclasses import replace
@@ -614,6 +615,7 @@ class FysaWindow(TitledWindow):
         self.trace_panel.setVisible(False)       # until a trace is clicked
         self.trace_panel.picked.connect(self._on_segments_picked)
         self.trace_panel.probe.connect(self._on_trace_probe)
+        self.trace_panel.pairShown.connect(self._on_pair_shown)
         self.trace_panel.openImpedance.connect(self._on_open_impedance)
         self.trace_panel.whatif_btn.clicked.connect(self.create_whatif_action.trigger)
         outer.addWidget(self.trace_panel)
@@ -2072,6 +2074,32 @@ class FysaWindow(TitledWindow):
     def _tag_colour(self, tag: str) -> str:
         return load_tag_colour(tag)
 
+    def _outlined_nets(self) -> frozenset[str]:
+        """The selection's nets, with the other leg of a pair the Trace panel
+        shows as one."""
+        nets = {n for name in self.selection_names()
+                if (x := self._xnet(name)) is not None for n in x.nets}
+        if not nets and self.selected_net:
+            # Power and ground planes have no extended signal.
+            nets = {self.selected_net}
+        partner = self.trace_panel.partner
+        if partner is not None and self.trace_panel.net in nets:
+            nets.add(partner)
+            with contextlib.suppress(KeyError):
+                if self.xnets is not None:
+                    nets.update(self.xnets.of(partner).nets)
+        return frozenset(nets)
+
+    def _on_pair_shown(self, _partner: str | None) -> None:
+        if self.board is None:
+            return
+        nets = self._outlined_nets()
+        if nets != self.canvas.selected_nets:
+            self.canvas.set_selected_nets(nets)
+            self._apply_features()
+            self.scene.update()
+            self.canvas.update()
+
     def _refresh_canvas(self) -> None:
         if self.board is None or self.project is None:
             return
@@ -2111,12 +2139,7 @@ class FysaWindow(TitledWindow):
                 x = self._xnet(name)
                 if x is not None:
                     add_tag(frozenset(x.nets), tag)
-        selected = frozenset(n for name in self.selection_names()
-                             if (x := self._xnet(name)) is not None for n in x.nets)
-        if not selected and self.selected_net:
-            # Power and ground planes have no extended signal.
-            selected = frozenset({self.selected_net})
-        self.canvas.set_selected_nets(selected)
+        self.canvas.set_selected_nets(self._outlined_nets())
         self.canvas.highlights = hl
         self.canvas.dim_others = bool(hl)
         self.canvas.base_colour = bc.NO_RESULT[0] if result is not None and result[0] else None
