@@ -381,6 +381,91 @@ def test_path_says_when_the_trace_stops_short_of_the_receiver():
     assert any("U2.1" in n for n in p.notes)
 
 
+def bare_step(flip: bool = False) -> DesignBuilder:
+    """The width step of :func:`step_board`, with no parts."""
+    d = DesignBuilder(stackup=four_layer_stackup())
+    tracks = [((0, 0), (50, 0), 0.15), ((50, 0), (80, 0), 0.4)]
+    for a, b, w in ([(b, a, w) for a, b, w in reversed(tracks)] if flip else tracks):
+        d.track("SIG", a, b, width=w)
+    return d
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_path_of_a_net_without_pins_starts_at_the_left_end(flip):
+    p = net_path_profile(bare_step(flip).board(), ProjectFile(), ["SIG"])
+    assert (p.tx, p.rx) == ("left end", "right end")
+    assert "no routed pin" in p.notes[0] and "(0.00, 0.00)" in p.notes[0]
+    assert "branches" not in p.notes[0] and "loop" not in p.notes[0]
+    assert [round(s.length_mm) for s in p.sections] == [50, 30]
+    assert p.point_at(10.0) == pytest.approx((10.0, 0.0, 1))
+    pinned = net_path_profile(step_board().board(), ProjectFile(), ["SIG"],
+                              settings=SimSettings(pads=False))
+    bare = net_path_profile(bare_step(flip).board(), ProjectFile(), ["SIG"],
+                            settings=SimSettings(pads=False))
+    assert [s.z for s in bare.sections] == pytest.approx([s.z for s in pinned.sections])
+    assert bare.tdr_z == pytest.approx(pinned.tdr_z, rel=1e-6)
+
+
+def test_path_of_an_upright_net_without_pins_starts_at_the_top():
+    d = DesignBuilder(stackup=four_layer_stackup())
+    d.track("SIG", (0, 0), (5, 40))
+    p = net_path_profile(d.board(), ProjectFile(), ["SIG"], with_tdr=False)
+    assert (p.tx, p.rx) == ("top end", "bottom end")
+    assert p.point_at(0.0)[:2] == pytest.approx((5.0, 40.0))
+
+
+def test_path_of_a_branched_net_without_pins_takes_the_longest_run():
+    d = DesignBuilder(stackup=four_layer_stackup())
+    d.track("SIG", (0, 0), (30, 0))
+    d.track("SIG", (30, 0), (80, 0))
+    d.track("SIG", (30, 0), (30, 10))
+    d.track("SIG", (0, 50), (20, 50))                    # copper on its own
+    p = net_path_profile(d.board(), ProjectFile(), ["SIG"], with_tdr=False)
+    assert p.length_mm == pytest.approx(80.0) and p.tx == "left end"
+    assert "3 open ends" in p.notes[0] and "separate pieces" in p.notes[0]
+
+
+def loop(d: DesignBuilder, w: float) -> DesignBuilder:
+    d.track("SIG", (0, 0), (30, 0), width=0.2)
+    d.track("SIG", (30, 0), (30, 10), width=w)
+    d.track("SIG", (30, 10), (0, 10), width=w)
+    return d.track("SIG", (0, 10), (0, 0), width=w)
+
+
+def test_path_of_a_closed_loop_without_pins():
+    p = net_path_profile(loop(DesignBuilder(stackup=four_layer_stackup()), 0.4).board(),
+                         ProjectFile(), ["SIG"])
+    assert (p.tx, p.rx) == ("left side", "right side") and "closed loop" in p.notes[0]
+    assert p.length_mm == pytest.approx(30.0) and p.tdr_z.size
+    # A loop on a tail starts or stops at the tail's end.
+    d = loop(DesignBuilder(stackup=four_layer_stackup()), 0.4).track("SIG", (0, 0), (-20, 0))
+    p = net_path_profile(d.board(), ProjectFile(), ["SIG"], with_tdr=False)
+    assert p.tx == "left end" and p.point_at(0.0)[:2] == pytest.approx((-20.0, 0.0))
+    # One width all round: nothing to break it at.
+    d = loop(DesignBuilder(stackup=four_layer_stackup()), 0.2)
+    assert net_path_profile(d.board(), ProjectFile(), ["SIG"], with_tdr=False) is None
+
+
+@pytest.mark.parametrize("flip", [False, True])
+def test_path_of_a_pair_without_pins_starts_both_legs_together(flip):
+    d = DesignBuilder(stackup=four_layer_stackup())
+    d.track("LNK_P", (0, 0), (60, 0), width=0.15)
+    ends = [(0.5, 0.3), (59.5, 0.3)]
+    d.track("LNK_N", *(ends[::-1] if flip else ends), width=0.15)
+    p = net_path_profile(d.board(), ProjectFile(), ["LNK_P", "LNK_N"])
+    assert p.is_pair and (p.tx, p.rx) == ("left end", "right end")
+    assert p.notes[0].startswith("This pair has no routed pin")
+    longest = max(p.sections, key=lambda s: s.length_mm)
+    assert longest.kind == "coupled"
+    assert float(p.tdr_z[np.searchsorted(p.tdr_d, 30.0)]) == pytest.approx(longest.z, rel=0.04)
+
+
+def test_the_trace_panel_starts_a_net_without_pins_at_the_same_end():
+    from fysa.trace_props import net_path
+    path, *_ = net_path(bare_step().board(), ProjectFile(), "SIG")
+    assert (path.tx, path.rx) == ("left end", "right end")
+
+
 def test_pair_profile_is_differential():
     board = pair_board().board()
     p = net_path_profile(board, ProjectFile(), ["LNK_P", "LNK_N"])

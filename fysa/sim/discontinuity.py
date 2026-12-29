@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -100,11 +100,12 @@ class Extras:
         return self.moved.get((id(p), "a"), p.a), self.moved.get((id(p), "b"), p.b)
 
 
-def extras_of(g, section: Callable[[int, float], Section | None]) -> Extras:
+def extras_of(g, section: Callable[[int, float], Section | None],
+              joined: Iterable[str] = ()) -> Extras:
     """The steps and open ends of net graph *g*, which stays as it is.
     *section* is None for a layer that is not a microstrip. Only two uncoupled
     lines meeting count as a step, and an end is open where nothing else is
-    on its node."""
+    on its node (*joined* are nodes something else is put on)."""
     at: dict[str, list[tuple[LinePiece, str]]] = defaultdict(list)
     busy: dict[str, int] = defaultdict(int)
     for group in (g.lines, g.pad_stubs):
@@ -120,7 +121,7 @@ def extras_of(g, section: Callable[[int, float], Section | None]) -> Extras:
     for v in g.vias:
         for n in v["nodes"].values():
             busy[n] += 1
-    pins = set(g.pins.values())
+    pins = {*g.pins.values(), *joined}
     out = Extras()
 
     def open_c(s: Section, width_mm: float) -> float:

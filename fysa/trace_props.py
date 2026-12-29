@@ -303,15 +303,11 @@ class TraceProps:
 # --- the path ---------------------------------------------------------------------------
 
 def _open_ends(pins: dict, adj: dict) -> tuple[str, str] | None:
-    """The nodes a trace that joins no two pins runs between: from its pin,
-    if it has one, out to the furthest open end."""
-    if not adj:
+    """The nodes a trace with a pin, but no second one it joins, runs
+    between: from the pin out to the furthest open end."""
+    if not adj or not pins:
         return None
-    if pins:
-        start = next(iter(pins.values()))
-    else:
-        dist = reach(adj, next(iter(adj)))
-        start = max(dist, key=lambda n: dist[n])
+    start = next(iter(pins.values()))
     dist = reach(adj, start)
     end = max(dist, key=lambda n: dist[n])
     return (start, end) if end != start else None
@@ -321,7 +317,7 @@ def net_path(board: Board, project, net: str, models: ModelSet | None = None
              ) -> tuple[PathProfile | None, ViaTotals | None, PadTotals | None, list[str]]:
     """The net's path from end to end, its vias, its pads, and notes."""
     from fysa.sim.netgraph import ViaOptions, build_graph
-    from fysa.sim.tdr import _edges
+    from fysa.sim.tdr import _edges, copper_ends
     s = SimSettings.from_dict(project.sim_settings if project else None)
     g = build_graph(board, [net], pads=s.pads, sides=s.side_copper,
                     via_options=ViaOptions.from_settings(s))
@@ -330,8 +326,11 @@ def net_path(board: Board, project, net: str, models: ModelSet | None = None
     found = path_pins(board, project, net, models or ModelSet(), pins, adj)
     ends = (pins[found[0]], pins[found[1]]) if found is not None else _open_ends(pins, adj)
     path = None
+    name_of = {n: f"{d}.{p}" for (d, p), n in reversed(list(pins.items()))}
+    if not pins and (bare := copper_ends(g, adj)) is not None:
+        ends = (bare.start, bare.end)
+        name_of = {bare.start: bare.start_name, bare.end: bare.end_name}
     if ends is not None:
-        name_of = {n: f"{d}.{p}" for (d, p), n in reversed(list(pins.items()))}
         if found is not None:
             name_of |= {pins[k]: ".".join(k) for k in found}
         secs = path_sections(board, g, net, *ends)

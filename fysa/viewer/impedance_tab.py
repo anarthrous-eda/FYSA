@@ -9,8 +9,8 @@ typical accuracy for that kind of section. Solving runs in a worker thread
 count the nets on and off target.
 
 Picking a row draws **Along the path**: the impedance of each section from
-the net's transmitter to its receiver, with the TDR over it
-(:mod:`fysa.sim.tdr`). Moving the cursor over the plot marks that position
+the net's transmitter to its receiver (between two ends of the copper on a net
+with no routed pin), with the TDR over it (:mod:`fysa.sim.tdr`). Moving the cursor over the plot marks that position
 on the board (:attr:`ImpedanceTab.probe`).
 
 The calculator solves one trace, or a pair, on any layer of the stackup, and
@@ -778,7 +778,8 @@ class ImpedanceTab(QWidget):
 
         self.profile = p
         if p is None:
-            self.path_plot.clear("This net has no routed pin to start from.")
+            self.path_plot.clear("No path to follow. That takes a trace between two pins, or a trace "
+                                 "with no pins and an end to start from.")
             self.path_note.setText("")
             return
         if not p.sections:
@@ -819,7 +820,10 @@ class ImpedanceTab(QWidget):
             parts.append(f"TDR {tr[0]:.1f} to {tr[1]:.1f} Ω (series loss lifts it along the "
                          "line, as on an instrument).")
         parts.append("Move the cursor over the plot to mark that position on the board.")
-        self.path_note.setText(plain(" ".join(parts + list(p.notes))))
+        if p.start_note:
+            parts.insert(0, p.start_note)
+        parts += [n for n in p.notes if n != p.start_note]
+        self.path_note.setText(plain(" ".join(parts)))
 
     def _target_of(self, net: str):
         try:
