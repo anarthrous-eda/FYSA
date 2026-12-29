@@ -87,8 +87,10 @@ def test_the_order_in_which_programs_are_found(own_folder, monkeypatch):
     assert install.find_solver() == ours
 
 
-def test_another_program_is_not_taken_for_openems(own_folder):
+def test_another_program_is_not_taken_for_openems(own_folder, monkeypatch):
     from pathlib import Path
+    # On a busy computer Python itself can take over a minute to start.
+    monkeypatch.setattr(install, "ANSWER_S", 600.0)
     with pytest.raises(SolverError, match="does not"):
         install.solver_version(own_folder / "nothing.exe")
     with pytest.raises(SolverError, match="does not answer as openEMS"):

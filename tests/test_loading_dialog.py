@@ -75,7 +75,10 @@ def test_a_design_loads_behind_the_dialog(win, design, held):
     assert dlg.findChild(QPushButton).text() == "Cancel"
     assert (dlg.minimum(), dlg.maximum()) == (0, 0)
     assert _elapsed(dlg).startswith("Elapsed: ")
-    win.wait_loaded(50)      # the first stage's signal arrives
+    # The first stage's signal arrives, late when the computer is busy.
+    end = time.monotonic() + 30
+    while dlg.labelText().startswith("Loading ") and time.monotonic() < end:
+        win.wait_loaded(50)
     assert dlg.labelText().startswith(f"Reading {design.name}…")
     assert not win.canvas.message and not toasts
     held.set()

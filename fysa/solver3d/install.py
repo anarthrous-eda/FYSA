@@ -56,6 +56,8 @@ PACKAGE = Package(
     "openEMS/openEMS.exe")
 #: The unpacked files may not be larger than this (the package has 156 MB).
 MAX_UNPACKED = 600_000_000
+#: How long a program may take to say what it is (s).
+ANSWER_S = 60.0
 
 
 def install_dir(p: Package = PACKAGE) -> Path:
@@ -126,8 +128,9 @@ def solver_version(exe: Path) -> str:
     the program does not run or is something else."""
     try:
         r = subprocess.run([str(exe)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, timeout=60, env=program_env(exe),
-                           cwd=exe.parent, text=True, encoding="utf-8", errors="replace",
+                           stderr=subprocess.STDOUT, timeout=ANSWER_S,
+                           env=program_env(exe), cwd=exe.parent, text=True,
+                           encoding="utf-8", errors="replace",
                            check=False, **spawn_kwargs())
     except (OSError, subprocess.SubprocessError) as e:
         raise SolverError(f"{exe} does not run: {e}") from e
