@@ -1,6 +1,6 @@
 # Copied from FYTA (github.com/anarthrous-eda/FYTA) fyta/viewer/page_list.py at commit 9c561be,
 # with names changed for FYSA. AGPL-3.0-or-later; see NOTICE.
-"""A tab of pages behind a list on the left (the Settings tab and the
+"""A tab of pages behind a list on the left (the Settings tabs and the
 Simulation tab's Settings): each row of the list names its page and, at the right and dimmed,
 says in a word how the page is set, so a page need not be opened to see it.
 """

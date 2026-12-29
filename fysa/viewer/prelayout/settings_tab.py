@@ -1,4 +1,5 @@
-"""The What-if window's Settings tab: only what What-if mode uses.
+"""The What-if window's Settings tab: only what What-if mode uses,
+as pages behind a list on the left, each row saying how its page is set.
 
 * **Appearance** - the theme and colour scheme (shared with board mode).
 * **Waveform readout** - cursor precision and voltage units on this computer.
@@ -20,21 +21,18 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QScrollArea,
     QSpinBox,
-    QVBoxLayout,
-    QWidget,
 )
 
 from fysa.prelayout.topology import CORNER_LABELS, ENGINE_LABELS, Topology
-from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.fypa_copies.theme import _T, current_colour_scheme, current_theme_mode
 from fysa.viewer.live_theme import add_theme_controls, sync_theme_controls, themed_style
+from fysa.viewer.page_list import PagedTab
 from fysa.viewer.plain_text import plain
 from fysa.viewer.plot_data import VOLTAGE_SCALES
 
@@ -63,7 +61,7 @@ def _save(key: str, value) -> None:
     save(key, value)
 
 
-class WhatIfSettingsTab(QWidget):
+class WhatIfSettingsTab(PagedTab):
     """See the module docstring. ``settings_changed(settings, stimulus)``
     carries topology settings for the window to commit;"""
 
@@ -74,16 +72,6 @@ class WhatIfSettingsTab(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._loading = False
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        host = QWidget()
-        outer = QVBoxLayout(host)
-        outer.setContentsMargins(12, 12, 12, 12)
-        host.setMaximumWidth(780)
-        scroll.setWidget(host)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(scroll)
 
         def note(text: str) -> QLabel:
             lab = QLabel(plain(text))
@@ -92,16 +80,19 @@ class WhatIfSettingsTab(QWidget):
             return lab
 
         # Appearance.
-        g = QGroupBox("Appearance")
-        f = QFormLayout(g)
+        lay = self.add_page("appearance", "Appearance")
+        f = QFormLayout()
+        lay.addLayout(f)
         self.theme, self.scheme = add_theme_controls(f)
-        outer.addWidget(g)
+        lay.addStretch(1)
 
         # Readout preferences only affect presentation, even during a Live run.
         from fysa.viewer.prefs import _settings
         prefs = _settings()
-        g = QGroupBox("Waveform readout")
-        f = QFormLayout(g)
+        lay = self.add_page("readout", "Waveform readout")
+        lay.addWidget(note("Saved on this computer."))
+        f = QFormLayout()
+        lay.addLayout(f)
         self.readout_digits = QSpinBox()
         self.readout_digits.setRange(2, 8)
         try:
@@ -121,11 +112,13 @@ class WhatIfSettingsTab(QWidget):
         f.addRow("Voltage units", self.voltage_unit)
         self.readout_digits.valueChanged.connect(self._on_readout)
         self.voltage_unit.currentIndexChanged.connect(self._on_readout)
-        outer.addWidget(g)
+        lay.addStretch(1)
 
         # Simulation (the file's).
-        g = QGroupBox("Simulation - saved with the topology")
-        f = QFormLayout(g)
+        lay = self.add_page("simulation", "Simulation")
+        lay.addWidget(note("Saved with the topology."))
+        f = QFormLayout()
+        lay.addLayout(f)
         self.engine = QComboBox()
         for k, label in ENGINE_LABELS.items():
             self.engine.addItem(label, k)
@@ -157,12 +150,13 @@ class WhatIfSettingsTab(QWidget):
         self.ami.setToolTip("Run the algorithmic (equaliser) part of IBIS-AMI models, where "
                             "a block allows it. The vendor's library runs inside FYSA.")
         f.addRow("", self.ami)
-        outer.addWidget(g)
+        lay.addStretch(1)
 
         # Stimulus (the file's).
-        g = QGroupBox("Stimulus - saved with the topology")
-        self.stimulus_group = g
-        f = QFormLayout(g)
+        lay = self.add_page("stimulus", "Stimulus")
+        lay.addWidget(note("Saved with the topology."))
+        f = QFormLayout()
+        lay.addLayout(f)
         self.kind = QComboBox()
         self.kind.addItems(["prbs", "clock", "step", "pattern"])
         f.addRow("Stimulus", self.kind)
@@ -185,11 +179,13 @@ class WhatIfSettingsTab(QWidget):
         self.window_ns.setToolTip("Step: the whole window (low, rise, high, fall); 0 sizes it "
                                "from the line delays and edges")
         f.addRow("Step window (ns)", self.window_ns)
-        outer.addWidget(g)
+        lay.addStretch(1)
 
         # Editing (this computer's).
-        g = QGroupBox("Editing - this computer")
-        f = QFormLayout(g)
+        lay = self.add_page("editing", "Editing")
+        lay.addWidget(note("Saved on this computer."))
+        f = QFormLayout()
+        lay.addLayout(f)
         self.autorun = QCheckBox("Auto-run after edits (linearised engine)")
         self.autorun.setChecked(live_autorun())
         f.addRow("", self.autorun)
@@ -203,15 +199,15 @@ class WhatIfSettingsTab(QWidget):
         f.addRow("Re-run after", self.delay)
         self.autorun.toggled.connect(self._on_editing)
         self.delay.valueChanged.connect(self._on_editing)
-        outer.addWidget(g)
+        lay.addStretch(1)
 
         # IBIS models (this computer's).
-        g = QGroupBox("IBIS models - this computer")
-        v = QVBoxLayout(g)
+        lay = self.add_page("ibis", "IBIS models")
+        lay.addWidget(note("Saved on this computer."))
         from fysa.board import writable_cache_root
         self.cache_dir = writable_cache_root() / "ibis"
-        v.addWidget(note(f"Large IBIS files are indexed once; the indexes are kept in "
-                         f"{self.cache_dir}"))
+        lay.addWidget(note(f"Large IBIS files are indexed once; the indexes are kept in "
+                           f"{self.cache_dir}"))
         row = QHBoxLayout()
         clear = QPushButton("Clear IBIS Index Cache")
         clear.setToolTip("Delete the indexes; each large file is indexed again when next used")
@@ -221,9 +217,8 @@ class WhatIfSettingsTab(QWidget):
         forget.clicked.connect(self._forget_recent)
         row.addWidget(forget)
         row.addStretch(1)
-        v.addLayout(row)
-        outer.addWidget(g)
-        outer.addStretch(1)
+        lay.addLayout(row)
+        lay.addStretch(1)
 
         for w in (self.engine, self.corner, self.kind, self.order):
             w.currentIndexChanged.connect(self._emit)
@@ -233,6 +228,30 @@ class WhatIfSettingsTab(QWidget):
         for w in (self.rate, self.clock, self.pattern, self.window_ns):
             w.editingFinished.connect(self._emit)
         self.kind.currentTextChanged.connect(self._sync_enabled)
+        self._show_status()
+
+    def _show_status(self) -> None:
+        """A word beside each page's name on how it is set. An entry that
+        doesn't read holds back every change to the topology, so its page
+        says so: another page may be the one showing."""
+        kind = self.kind.currentText()
+        if self.values() is None:
+            stimulus = "check values"
+        elif kind == "clock":
+            stimulus = f"{self.clock.text()} MHz clock"
+        elif kind == "step":
+            stimulus = "step"
+        else:
+            stimulus = f"{kind}, {self.rate.text()} Mb/s"
+        digits, unit = self.readout_digits.value(), self.voltage_unit.currentData()
+        self.set_status({
+            "appearance": current_theme_mode()
+                          + (", blue" if current_colour_scheme() == "blue" else ""),
+            "readout": f"{digits} figures, {unit}",
+            "simulation": f"{self.engine.currentData()}, {self.corner.currentData()}",
+            "stimulus": stimulus,
+            "editing": "auto-run " + ("on" if self.autorun.isChecked() else "off"),
+        })
 
     # --- the topology's settings ------------------------------------------------
 
@@ -257,6 +276,7 @@ class WhatIfSettingsTab(QWidget):
             self._sync_enabled()
         finally:
             self._loading = False
+        self._show_status()
 
     def _sync_enabled(self, *_a) -> None:
         k = self.kind.currentText()
@@ -269,6 +289,7 @@ class WhatIfSettingsTab(QWidget):
 
     def apply_theme(self) -> None:
         sync_theme_controls(self.theme, self.scheme)
+        self._show_status()
 
     def values(self) -> tuple[dict, dict] | None:
         """``(settings, stimulus)`` as shown, or None (and a red outline)
@@ -304,6 +325,7 @@ class WhatIfSettingsTab(QWidget):
         if self._loading:
             return
         vals = self.values()
+        self._show_status()
         if vals is not None:
             self.settings_changed.emit(*vals)
 
@@ -313,12 +335,14 @@ class WhatIfSettingsTab(QWidget):
         digits, unit = self.readout_digits.value(), self.voltage_unit.currentData()
         _save(_DIGITS_KEY, digits)
         _save(_UNIT_KEY, unit)
+        self._show_status()
         self.readout_changed.emit(digits, unit)
 
     def _on_editing(self, *_a) -> None:
         _save(_LIVE_KEY, self.autorun.isChecked())
         _save(_DELAY_KEY, self.delay.value())
         self.delay.setEnabled(self.autorun.isChecked())
+        self._show_status()
         self.editing_changed.emit()
 
     def _clear_cache(self) -> None:
@@ -333,4 +357,5 @@ class WhatIfSettingsTab(QWidget):
         _save(_RECENT_KEY, [])
 
     def focus_stimulus(self) -> None:
+        self.show_page("stimulus")
         self.kind.setFocus(Qt.FocusReason.OtherFocusReason)

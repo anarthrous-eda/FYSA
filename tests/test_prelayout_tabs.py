@@ -40,18 +40,32 @@ def test_tabs_and_help(win):
     assert titles[0] == "Getting started" and "Blocks" in titles and "Running" in titles
     win.edit_stimulus()                                   # the toolbar's Stimulus button
     assert win.tabs.currentIndex() == win._tab_settings
+    st = win.settings_tab                                 # open on its page
+    assert st.stack.currentWidget().isAncestorOf(st.kind)
 
 
 def test_settings_tab_shows_and_changes_the_topology(win):
     st = win.settings_tab
     assert st.engine.currentData() == "live" and st.per_edge.value() == 12
     assert st.kind.currentText() == "prbs" and st.rate.text() == "800"
-    # Only What-if settings: no board-mode groups.
-    from PySide6.QtWidgets import QGroupBox
-    groups = [g.title() for g in st.findChildren(QGroupBox)]
-    assert groups == ["Appearance", "Waveform readout", "Simulation - saved with the topology",
-                      "Stimulus - saved with the topology", "Editing - this computer",
-                      "IBIS models - this computer"]
+    # Only What-if settings, a page each: no board-mode groups.
+    from fysa.viewer.page_list import STATUS_ROLE
+
+    def status(key: str) -> str:
+        return st.pages.item(st.page_keys().index(key)).data(STATUS_ROLE)
+
+    assert [st.pages.item(i).text() for i in range(st.pages.count())] == [
+        "Appearance", "Waveform readout", "Simulation", "Stimulus", "Editing", "IBIS models"]
+    for key, widgets in (("appearance", [st.theme, st.scheme]),
+                         ("readout", [st.readout_digits, st.voltage_unit]),
+                         ("simulation", [st.engine, st.corner, st.max_runs, st.per_edge,
+                                         st.max_samples, st.ami]),
+                         ("stimulus", [st.kind, st.rate, st.order, st.nbits, st.clock,
+                                       st.pattern, st.window_ns]),
+                         ("editing", [st.autorun, st.delay])):
+        page = st.stack.widget(st.page_keys().index(key))
+        assert all(page.isAncestorOf(w) for w in widgets)
+    assert status("simulation") == "live, typ" and status("stimulus") == "prbs, 800 Mb/s"
     st.per_edge.setValue(20)
     st.per_edge.editingFinished.emit()
     assert win.topo.setting("samples_per_edge") == 20
@@ -67,6 +81,10 @@ def test_settings_tab_shows_and_changes_the_topology(win):
     st.rate.editingFinished.emit()
     assert win.topo.stimulus()["bit_rate_mbps"] == 800.0  # not applied
     assert "border" in st.rate.styleSheet()
+    assert status("stimulus") == "check values"           # seen from any page
+    st.rate.setText("800")
+    st.rate.editingFinished.emit()
+    assert status("stimulus") == "prbs, 800 Mb/s"
 
 
 def test_toolbar_and_settings_agree(win):
