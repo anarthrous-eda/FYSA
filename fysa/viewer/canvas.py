@@ -266,6 +266,9 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         #: With ``surface_draws`` the board is drawn realistic, not in layers.
         self.lit = LitSurfacePass()
         self.surface_draws: list[SurfaceDraw] = []
+        #: The copper layer (None: no copper) and 3D height of each face of
+        #: the realistic board; empty in the layer views.
+        self.faces: dict[str, tuple[int | None, float]] = {}
         self.body_draws: dict[str, list[SurfaceDraw]] = {"top": [], "bottom": []}
         self.message = ""
         self.show_scale_bar = True
@@ -628,13 +631,19 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         _, _, back = self._cam_basis()
         return sorted(order, key=lambda lid: self.layer_z.get(lid, 0.0) * back[2])
 
+    def _layer_height(self, lid: int) -> float:
+        """Where *lid* is drawn: its own height in 3D, or the realistic
+        board's face."""
+        if self.mode != "3d":
+            return 0.0
+        return self.near_z() if self.faces else self.layer_z.get(lid, 0.0)
+
     def _draw_layer(self, GL, lid: int, base: bool, highlights: bool) -> None:
         gpu = self._gpu.get(lid)
         copper = self._copper
         if gpu is None or gpu.n == 0 or copper is None:
             return
-        GL.glUniform1f(self._uni["z"], self.layer_z.get(lid, 0.0) if self.mode == "3d"
-                       else 0.0)
+        GL.glUniform1f(self._uni["z"], self._layer_height(lid))
         GL.glBindVertexArray(gpu.vao)
         if base:
             colour = _rgba(self.base_colour or self.layer_colours.get(lid, "#c0c0c0"),
@@ -709,7 +718,10 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
                               np.ascontiguousarray(self.mvp(), dtype=np.float32))
 
     def near_layer(self) -> int | None:
-        """The outer layer facing the view."""
+        """The outer layer facing the view, or the one the realistic board
+        shows on that side (None: no copper)."""
+        if self.faces:
+            return self.faces["bottom" if self.from_bottom else "top"][0]
         if not self.layer_order:
             return None
         return self.layer_order[0 if self.from_bottom else -1]
@@ -837,7 +849,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
                         continue
                 elif lid not in self.visible_layers or self.layer_opacity.get(lid, 1.0) <= 0:
                     continue
-                z = self.layer_z.get(lid, 0.0) if self.mode == "3d" else 0.0
+                z = self._layer_height(lid)
                 # Restrict (x, y, z, 1) -> (clip x, y, w) to the layer's fixed z.
                 plane = mvp[[0, 1, 3], :]
                 plane[:, 3] += z * plane[:, 2]

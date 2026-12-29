@@ -752,7 +752,8 @@ class FysaWindow(TitledWindow):
             "(Shift+click: only this layer; again: the rest). Click a row to make "
             "that layer the active one - drawn on top and picked first. The "
             "transparency and wire-mesh / solid buttons style the layer; the All "
-            "layers row sets every layer at once.",
+            "layers row sets every layer at once. On the realistic board only the eyes "
+            "count: hide the solder mask and an outer layer to see the next one down.",
             self.layers_panel)
 
         side.addSpacing(8)
@@ -774,7 +775,8 @@ class FysaWindow(TitledWindow):
             "that opens a picker, transparency, and a wire-mesh / solid fill toggle "
             "on the right. Overlay, pads, components and designators can be split "
             "into separate Top / Bottom rows with the split button. The realistic board "
-            "has rows of its own.",
+            "has rows of its own; its copper can be bare, match the pads or take a colour "
+            "of your own (click its swatch).",
             features)
         side.addSpacing(8)
         self.models_panel = ModelsPanel()
@@ -2225,7 +2227,7 @@ class FysaWindow(TitledWindow):
         self.canvas.layer_colours = dict(p.colours)
         self.canvas.layer_opacity = p.opacity()
         self.canvas.layer_solid = p.solid()
-        self.canvas.update()
+        self.scene.update()                  # a hidden layer leaves the realistic board too
         self._remember_view_settings()
 
     def _on_active_layer(self, lid) -> None:

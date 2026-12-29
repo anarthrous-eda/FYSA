@@ -140,9 +140,15 @@ it.</p>
 <h3>Side panel</h3>
 <ul>
 <li><b>Physical layers</b>: show, colour, fade or outline each copper layer; Shift+click
-an eye isolates that layer. Click a layer's swatch to change its colour.</li>
+an eye isolates that layer. Click a layer's swatch to change its colour. On the realistic
+board, hiding an outer layer takes away its copper and pads; hide the solder mask as well and
+the board is cut back to the next layer shown. With every layer hidden, the bare board is
+left.</li>
 <li><b>Board features</b>: components, pads, overlay, designators, vias and holes,
-everywhere or on the selected and tagged signals only.</li>
+everywhere or on the selected and tagged signals only. The realistic board has a
+<b>Copper</b> row. Click its swatch for <i>Bare copper</i> (as it is under the mask, where the
+finish never reaches), <i>Match pads</i> (a board made with no mask, so the finish covers all
+of it) or a colour of your own. Hide the solder mask to see it.</li>
 <li><b>Selection</b>: what is selected, the tag buttons, and driver / receiver for a
 pin.</li>
 <li><b>Signals</b>: every signal; <kbd>Ctrl</kbd> or <kbd>Shift</kbd>+click selects several.
