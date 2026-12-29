@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -488,7 +489,7 @@ class FeaturesPanel(QWidget):
                 sig_slot.setVisibleState(SIGNALS in kv, partial=SIGNALS in kv, emit=False)
         h.addWidget(sig_slot)
         h.addWidget(all_eye)
-        colour = OverlayColorButton(rgb=self._swatch(key, variant))
+        colour = self._colour_button(key, variant)
         colour.colorChanged.connect(lambda rgb: self._on_colour(key, variant, rgb))
         h.addWidget(colour)
         name = QLabel(plain(text))
@@ -520,6 +521,9 @@ class FeaturesPanel(QWidget):
             fill.toggled_fill.connect(lambda s: self._set(sub, "solid", s))
             h.addWidget(fill)
         return w
+
+    def _colour_button(self, key: str, variant: str) -> OverlayColorButton:
+        return OverlayColorButton(rgb=self._swatch(key, variant))
 
     def _kind_row(self, kind: str, count: int) -> QWidget:
         w = QWidget()
@@ -650,9 +654,40 @@ class FeaturesPanel(QWidget):
         return out
 
 
+class CopperColourButton(OverlayColorButton):
+    """The realistic Copper row's swatch: a menu of bare copper, the pads'
+    colour, or one picked."""
+
+    bareChosen = Signal()
+    matchChosen = Signal()
+
+    def __init__(self, parent=None, *, rgb: tuple[float, float, float], choice: str) -> None:
+        super().__init__(parent, rgb=rgb)
+        self.choice = choice                      # "bare" | "match" | "own"
+        self.setToolTip("Pick the copper's colour: bare copper, the pads' colour, or your own. "
+                        "The solder mask covers most copper; hide it to see the colour.")
+
+    def menu_of_choices(self) -> QMenu:
+        menu = QMenu(self)
+        for key, text, slot in (("bare", "Bare copper", self.bareChosen.emit),
+                                ("match", "Match pads", self.matchChosen.emit),
+                                ("own", "Pick a colour…", super()._on_clicked)):
+            act = menu.addAction(text)
+            act.setCheckable(True)
+            act.setChecked(key == self.choice)
+            act.triggered.connect(lambda _on=False, s=slot: s())
+        return menu
+
+    def _on_clicked(self) -> None:
+        menu = self.menu_of_choices()
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self.mapToGlobal(self.rect().bottomLeft()))
+
+
 class RealisticFeaturesPanel(FeaturesPanel):
     """The realistic board's rows, each on every net, in the board's own
-    materials until a colour is picked."""
+    materials until a colour is picked. Copper can instead follow the pads'
+    colour (``colour`` in its row's state: bare, match or own)."""
 
     ROWS = REALISTIC_ROWS
     NO_NET = frozenset(key for key, _label, _sides in REALISTIC_ROWS)
@@ -675,7 +710,39 @@ class RealisticFeaturesPanel(FeaturesPanel):
         self._look = look
         self.rebuild()
 
+    def _colour_button(self, key: str, variant: str) -> OverlayColorButton:
+        if key != "copper":
+            return super()._colour_button(key, variant)
+        button = CopperColourButton(rgb=self._swatch(key, variant),
+                                    choice=self._copper_choice(variant))
+        button.bareChosen.connect(lambda: self._set_copper(variant, "bare"))
+        button.matchChosen.connect(lambda: self._set_copper(variant, "match"))
+        return button
+
+    def _copper_choice(self, variant: str) -> str:
+        return self._side_state("copper", variant).get("colour", "bare")
+
+    def _set_copper(self, variant: str, choice: str) -> None:
+        self._side_state("copper", variant)["colour"] = choice
+        self._rebuild_soon()
+        self.changed.emit()
+
+    def _on_colour(self, key: str, variant: str, rgb) -> None:
+        if key == "copper":
+            self._side_state(key, variant)["colour"] = "own"
+        super()._on_colour(key, variant, rgb)
+        if key in ("copper", "pads"):
+            self._rebuild_soon()                  # copper may show the pads' colour
+
+    def _rebuild_soon(self) -> None:
+        # Not at once: the button that asked for it is still in use.
+        QTimer.singleShot(0, self, self.rebuild)
+
     def _swatch(self, key: str, variant: str) -> tuple[float, float, float]:
+        if key == "copper" and self._copper_choice(variant) != "own":
+            if self._copper_choice(variant) == "match":
+                return self._swatch("pads", variant)
+            return self._look.feature_colour(key, REALISTIC_COLOURS[key])
         own = self.colours.get(key)
         if variant == BOTTOM:
             own = self.bottom_colours.get(key, own)

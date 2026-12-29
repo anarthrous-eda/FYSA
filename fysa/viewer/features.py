@@ -95,6 +95,9 @@ class FeatureMesh:
     nets: list[str] = field(default_factory=list)
     #: Layer ids at which a through feature is drawn in 3D (vias: their ends).
     z_layers: tuple[int, ...] = ()
+    #: Vias only, per item: the centre and the hole's diameter (mm).
+    centres: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
+    holes: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
     @property
     def n_items(self) -> int:
@@ -316,21 +319,24 @@ def build_features(board: Board) -> BoardFeatures:
 
     # Vias, by kind and span: in 3D each is drawn at both ends of its span
     # (a buried via between L5 and L8 sits on L5 and L8, not on the outside).
-    by_span: dict[tuple[str, int, int], tuple[list, list]] = {}
+    by_span: dict[tuple[str, int, int], tuple[list, list, list]] = {}
     counts: dict[str, int] = {}
     for v in x.vias:
         span = via_layer_span(v.layer_start, v.layer_end, cu) or [top_id, bottom_id]
         kind = classify_via(v.layer_start, v.layer_end, span, cu, v.hole_diameter_mm)
         counts[kind] = counts.get(kind, 0) + 1
-        bucket = by_span.setdefault((kind, span[0], span[-1]), ([], []))
+        bucket = by_span.setdefault((kind, span[0], span[-1]), ([], [], []))
         g = _circle(v.center.x, v.center.y, v.diameter_mm)
         if v.hole_diameter_mm > 0:
             g = g.difference(_circle(v.center.x, v.center.y, v.hole_diameter_mm))
         bucket[0].append(g)
         bucket[1].append(net(v.net_index))
-    for (kind, lo, hi), (g, n) in by_span.items():
-        meshes[("vias", BOTH, f"{kind}|{lo}|{hi}")] = _mesh_from(
+        bucket[2].append((v.center.x, v.center.y, v.hole_diameter_mm or v.diameter_mm))
+    for (kind, lo, hi), (g, n, at) in by_span.items():
+        m = meshes[("vias", BOTH, f"{kind}|{lo}|{hi}")] = _mesh_from(
             "vias", BOTH, g, n, kind=kind, z_layers=(lo, hi))
+        places = np.asarray(at, dtype=float)
+        m.centres, m.holes = places[:, :2], places[:, 2]
 
     # Plated through holes (pad drills) and non-plated holes.
     pth_g, pth_n, npth_g = [], [], []

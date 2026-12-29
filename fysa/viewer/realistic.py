@@ -24,6 +24,14 @@ gold catches the light as the board turns. Each face, back to front:
 5. the copper in the openings and its bevels, in the finish;
 6. the drilled holes.
 
+The copper of 2 is bare, as it is under the mask: the finish goes on after the
+mask, so only copper in the openings gets it. The Copper row of Board Features
+can give all of it another colour, or the pads' (a board made with no mask).
+
+A hidden outer layer takes its copper with it, pads and all. Under a mask that
+leaves the mask alone; with the mask hidden too, the face is cut back to the
+next layer shown (:meth:`RealisticBoard.add_inner`), whose copper is bare.
+
 :class:`RealisticLook` holds the choices (mask, finish, silkscreen), as
 VisualGerber offers them; :class:`RealisticBoard` builds and keeps one
 design's geometry.
@@ -43,7 +51,7 @@ from fysa.viewer.lit_surface import (
     flat_vertices,
     wall_vertices,
 )
-from fysa.viewer.realistic_features import DEFAULT_COLOURS, ON, FeatureStyle
+from fysa.viewer.realistic_features import DEFAULT_COLOURS, ON, FeatureMesh, FeatureStyle
 
 log = logging.getLogger(__name__)
 
@@ -105,6 +113,8 @@ class RealisticLook:
         """The row's material colour before lighting, unless the project overrides it."""
         if key == "soldermask":
             rgb = _hex(_choice(MASK_COLOURS, self.mask))
+        elif key == "copper":
+            rgb = _hex(COPPER_RAW)
         elif key == "pads":
             rgb = self.finish_rgb()
         elif key in ("silkscreen", "designators"):
@@ -121,15 +131,17 @@ class RealisticLook:
         c = _hex(_choice(MASK_COLOURS, self.mask)) if colour is None else colour
         return c if self.light_mask else _mix(c, np.zeros(3), 0.25)
 
-    def relief_rgb(self, colour: np.ndarray | None = None) -> np.ndarray:
+    def relief_rgb(self, colour: np.ndarray | None = None,
+                   copper: np.ndarray | None = None) -> np.ndarray:
         """The mask over copper: lighter, a little warm (the copper shows
         through)."""
         base = _hex(_choice(MASK_COLOURS, self.mask)) if colour is None else colour
+        under = _hex(COPPER_RAW) if copper is None else copper
         if self.light_mask:
-            return _mix(base, _hex(COPPER_RAW), 0.12)
+            return _mix(base, under, 0.12)
         # A little lighter (VisualGerber's 7 % toward white) and a trace of the
         # copper's warmth, which on a dark mask alone would read as brown.
-        lit = _mix(_mix(base, np.ones(3), 0.08), _hex(COPPER_RAW), 0.06)
+        lit = _mix(_mix(base, np.ones(3), 0.08), under, 0.06)
         return np.clip(lit * 1.12, 0, 1)
 
     def finish_rgb(self) -> np.ndarray:
@@ -165,11 +177,14 @@ class RealisticBoard:
     Features geometry (:class:`fysa.viewer.realistic_features.Artwork`); *outer*
     the top and bottom copper layer ids; *copper_tris* (optional) each face's
     copper already triangulated, ``{side: (3k, 2)}``, which spares
-    triangulating a large pour again."""
+    triangulating a large pour again; *holes* (optional) the holes an inner
+    layer shows (:func:`fysa.viewer.realistic_features.holes_by_span`)."""
 
     def __init__(self, board_tris: np.ndarray, outline, shapes, features,
                  outer: dict[str, int],
-                 copper_tris: dict[str, np.ndarray] | None = None) -> None:
+                 copper_tris: dict[str, np.ndarray] | None = None,
+                 holes: dict[tuple[str, str, tuple[int, ...]], FeatureMesh] | None = None
+                 ) -> None:
         self.verts: dict[str, np.ndarray] = {}
         self.verts["board"] = flat_vertices(board_tris)
         self.drills: dict[str, dict[str, tuple[str, str, bool]]] = {TOP: {}, BOTTOM: {}}
@@ -230,7 +245,32 @@ class RealisticBoard:
             self.verts.update(verts)
             self.drills[side] = drills
         self.outline = outline
+        self.outer = dict(outer)
+        self.holes = holes or {}
+        self.inner_holes: dict[int, dict[str, tuple[str, str, bool]]] = {}
+        #: The layer each inner hole ends on, seen from each side.
+        self.hole_ends: dict[str, dict[str, int]] = {}
         self.walls: dict[float, np.ndarray] = {}
+
+    def add_inner(self, lid: int, shapes, tris: np.ndarray | None) -> None:
+        """Build layer *lid* as a face the board can be cut back to: its
+        copper (*tris*, when it is triangulated already) and the holes
+        through it."""
+        if lid in self.inner_holes:
+            return
+        copper = _layer_copper(shapes, lid)
+        if copper is not None:
+            self.verts[f"trace:{lid}"] = flat_vertices(tris if tris is not None
+                                                       else _tris(copper))
+            self.verts[f"bevel:{lid}"] = bevel_strips(copper, inset=True)
+        names = self.inner_holes[lid] = {}
+        for (key, kind, span), mesh in self.holes.items():
+            if lid in span:                       # one buffer serves every layer it is in
+                name = f"holes:{span[0]}-{span[-1]}:{key}:{kind}"
+                names[name] = (key, kind, False)
+                self.hole_ends[name] = {TOP: span[-1], BOTTOM: span[0]}
+                if name not in self.verts:
+                    self.verts[name] = flat_vertices(mesh.tris)
 
     def wall_verts(self, thickness: float) -> np.ndarray:
         """The board's edge walls for a board *thickness* thick (z from
@@ -262,8 +302,13 @@ class RealisticBoard:
 
     def draws(self, look: RealisticLook, sides: list[tuple[str, float]],
               *, three_d: bool,
-              styles: dict[tuple[str, str], FeatureStyle] | None = None) -> list[SurfaceDraw]:
-        """Compose each face independently. Only the solid and its walls write depth."""
+              styles: dict[tuple[str, str], FeatureStyle] | None = None,
+              layers: dict[str, int | None] | None = None) -> list[SurfaceDraw]:
+        """Compose each face independently. Only the solid and its walls write depth.
+
+        *layers* names the copper layer each face shows, the outer one if not
+        given: an inner one (:meth:`add_inner`) where the board is cut back to
+        it, None for a face with no copper."""
         gloss, shine = _FINISH_SHINE.get(look.finish, (0.6, 0.9))
         laminate = _hex(LAMINATE)
         out: list[SurfaceDraw] = []
@@ -282,7 +327,19 @@ class RealisticBoard:
             face = _mix(laminate, look.mask_rgb(ink), coat)
             # Thin the coating over the laminate and traces together. The board
             # itself stays opaque, so its far face never bleeds through in 3D.
-            trace = _mix(_hex(COPPER_RAW), look.relief_rgb(ink), coat)
+            copper, pads = style("copper", side), style("pads", side)
+            cu_alpha, pad_alpha = _opacity(copper), _opacity(pads)
+            metal = np.asarray(copper.rgb)
+            layer = (layers or {}).get(side, self.outer.get(side))
+            inner = layer if layer in self.inner_holes and layer != self.outer.get(side) else None
+            has_copper = layers is None or layers.get(side, layer) is not None
+            if inner is not None and np.array_equal(metal, pads.rgb):
+                metal = _hex(COPPER_RAW)          # no finish ever reaches an inner layer
+            trace = _mix(metal, look.relief_rgb(ink, metal), coat)
+            # Copper in the pads' colour takes the light as they do.
+            as_pads = np.array_equal(metal, pads.rgb)
+            cu_flat, cu_edge = (((gloss, shine),) * 2 if as_pads and not coat
+                                else ((0.7, 0.5), (0.6, 0.6)))
             surface = SurfaceDraw(("rl", "board"), _rgba(face), z=z, nz=nz,
                                   gloss=0.15 + 0.55 * coat, spec=0.15 + 0.3 * coat, base=three_d)
             out.append(surface)
@@ -292,8 +349,19 @@ class RealisticBoard:
                     decals.append(SurfaceDraw(("rl", name), _rgba(rgb, alpha),
                                               z=z, nz=nz, **material))
 
-            add(f"trace:{side}", trace, metal=not coat, gloss=0.7, spec=0.5)
-            add(f"bevel:{side}", trace, metal=not coat, gloss=0.6, spec=0.6)
+            if not has_copper or inner is not None:
+                pad_alpha = 0.0                   # the pads went with their layer
+            if not has_copper:
+                cu_alpha = 0.0
+            at = side if inner is None else inner
+            if cu_alpha < 1:
+                # The copper buffer holds the pads too: they stay when it fades.
+                add(f"pads:{side}", trace, pad_alpha, metal=not coat,
+                    gloss=cu_flat[0], spec=cu_flat[1])
+            add(f"trace:{at}", trace, cu_alpha, metal=not coat,
+                gloss=cu_flat[0], spec=cu_flat[1])
+            add(f"bevel:{at}", trace, cu_alpha, metal=not coat,
+                gloss=cu_edge[0], spec=cu_edge[1])
 
             silk = style("silkscreen", side)
             add(f"silk:{side}", silk.rgb, _opacity(silk), gloss=0.1, spec=0.1)
@@ -302,19 +370,25 @@ class RealisticBoard:
             add(f"open:{side}", laminate, coat, gloss=0.15, spec=0.15)
             # The copper buffer and the openings both contain the pads. Cover their
             # footprints when hidden, leaving tracks and non-pad openings alone.
-            pads = style("pads", side)
-            pad_alpha = _opacity(pads)
-            add(f"pads:{side}", face, 1 - pad_alpha, gloss=surface.gloss, spec=surface.spec)
+            if has_copper and inner is None:
+                add(f"pads:{side}", face, 1 - pad_alpha, gloss=surface.gloss, spec=surface.spec)
             # Apply a custom colour once across the entire footprint, even under mask.
             fill = "cu" if np.array_equal(pads.rgb, look.finish_rgb()) else "pads"
+            # Other copper in the openings has the finish, unless Copper has a
+            # colour of its own.
+            other = look.finish_rgb() if np.array_equal(metal, _hex(COPPER_RAW)) else metal
+            finish_alpha = cu_alpha if inner is None else 0.0
             # Both fills before either bevel, so neither covers the other's edge.
             for name, rgb, alpha in ((fill, pads.rgb, pad_alpha),
-                                     ("exposed", look.finish_rgb(), 1.0),
+                                     ("exposed", other, finish_alpha),
                                      ("cubevel", pads.rgb, pad_alpha),
-                                     ("exposedbevel", look.finish_rgb(), 1.0)):
+                                     ("exposedbevel", other, finish_alpha)):
                 add(f"{name}:{side}", rgb, alpha, metal=True, gloss=gloss, spec=shine)
 
-            for name, (key, kind, tented) in self.drills[side].items():
+            holes = self.drills[side] if inner is None else self.inner_holes[inner]
+            for name, (key, kind, tented) in holes.items():
+                if inner is not None and self.hole_ends[name][side] == inner:
+                    continue                      # it came down to this layer's copper
                 hole = style(key, kind)
                 rgb = np.asarray(hole.rgb)
                 if tented and np.array_equal(rgb, _hex(HOLE)):
@@ -323,7 +397,7 @@ class RealisticBoard:
                 add(name, rgb, _opacity(hole), gloss=0.4 if tented else 0.0,
                     spec=0.3 * coat if tented else 0.0)
         if three_d:
-            out.append(SurfaceDraw(("rl", "walls"), _rgba(laminate), gloss=0.15,
+            out.append(SurfaceDraw(("rl", "walls"), _rgba(laminate), z=sides[0][1], gloss=0.15,
                                    spec=0.15, base=True))
         return out + decals
 

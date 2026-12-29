@@ -782,7 +782,8 @@ class FysaWindow(TitledWindow):
             "(Shift+click: only this layer; again: the rest). Click a row to make "
             "that layer the active one - drawn on top and picked first. The "
             "transparency and wire-mesh / solid buttons style the layer; the All "
-            "layers row sets every layer at once.",
+            "layers row sets every layer at once. On the realistic board only the eyes "
+            "count: hide the solder mask and an outer layer to see the next one down.",
             self.layers_panel)
 
         side.addSpacing(8)
@@ -796,6 +797,16 @@ class FysaWindow(TitledWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.features_panel)
         lay.addWidget(self.realistic_panel)
+        self.via_span_box = QCheckBox("Show via span")
+        self.via_span_box.setChecked(view_option("via_spans"))
+        self.via_span_box.setToolTip(
+            "Write each via's copper layers in its hole, counted from the top: 1:8 is layer 1 "
+            "to layer 8, 1:2 a blind via or microvia, 3:4 a buried one. Of vias stacked at one "
+            "place, the one nearest the view. Zoom in until the holes are large enough to read.")
+        self.via_span_box.toggled.connect(self._on_via_spans)
+        self.canvas.show_via_spans = self.via_span_box.isChecked()
+        self.canvas.realistic_styles = self.realistic_panel.styles
+        lay.addWidget(self.via_span_box)
 
         self.features_section = add_section(
             side, "features", "Board Features", "pins",
@@ -804,7 +815,8 @@ class FysaWindow(TitledWindow):
             "that opens a picker, transparency, and a wire-mesh / solid fill toggle "
             "on the right. Overlay, pads, components and designators can be split "
             "into separate Top / Bottom rows with the split button. The realistic board "
-            "has rows of its own.",
+            "has rows of its own; its copper can be bare, match the pads or take a colour "
+            "of your own (click its swatch).",
             features)
         side.addSpacing(8)
         self.models_panel = ModelsPanel()
@@ -1456,6 +1468,7 @@ class FysaWindow(TitledWindow):
         self._follow_realistic()
         self.bodies_act.setChecked(view_option("bodies", True))
         self.captions_box.setChecked(view_option("captions"))
+        self.via_span_box.setChecked(view_option("via_spans"))
         look = saved_look()
         for key, combo in self.look_combos.items():
             combo.setCurrentIndex(combo.findData(getattr(look, key)))
@@ -2296,7 +2309,7 @@ class FysaWindow(TitledWindow):
         self.canvas.layer_colours = dict(p.colours)
         self.canvas.layer_opacity = p.opacity()
         self.canvas.layer_solid = p.solid()
-        self.canvas.update()
+        self.scene.update()                  # a hidden layer leaves the realistic board too
         self._remember_view_settings()
 
     def _on_active_layer(self, lid) -> None:
@@ -2632,6 +2645,11 @@ class FysaWindow(TitledWindow):
     def _on_board_origin(self, on: bool) -> None:
         save_view_option("board_origin", on)
         self.canvas.show_board_origin = on
+        self.canvas.update()
+
+    def _on_via_spans(self, on: bool) -> None:
+        save_view_option("via_spans", on)
+        self.canvas.show_via_spans = on
         self.canvas.update()
 
     def _on_captions(self, on: bool) -> None:

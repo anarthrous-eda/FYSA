@@ -38,6 +38,7 @@ BOTTOM_SOLDER_LAYER_ID = 38
 #: (key, label, has Top / Bottom sides) - the realistic board's rows.
 ROWS: list[tuple[str, str, bool]] = [
     ("soldermask", "Solder mask", True),
+    ("copper", "Copper", True),
     ("pads", "Pads", True),
     ("silkscreen", "Overlay", True),
     ("designators", "Designators", True),
@@ -45,7 +46,8 @@ ROWS: list[tuple[str, str, bool]] = [
     ("pths", "Plated TH", False),
     ("npth", "Non Plated TH", False),
 ]
-DEFAULT_COLOURS = {**layer_features.DEFAULT_COLOURS, "soldermask": (0.50, 0.00, 0.50)}
+DEFAULT_COLOURS = {**layer_features.DEFAULT_COLOURS, "soldermask": (0.50, 0.00, 0.50),
+                   "copper": (0xC2 / 255, 0x7A / 255, 0x45 / 255)}
 
 
 @dataclass(frozen=True)
@@ -186,6 +188,42 @@ def mask_openings(board: Board) -> dict[str, BaseGeometry]:
     return out
 
 
+def _pad_hole(p) -> BaseGeometry:
+    if p.hole_shape == 2 and p.slot_length_mm > p.hole_mm:
+        half = (p.slot_length_mm - p.hole_mm) / 2
+        a = math.radians(p.rotation_deg + p.slot_rotation_deg)
+        return shapely.LineString(
+            [(p.center.x - half * math.cos(a), p.center.y - half * math.sin(a)),
+             (p.center.x + half * math.cos(a), p.center.y + half * math.sin(a))]
+        ).buffer(p.hole_mm / 2, quad_segs=6)
+    return _circle(p.center.x, p.center.y, p.hole_mm)
+
+
+def holes_by_span(board: Board) -> dict[tuple[str, str, tuple[int, ...]], FeatureMesh]:
+    """Every drilled hole, by (row, via kind or "", the copper layers it goes
+    through), for a board cut back to an inner layer."""
+    from fysa.viewer.fypa_copies.via_kinds import classify_via, via_layer_span
+
+    x = board.extract
+    cu = [c.layer_id for c in board.stackup.copper]
+    through = tuple(cu)
+    found: dict[tuple[str, str, tuple[int, ...]], list[BaseGeometry]] = {}
+    for v in x.vias:
+        if v.hole_diameter_mm > 0:
+            span = via_layer_span(v.layer_start, v.layer_end, cu)
+            kind = classify_via(v.layer_start, v.layer_end, span, cu, v.hole_diameter_mm)
+            found.setdefault(("vias", kind, tuple(span)), []).append(
+                _circle(v.center.x, v.center.y, v.hole_diameter_mm))
+    for p in x.pads:
+        if p.hole_mm > 0:
+            row = "pths" if p.is_plated else "npth"
+            found.setdefault((row, "", through), []).append(_pad_hole(p))
+    for h in getattr(x, "npth_holes", ()) or ():
+        found.setdefault(("npth", "", through), []).append(
+            _circle(h.center.x, h.center.y, h.diameter_mm))
+    return {key: _mesh_from(key[0], TOP, g) for key, g in found.items()}
+
+
 def _holes(x, top_id: int, bottom_id: int, layers: list[int]
            ) -> tuple[dict[tuple[str, str, str, bool], FeatureMesh], dict[str, int]]:
     """Only surface-reaching drills are visible on the manufactured board."""
@@ -205,15 +243,7 @@ def _holes(x, top_id: int, bottom_id: int, layers: list[int]
                 found.setdefault(key, []).append(_circle(v.center.x, v.center.y, v.hole_diameter_mm))
         for p in x.pads:
             if p.hole_mm > 0:
-                hole = _circle(p.center.x, p.center.y, p.hole_mm)
-                if p.hole_shape == 2 and p.slot_length_mm > p.hole_mm:
-                    import shapely.affinity
-                    half = (p.slot_length_mm - p.hole_mm) / 2
-                    a = math.radians(p.rotation_deg + p.slot_rotation_deg)
-                    hole = shapely.LineString(
-                        [(p.center.x - half * math.cos(a), p.center.y - half * math.sin(a)),
-                         (p.center.x + half * math.cos(a), p.center.y + half * math.sin(a))]
-                    ).buffer(p.hole_mm / 2, quad_segs=6)
+                hole = _pad_hole(p)
                 row = "pths" if p.is_plated else "npth"
                 covered = bool(p.is_plated and not getattr(p, attr, True))
                 found.setdefault((side, row, "", covered), []).append(hole)

@@ -139,6 +139,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("view", "show_scale_bar", "View: scale bar",
             prefs.load_show_scale_bar, prefs.save_show_scale_bar, _bool, _on_off),
     _view_setting("board_origin", "board origin"),
+    _view_setting("via_spans", "via layer spans"),
     _view_setting("captions", "toolbar captions"),
     _view_setting("ortho", "orthographic 3D"),
     _view_setting("realistic", "realistic board"),
