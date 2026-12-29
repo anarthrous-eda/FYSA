@@ -153,9 +153,11 @@ pin.</li>
 <kbd>Shift</kbd>+<kbd>M</kbd>.</p>
 <ul>
 <li><b>Colour by</b>: what the copper's colours mean. <i>Tags and selection</i> is the
-default. <i>Impedance deviation</i> colours every net by how far it is from its target
-(blue low, green on target, amber and red high, grey with no target); run Impedance
-first. <i>Crosstalk</i> colours each victim by its worst coupled pair against the
+default. <i>Impedance deviation</i> colours every stretch of trace by how far it is
+from its net's target (blue low, green on target, amber and red high, grey with no target); run
+Impedance first. One net has several colours where its width changes, or where the legs of a
+differential pair spread. Pads are not judged. The Impedance tab judges each layer and width of a
+pair by its average, so it can pass a pair that has a short stretch in red here. <i>Crosstalk</i> colours each victim by its worst coupled pair against the
 report's limit; run Coupling first. <i>Verdict</i> colours each net by the worst status
 any analysis gave it. <i>Scenario change</i> colours each net by how far the scenario
 selected on the Scenarios tab moves its impedance. A legend at the bottom left of the
