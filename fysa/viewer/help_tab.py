@@ -184,7 +184,9 @@ click; a segment picked is always shown on its own. The share on target is of al
 the pads, divided as the <i>Impedance deviation</i> colours are; <b>View single</b> counts only the
 stretches where the legs run side by side, inside the pads too, so the two differ a little.
 The Impedance tab judges the pair on its average, and its path plot takes the legs as fully
-apart wherever they aren't parallel, so it reads higher there.</li>
+apart wherever they aren't parallel, so it reads higher there. In the pair's graph a slope is
+where the legs draw apart or together, and an upright line is a step: a pad, or a change of
+width.</li>
 <li>A <b>graph</b> of Z&#8320; from one end to the other appears when the width or the layer
 changes, or the trace runs into a pad: a surface pad is wider than its trace, so Z&#8320; dips
 there (<i>Model surface pads</i> on the Simulation tab turns this off). A pad is so short that

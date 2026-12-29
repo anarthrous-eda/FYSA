@@ -203,6 +203,34 @@ def test_a_pair_agrees_with_the_boards_impedance_colours(demo, pair):
     assert p[0][2] == pytest.approx(2 * pair.legs[0].pads.z[0])
 
 
+def test_a_pairs_graph_slopes_where_the_legs_spread_and_steps_at_a_pad(pair):
+    p = pair.profile
+    # From the corner where they start to close in to where they run side by side.
+    near = [q for q in p if 0.99 < q[0] and q[1] < 1.47]
+    assert len(near) > 3 and near[0][2] > 111.0 and near[-1][3] < 100.0
+    assert all(a[3] == b[2] and a[2] > a[3] for a, b in zip(near, near[1:], strict=False))
+    # What the slope meets at either end differs by the two solvers' few tenths only.
+    level = [q for q in p if q not in near]
+    assert abs(near[0][2] - level[1][3]) < 1.5 and abs(near[-1][3] - level[2][2]) < 1.0
+    # A pad is a step: level, then a jump.
+    assert p[0][2] == p[0][3] and p[1][2] - p[0][3] > 35.0
+    # The far end is the same slope walked the other way.
+    far = [q for q in p if 57.1 < q[0] and q[1] < 57.59]
+    assert [z for q in far for z in q[2:]] == pytest.approx(
+        [z for q in reversed(near) for z in (q[3], q[2])], abs=0.05)
+
+
+def test_a_pairs_graph_counts_each_spread_once(pair):
+    from fysa.viewer.trace_panel import _pair_route
+    path, window = pair.legs[0].path, pair.target.window
+    route = [s for s in _pair_route(path, pair.profile, window) if s.kind != "pad"]
+    assert [round(s.z, 1) for s in route if not window[0] <= s.z <= window[1]] == [112.7, 112.7]
+    assert len(route) == 3 and route[0].start_mm == pytest.approx(0.7)
+    assert all(a.end_mm == pytest.approx(b.start_mm) for a, b in zip(route, route[1:],
+                                                                      strict=False))
+    assert len([s for s in _pair_route(path, pair.profile, None) if s.kind != "pad"]) == 1
+
+
 def test_a_pair_is_the_same_from_either_leg(demo, pair):
     from fysa.pair_props import pair_to_view, pair_view
     board, project = demo

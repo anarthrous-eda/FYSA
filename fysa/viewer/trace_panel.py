@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from fysa.board import NET_SIGNAL
 from fysa.impedance import FAIL, PASS
 from fysa.pair_props import PairStretch, PairView, pair_to_view, pair_view
+from fysa.sim.tdr import PathProfile, PathSection
 from fysa.trace_props import (
     REF_OK,
     RefCover,
@@ -47,7 +48,7 @@ from fysa.viewer.fypa_copies.widgets import HelpBadge, _ClickAbsorbingPanel
 from fysa.viewer.kpi import STATUS_GLYPH, WARN, status_colour
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
-from fysa.viewer.plot_data import Trace
+from fysa.viewer.plot_data import TOUCHING, Trace
 from fysa.viewer.plotting import PlotCanvas
 from fysa.viewer.sim_worker import BackgroundRun
 
@@ -378,6 +379,41 @@ def _job(*, board, project, net, segs, base, pair, stopped, progress):
 def _pair_job(*, board, project, net, base, stopped, progress):
     progress(net)
     return pair_view(board, project, net, base, stopped=stopped)
+
+
+def _pair_route(path: PathProfile, parts: list[tuple[float, float, float, float]],
+                window: tuple[float, float] | None) -> list[PathSection]:
+    """The sections of a pair's *path* for its graph, with *parts* its Zdiff
+    (:attr:`fysa.pair_props.PairView.profile`). They divide by layer and
+    width, and where Zdiff crosses the target's *window*, so one spread of
+    the legs counts as one section outside it."""
+    out: list[PathSection] = []
+    side = 0
+    for a, b, za, zb in parts:
+        s = path.section_at((a + b) / 2)
+        if s is None or s.kind in ("via", "pad"):
+            continue
+        cuts = [a, *sorted(a + (b - a) * (z - za) / (zb - za) for z in window or ()
+                           if min(za, zb) < z < max(za, zb)), b]
+        for x, y in zip(cuts, cuts[1:], strict=False):
+            ends = [float(np.interp(u, (a, b), (za, zb))) for u in (x, y)]
+            mid = sum(ends) / 2
+            now = 0 if window is None else int(mid > window[1]) - int(mid < window[0])
+            # The value furthest out stands for a section outside the target.
+            z = max(ends) if now > 0 else min(ends) if now < 0 else mid
+            last = out[-1] if out else None
+            if (last is not None and now == side and abs(x - last.end_mm) <= TOUCHING
+                    and (last.layer_id, last.width_mm) == (s.layer_id, s.width_mm)):
+                if now:
+                    z = max(z, last.z) if now > 0 else min(z, last.z)
+                else:
+                    z = (z * (y - x) + last.z * last.length_mm) / (y - last.start_mm)
+                out[-1] = replace(last, length_mm=y - last.start_mm, z=z)
+            else:
+                out.append(replace(s, start_mm=x, length_mm=y - x, z=z))
+            side = now
+    out += [s for s in path.sections if s.kind in ("via", "pad")]
+    return sorted(out, key=lambda s: s.start_mm)
 
 
 class TracePanel(_ClickAbsorbingPanel):
@@ -853,25 +889,18 @@ class TracePanel(_ClickAbsorbingPanel):
         """Zdiff from one end to the other, along the positive leg."""
         path = v.legs[0].path if v is not None else None
         parts = v.profile if v is not None else []
-        changes = len({round(z, 1) for _a, _b, z in parts}) > 1
+        changes = len({round(z, 1) for part in parts for z in part[2:]}) > 1
         self.plot.setVisible(changes)
         if v is None or path is None or not changes:
             return
-        a, b, z = (np.array(c) for c in zip(*parts, strict=True))
+        a, b, z, z_end = (np.array(c) for c in zip(*parts, strict=True))
         t = v.target
         vias = [s for s in path.sections if s.kind == "via"]
-        # The readout compares the section under the cursor with the target.
-        route = [s for s in path.sections if s.kind in ("via", "pad")]
-        for s in path.sections:
-            if s.kind not in ("via", "pad"):
-                route += [replace(s, start_mm=x, length_mm=y - x, z=zd) for x, y, zd in parts
-                          if s.start_mm - 1e-3 <= x and y <= s.end_mm + 1e-3]
-        route.sort(key=lambda s: s.start_mm)
         self.plot.set_traces(
             f"{path.tx} → {path.rx}, along {v.nets[0]}",
-            [Trace("Zdiff", a, z, ends=b, emphasis=True)],
+            [Trace("Zdiff", a, z, ends=b, y_ends=z_end, emphasis=True)],
             x_label=f"Distance from {path.tx}", x_unit="mm", y_label="Zdiff", unit="Ω",
-            route=route,
+            route=_pair_route(path, parts, t.window if t is not None else None),
             band=(*t.window, f"{t.z_ohm:g} Ω ± {t.tol_pct:g}%") if t is not None else None,
             vertical=[((s.start_mm + s.end_mm) / 2, f"Via {i}") for i, s in enumerate(vias, 1)],
             xlim=(0.0, max(path.length_mm, 1e-3)))
