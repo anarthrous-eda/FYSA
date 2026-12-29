@@ -160,13 +160,14 @@ def pair_fns(st, p: CoupledPiece, C: np.ndarray, imp, s: SimSettings):
         # A 2 % step in the gap: far finer than the result needs, and few solves.
         gap = float(f"{math.exp(round(math.log(p.spacing_mm) / 0.02) * 0.02):.4g}")
         q = pair_loss(st, p.layers[0], p.widths_mm[0], gap)
-        if q.rac_per_rs is not None:
+        per_rs, g_per_omega = q.rac_per_rs, q.g_per_omega
+        if per_rs is not None:
             t_m = _layer_loss_params(st, p.layers[0])[0]
             w_m = [w * 1e-3 for w in p.widths_mm]
             rough = _roughness(s)
-            return (lambda f: lossmod.series_impedance(np.maximum(f, 1.0), w_m, t_m, q.rac_per_rs,
+            return (lambda f: lossmod.series_impedance(np.maximum(f, 1.0), w_m, t_m, per_rs,
                                                        rough),
-                    lambda f: lossmod.dielectric_admittance(np.maximum(f, 1.0), q.g_per_omega))
+                    lambda f: lossmod.dielectric_admittance(np.maximum(f, 1.0), g_per_omega))
     return bundle_fns(st, p, C, imp, s)
 
 

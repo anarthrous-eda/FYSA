@@ -47,6 +47,10 @@ def view_window(ts: TraceSection) -> tuple[float, float, float, float]:
     return cx - half, cx + half, 0.0, y1
 
 
+def _where(mask: np.ndarray) -> list[tuple[int, int]]:
+    return [(int(r), int(c)) for r, c in np.argwhere(mask)]
+
+
 def interfaces(xs: CrossSection) -> list[tuple[tuple[float, float], tuple[float, float]]]:
     """The straight pieces ((x, x), (y, y)) where one dielectric meets another."""
     hw = xs.half_width
@@ -56,10 +60,10 @@ def interfaces(xs: CrossSection) -> list[tuple[tuple[float, float], tuple[float,
     ym = np.array([(a + b) / 2 for a, b in zip(yc, yc[1:], strict=False)])
     X, Y = np.meshgrid(xm, ym)
     er = xs.er_at(X.ravel(), Y.ravel())[0].reshape(X.shape)
-    out = [((xc[i], xc[i + 1]), (yc[j + 1],) * 2)
-           for j, i in np.argwhere(np.diff(er, axis=0) != 0).tolist()]
-    return out + [((xc[i + 1],) * 2, (yc[j], yc[j + 1]))
-                  for j, i in np.argwhere(np.diff(er, axis=1) != 0).tolist()]
+    out = [((xc[i], xc[i + 1]), (yc[j + 1], yc[j + 1]))
+           for j, i in _where(np.diff(er, axis=0) != 0)]
+    return out + [((xc[i + 1], xc[i + 1]), (yc[j], yc[j + 1]))
+                  for j, i in _where(np.diff(er, axis=1) != 0)]
 
 
 def _spread(pts: np.ndarray, w: np.ndarray, n: int) -> np.ndarray:

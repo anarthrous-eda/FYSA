@@ -35,6 +35,10 @@ import math
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from fysa.sim.netgraph import LinePiece
 
 C_RATIO_MIN, L_RATIO_MAX = 1.5, 5.0
 #: Widths closer than this share are one width: a trace's own arcs and the
@@ -101,7 +105,7 @@ def extras_of(g, section: Callable[[int, float], Section | None]) -> Extras:
     *section* is None for a layer that is not a microstrip. Only two uncoupled
     lines meeting count as a step, and an end is open where nothing else is
     on its node."""
-    at: dict[str, list[tuple[object, str]]] = defaultdict(list)
+    at: dict[str, list[tuple[LinePiece, str]]] = defaultdict(list)
     busy: dict[str, int] = defaultdict(int)
     for group in (g.lines, g.pad_stubs):
         for p in group:

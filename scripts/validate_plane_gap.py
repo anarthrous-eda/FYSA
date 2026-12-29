@@ -27,6 +27,7 @@ The figures printed are the ones docs/validation.md quotes, and
 """
 from __future__ import annotations
 
+import io
 import json
 import math
 import sys
@@ -358,7 +359,7 @@ def solve_pairs() -> None:
         k = k[::max(len(k) // 80, 1)]
         write_touchstone(
             PAIRS / f"{name}.s4p",
-            Network(r.freqs_hz[k], r.s[np.ix_(k, order, order)], np.full(4, r.z_ref),
+            Network(r.freqs_hz[k], r.s[k][:, order][:, :, order], np.full(4, r.z_ref),
                     ports=["P right", "P left", "N right", "N left"]),
             comments=[f"{name}: FYSA's 3D solve (openEMS) at Fine, lossless, at the crossing"])
     PAIRS.mkdir(parents=True, exist_ok=True)
@@ -467,5 +468,6 @@ def report() -> str:
 if __name__ == "__main__":
     if "--solve" in sys.argv:
         solve_pairs()
-    sys.stdout.reconfigure(encoding="utf-8")
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
     print(report())

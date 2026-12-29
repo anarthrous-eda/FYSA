@@ -37,6 +37,7 @@ def solve(wide: float, narrow: float, cells: float) -> tuple[float, float, float
     from fysa.solver3d.extract import _build, _Exit
     from fysa.solver3d.install import find_solver
     from fysa.solver3d.mesh import MeshSettings, build_grid
+    from fysa.solver3d.model import LinePort
     from fysa.solver3d.solve import solve as run
     exe = find_solver()
     if exe is None:
@@ -48,6 +49,7 @@ def solve(wide: float, narrow: float, cells: float) -> tuple[float, float, float
     m = _build(b, "step", [], exits, {"SIG"}, f_max_hz=20e9, losses=False, centre=(0.0, 0.0),
                reach_mm=1.5)
     p = m.ports[0]
+    assert isinstance(p, LinePort)
     m = replace(m, edges=((p.axis, 0.0, p.sign),), focus=((0.0, 0.0, wide / 2 + 0.15),))
     mesh = MeshSettings(cells=cells)
     r = run(m, exe, mesh=mesh, cpus=4)

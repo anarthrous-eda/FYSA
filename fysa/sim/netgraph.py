@@ -824,7 +824,8 @@ def side_copper(board, layer_id: int, pts: np.ndarray, cum: np.ndarray, widths: 
 
     def mm(step: int) -> float:
         return round(reach * SIDE_STEP ** (step + 1), 4) if step else math.inf
-    cuts = [0, *(np.flatnonzero(np.any(np.diff(found, axis=0) != 0, axis=1)) + 1).tolist(), n]
+    moves = np.flatnonzero(np.any(np.diff(found, axis=0) != 0, axis=1)) + 1
+    cuts = [0, *(int(i) for i in moves), n]
     return [(a * total / n, b * total / n, (mm(int(found[a, 0])), mm(int(found[a, 1]))))
             for a, b in zip(cuts, cuts[1:], strict=False) if found[a].any()]
 
@@ -1618,7 +1619,7 @@ def _partner(board, net: str) -> str | None:
 
 def _via_parts(board, v, net: str, others: Sequence, index: _CopperIndex, dk: float,
                z_of: dict[int, float], ends: Sequence[float], pads: Sequence[int],
-               over_pf: dict[int, tuple[float, float]], stops: Sequence[tuple[float, str, int]]
+               over_pf: dict[int, tuple[int, float]], stops: Sequence[tuple[float, str, int]]
                ) -> list[list[Part]] | None:
     """The parts of each stretch between *stops* (:mod:`fysa.sim.viafields`);
     ``None`` with no plane round the via. *over_pf* has, for each layer a

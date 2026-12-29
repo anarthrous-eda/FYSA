@@ -200,7 +200,7 @@ def add_barrels(c, barrels: Iterable, label: str = " via") -> None:
     """Put the barrels *barrels* (:class:`fysa.sim.netgraph.BarrelPiece`) into
     circuit *c*: a coaxial line each, or its parts where it has them."""
     from fysa.sim.netgraph import C0
-    shared: dict[tuple, list[tuple[str, str, str, Part]]] = {}
+    shared: dict[tuple, list[tuple[str, str, str, Part, Cavity]]] = {}
     for p in barrels:
         if not p.parts:
             c.add_tline(p.a, p.b, p.z0, p.length_mm * 1e-3 * math.sqrt(p.dk) / C0,
@@ -213,32 +213,33 @@ def add_barrels(c, barrels: Iterable, label: str = " via") -> None:
                 c.add_c(at, "0", q.c_f)
                 continue
             to = p.b if i == lines[-1] else f"{p.a}~{p.b}~{i}"
-            if q.cavity is None:
+            cavity = q.cavity
+            if cavity is None:
                 c.add_tline(at, to, math.sqrt(q.l_h / q.c_f), math.sqrt(q.l_h * q.c_f),
                             label=p.net + label)
             else:
                 # Both ends in the order of the layers, for the coupling's sign.
                 a, b = (at, to) if q.lo < q.hi else (to, at)
-                key = (q.cavity.layers, round(min(q.lo, q.hi), 4), round(max(q.lo, q.hi), 4))
-                shared.setdefault(key, []).append((a, b, p.net, q))
+                key = (cavity.layers, round(min(q.lo, q.hi), 4), round(max(q.lo, q.hi), 4))
+                shared.setdefault(key, []).append((a, b, p.net, q, cavity))
             at = to
     for items in shared.values():
         while items:
             first, group = items[0], []
             for it in items:
-                k, m = first[3].cavity, it[3].cavity
+                k, m = first[4], it[4]
                 if math.hypot(k.x - m.x, k.y - m.y) <= COUPLED_MM:
                     group.append(it)
             items[:] = [it for it in items if it not in group]
             _add_group(c, group, label)
 
 
-def _add_group(c, group: Sequence[tuple[str, str, str, Part]], label: str) -> None:
-    cavities = [q.cavity for *_n, q in group]
+def _add_group(c, group: Sequence[tuple[str, str, str, Part, Cavity]], label: str) -> None:
+    cavities = [g[4] for g in group]
     share = abs(group[0][3].hi - group[0][3].lo)
     length = share * cavities[0].height_mm * 1e-3
     n = len(group)
-    inductance = np.diag([q.l_h / length for *_n, q in group])
+    inductance = np.diag([g[3].l_h / length for g in group])
 
     def rest(f: np.ndarray) -> np.ndarray:
         """What the cavity has over the fixed inductance, per metre."""
@@ -247,5 +248,5 @@ def _add_group(c, group: Sequence[tuple[str, str, str, Part]], label: str) -> No
         return (cavity_impedance(f, cavities) * share / length
                 - 1j * w[:, None, None] * inductance)
     c.add_mtl([g[0] for g in group], [g[1] for g in group], inductance,
-              np.diag([q.c_f / length for *_n, q in group]), length,
+              np.diag([g[3].c_f / length for g in group]), length,
               r_per_m=rest, label="/".join(g[2] for g in group[:n]) + label)

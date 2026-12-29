@@ -167,9 +167,10 @@ def fysa_case(case: dict, freqs=FREQS_HZ, *, dispersion: bool = True) -> dict:
     if case.get("gap"):
         p = pair_impedance(st, lid, case["w"], case["gap"])
         out.update(z_even=p.z_even, z_odd=p.z_odd, k_l=p.k_l, k_c=p.k_c)
-        q = pair_loss(st, lid, case["w"], case["gap"])
+        per_rs = pair_loss(st, lid, case["w"], case["gap"]).rac_per_rs
+        assert per_rs is not None
         for f in freqs:
-            z = series_impedance([f], [case["w"] * 1e-3] * 2, case["t"] * 1e-3, q.rac_per_rs)[0]
+            z = series_impedance([f], [case["w"] * 1e-3] * 2, case["t"] * 1e-3, per_rs)[0]
             out["freqs"][f"{f:g}"].update(r11=float(z[0, 0].real),
                                           r_odd=float((z[0, 0] - z[0, 1]).real),
                                           r_even=float((z[0, 0] + z[0, 1]).real))
