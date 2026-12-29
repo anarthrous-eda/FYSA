@@ -1131,11 +1131,13 @@ class PlotCanvas(QWidget):
                     values.append((f"{section.layer} · {section.width_mm:g} mm", p.label))
                     if self.band and self._options.get("target", True) and 0 not in self.hidden:
                         lo, hi, _ = self.band
-                        if section.z > hi:
-                            values.append((f"{section.z - hi:.2f} Ω above limit", p.colours[1]))
-                        elif section.z < lo:
-                            values.append((f"{lo - section.z:.2f} Ω below limit", p.colours[1]))
-                        elif np.isfinite(section.z):
+                        # The first trace is the sections' own; one can slope.
+                        z = self.traces[0].sample(self.current.x)
+                        if z > hi:
+                            values.append((f"{z - hi:.2f} Ω above limit", p.colours[1]))
+                        elif z < lo:
+                            values.append((f"{lo - z:.2f} Ω below limit", p.colours[1]))
+                        elif np.isfinite(z):
                             values.append(("Within target", p.colours[3]))
         self.readout.measurements(values)
         if self.panel.isChecked():
@@ -1268,8 +1270,12 @@ class PlotCanvas(QWidget):
                 for i, xi in enumerate(gx):
                     out.writerow([xi, yj, *(g.values[j, i] for g in grids)])
         else:
-            out.writerow(["Trace", label(x), label("End " + x), label(y)])
+            # A column more only where a section slopes.
+            slopes = any(tr.y_ends is not None for tr in self.visible)
+            out.writerow(["Trace", label(x), label("End " + x), label(y),
+                          *([label("End " + y)] if slopes else [])])
             for tr in self.visible:
                 name = label(tr.name)
                 for i, xi in enumerate(tr.x):
-                    out.writerow([name, xi, tr.ends[i] if tr.ends is not None else "", tr.y[i]])
+                    out.writerow([name, xi, tr.ends[i] if tr.ends is not None else "", tr.y[i],
+                                  *(["" if tr.y_ends is None else tr.y_ends[i]] if slopes else [])])

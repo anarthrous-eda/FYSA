@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+#: Two sections closer than this (mm) meet; what is left is rounding.
+TOUCHING = 1e-3
 DASH_PATTERNS = {"short": (2.0, 1.5), "long": (8.0, 2.5)}
 
 
@@ -18,7 +20,10 @@ class Point:
 
 @dataclass(eq=False)
 class Trace:
-    """Ascending x, with optional section ends. Gaps must survive picking."""
+    """Ascending x, with optional section ends. Gaps must survive picking.
+
+    A section holds ``y`` from ``x`` to its end, or runs straight to
+    ``y_ends`` there. Sections that touch are joined, a step as a step."""
     name: str
     x: np.ndarray
     y: np.ndarray
@@ -31,6 +36,7 @@ class Trace:
     width: float | None = None
     # Physical input limits only apply to the traces measured at that pin.
     voltage_limits: tuple[tuple[str, float], ...] = ()
+    y_ends: np.ndarray | None = None
 
     def ink(self, colours: Sequence[str]) -> str:
         return self.custom_colour or colours[self.colour % len(colours)]
@@ -51,9 +57,9 @@ class Trace:
         if not len(self.x) or x < self.x[0]:
             return np.nan
         if self.ends is not None:
-            i = np.searchsorted(self.x, x, side="right") - 1
+            i = int(np.searchsorted(self.x, x, side="right")) - 1
             if x < self.ends[i] or x == self.ends[-1]:
-                return float(self.y[i])
+                return self._within(i, x)
             return np.nan
         if x > self.x[-1]:
             return np.nan
@@ -61,6 +67,12 @@ class Trace:
         if i and x - self.x[i - 1] <= self.x[i] - x:
             i -= 1
         return float(self.y[i])
+
+    def _within(self, i: int, x: float) -> float:
+        """The value at *x* in section *i*."""
+        if self.ends is None or self.y_ends is None:
+            return float(self.y[i])
+        return float(np.interp(x, (self.x[i], self.ends[i]), (self.y[i], self.y_ends[i])))
 
     def distance_px(self, x: float, y: float, sx: float, sy: float, radius: float) -> float:
         """Distance to a continuous waveform on linear axes, within a pick radius.
@@ -95,6 +107,8 @@ class Trace:
             first = np.searchsorted(self.ends if self.ends is not None else self.x, lo,
                                     side="right" if self.ends is not None else "left")
             last = np.searchsorted(self.x, hi, side="right")
+        if self.ends is not None and self.y_ends is not None:
+            return self._sloped_extreme(maximum, range(first, last), bounds)
         ys = self.y[first:last]
         valid = np.isfinite(ys)
         if not valid.any():
@@ -110,12 +124,33 @@ class Trace:
             x = (x + end) / 2
         return Point(float(x), float(self.y[i]))
 
+    def _sloped_extreme(self, maximum: bool, sections: range,
+                        bounds: tuple[float, float] | None) -> Point | None:
+        """:meth:`extreme` among sections that may slope: at an end of a
+        sloping one, in the middle of a level one."""
+        assert self.ends is not None
+        lo, hi = sorted(bounds) if bounds is not None else (-math.inf, math.inf)
+        best: Point | None = None
+        for i in sections:
+            a, b = max(float(self.x[i]), lo), min(float(self.ends[i]), hi)
+            ya, yb = self._within(i, a), self._within(i, b)
+            for p in ([Point((a + b) / 2, ya)] if ya == yb else [Point(a, ya), Point(b, yb)]):
+                if np.isfinite(p.y) and (best is None or (p.y > best.y if maximum
+                                                          else p.y < best.y)):
+                    best = p
+        return best
+
     def coordinates(self):
+        """The line to draw, broken only where there is nothing between two
+        sections (a via's height)."""
         if self.ends is None:
             return self.x, self.y
-        gaps = np.full_like(self.x, np.nan, dtype=float)
-        return (np.column_stack((self.x, self.ends, gaps)).ravel(),
-                np.column_stack((self.y, self.y, gaps)).ravel())
+        y_ends = self.y if self.y_ends is None else self.y_ends
+        x = np.column_stack((self.x, self.ends, self.ends)).astype(float)
+        y = np.column_stack((self.y, y_ends, y_ends)).astype(float)
+        y[:-1, 2][self.x[1:] - self.ends[:-1] > TOUCHING] = np.nan
+        y[-1:, 2] = np.nan
+        return x.ravel(), y.ravel()
 
 
 @dataclass(eq=False)

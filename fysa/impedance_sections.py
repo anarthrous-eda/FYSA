@@ -112,6 +112,9 @@ class LegPiece:
     parallel: bool
     k_l: float
     k_c: float
+    #: Zdiff at *a* and at *b*, where the distance to the other leg changes
+    #: along the piece; None where it is the same all along.
+    z_ends: tuple[float, float] | None = None
 
     @property
     def length_mm(self) -> float:
@@ -168,8 +171,10 @@ def _leg_pieces(leg: list[_Chord], other: list[_Chord], coupled: list[tuple],
     out = []
 
     def add(c: _Chord, x: float, y: float, z: float, gap: tuple[float, float] | None,
-            parallel: bool = False, kl: float = 0.0, kc: float = 0.0) -> None:
-        out.append(LegPiece(c.layer_id, c.width_mm, c.at(x), c.at(y), z, gap, parallel, kl, kc))
+            parallel: bool = False, kl: float = 0.0, kc: float = 0.0,
+            z_ends: tuple[float, float] | None = None) -> None:
+        out.append(LegPiece(c.layer_id, c.width_mm, c.at(x), c.at(y), z, gap, parallel, kl, kc,
+                            z_ends))
 
     for c in leg:
         free = [(0.0, c.length_mm)]
@@ -194,22 +199,27 @@ def _leg_pieces(leg: list[_Chord], other: list[_Chord], coupled: list[tuple],
                 continue
             tree, on = trees[c.layer_id]
             cuts = np.linspace(x, y, max(math.ceil((y - x) / STEP_MM), 1) + 1)
-            pts = shapely.points([c.at((a + b) / 2) for a, b in zip(cuts, cuts[1:], strict=False)])
+            # In the middle of each step for the step's figures, then at the
+            # cuts for how the impedance runs from one to the next.
+            pts = shapely.points([c.at(s) for s in (*((cuts[:-1] + cuts[1:]) / 2), *cuts)])
             near, dist = tree.query_nearest(pts, return_distance=True, all_matches=False)
             reach = curves.max_gap(c.layer_id)
-            run: list[tuple[float, float, float, float]] = []        # z, gap, kL, kC
-            start = float(cuts[0])
-            for i, (j, d) in enumerate(zip(near[1].tolist(), dist.tolist(), strict=True)):
+            at: list[tuple[float, float, float, float]] = []         # z, gap, kL, kC
+            for j, d in zip(near[1].tolist(), dist.tolist(), strict=True):
                 gap = max(d - (c.width_mm + on[j].width_mm) / 2, 1e-3)
                 z, kl, kc = apart, 0.0, 0.0
                 if gap <= reach:
                     kl, kc = curves.same_layer(c.layer_id, c.width_mm).at(gap)
                     z = apart * math.sqrt(max(1.0 - kl, 1e-6) / (1.0 + kc))
-                if run and abs(z - run[0][0]) > SAME_Z * run[0][0]:
-                    add(c, start, float(cuts[i]), *_mean_of(run, reach))
-                    start, run = float(cuts[i]), []
-                run.append((z, gap, kl, kc))
-            add(c, start, y, *_mean_of(run, reach))
+                at.append((z, gap, kl, kc))
+            n = len(cuts) - 1
+            steps, z_cut = at[:n], [p[0] for p in at[n:]]
+            first = 0
+            for i in range(1, n + 1):
+                if i == n or abs(steps[i][0] - steps[first][0]) > SAME_Z * steps[first][0]:
+                    add(c, float(cuts[first]), float(cuts[i]), *_mean_of(steps[first:i], reach),
+                        z_ends=(z_cut[first], z_cut[i]))
+                    first = i
     return out
 
 

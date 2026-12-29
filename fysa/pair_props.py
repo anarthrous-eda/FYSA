@@ -141,8 +141,10 @@ class PairView:
     delay_diff_ps: float | None
     refs: list[RefCover]
     edge_s: float
-    #: Zdiff along the positive leg's path: ``(from, to, Zdiff)``.
-    profile: list[tuple[float, float, float]] = field(default_factory=list)
+    #: Zdiff along the positive leg's path: ``(from, to, Zdiff at from, at
+    #: to)``. The figures above take a stretch where the legs spread in steps
+    #: of one impedance each; here it runs on between them.
+    profile: list[tuple[float, float, float, float]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -253,13 +255,14 @@ def _on_path_mm(pieces: list[LegPiece], path: PathProfile | None) -> list[float]
             for q in pieces]
 
 
-def _profile(pieces: list[LegPiece], path: PathProfile | None) -> list[tuple[float, float, float]]:
+def _profile(pieces: list[LegPiece], path: PathProfile | None
+             ) -> list[tuple[float, float, float, float]]:
     """Zdiff along *path*, its pads as twice their Z0."""
     if path is None:
         return []
     lines = _path_lines(path)
     pads = [s for s in path.sections if s.kind == PAD]
-    out = [(s.start_mm, s.end_mm, 2.0 * s.z) for s in pads]
+    out = [(s.start_mm, s.end_mm, 2.0 * s.z, 2.0 * s.z) for s in pads]
 
     def place(lid: int, p: tuple[float, float]) -> list[float]:
         pt = shapely.Point(p)
@@ -269,16 +272,20 @@ def _profile(pieces: list[LegPiece], path: PathProfile | None) -> list[tuple[flo
     for q in pieces:
         # Where two sections meet, an end has a place on each: the same one,
         # but for a pair of vias between them.
-        spans = [(abs(abs(b - a) - q.length_mm), min(a, b), max(a, b))
+        spans = [(abs(abs(b - a) - q.length_mm), min(a, b), max(a, b), a > b)
                  for a in place(q.layer_id, q.a) for b in place(q.layer_id, q.b)]
         if not spans:
             continue
-        _err, lo, hi = min(spans)
+        _err, lo, hi, back = min(spans)
+        za, zb = q.z_ends or (q.zdiff, q.zdiff)
+        if back:
+            za, zb = zb, za
         free = [(lo, hi)]
         for s in pads:
             free = [(u, v) for a, b in free for u, v in ((a, min(b, s.start_mm)),
                                                          (max(a, s.end_mm), b)) if v - u > 1e-6]
-        out += [(u, v, q.zdiff) for u, v in free]
+        out += [(u, v, float(np.interp(u, (lo, hi), (za, zb))),
+                 float(np.interp(v, (lo, hi), (za, zb)))) for u, v in free]
     return sorted(out)
 
 
