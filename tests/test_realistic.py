@@ -141,13 +141,18 @@ def test_part_bodies_show_in_3d_only(window):
     window.view3d_act.setChecked(True)
     try:
         assert scene.wait() and scene.bodies()
-        names = [d.key[1] for d in canvas.body_draws["top"]]
-        assert "J1" in names and not window.models_section.isHidden()
+        def drawn():
+            return sum(int(d.ranges[1].sum()) for d in canvas.body_draws["top"])
+
+        shown, size = drawn(), len(scene.bodies()["J1"][1])
+        assert shown >= size > 0 and not window.models_section.isHidden()
+        # One draw for each material, however many parts there are.
+        assert len(canvas.body_draws["top"]) <= 2 < len(scene.bodies())
         z_top = canvas._stack_z()[1]
         assert {d.z for d in canvas.body_draws["top"]} == {z_top}
         from PySide6.QtCore import Qt
         window.models_panel.items["J1"].setCheckState(0, Qt.CheckState.Unchecked)
-        assert "J1" not in [d.key[1] for d in canvas.body_draws["top"]]
+        assert drawn() == shown - size
         window.bodies_act.setChecked(False)
         assert not canvas.body_draws["top"] and window.models_section.isHidden()
     finally:
