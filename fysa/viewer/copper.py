@@ -201,7 +201,8 @@ def board_bounds(board: Board, shapes: dict | None = None
 # in the design's cache folder and reused while neither changes.
 
 COPPER_CACHE_NAME = "copper.pkl"
-_COPPER_CACHE_SCHEMA = 3
+# 4: the layers and end pads of Allegro microvias.
+_COPPER_CACHE_SCHEMA = 4
 
 
 def _copper_fingerprint(board: Board) -> dict | None:
