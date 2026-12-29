@@ -1,4 +1,6 @@
 """Schematic layout and routing on the drawing users get from Send to What-if."""
+import gc
+import weakref
 from itertools import combinations, pairwise
 
 import pytest
@@ -11,7 +13,8 @@ from fysa.prelayout.from_board import topology_from_net, topology_from_pair, top
 from fysa.prelayout.templates import multidrop
 from fysa.prelayout.topology import Topology, auto_layout
 from fysa.project_file import load_beside
-from fysa.viewer.prelayout.schematic import SchematicScene
+from fysa.viewer.prelayout import schematic
+from fysa.viewer.prelayout.schematic import SchematicScene, render_png
 
 from .conftest import REPO
 
@@ -195,3 +198,24 @@ def test_bus_keeps_dotted_connections_and_no_crossings(app):
     scene.sync(multidrop())
     _check_routes(scene)
     assert len(scene._junctions) == 3
+
+
+def test_a_finished_schematic_goes_at_once_not_when_a_solver_thread_collects_it(app, monkeypatch):
+    """A scene left to the garbage collector can be deleted on a worker
+    thread, which leaves its Qt timer running and crashes the program."""
+    gc.collect()
+    gc.disable()
+    try:
+        scene = SchematicScene()
+        scene.sync(multidrop())
+        scene.sync(multidrop())
+        gone = weakref.ref(scene)
+        del scene
+        assert gone() is None
+        drawn = []
+        monkeypatch.setattr(schematic, "SchematicScene",
+                            lambda: drawn.append(weakref.ref(s := SchematicScene())) or s)
+        assert render_png(multidrop())                       # a report's drawing
+        assert len(drawn) == 1 and drawn[0]() is None
+    finally:
+        gc.enable()

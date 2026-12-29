@@ -20,6 +20,7 @@ applies them to the topology itself.
 from __future__ import annotations
 
 import math
+import weakref
 from collections import deque
 from itertools import pairwise
 
@@ -449,7 +450,11 @@ class BlockItem(QGraphicsObject):
     def __init__(self, scene: SchematicScene, block: Block, pins: list[tuple[str, int]],
                  summary: str = "", *, mirrored: bool = False) -> None:
         super().__init__()
-        self._scene = scene
+        # Weak, as the scene holds its blocks: a cycle would leave a scene that
+        # is done with to Python's garbage collector, which runs on whichever
+        # thread happens to set it off. Deleted on a solver's thread, the scene
+        # leaves its Qt timer running and that crashes the program.
+        self._scene_ref = weakref.ref(scene)
         self.block = block
         self.pins = physical_pins(pins)
         self._summary = summary
@@ -487,6 +492,12 @@ class BlockItem(QGraphicsObject):
         pos = block.pos or (0.0, 0.0)
         self.setPos(pos[0], pos[1])
         self.setZValue(1)
+
+    @property
+    def _scene(self) -> SchematicScene:
+        scene = self._scene_ref()
+        assert scene is not None                       # Qt deletes a scene's items with it
+        return scene
 
     def n_ports(self) -> int:
         return len(self.pins)
