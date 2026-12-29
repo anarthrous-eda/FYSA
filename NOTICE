@@ -55,6 +55,7 @@ FYPA source in its header:
   fysa/viewer/component_models.py      <- fypa/viewer/component_models.py (at commit 3f5fcfc)
   fysa/viewer/models_panel.py          <- fypa/viewer/models_panel.py (at commit 3f5fcfc)
   fysa/viewer/fypa_copies/toast.py     <- fypa/viewer/toast.py
+  fysa/viewer/fypa_copies/solve_progress.py <- fypa/viewer/solve_worker.py
   fysa/viewer/plain_text.py            <- fypa/viewer/plain_text.py
   fysa/viewer/viewer_icons.py          <- fypa/viewer/viewer_icons.py (part, at commit 3f5fcfc)
   fysa/viewer/whatif_tab.py            <- fypa/viewer/scenarios_tab.py (layout, at commit 3f5fcfc)
@@ -94,6 +95,7 @@ FYTA's own:
   fysa/viewer/live_theme.py            <- fyta/viewer/live_theme.py
   fysa/viewer/offscreen_gl.py          <- fyta/viewer/offscreen_gl.py
   fysa/viewer/orbit_camera.py          <- fyta/viewer/fypa_copies/gl_mesh_viewer.py (3D camera, rewritten)
+  fysa/viewer/progress_dialog.py       <- fyta/viewer/window.py (part, at commit 9afbc5e)
   fysa/viewer/run_button.py            <- fyta/viewer/run_button.py (the button)
   fysa/viewer/scale_bar.py             <- fyta/viewer/scale_bar.py
   fysa/viewer/page_list.py             <- fyta/viewer/page_list.py (at commit 9c561be)
