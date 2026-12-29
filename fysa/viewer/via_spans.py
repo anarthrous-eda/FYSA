@@ -21,6 +21,9 @@ if TYPE_CHECKING:
 #: Height of the text over the hole's diameter, and the smallest and largest
 #: it is written, px (FYPA's).
 _TEXT_OF_HOLE = 0.55
+#: The same for two vias that meet on one layer, their spans one above the
+#: other, and the height of each line over that of its text.
+_TEXT_OF_SHARED_HOLE, _LINE = 0.36, 1.05
 _MIN_TEXT_PX, _MAX_TEXT_PX = 5.0, 48.0
 
 
@@ -56,8 +59,7 @@ def _shown_vias(canvas) -> list[tuple[FeatureMesh, np.ndarray | None, int]]:
         for (key, _side, _span), mesh in features.meshes.items():
             style = styles.get(("vias", mesh.kind))
             span = span_layers(mesh, order) if key == "vias" else []
-            # A via that ends on the layer in view came from the ones cut away.
-            if (near in span and near != span[-1 if canvas.from_bottom else 0]
+            if (near in span
                     and (style is None or (style.vis is not None and style.alpha > 0))):
                 out.append((mesh, None, near))
         return out
@@ -74,8 +76,9 @@ def _shown_vias(canvas) -> list[tuple[FeatureMesh, np.ndarray | None, int]]:
 def span_labels(canvas) -> list[tuple[str, float, float, float, float, bool]]:
     """``(text, x px, y px, text height px, hole diameter px, in front)`` of
     the labels to write: those in view and large enough to read. Of vias
-    stacked at one place, the one nearest the view. *In front*: the via
-    reaches the nearest layer shown, so nothing covers its hole."""
+    stacked at one place, the ones on the layer nearest the view: two that
+    meet there are two lines of text. *In front*: the via reaches the nearest
+    layer shown, so nothing covers its hole."""
     if not canvas.show_via_spans or canvas.message or not canvas.has_board():
         return []
     from fysa.viewer.orbit_camera import CAM_FOV_DEG
@@ -83,7 +86,8 @@ def span_labels(canvas) -> list[tuple[str, float, float, float, float, bool]]:
     w, h = canvas.width(), canvas.height()
     three_d = canvas.mode == "3d"
     perspective = three_d and not canvas.is_orthographic
-    out: dict[tuple[float, float], tuple[str, float, float, float, float, bool]] = {}
+    # By place: layer, spans, x px, y px, hole px.
+    out: dict[tuple[float, float], tuple[int, set[str], float, float, float]] = {}
     front = canvas.near_layer() if canvas.surface_draws else (canvas._draw_order() or [None])[-1]
     for mesh, items, lid in _shown_vias(canvas):
         at = mesh.centres if items is None else mesh.centres[items]
@@ -103,16 +107,24 @@ def span_labels(canvas) -> list[tuple[str, float, float, float, float, bool]]:
         scale = (h / (2 * math.tan(math.radians(CAM_FOV_DEG) / 2)) / safe if perspective
                  else np.full(len(at), 1.0 / canvas._mm_per_px()))
         hole = holes * scale
-        size = _TEXT_OF_HOLE * hole
-        seen = (ahead & (size >= _MIN_TEXT_PX)
+        seen = (ahead & (_TEXT_OF_HOLE * hole >= _MIN_TEXT_PX)
                 & (x > -hole) & (x < w + hole) & (y > -hole) & (y < h + hole))
         text = span_text(mesh, canvas.layer_order)
         for i in np.flatnonzero(seen).tolist():
             place = (round(float(at[i, 0]), 3), round(float(at[i, 1]), 3))
-            out.setdefault(place, (text, float(x[i]), float(y[i]),
-                                   min(float(size[i]), _MAX_TEXT_PX), float(hole[i]),
-                                   lid == front))
-    return list(out.values())
+            at_lid, texts, px, py, wide = out.setdefault(
+                place, (lid, set(), float(x[i]), float(y[i]), float(hole[i])))
+            if at_lid == lid:
+                texts.add(text)
+                out[place] = lid, texts, px, py, max(wide, float(hole[i]))
+    labels = []
+    for lid, texts, px, py, wide in out.values():
+        size = (_TEXT_OF_HOLE if len(texts) == 1 else _TEXT_OF_SHARED_HOLE) * wide
+        if size >= _MIN_TEXT_PX:
+            spans = sorted(texts, key=lambda t: [int(n) for n in t.split(":")])
+            labels.append(("\n".join(spans), px, py, min(size, _MAX_TEXT_PX), wide,
+                           lid == front))
+    return labels
 
 
 def paint_span_labels(canvas) -> None:
@@ -125,14 +137,14 @@ def paint_span_labels(canvas) -> None:
     fitted: dict[tuple[str, int, int], tuple[QFont, float, float]] = {}
 
     def fit(text: str, size: float, hole: float) -> tuple[QFont, float, float]:
-        """``(font, text width, capital height)`` of *text* in a *hole* px wide."""
+        """``(font, text width, capital height)`` of a line in *hole* px of width."""
         key = (text, round(size), round(hole))
         if key not in fitted:
             font = QFont()
             font.setPixelSize(max(1, key[1]))
             width = QFontMetricsF(font).horizontalAdvance(text)
-            if width > 0.92 * hole:                    # "10:12" is wider than its hole
-                font.setPixelSize(max(4, int(size * 0.92 * hole / width)))
+            if width > hole:                           # "10:12" is wider than its hole
+                font.setPixelSize(max(4, int(size * hole / width)))
             fm = QFontMetricsF(font)
             fitted[key] = font, fm.horizontalAdvance(text), fm.capHeight()
         return fitted[key]
@@ -146,16 +158,21 @@ def paint_span_labels(canvas) -> None:
         dark = QColor(22, 24, 28)
         p.setBrush(dark)
         for text, x, y, size, hole, in_front in labels:
-            font, width, cap = fit(text, size, hole)
-            if font is not last:
-                p.setFont(font)
-                last = font
-            at = QPointF(x - width / 2, y + cap / 2)
+            lines = text.split("\n")
+            # Two lines are above and below the middle, where the hole is narrower.
+            room = (0.92 if len(lines) == 1 else 0.72) * hole
             if in_front:
                 p.setPen(Qt.PenStyle.NoPen)
                 p.drawEllipse(QPointF(x, y), hole / 2, hole / 2)
-            else:
-                p.setPen(dark)
-                p.drawText(at + QPointF(1, 1), text)
-            p.setPen(QColor("#ffffff"))
-            p.drawText(at, text)
+            for n, line in enumerate(lines):
+                font, width, cap = fit(line, size, room)
+                if font is not last:
+                    p.setFont(font)
+                    last = font
+                down = (n - (len(lines) - 1) / 2) * _LINE * size
+                at = QPointF(x - width / 2, y + down + cap / 2)
+                if not in_front:
+                    p.setPen(dark)
+                    p.drawText(at + QPointF(1, 1), line)
+                p.setPen(QColor("#ffffff"))
+                p.drawText(at, line)

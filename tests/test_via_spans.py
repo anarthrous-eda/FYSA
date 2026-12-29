@@ -39,8 +39,8 @@ def _board() -> Board:
     for span, (x, y) in PLACES.items():
         a, b = (LAYER[int(n)] for n in span.split(":"))
         d.via("S", x, y, a, b, diameter=0.4 if span == "1:4" else 0.3,
-              hole=0.2 if span == "1:4" else 0.1)
-    d.via("S", *PLACES["1:2"], 2, 3, diameter=0.3, hole=0.1)
+              hole=0.2 if span == "1:4" else 0.14)
+    d.via("S", *PLACES["1:2"], 2, 3, diameter=0.3, hole=0.14)
     return d.board()
 
 
@@ -67,7 +67,7 @@ def test_a_via_belongs_to_the_shown_layers_it_reaches():
     assert shown_layers(meshes["2:3"], ORDER, [1, 2, 3]) == [2, 3]
 
 
-def test_a_board_cut_back_to_an_inner_layer_shows_the_holes_that_go_on_from_it():
+def test_a_board_cut_back_to_an_inner_layer_shows_every_via_that_joins_it():
     import numpy as np
     from shapely import box
 
@@ -81,9 +81,8 @@ def test_a_board_cut_back_to_an_inner_layer_shows_the_holes_that_go_on_from_it()
         draws = real.draws(RealisticLook(), [(side, 0.0)], three_d=False, layers={side: 2})
         return {d.key[1].split(":")[1] for d in draws if d.key[1].startswith("holes:")}
 
-    # Layer 2 from above: the 1:2 via ends on its copper. From below it is the 2:3 that does.
-    assert holes("top") == {"1-32", "2-3"}
-    assert holes("bottom") == {"1-32", "1-2"}
+    # Those that end on layer 2 as well as those that go on from it, from either side.
+    assert holes("top") == holes("bottom") == {"1-32", "1-2", "2-3"}
 
 
 @pytest.fixture(scope="module")
@@ -149,6 +148,8 @@ def test_spans_are_written_for_the_vias_in_view(window):
         assert {label[0] for label in span_labels(c) if label[5]} == {"1:2", "1:4"}
         c.visible_layers = {1}
         assert spans() == ["1:2", "1:4"]
+        c.visible_layers = {2}
+        assert spans() == ["1:2\n2:3", "1:4", "2:3"]
         c.visible_layers = {3}
         assert spans() == ["1:4", "2:3", "2:3", "3:4"]
         c.visible_layers = set(ORDER)
@@ -159,7 +160,13 @@ def test_spans_are_written_for_the_vias_in_view(window):
         assert spans() == ["1:4", "3:4"]
         c.flip_board()
         c.faces = {"top": (2, -0.2), "bottom": (32, -0.6)}  # cut back to layer 2
-        assert spans() == ["1:4", "2:3", "2:3"]
+        assert spans() == ["1:2\n2:3", "1:4", "2:3"]           # both that meet on it
+        c.flip_board()
+        c.faces = {"top": (1, 0.0), "bottom": (2, -0.2)}
+        assert spans() == ["1:2\n2:3", "1:4", "2:3"]
+        c.faces = {"top": (1, 0.0), "bottom": (3, -0.4)}
+        assert spans() == ["1:4", "2:3", "2:3", "3:4"]
+        c.flip_board()
         c.faces = {}
         c.realistic_styles = lambda: {("vias", "micro"): rf.FeatureStyle(None, (0, 0, 0))}
         assert spans() == ["1:4"]
