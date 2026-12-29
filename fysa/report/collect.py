@@ -234,8 +234,9 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
             f"{len(sc.pairs)} coupled pairs: {len(sc.aggressors)} aggressors "
             f"({sc.aggressors_from}) against {len(sc.victims)} victims ({sc.victims_from}), "
             f"rise time {sc.settings.rise_time_ns:g} ns. Crosstalk is a share of the "
-            "aggressor's swing for matched terminations, every coupled stretch added "
-            "(an upper bound).")
+            "aggressor's swing with both ends of every line taken as matched, every coupled "
+            "stretch added. A victim that is not matched can pick up more; the noise "
+            "simulation uses its real ends.")
         for i in phase1.returns:
             returns.append(ReturnEntry(kind=i.kind, signal=i.xnet,
                                        layer=lname.get(i.layer_id, str(i.layer_id)),

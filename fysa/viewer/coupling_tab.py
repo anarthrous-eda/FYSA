@@ -99,8 +99,9 @@ class CouplingTab(QWidget):
         self.status.setWordWrap(True)
         bar.addWidget(self.status, 1)
         lay.addLayout(bar)
-        note = QLabel("Crosstalk is estimated as a share of the aggressor's swing, for matched "
-                      "terminations, with every coupled stretch added (an upper bound). Tag "
+        note = QLabel("Crosstalk is estimated as a share of the aggressor's swing, with both ends of "
+                      "every line taken as matched and every coupled stretch added. A victim that "
+                      "is not matched can pick up more; the Noise tab simulates its real ends. Tag "
                       "aggressors and victims to narrow the scan; with none tagged, suggested "
                       "aggressors are scanned against every other signal.")
         note.setWordWrap(True)
@@ -303,7 +304,7 @@ class CouplingTab(QWidget):
             (str(len(sc.pairs) - over), f"at or under {lim:g} %",
              good_tone(len(sc.pairs) - over)),
             (str(over), f"over {lim:g} % crosstalk", bad_tone(over, len(sc.pairs))),
-            (f"{worst:.1f} %", "worst pair (upper bound)", "warn" if over else ""),
+            (f"{worst:.1f} %", "worst pair (matched ends)", "warn" if over else ""),
             (str(len(res.returns)), f"return-path issues on {len(res.checked)} signals",
              bad_tone(len(res.returns), len(res.checked)))])
         self.computed.emit()

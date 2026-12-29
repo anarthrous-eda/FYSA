@@ -79,8 +79,10 @@ def coupling_doc(board, res, limit_pct: float) -> dict:
     out = header("coupling", board)
     out["settings"] = {"rise_time_ns": sc.settings.rise_time_ns, "limit_pct": limit_pct,
                        "aggressors_from": sc.aggressors_from, "victims_from": sc.victims_from}
-    out["assumptions"] = ["Crosstalk is a share of the aggressor's swing for matched "
-                          "terminations, every coupled stretch added (an upper bound)."]
+    out["assumptions"] = ["Crosstalk is a share of the aggressor's swing with both ends of every "
+                          "line taken as matched, every coupled stretch added. A victim that is "
+                          "not matched can pick up more; the noise command simulates its real "
+                          "ends."]
     out["pairs"] = [{
         "aggressor": p.aggressor, "victim": p.victim, "same_layer_mm": p.length_same,
         "broadside_mm": p.length_broadside, "min_gap_mm": p.min_spacing, "max_kc": p.max_kc,

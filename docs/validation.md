@@ -182,7 +182,13 @@ interpolated in log(k) against gap or offset.
 ### What the crosstalk estimate leaves out
 
 The near- and far-end estimates use the weak-coupling formulas with matched
-terminations and add every coupled stretch (an upper bound). Phase 2 replaces
+terminations and add every coupled stretch as if all arrived together. That is
+an upper bound only while both ends of every line are matched. Reflections at
+the ends of an unmatched victim can take the crosstalk above the estimate: on
+the coupled pair of `scripts/crosscheck_ngspice.py`, with a 15 ohm driver and an
+open receiver on the quiet line, ngspice gives 271 mV at the receiver and the
+Accurate engine 274 mV, against estimates of 113 mV (near end) and 97 mV (far
+end). Phase 2 replaces
 them with a simulation of the victim's real source and load (below); the
 scan still ranks pairs. Coupling between crossing (non-parallel) traces and
 between non-adjacent layers is not counted.

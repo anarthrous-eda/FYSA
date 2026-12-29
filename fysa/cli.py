@@ -387,7 +387,8 @@ def cmd_coupling(board: Board, project: ProjectFile, rise: float | None, top: in
     lines = [f"Aggressors: {len(sc.aggressors)} ({sc.aggressors_from}); victims: "
              f"{len(sc.victims)} ({sc.victims_from}); rise time {settings.rise_time_ns:g} ns",
              f"{len(sc.pairs)} coupled pairs. Crosstalk as % of the aggressor's swing, "
-             "matched terminations, stretches summed (an upper bound).",
+             "both ends of every line taken as matched, stretches summed. A victim that is not "
+             "matched can pick up more; the noise command simulates its real ends.",
              f"  {'Aggressor':<18} {'Victim':<20} {'Same mm':>8} {'Broad mm':>8} "
              f"{'Gap mm':>7} {'kC':>6} {'NEXT %':>7} {'FEXT %':>7}  Layers"]
     for p in sc.pairs[:top]:

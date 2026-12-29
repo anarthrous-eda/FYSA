@@ -20,8 +20,9 @@ simulation (that is Phase 2).
    * near end (NEXT): ``(kL + kC) / 4 * min(1, 2 Td / tr)``,
    * far end (FEXT): ``|kC - kL| / 2 * Td / tr``,
    where ``Td`` is the stretch's delay (its length times the aggressor
-   line's delay per mm). A pair's estimate sums its stretches (an upper
-   bound: it assumes they add in phase).
+   line's delay per mm). A pair's estimate sums its stretches as if they
+   add in phase. That is an upper bound only while every end is matched:
+   reflections at the ends of an unmatched victim can take it higher.
 
 What this leaves out: the victim's real terminations (a high-impedance
 victim picks up mostly capacitive coupling, a low-impedance one mostly

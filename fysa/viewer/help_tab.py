@@ -452,6 +452,10 @@ limits across calculator solves.</p>
 spacing, coupling coefficients) and the return-path issues: a trace over a void in its
 reference plane, crossing a split, or changing layer without a nearby return via. Select a pair to see its coupled
 stretches on the board, or an issue to zoom to it.</p>
+<p><b>NEXT</b> and <b>FEXT</b> are quick estimates for ranking pairs. They take both ends of
+every line as matched and add every coupled stretch as if all arrived together. A victim that
+is not matched, such as one with a low-impedance driver and an open receiver, can pick up more
+than the estimate. The <i>Noise</i> tab simulates the victim with its real ends.</p>
 """),
     ("Noise", """
 <p>For each victim: the crosstalk from its strongest aggressors, simulated as coupled
