@@ -5,7 +5,7 @@ Altium, KiCad or Cadence Allegro design, an IPC-2581 file or an ODB++ job, direc
 sensitive signals, by which path (crosstalk, the supply, the return path),
 and whether your fast signals arrive cleanly and on time.
 
-![FYSA board viewer](screenshots/viewer.png)
+![FYSA What-if mode: an LVDS point-to-point link drawn as a schematic, passing at 800 Mb/s, with the receiver's eye diagram below](screenshots/whatif-lvds-eye.png)
 
 > **Disclaimer:** FYSA is a design-aid tool. Treat its results as guidance
 > and validate against measurement. See [Validation](docs/validation.md) for
