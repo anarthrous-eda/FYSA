@@ -20,11 +20,13 @@ from fysa.viewer.features import BOTTOM, TOP, pad_box
 from fysa.viewer.lit_surface import SurfaceDraw
 from fysa.viewer.prefs import view_choice
 from fysa.viewer.realistic import RealisticBoard, RealisticLook, _tris, look_from_dict
-from fysa.viewer.realistic_features import Artwork, board_shape, build_artwork
+from fysa.viewer.realistic_features import Artwork, board_shape, build_artwork, holes_by_span
 
 log = logging.getLogger(__name__)
 
 _REAL, _BODIES = "realistic", "bodies"
+#: The thinnest a realistic board cut back to one layer is drawn in 3D (mm).
+_MIN_DEPTH_MM = 0.05
 #: A build that ends sooner than this shows no progress card at all.
 _CARD_DELAY_MS = {_REAL: 400, _BODIES: 600}
 #: Fewest seconds between progress updates sent to the window.
@@ -70,7 +72,8 @@ def build_realistic(board: Board, copper: BoardCopper) -> tuple[RealisticBoard, 
     art = build_artwork(board)
     tris = {side: copper.layers[lid].vertices for side, lid in outer.items()
             if lid in copper.layers}
-    return RealisticBoard(_tris(face), face, copper.shapes, art, outer, tris), art
+    return RealisticBoard(_tris(face), face, copper.shapes, art, outer, tris,
+                          holes_by_span(board)), art
 
 
 def part_boxes(board: Board) -> list[dict]:
@@ -113,10 +116,10 @@ class BoardScene(QObject):
     # --- what is wanted ------------------------------------------------------------
 
     def realistic_available(self) -> bool:
-        """Every other mode colours the layers' copper, which the realistic
-        board would hide."""
-        from fysa.viewer.board_colours import MODE_TAGS
-        return self.w.colour_mode() == MODE_TAGS
+        """With the tags and the plain board (Copper). The other modes show
+        results on the layers' copper, which the realistic board would hide."""
+        from fysa.viewer.board_colours import MODE_COPPER, MODE_TAGS
+        return self.w.colour_mode() in (MODE_TAGS, MODE_COPPER)
 
     def realistic_wanted(self) -> bool:
         return self.w.realistic_act.isChecked() and self.realistic_available()
@@ -230,6 +233,31 @@ class BoardScene(QObject):
         if (self.canvas.mode, self.canvas.from_bottom) != self._drawn_side:
             self.update()
 
+    def _faces(self, real: RealisticBoard, styles) -> dict[str, tuple[int | None, float]]:
+        """The copper layer each face shows (None: none) and its height. A
+        hidden outer layer leaves the mask bare; with the mask hidden too the
+        board is cut back to the first layer shown from that side."""
+        w, canvas = self.w, self.canvas
+        assert w.board is not None and w.copper is not None
+        cu = [c.layer_id for c in w.board.stackup.copper]
+        out: dict[str, tuple[int | None, float]] = {}
+        for side, order, z in ((TOP, cu, 0.0), (BOTTOM, cu[::-1], -w.board_depth_mm())):
+            lid = next((n for n in order if n in canvas.visible_layers), None)
+            if lid is not None and lid != order[0]:
+                mask = styles["soldermask", side]
+                if mask.vis is not None and mask.alpha > 0:
+                    lid = None
+                else:
+                    z = canvas.layer_z.get(lid, z)
+                    mesh = w.copper.layers.get(lid)
+                    if lid not in real.inner_holes:
+                        real.add_inner(lid, w.copper.shapes,
+                                       mesh.vertices if mesh is not None else None)
+            out[side] = (lid, z)
+        if out[TOP][1] - out[BOTTOM][1] < _MIN_DEPTH_MM:
+            out[BOTTOM] = (out[BOTTOM][0], out[TOP][1] - _MIN_DEPTH_MM)
+        return out
+
     def update(self) -> None:
         """Build what is newly wanted, and give the canvas what there is."""
         w, canvas = self.w, self.canvas
@@ -246,14 +274,18 @@ class BoardScene(QObject):
             w.realistic_panel.set_look(look)
         real = self.data.get(_REAL) if self.realistic_wanted() else None
         w.set_layer_heights(real is not None)
+        canvas.faces = {}
         keys: list = []
         draws: list[SurfaceDraw] = []
         if isinstance(real, RealisticBoard):
-            depth = w.board_depth_mm()
-            sides = ([(TOP, 0.0), (BOTTOM, -depth)] if three_d
+            styles = w.realistic_panel.styles()
+            canvas.faces = self._faces(real, styles)
+            top, bottom = canvas.faces[TOP][1], canvas.faces[BOTTOM][1]
+            sides = ([(TOP, top), (BOTTOM, bottom)] if three_d
                      else [(BOTTOM if canvas.from_bottom else TOP, 0.0)])
-            keys = real.push(canvas.lit, self._token, depth if three_d else None)
-            draws = real.draws(look, sides, three_d=three_d, styles=w.realistic_panel.styles())
+            keys = real.push(canvas.lit, self._token, top - bottom if three_d else None)
+            draws = real.draws(look, sides, three_d=three_d, styles=styles,
+                               layers={side: lid for side, (lid, _z) in canvas.faces.items()})
         canvas.surface_draws = draws
         canvas.body_draws = {TOP: [], BOTTOM: []}
         if self.bodies_wanted():

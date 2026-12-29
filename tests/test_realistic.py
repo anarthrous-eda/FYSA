@@ -1,6 +1,7 @@
 """The realistic board: its geometry, its rows, and when it is drawn."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 
@@ -63,6 +64,122 @@ def test_draws_of_each_face(built):
     assert {d.z for d in solid if d.key == ("rl", "board")} == {0.0, -1.6}
 
 
+def _styles(look, **rows):
+    out = {}
+    for key, _label, sides in rf.ROWS:
+        for side in ("top", "bottom") if sides else ("",):
+            out[key, side] = rf.FeatureStyle(rf.ON, look.feature_colour(key, (0, 0, 0)))
+    for key, style in rows.items():
+        out[key, "top"] = style
+    return out
+
+
+def test_copper_colour_with_the_mask_hidden(built):
+    real, _art = built
+    look = RealisticLook()
+    hidden = rf.FeatureStyle(None, (0.0, 0.0, 0.0))
+    gold = look.feature_colour("pads", (0, 0, 0))
+
+    def draws(**rows):
+        got = real.draws(look, [("top", 0.0)], three_d=False,
+                         styles=_styles(look, soldermask=hidden, **rows))
+        return {d.key[1]: d for d in got}
+
+    bare = draws()
+    assert bare["trace:top"].rgba[:3] == pytest.approx(look.feature_colour("copper", (0, 0, 0)))
+    assert bare["cu:top"].rgba[:3] == pytest.approx(gold)
+    # In the pads' colour it is lit as the pads are, or the two would differ.
+    same = draws(copper=rf.FeatureStyle(rf.ON, gold))
+    trace, pad = same["trace:top"], same["cu:top"]
+    assert trace.rgba == pytest.approx(pad.rgba)
+    assert (trace.metal, trace.gloss, trace.spec) == (pad.metal, pad.gloss, pad.spec)
+    # Hidden copper leaves the pads.
+    gone = draws(copper=hidden)
+    assert "trace:top" not in gone and "bevel:top" not in gone
+    assert "cu:top" in gone and "pads:top" in gone
+
+
+def test_copper_row_choices(window):
+    panel = window.realistic_panel
+    look = panel._look
+    bare = look.feature_colour("copper", (0, 0, 0))
+    pads = look.feature_colour("pads", (0, 0, 0))
+    try:
+        assert panel.styles()["copper", "top"].rgb == bare
+        button = panel._colour_button("copper", "both")
+        acts = {a.text(): a for a in button.menu_of_choices().actions()}
+        assert [t for t, a in acts.items() if a.isChecked()] == ["Bare copper"]
+        acts["Match pads"].trigger()
+        assert {panel.styles()["copper", s].rgb for s in ("top", "bottom")} == {pads}
+        # It follows the pads, whatever their colour, and is saved with the project.
+        panel._on_colour("pads", "both", (0.1, 0.2, 0.3))
+        assert panel.styles()["copper", "top"].rgb == (0.1, 0.2, 0.3)
+        saved = json.loads(json.dumps(panel.state()))
+        panel.reset_state()
+        assert panel.styles()["copper", "top"].rgb == bare
+        panel.set_state(saved)
+        assert panel.styles()["copper", "top"].rgb == (0.1, 0.2, 0.3)
+        # Each side has its own choice once split.
+        panel._on_split("copper", True)
+        panel._set_copper("bottom", "bare")
+        assert panel.styles()["copper", "top"].rgb == (0.1, 0.2, 0.3)
+        assert panel.styles()["copper", "bottom"].rgb == bare
+        # A colour picked by hand ends the match.
+        panel._on_colour("copper", "top", (0.9, 0.0, 0.0))
+        assert panel.styles()["copper", "top"].rgb == (0.9, 0.0, 0.0)
+        assert panel._copper_choice("top") == "own"
+    finally:
+        panel.reset_state()
+        panel.rebuild()
+        panel.changed.emit()
+
+
+def test_hidden_layers_leave_the_realistic_board(window):
+    canvas, panel, layers = window.canvas, window.realistic_panel, window.layers_panel
+    order = [c.layer_id for c in window.board.stackup.copper]
+    assert len(order) > 2
+
+    def show(ids):
+        for lid in order:
+            layers.eyes[lid].setVisibleState(lid in ids, emit=False)
+        layers.changed.emit()
+        return {d.key[1] for d in canvas.surface_draws}
+
+    window.realistic_act.setChecked(True)
+    try:
+        assert window.scene.wait()
+        assert "trace:top" in show(order)
+        # Under the mask: the mask alone, its openings down to the laminate.
+        names = show(order[1:])
+        assert not names & {"trace:top", "bevel:top", "cu:top", "exposed:top", "pads:top"}
+        assert {"board", "open:top"} <= names
+        assert window._pick_layers() == []
+        # With the mask hidden too: the next layer shown.
+        panel.st["soldermask"]["both"]["vis"] = None
+        panel.changed.emit()
+        names = {d.key[1] for d in canvas.surface_draws}
+        assert f"trace:{order[1]}" in names and "cu:top" not in names
+        assert window._pick_layers() == [order[1]]
+        # In 3D its face is at its own depth, and one layer alone has two faces.
+        window.view3d_act.setChecked(True)
+        assert canvas.near_z() == pytest.approx(canvas.layer_z[order[1]])
+        show([order[1]])
+        zs = sorted(d.z for d in canvas.surface_draws if d.key[1] == "board")
+        assert len(zs) == 2 and zs[0] < zs[1] == pytest.approx(canvas.layer_z[order[1]])
+        # Nothing shown: the bare board, whole.
+        names = show([])
+        assert not any(n.startswith(("trace", "bevel", "cu")) for n in names)
+        thick = window.board.stackup.total_thickness_mm
+        assert sorted(d.z for d in canvas.surface_draws if d.key[1] == "board") == \
+            pytest.approx([-thick, 0.0])
+    finally:
+        window.view3d_act.setChecked(False)
+        panel.reset_state()
+        show(order)
+        window.realistic_act.setChecked(False)
+    assert not canvas.faces and canvas.near_layer() == order[0]
+
+
 def test_look_drops_what_it_does_not_know():
     assert look_from_dict({"mask": "tartan", "finish": "hasl"}) == RealisticLook(finish="hasl")
     assert look_from_dict(None) == RealisticLook()
@@ -94,12 +211,29 @@ def test_realistic_view_and_its_rows(window):
         assert any(d.key == ("rl", "trace:bottom") for d in canvas.surface_draws)
         window.flip_board()
         # A result is drawn on the layers, and the switch steps aside.
-        # So is Copper: the layers' colours are what it is for.
-        for mode in ("impedance", "copper"):
-            window.set_colour_mode(mode)
-            assert not canvas.surface_draws and canvas.layer_z == layered
-            assert window.canvas_controls.buttons["style"].isHidden()
+        style = window.canvas_controls.buttons["style"]
+        window.set_colour_mode("impedance")
+        assert not canvas.surface_draws and canvas.layer_z == layered
+        assert style.isHidden()
+        # Copper opens in the layers' colours, and remembers its own choice.
+        window.set_colour_mode("copper")
+        assert not canvas.surface_draws and canvas.layer_z == layered
+        assert not style.isHidden() and not window.realistic_act.isChecked()
+        style.click()
+        assert canvas.surface_draws and scene.realistic_shown()
+        window.realistic_act.setChecked(False)
         window.set_colour_mode("tags")
+        assert canvas.surface_draws and window.realistic_act.isChecked()
+        window.realistic_act.setChecked(False)
+        window.set_colour_mode("copper")
+        window.realistic_act.setChecked(True)
+        window.set_colour_mode("tags")
+        assert not canvas.surface_draws and not window.realistic_act.isChecked()
+        window.set_colour_mode("copper")
+        assert canvas.surface_draws and window.realistic_act.isChecked()
+        window.realistic_act.setChecked(False)
+        window.set_colour_mode("tags")
+        window.realistic_act.setChecked(True)
         assert canvas.surface_draws
     finally:
         window.set_colour_mode("tags")

@@ -143,6 +143,7 @@ SETTINGS: tuple[Setting, ...] = (
     _view_setting("captions", "toolbar captions"),
     _view_setting("ortho", "orthographic 3D"),
     _view_setting("realistic", "realistic board"),
+    _view_setting("realistic_copper", "realistic board in Copper"),
     _view_setting("bodies", "part bodies in 3D", True),
     _view_setting("model_colours", "3D models in their own colours", True),
     *(_look_setting(*args) for args in (("mask", "solder mask", MASK_COLOURS),

@@ -752,7 +752,8 @@ class FysaWindow(TitledWindow):
             "(Shift+click: only this layer; again: the rest). Click a row to make "
             "that layer the active one - drawn on top and picked first. The "
             "transparency and wire-mesh / solid buttons style the layer; the All "
-            "layers row sets every layer at once.",
+            "layers row sets every layer at once. On the realistic board only the eyes "
+            "count: hide the solder mask and an outer layer to see the next one down.",
             self.layers_panel)
 
         side.addSpacing(8)
@@ -784,7 +785,8 @@ class FysaWindow(TitledWindow):
             "that opens a picker, transparency, and a wire-mesh / solid fill toggle "
             "on the right. Overlay, pads, components and designators can be split "
             "into separate Top / Bottom rows with the split button. The realistic board "
-            "has rows of its own.",
+            "has rows of its own; its copper can be bare, match the pads or take a colour "
+            "of your own (click its swatch).",
             features)
         side.addSpacing(8)
         self.models_panel = ModelsPanel()
@@ -812,6 +814,7 @@ class FysaWindow(TitledWindow):
         self.colour_combo.hide()
         for key, label in bc.MODES:
             self.colour_combo.addItem(label, key)
+        self.colour_combo.currentIndexChanged.connect(self._follow_realistic)
         self.colour_combo.currentIndexChanged.connect(self._refresh_canvas)
 
         #: The tooltip of the list over the board.
@@ -1432,7 +1435,7 @@ class FysaWindow(TitledWindow):
         self.scale_bar_act.setChecked(load_show_scale_bar())
         self.board_origin_act.setChecked(view_option("board_origin"))
         self.ortho_act.setChecked(view_option("ortho"))
-        self.realistic_act.setChecked(view_option("realistic"))
+        self._follow_realistic()
         self.bodies_act.setChecked(view_option("bodies", True))
         self.captions_box.setChecked(view_option("captions"))
         self.via_span_box.setChecked(view_option("via_spans"))
@@ -2178,6 +2181,7 @@ class FysaWindow(TitledWindow):
 
         plain = self.colour_mode() == bc.MODE_COPPER
         self.canvas.show_scan = not plain
+        self.canvas.plain_copper = plain
         result = self._result_colours()
         by_stretch = self.colour_mode() == bc.MODE_IMPEDANCE
         colours = self.imp_tab.board_colours() if by_stretch else None
@@ -2234,7 +2238,7 @@ class FysaWindow(TitledWindow):
         self.canvas.layer_colours = dict(p.colours)
         self.canvas.layer_opacity = p.opacity()
         self.canvas.layer_solid = p.solid()
-        self.canvas.update()
+        self.scene.update()                  # a hidden layer leaves the realistic board too
         self._remember_view_settings()
 
     def _on_active_layer(self, lid) -> None:
@@ -2587,8 +2591,17 @@ class FysaWindow(TitledWindow):
         self.canvas.show_scale_bar = on
         self.canvas.update()
 
+    def _realistic_option(self) -> str:
+        """Copper remembers its own choice of layers or realistic board, so
+        picking it shows the layers' colours even with the board realistic
+        under the tags."""
+        return "realistic_copper" if self.colour_mode() == bc.MODE_COPPER else "realistic"
+
+    def _follow_realistic(self, *_args) -> None:
+        self.realistic_act.setChecked(view_option(self._realistic_option()))
+
     def _on_realistic(self, on: bool) -> None:
-        save_view_option("realistic", on)
+        save_view_option(self._realistic_option(), on)
         self.scene.update()
 
     def _on_bodies(self, on: bool) -> None:

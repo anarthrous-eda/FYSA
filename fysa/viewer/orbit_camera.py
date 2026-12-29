@@ -59,6 +59,7 @@ class OrbitCamera:
     cam_dist: float
     layer_z: dict[int, float]
     layer_order: list[int]
+    faces: dict[str, tuple[int | None, float]]
     #: How 3D is drawn: see :meth:`set_projection`.
     _projection = "perspective"
     _anim: dict | None = None
@@ -109,7 +110,10 @@ class OrbitCamera:
 
     def near_z(self) -> float:
         """The height of the outer layer nearest the camera: where markers
-        and overlays are drawn in 3D."""
+        and overlays are drawn in 3D. The realistic board's own face, which
+        hidden layers can lower."""
+        if self.faces:
+            return self.faces["bottom" if self.from_bottom else "top"][1]
         z0, z1 = self._stack_z()
         return z0 if self.from_bottom else z1
 

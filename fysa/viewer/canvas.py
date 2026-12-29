@@ -221,10 +221,13 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         #: Layers drawn faint (plane layers: a full sheet would hide the rest).
         self.faint_layers: set[int] = set()
         #: Per-layer opacity from the Physical layers transparency buttons
-        #: (1 = as drawn, 0 = invisible), and wire (False) / solid (True).
+        #: (1 = none set, 0 = invisible), and wire (False) / solid (True).
         self.layer_opacity: dict[int, float] = {}
         self.layer_solid: dict[int, bool] = {}
         self.feature_draws: list[FeatureDraw] = []
+        #: The plain board (Colour by: Copper): no layer is dimmed to make tags
+        #: and results stand out (see :meth:`layer_alpha`).
+        self.plain_copper = False
         #: Whether the coupling scan's overlay below is drawn: not on the plain
         #: board (Colour by: Copper).
         self.show_scan = True
@@ -268,6 +271,9 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         #: With ``surface_draws`` the board is drawn realistic, not in layers.
         self.lit = LitSurfacePass()
         self.surface_draws: list[SurfaceDraw] = []
+        #: The copper layer (None: no copper) and 3D height of each face of
+        #: the realistic board; empty in the layer views.
+        self.faces: dict[str, tuple[int | None, float]] = {}
         self.body_draws: dict[str, list[SurfaceDraw]] = {"top": [], "bottom": []}
         self.message = ""
         self.show_scale_bar = True
@@ -608,8 +614,12 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             log.exception("Board canvas draw failed")
 
     def layer_alpha(self, lid: int) -> float:
-        """Opacity of a layer's base copper: the active layer strongest,
-        plane layers faint, everything halved while nets are highlighted."""
+        """Opacity of a layer's base copper. On the plain board (Colour by:
+        Copper), the layer's own transparency setting and nothing else. Under
+        tags and results the active layer is strongest, plane layers faint and
+        everything halved while nets are highlighted, so those stand out."""
+        if self.plain_copper:
+            return self.layer_opacity.get(lid, 1.0)
         if lid in self.faint_layers:
             a = 0.12
         elif lid == self.active_layer:
@@ -631,13 +641,19 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         _, _, back = self._cam_basis()
         return sorted(order, key=lambda lid: self.layer_z.get(lid, 0.0) * back[2])
 
+    def _layer_height(self, lid: int) -> float:
+        """Where *lid* is drawn: its own height in 3D, or the realistic
+        board's face."""
+        if self.mode != "3d":
+            return 0.0
+        return self.near_z() if self.faces else self.layer_z.get(lid, 0.0)
+
     def _draw_layer(self, GL, lid: int, base: bool, highlights: bool) -> None:
         gpu = self._gpu.get(lid)
         copper = self._copper
         if gpu is None or gpu.n == 0 or copper is None:
             return
-        GL.glUniform1f(self._uni["z"], self.layer_z.get(lid, 0.0) if self.mode == "3d"
-                       else 0.0)
+        GL.glUniform1f(self._uni["z"], self._layer_height(lid))
         GL.glBindVertexArray(gpu.vao)
         if base:
             colour = _rgba(self.base_colour or self.layer_colours.get(lid, "#c0c0c0"),
@@ -646,12 +662,13 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
                 GL.glUniform4f(self._uni["color"], *colour)
                 GL.glDrawArrays(GL.GL_TRIANGLES, 0, gpu.n)
             else:
-                # Wire style: the copper outlines, a little stronger so the
-                # thin lines read.
+                # Wire style: the copper outlines, a little stronger where the
+                # copper is dimmed, so the thin lines read.
+                boost = 1.0 if self.plain_copper else 1.8
                 edges = self._gpu_edges.get(lid)
                 if edges is not None and edges.n:
                     GL.glUniform4f(self._uni["color"], colour[0], colour[1], colour[2],
-                                   min(1.0, colour[3] * 1.8))
+                                   min(1.0, colour[3] * boost))
                     GL.glBindVertexArray(edges.vao)
                     GL.glDrawArrays(GL.GL_LINES, 0, edges.n)
                     GL.glBindVertexArray(gpu.vao)
@@ -711,7 +728,10 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
                               np.ascontiguousarray(self.mvp(), dtype=np.float32))
 
     def near_layer(self) -> int | None:
-        """The outer layer facing the view."""
+        """The outer layer facing the view, or the one the realistic board
+        shows on that side (None: no copper)."""
+        if self.faces:
+            return self.faces["bottom" if self.from_bottom else "top"][0]
         if not self.layer_order:
             return None
         return self.layer_order[0 if self.from_bottom else -1]
@@ -884,7 +904,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
                         continue
                 elif lid not in self.visible_layers or self.layer_opacity.get(lid, 1.0) <= 0:
                     continue
-                z = self.layer_z.get(lid, 0.0) if self.mode == "3d" else 0.0
+                z = self._layer_height(lid)
                 # Restrict (x, y, z, 1) -> (clip x, y, w) to the layer's fixed z.
                 plane = mvp[[0, 1, 3], :]
                 plane[:, 3] += z * plane[:, 2]

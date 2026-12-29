@@ -113,7 +113,7 @@ realistic board</b>, <b>perspective and orthographic</b>, show or hide the parts
 <b>bodies</b> in 3D, and <b>fit</b> the board; the one at the top left is <i>Colour
 by</i>. When the view is too narrow they fold into a &#8943; menu.</p>
 <p>The <b>realistic board</b> draws the solder mask, the bare finish, the silkscreen and
-the holes. Its colours and finish are on the <i>Settings</i> tab. It is a picture: every
+the holes. It is offered with <i>Tags and selection</i> and <i>Copper</i>. Its colours and finish are on the <i>Settings</i> tab. It is a picture: every
 analysis reads the copper, and none of it. A part's body is its STEP model when the design
 has one, else a plain block the size of its outline, whose height is a guess. The
 <i>3D models</i> section of the side panel lists which parts have a model.</p>
@@ -140,11 +140,17 @@ it.</p>
 <h3>Side panel</h3>
 <ul>
 <li><b>Physical layers</b>: show, colour, fade or outline each copper layer; Shift+click
-an eye isolates that layer. Click a layer's swatch to change its colour.</li>
+an eye isolates that layer. Click a layer's swatch to change its colour. On the realistic
+board, hiding an outer layer takes away its copper and pads; hide the solder mask as well and
+the board is cut back to the next layer shown. With every layer hidden, the bare board is
+left.</li>
 <li><b>Board features</b>: components, pads, overlay, designators, vias and holes,
 everywhere or on the selected and tagged signals only. A via shows on the layers it
 reaches, so layers in front of a buried one cover it. <i>Show via span</i> writes each via's
-copper layers in its hole: 1:2 joins layers 1 and 2, 3:6 is buried. Zoom in to read them.</li>
+copper layers in its hole: 1:2 joins layers 1 and 2, 3:6 is buried. Zoom in to read them.
+The realistic board has a <b>Copper</b> row. Click its swatch for <i>Bare copper</i> (as it is
+under the mask, where the finish never reaches), <i>Match pads</i> (a board made with no mask,
+so the finish covers all of it) or a colour of your own. Hide the solder mask to see it.</li>
 <li><b>Selection</b>: what is selected, the tag buttons, and driver / receiver for a
 pin.</li>
 <li><b>Signals</b>: every signal; <kbd>Ctrl</kbd> or <kbd>Shift</kbd>+click selects several.
@@ -166,8 +172,9 @@ any analysis gave it. <i>Scenario change</i> colours each net by how far the sce
 selected on the Scenarios tab moves its impedance. A legend at the bottom left of the
 board names every colour. A dashed yellow outline marks selected copper in every mode
 so you can still see the colours underneath. <i>Copper</i>, the last choice, is the plain
-board in its Physical layers colours: no tags, results or coupling marks, no legend, and
-never the realistic board. The driver and receiver triangles stay; click their rows in the key to hide them.</li>
+board in its Physical layers colours: no tags, results or coupling marks, and no legend. It can show the
+realistic board too, and remembers that choice apart from <i>Tags and selection</i>. In its layers, a layer is solid unless you set a transparency for it under
+Physical layers; the other choices also dim the copper, so tags and results stand out. The driver and receiver triangles stay; click their rows in the key to hide them.</li>
 </ul>
 <h3>Trace properties</h3>
 <p>Click a trace and the panel on the right of the board shows its figures; for picked
