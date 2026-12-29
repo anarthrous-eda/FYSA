@@ -2,6 +2,8 @@
 
     uv run python scripts/crosscheck_ngspice.py --lib "C:/Program Files/KiCad/10.0/bin/ngspice.dll"
     uv run python scripts/crosscheck_ngspice.py --lib ... --out DIR    # and one CSV per case
+    uv run python scripts/crosscheck_ngspice.py --lib ... --only multidrop,multidrop_200ps_1g,multidrop_50ps_4g
+    uv run python scripts/crosscheck_ngspice.py --lib ... --step-divisor 3    # is ngspice's step small enough?
 
 ngspice (https://ngspice.sourceforge.io, a separate open-source circuit
 simulator) is not part of FYSA. This script loads the shared library that
@@ -17,6 +19,7 @@ period is compared. Accurate runs the pattern once from the DC state.
 from __future__ import annotations
 
 import argparse
+import copy
 import ctypes as C
 import os
 import sys
@@ -36,6 +39,8 @@ from tests import prelayout_ibis  # noqa: E402
 C0 = 299_792_458.0
 STEP = {"kind": "step", "window_ns": 40}
 PRBS = {"kind": "prbs", "bit_rate_mbps": 1000, "prbs_order": 7, "n_bits": 127}
+#: Edge (ps) and bit rate (Mb/s) of the two-receiver net's faster cases.
+FAST_EDGES = ((200, 1000), (100, 1000), (50, 1000), (50, 4000))
 
 
 class Ngspice:
@@ -162,6 +167,15 @@ def cases(ibis: Path) -> list[dict]:
         "net": ["RS s p 20", "R1 p a 22", f"T1 a 0 b 0 Z0=50 TD={delay(60):.9e}",
              f"T2 b 0 d 0 Z0=60 TD={delay(25):.9e}", f"T3 b 0 e 0 Z0=50 TD={delay(80):.9e}",
              "C2 d 0 4p", "C3 e 0 2p"], "ramp": 625e-12, "hi": 3.3})
+    multidrop = out[-1]
+    for edge_ps, rate in FAST_EDGES:
+        fast = copy.deepcopy(multidrop)
+        fast["key"] = f"multidrop_{edge_ps}ps_{rate // 1000}g"
+        fast["title"] = f"Two receivers, {edge_ps} ps edges at {rate // 1000} Gb/s"
+        fast["t"].block("U1").params.update(rise_ps=edge_ps, fall_ps=edge_ps)
+        fast["t"].settings["stimulus"] = {**PRBS, "bit_rate_mbps": rate}
+        fast["ramp"] = edge_ps * 1e-12 / 0.8
+        out.append(fast)
     l, lm, c, cm = 0.33e-6, 0.06e-6, 0.13e-9, 0.012e-9
     xt = topo([block("U1", "driver", **{**drv, "r_out_ohm": 50}),
                block("U4", "driver", **{**drv, "r_out_ohm": 50, "data": "quiet low"}),
@@ -207,7 +221,9 @@ def cases(ibis: Path) -> list[dict]:
     return out
 
 
-def compare(ng: Ngspice, case: dict, engine: str) -> dict:
+def compare(ng: Ngspice, case: dict, engine: str, step_divisor: float = 1.0) -> dict:
+    """One case in one engine against ngspice, whose time step is divided by
+    *step_divisor*: a result that moves with it is ngspice's error, not FYSA's."""
     res = simulate(case["t"], engine=engine)
     cr = res.cases[0]
     if cr.error or case["probe"] not in cr.probes:
@@ -219,7 +235,7 @@ def compare(ng: Ngspice, case: dict, engine: str) -> dict:
               case.get("late", 0.0))
     net = [f"VS s 0 {src}"] + case["net"]
     stop = pat.period_s * reps
-    t, w = ng.tran(net, case["node"], stop, min(5e-12, case["ramp"] / 50))
+    t, w = ng.tran(net, case["node"], stop, min(5e-12, case["ramp"] / 50) / step_divisor)
     ref = np.interp(cr.t + (reps - 1) * pat.period_s, t, w)
     d = v - ref
     span = float(ref.max() - ref.min())
@@ -233,8 +249,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--lib", required=True)
     ap.add_argument("--out", type=Path)
-    ap.add_argument("--only")
+    ap.add_argument("--only", help="case keys, separated by commas")
+    ap.add_argument("--step-divisor", type=float, default=1.0,
+                    help="divide ngspice's time step by this (default 1)")
     args = ap.parse_args()
+    if args.step_divisor <= 0:
+        ap.error("--step-divisor must be above 0")
     ng = Ngspice(args.lib)
     with tempfile.TemporaryDirectory() as tmp:
         ibis = Path(tmp) / "synth.ibs"
@@ -245,7 +265,7 @@ def main() -> int:
             if args.only and case["key"] not in args.only.split(","):
                 continue
             for engine in case.get("engines", ("live", "accurate")):
-                r = compare(ng, case, engine)
+                r = compare(ng, case, engine, args.step_divisor)
                 print(f"| {case['title']} | {engine} | {r['peak'][0]:.4f} / {r['low'][0]:.4f} | "
                       f"{r['peak'][1]:.4f} / {r['low'][1]:.4f} | {r['max_mv']:.2f} | {r['rms_mv']:.2f} | "
                       f"{100 * r['max_mv'] / 1e3 / r['span_v']:.2f} % |", flush=True)
