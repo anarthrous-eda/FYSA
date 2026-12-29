@@ -226,6 +226,38 @@ def test_field_plot_draws(sandbox):
         fig.canvas.draw()
 
 
+def test_fit_window_takes_the_panels_shape():
+    from fysa.viewer.field_plot import fit_window
+    view, region = (-1.0, 1.0, 0.0, 1.0), (-4.0, 4.0, 0.0, 3.0)
+    assert fit_window(view, region, 2.0) == view
+    assert fit_window(view, region, 6.0) == (-3.0, 3.0, 0.0, 1.0)      # wider, still centred
+    assert fit_window(view, region, 20.0) == (-4.0, 4.0, 0.0, 1.0)     # as far as is drawn
+    assert fit_window(view, region, 1.0) == (-1.0, 1.0, 0.0, 2.0)      # higher, from the plane
+    assert fit_window(view, region, 0.1) == (-1.0, 1.0, 0.0, 3.0)
+    assert fit_window(view, (*region[:3], 1.0), 0.5) == view           # a stripline's planes
+
+
+def test_field_is_drawn_inside_the_solved_area(sandbox):
+    import numpy as np
+    from matplotlib.figure import Figure
+
+    from fysa.solver2d.board_xsec import trace_field
+    from fysa.viewer.field_plot import FieldLayers, draw_field, drawn_region, view_window
+    for lid, gap in ((1, None), (1, 0.1), (39, None), (39, 0.1)):
+        ts, sol = trace_field(sandbox.stackup, lid, 0.1, gap)
+        xs, view, region = ts.section, view_window(ts), drawn_region(ts)
+        assert -xs.half_width <= region[0] <= view[0] and view[1] <= region[1] <= xs.half_width
+        assert region[2] == view[2] == 0 and view[3] <= region[3] <= xs.top
+        layers = FieldLayers()
+        draw_field(Figure().add_subplot(), ts, sol, layers=layers)
+        for grid in layers.grids:
+            # Every sample has a field, except inside the copper.
+            assert grid.x[0] >= region[0] - 1e-9 and grid.x[-1] <= region[1] + 1e-9
+            assert grid.y[-1] <= region[3] + 1e-9
+            assert np.isfinite(grid.values[:, [0, -1]]).all()
+            assert np.isfinite(grid.values[[0, -1]]).all()
+
+
 def test_width_for_impedance(sandbox):
     from fysa.solver2d.board_xsec import trace_impedance, width_for_impedance
     st = sandbox.stackup

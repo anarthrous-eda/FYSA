@@ -348,6 +348,7 @@ class PlotCanvas(QWidget):
         self._page = 0
         self._colourbar = None
         self._field_image = None
+        self._fill = None
         self._image_key = ""
         self._custom_xlim = None
         self._axes_title = ""
@@ -606,9 +607,12 @@ class PlotCanvas(QWidget):
         self._auto_limits = img.get_clim()
         if self._field_limits is not None:
             img.set_clim(*self._field_limits)
+        self._fill = layers.fill
+        ax.set_axes_locator(self._fill)
         self.grids = layers.grids
         self.layers = {"Field lines": layers.streamlines, "Equipotentials": layers.contours}
-        self._colourbar = self.figure.colorbar(img, ax=ax, shrink=0.89, pad=0.02)
+        self._colourbar = self.figure.colorbar(img, ax=ax, shrink=0.89, pad=0.02,
+                                              panchor=False)    # keep the plot centred
         self._colourbar.set_label("|E| (V/mm)")
         lo, hi = img.get_clim()
         self._image_key = f"|E| · log · {lo:.3g} – {hi:.3g} V/mm"
@@ -847,6 +851,10 @@ class PlotCanvas(QWidget):
         ax = self.axes()
         bounds = None if whole else ax.get_xlim()
         if isinstance(tr, Grid):
+            if whole and self._fill is not None:
+                # The field is drawn on past the edges of the whole plot.
+                window = self._fill.window
+                return tr.extreme(maximum, window[:2], window[2:])
             return tr.extreme(maximum, bounds, None if whole else ax.get_ylim())
         return tr.extreme(maximum, bounds)
 
@@ -1228,12 +1236,15 @@ class PlotCanvas(QWidget):
         x = f"{self._x_label} ({self._xunit})"
         y = f"{self._y_label} ({self._unit})"
         if self.grids:
-            gx, gy = self.grids[0].x, self.grids[0].y
+            grids = self.grids
+            if self._fill is not None:
+                grids = [g.crop(*self._fill.window) for g in grids]
+            gx, gy = grids[0].x, grids[0].y
             headings = [f"{g.name} ({g.unit})" if g.unit else g.name for g in self.grids]
             out.writerow([label(x), label(y), *map(label, headings)])
             for j, yj in enumerate(gy):
                 for i, xi in enumerate(gx):
-                    out.writerow([xi, yj, *(g.values[j, i] for g in self.grids)])
+                    out.writerow([xi, yj, *(g.values[j, i] for g in grids)])
         else:
             out.writerow(["Trace", label(x), label("End " + x), label(y)])
             for tr in self.visible:

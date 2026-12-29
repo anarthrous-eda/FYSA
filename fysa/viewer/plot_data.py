@@ -139,14 +139,20 @@ class Grid:
         j = np.abs(self.y - point.y).argmin()
         return float(self.values[j, i])
 
-    def extreme(self, maximum: bool, bounds=None, vertical=None) -> Point | None:
-        def span(a, limits):
-            if limits is None:
-                return slice(None)
-            return slice(int(np.searchsorted(a, min(limits))),
-                         int(np.searchsorted(a, max(limits), side="right")))
+    @staticmethod
+    def _span(a: np.ndarray, limits) -> slice:
+        if limits is None:
+            return slice(None)
+        return slice(int(np.searchsorted(a, min(limits))),
+                     int(np.searchsorted(a, max(limits), side="right")))
 
-        xs, ys = span(self.x, bounds), span(self.y, vertical)
+    def crop(self, x0: float, x1: float, y0: float, y1: float) -> Grid:
+        """The samples inside a window."""
+        xs, ys = self._span(self.x, (x0, x1)), self._span(self.y, (y0, y1))
+        return Grid(self.name, self.x[xs], self.y[ys], self.values[ys, xs], self.unit)
+
+    def extreme(self, maximum: bool, bounds=None, vertical=None) -> Point | None:
+        xs, ys = self._span(self.x, bounds), self._span(self.y, vertical)
         v = self.values[ys, xs]
         valid = np.isfinite(v)
         if not valid.any():

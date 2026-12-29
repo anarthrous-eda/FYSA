@@ -22,13 +22,19 @@ from fysa.viewer.plot_data import Grid
 COPPER = "#e8955a"
 COPPER_EDGE = "#3a1a08"
 PLANE = "#c87533"
-#: Grid columns the solution is sampled on for the colour and field lines.
+#: Grid columns across :func:`view_window` the solution is sampled on for the
+#: colour and field lines; the rest of :func:`drawn_region` has the same spacing.
 GRID_NX = 600
+#: Panel shapes (width / height) the drawn field fills, while the solve reaches.
+WIDEST, NARROWEST = 6.5, 0.75
 #: Field lines started from each conductor at a positive voltage.
 FIELD_LINES = 40
 
 
-def view_window(ts: TraceSection) -> tuple[float, float, float, float]:
+Window = tuple[float, float, float, float]
+
+
+def view_window(ts: TraceSection) -> Window:
     """x0, x1, y0, y1 (mm) around the traces: a stripline between its planes;
     a microstrip up to a few trace heights above the board."""
     xs = ts.section
@@ -45,6 +51,53 @@ def view_window(ts: TraceSection) -> tuple[float, float, float, float]:
     cx = 0.5 * (x0 + x1)
     half = min(xs.half_width, span / 2 + margin)
     return cx - half, cx + half, 0.0, y1
+
+
+def drawn_region(ts: TraceSection) -> Window:
+    """x0, x1, y0, y1 (mm) the field is drawn over: :func:`view_window` with
+    enough more of the solved area around it to fill a wide or a tall panel."""
+    xs = ts.section
+    x0, x1, y0, y1 = view_window(ts)
+    cx, half = 0.5 * (x0 + x1), 0.5 * (x1 - x0)
+    wide = max(half, min(xs.half_width - abs(cx), 0.5 * WIDEST * (y1 - y0)))
+    high = y1 if ts.kind == STRIPLINE else max(y1, min(xs.top, y0 + 2 * half / NARROWEST))
+    return cx - wide, cx + wide, y0, high
+
+
+def fit_window(view: Window, region: Window, shape: float) -> Window:
+    """*view* made wider about its centre, or higher from its foot, to the
+    *shape* (width / height) of the panel at equal scales, inside *region*."""
+    x0, x1, y0, y1 = view
+    w, h = x1 - x0, y1 - y0
+    if shape > w / h:
+        cx = 0.5 * (x0 + x1)
+        half = min(0.5 * h * shape, cx - region[0], region[1] - cx)
+        return cx - half, cx + half, y0, y1
+    return x0, x1, y0, max(y1, min(y0 + w / shape, region[3]))
+
+
+class FillPanel:
+    """Keeps the whole view of a field plot in the shape of its panel. As the
+    axes' locator it runs in every draw, once the layout has placed the axes, so
+    a resize only moves the limits. A view the user zoomed or panned stays."""
+
+    def __init__(self, view: Window, region: Window) -> None:
+        self.view, self.region = view, region
+        self.window = view                      # the whole view at the present size
+        self._fits = {view}                     # every whole view shown: Home returns to one
+
+    def __call__(self, ax, _renderer):
+        pos = ax.get_position(original=True)
+        fig = ax.figure.bbox
+        w, h = pos.width * fig.width, pos.height * fig.height
+        if w > 0 and h > 0:
+            self.window = fit_window(self.view, self.region, w / h)
+            shown = (*ax.get_xlim(), *ax.get_ylim())
+            if shown in self._fits and shown != self.window:
+                self._fits.add(self.window)
+                ax.set_xlim(self.window[:2])
+                ax.set_ylim(self.window[2:])
+        return pos
 
 
 def _where(mask: np.ndarray) -> list[tuple[int, int]]:
@@ -136,6 +189,7 @@ class FieldLayers:
     grids: list[Grid] = field(default_factory=list)
     contours: list = field(default_factory=list)
     streamlines: list = field(default_factory=list)
+    fill: FillPanel | None = None
 
 
 def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
@@ -146,27 +200,40 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
     from matplotlib.patches import Rectangle
 
     xs = ts.section
-    x0, x1, y0, y1 = view_window(ts)
+    view = view_window(ts)
+    x0, x1, y0, y1 = drawn_region(ts)
     tri = mtri.Triangulation(sol.xy[:, 0], sol.xy[:, 1], sol.tris)
 
     # Sample the field (recovered at the nodes, so it is continuous) on a
     # regular grid; points inside thick copper, which the mesh leaves out,
-    # come back masked.
+    # come back as NaN. The grid is the view's own, carried on into the region.
     nx = GRID_NX
-    ny = max(40, int(round(nx * (y1 - y0) / (x1 - x0))))
-    gx = np.linspace(x0, x1, nx)
-    gy = np.linspace(y0, y1, ny)
+    ny = max(40, int(round(nx * (view[3] - view[2]) / (view[1] - view[0]))))
+    dx, dy = (view[1] - view[0]) / (nx - 1), (view[3] - view[2]) / (ny - 1)
+    side = int((view[0] - x0) / dx + 1e-6)
+    over = int((y1 - view[3]) / dy + 1e-6)
+    gx = view[0] + dx * np.arange(-side, nx + side)
+    gy = np.minimum(view[2] + dy * np.arange(ny + over), y1)     # rounding: not past a plane
+    x0, x1, y1 = float(gx[0]), float(gx[-1]), float(gy[-1])
     X, Y = np.meshgrid(gx, gy)
-    nex, ney = sol.node_field()
-    Ex = np.ma.filled(mtri.LinearTriInterpolator(tri, nex)(X, Y).astype(float), np.nan)
-    Ey = np.ma.filled(mtri.LinearTriInterpolator(tri, ney)(X, Y).astype(float), np.nan)
+    # Which triangle each point is in is the slow part: find it once for all.
+    where: np.ndarray = np.asarray(tri.get_trifinder()(X, Y))
+
+    def sample(z: np.ndarray) -> np.ndarray:
+        a, b, c = np.moveaxis(tri.calculate_plane_coefficients(z)[where], -1, 0)
+        return np.where(where >= 0, a * X + b * Y + c, np.nan)
+
+    Ex, Ey = (sample(e) for e in sol.node_field())
     E = np.hypot(Ex, Ey)
     if layers is not None:
         # Probe the solution before applying the colour limits or filling masked copper.
-        phi = np.ma.filled(mtri.LinearTriInterpolator(tri, sol.phi)(X, Y), np.nan)
-        layers.grids.extend([Grid("|E|", gx, gy, E, "V/mm"), Grid("Potential", gx, gy, phi, "V")])
+        layers.grids.extend([Grid("|E|", gx, gy, E, "V/mm"),
+                             Grid("Potential", gx, gy, sample(sol.phi), "V")])
 
-    finite = E[np.isfinite(E) & (E > 0)]
+    # The colour scale comes from the view alone, whatever is drawn around it.
+    core = slice(0, ny), slice(side, side + nx)
+    near = E[core]
+    finite = near[np.isfinite(near) & (near > 0)]
     vmax = float(np.percentile(finite, 99.7)) if finite.size else 1.0
     norm = LogNorm(vmin=vmax * 2e-3, vmax=vmax)
     # Inside thick copper (no mesh there) take the top of the scale: the
@@ -175,7 +242,8 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
     shade = np.clip(np.where(np.isfinite(E), E, vmax), vmax * 2e-3, None)
     img = ax.imshow(shade, origin="lower",
                     extent=(x0, x1, y0, y1), cmap=FIELD_MAP, norm=norm,
-                    interpolation="bilinear", aspect="equal", zorder=0)
+                    interpolation="bilinear", aspect="equal", zorder=0,
+                    interpolation_stage="data")     # colours only the screen's pixels
 
     lo = min(0.0, *sol.volts)
     hi = max(0.0, *sol.volts)
@@ -186,13 +254,17 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
         if layers is not None:
             layers.contours.append(contours)
     ok = np.isfinite(Ex) & np.isfinite(Ey)
-    seeds = field_line_seeds(ts, sol, gx, gy, Ex, Ey)
+    # Started inside the view, the lines there do not depend on the region.
+    seeds = field_line_seeds(ts, sol, gx[core[1]], gy[core[0]], Ex[core], Ey[core])
     if ok.any() and len(seeds):
         before = set(ax.get_children())
+        # Streamplot measures its steps and shortest line against the grid's size.
+        wider, higher = len(gx) / nx, len(gy) / ny
         ax.streamplot(gx, gy, np.ma.masked_where(~ok, Ex), np.ma.masked_where(~ok, Ey),
                       start_points=seeds, integration_direction="forward",
                       broken_streamlines=False, color=(1, 1, 1, 0.5), linewidth=0.6,
-                      arrowsize=0.5, zorder=3)
+                      arrowsize=0.5, zorder=3, density=(2 * wider, 2 * higher),
+                      minlength=0.1 / max(wider, higher))
         if layers is not None:
             # Matplotlib attaches the arrow patches separately from the streamlines.
             layers.streamlines.extend(a for a in ax.get_children() if a not in before)
@@ -201,7 +273,7 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
     for xa, ya in interfaces(xs):
         ax.plot(xa, ya, color="white", alpha=0.35, lw=1, ls=(0, (5, 4)), zorder=4)
 
-    pad = 0.025 * (y1 - y0)
+    pad = 0.025 * (view[3] - view[2])
     ax.add_patch(Rectangle((x0, y0 - pad), x1 - x0, pad, color=PLANE, zorder=5))
     if xs.ground_top and y1 >= xs.top - 1e-12:
         ax.add_patch(Rectangle((x0, xs.top), x1 - x0, pad, color=PLANE, zorder=5))
@@ -212,8 +284,12 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
             ax.add_patch(Rectangle((s.x0, s.y0), s.x1 - s.x0, s.y1 - s.y0, facecolor=COPPER,
                                    edgecolor=COPPER_EDGE, lw=1, zorder=6))
 
-    ax.set_xlim(x0, x1)
-    ax.set_ylim(y0 - pad, y1 + (pad if xs.ground_top else 0.0))
+    top = pad if xs.ground_top else 0.0
+    shown = (view[0], view[1], view[2] - pad, view[3] + top)
+    ax.set_xlim(shown[:2])
+    ax.set_ylim(shown[2:])
+    if layers is not None:
+        layers.fill = FillPanel(shown, (x0, x1, y0 - pad, y1 + top))
     ax.set_aspect("equal")
     ax.grid(False)
     ax.set_xlabel("x (mm)")
@@ -223,4 +299,4 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
     return img
 
 
-__all__ = ["draw_field", "view_window"]
+__all__ = ["FillPanel", "draw_field", "drawn_region", "fit_window", "view_window"]
