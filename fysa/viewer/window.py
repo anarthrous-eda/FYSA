@@ -802,6 +802,7 @@ class FysaWindow(TitledWindow):
         self.colour_combo.hide()
         for key, label in bc.MODES:
             self.colour_combo.addItem(label, key)
+        self.colour_combo.currentIndexChanged.connect(self._follow_realistic)
         self.colour_combo.currentIndexChanged.connect(self._refresh_canvas)
 
         #: The tooltip of the list over the board.
@@ -1422,7 +1423,7 @@ class FysaWindow(TitledWindow):
         self.scale_bar_act.setChecked(load_show_scale_bar())
         self.board_origin_act.setChecked(view_option("board_origin"))
         self.ortho_act.setChecked(view_option("ortho"))
-        self.realistic_act.setChecked(view_option("realistic"))
+        self._follow_realistic()
         self.bodies_act.setChecked(view_option("bodies", True))
         self.captions_box.setChecked(view_option("captions"))
         look = saved_look()
@@ -2572,8 +2573,17 @@ class FysaWindow(TitledWindow):
         self.canvas.show_scale_bar = on
         self.canvas.update()
 
+    def _realistic_option(self) -> str:
+        """Copper remembers its own choice of layers or realistic board, so
+        picking it shows the layers' colours even with the board realistic
+        under the tags."""
+        return "realistic_copper" if self.colour_mode() == bc.MODE_COPPER else "realistic"
+
+    def _follow_realistic(self, *_args) -> None:
+        self.realistic_act.setChecked(view_option(self._realistic_option()))
+
     def _on_realistic(self, on: bool) -> None:
-        save_view_option("realistic", on)
+        save_view_option(self._realistic_option(), on)
         self.scene.update()
 
     def _on_bodies(self, on: bool) -> None:

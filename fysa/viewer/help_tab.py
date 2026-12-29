@@ -113,7 +113,7 @@ realistic board</b>, <b>perspective and orthographic</b>, show or hide the parts
 <b>bodies</b> in 3D, and <b>fit</b> the board; the one at the top left is <i>Colour
 by</i>. When the view is too narrow they fold into a &#8943; menu.</p>
 <p>The <b>realistic board</b> draws the solder mask, the bare finish, the silkscreen and
-the holes. Its colours and finish are on the <i>Settings</i> tab. It is a picture: every
+the holes. It is offered with <i>Tags and selection</i> and <i>Copper</i>. Its colours and finish are on the <i>Settings</i> tab. It is a picture: every
 analysis reads the copper, and none of it. A part's body is its STEP model when the design
 has one, else a plain block the size of its outline, whose height is a guess. The
 <i>3D models</i> section of the side panel lists which parts have a model.</p>
@@ -164,8 +164,8 @@ any analysis gave it. <i>Scenario change</i> colours each net by how far the sce
 selected on the Scenarios tab moves its impedance. A legend at the bottom left of the
 board names every colour. A dashed yellow outline marks selected copper in every mode
 so you can still see the colours underneath. <i>Copper</i>, the last choice, is the plain
-board in its Physical layers colours: no tags, results or coupling marks, no legend, and
-never the realistic board. There a layer is solid unless you set a transparency for it under
+board in its Physical layers colours: no tags, results or coupling marks, and no legend. It can show the
+realistic board too, and remembers that choice apart from <i>Tags and selection</i>. In its layers, a layer is solid unless you set a transparency for it under
 Physical layers; the other choices also dim the copper, so tags and results stand out. The driver and receiver triangles stay; click their rows in the key to hide them.</li>
 </ul>
 <h3>Trace properties</h3>

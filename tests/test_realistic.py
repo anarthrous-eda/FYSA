@@ -94,12 +94,29 @@ def test_realistic_view_and_its_rows(window):
         assert any(d.key == ("rl", "trace:bottom") for d in canvas.surface_draws)
         window.flip_board()
         # A result is drawn on the layers, and the switch steps aside.
-        # So is Copper: the layers' colours are what it is for.
-        for mode in ("impedance", "copper"):
-            window.set_colour_mode(mode)
-            assert not canvas.surface_draws and canvas.layer_z == layered
-            assert window.canvas_controls.buttons["style"].isHidden()
+        style = window.canvas_controls.buttons["style"]
+        window.set_colour_mode("impedance")
+        assert not canvas.surface_draws and canvas.layer_z == layered
+        assert style.isHidden()
+        # Copper opens in the layers' colours, and remembers its own choice.
+        window.set_colour_mode("copper")
+        assert not canvas.surface_draws and canvas.layer_z == layered
+        assert not style.isHidden() and not window.realistic_act.isChecked()
+        style.click()
+        assert canvas.surface_draws and scene.realistic_shown()
+        window.realistic_act.setChecked(False)
         window.set_colour_mode("tags")
+        assert canvas.surface_draws and window.realistic_act.isChecked()
+        window.realistic_act.setChecked(False)
+        window.set_colour_mode("copper")
+        window.realistic_act.setChecked(True)
+        window.set_colour_mode("tags")
+        assert not canvas.surface_draws and not window.realistic_act.isChecked()
+        window.set_colour_mode("copper")
+        assert canvas.surface_draws and window.realistic_act.isChecked()
+        window.realistic_act.setChecked(False)
+        window.set_colour_mode("tags")
+        window.realistic_act.setChecked(True)
         assert canvas.surface_draws
     finally:
         window.set_colour_mode("tags")
