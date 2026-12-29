@@ -78,6 +78,26 @@ def test_closing_the_last_window_quits_without_a_launcher(returning, qapp):
     assert not w.isVisible() and not _visible_launchers(qapp, returning)
 
 
+def test_close_and_exit_end_the_file_menu(returning, qapp):
+    """Close Project, a separator, then Exit, as in FYPA and FYTA; the
+    What-if window has Close What-if."""
+    from PySide6.QtWidgets import QMenu
+
+    from fysa.viewer.prelayout.window import open_whatif_window
+    from fysa.viewer.window import FysaWindow
+    whatif = open_whatif_window(template="lvds")
+    assert whatif.wait_idle(60000)
+    whatif.setWindowModified(False)
+    whatif.undo.setClean()
+    board = FysaWindow()
+    for w, close in ((board, "Close Project"), (whatif, "Close What-if")):
+        menu = next(m for m in w.menuBar().findChildren(QMenu) if m.title() == "&File")
+        ends = [None if a.isSeparator() else a.text().replace("&", "")
+                for a in menu.actions()[-4:]]
+        assert ends == [None, close, None, "Exit"]
+        assert w.close()
+
+
 def test_file_close_on_the_last_window_returns_to_the_launcher(returning, qapp):
     from fysa.viewer.prelayout.window import open_whatif_window
     w = open_whatif_window(template="lvds")

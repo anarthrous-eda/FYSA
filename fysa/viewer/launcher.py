@@ -58,14 +58,14 @@ def _main_windows(app) -> list:
             if isinstance(w, (FysaWindow, PrelayoutWindow, LauncherWindow)) and w.isVisible()]
 
 
-#: Launchers shown by File > Close (kept so they aren't collected; each
-#: holds the window it opens).
+#: Launchers shown by File > Close Project / Close What-if (kept so they
+#: aren't collected; each holds the window it opens).
 _launchers: list[LauncherWindow] = []
 
 
 def close_to_launcher(window) -> bool:
-    """File > Close: close *window* (a board or What-if window, which may ask to save)
-    and, when it was the last FYSA window, show the launcher. The
+    """File > Close Project (board) or Close What-if: close *window* (which may
+    ask to save) and, when it was the last FYSA window, show the launcher. The
     window's X just closes it, so closing the last one quits, as in FYPA.
     False when the window stays open."""
     app = QApplication.instance()
