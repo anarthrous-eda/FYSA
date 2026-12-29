@@ -421,6 +421,31 @@ def test_examples_dialog_opens_the_chosen_one(qapp, monkeypatch, whatif):
     assert w.opened == [first]
 
 
+@pytest.mark.parametrize("laid_out_first", [False, True])
+def test_examples_dialog_rows_fit_beside_the_scroll_bar(qapp, laid_out_first):
+    from PySide6.QtCore import Qt
+
+    from fysa.viewer.example_open import ExamplesDialog
+    dlg = ExamplesDialog()
+    dlg.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    if laid_out_first:
+        # Laid out at the list's default size, wider than the dialog gives it.
+        dlg.list.visualItemRect(dlg.list.item(1))
+    dlg.show()
+    try:
+        # As it opens, then wider, narrower, and tall enough for no scroll bar.
+        for size in (None, (800, 560), (600, 560), (640, 1400), (640, 400)):
+            if size is not None:
+                dlg.resize(*size)
+            qapp.processEvents()
+            shown = dlg.list.viewport().width()
+            widths = {dlg.list.itemWidget(dlg.list.item(i)).width()
+                      for i in range(dlg.list.count())}
+            assert widths == {shown}, size
+    finally:
+        dlg.close()
+
+
 # --- command line: JSON and exit codes ---------------------------------------------------
 
 @pytest.fixture

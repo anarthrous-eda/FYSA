@@ -58,6 +58,22 @@ def _chip(tag: str) -> QLabel:
     return chip
 
 
+class _RowList(QListWidget):
+    """A list whose row widgets are always as wide as the list shows.
+
+    Qt keeps the rows at the widest they have been laid out, so when the list
+    gets narrower (the dialog's first showing, its scroll bar appearing, or
+    the user) their right-hand ends would be cut off."""
+
+    def updateEditorGeometries(self) -> None:  # noqa: N802 - Qt override
+        super().updateEditorGeometries()
+        width = self.viewport().width()
+        for i in range(self.count()):
+            row = self.itemWidget(self.item(i))
+            if row is not None:
+                row.resize(width, row.height())
+
+
 class ExamplesDialog(QDialog):
     """The examples, each with the tags that say what it is for. *whatif*
     lists the What-if designs first."""
@@ -66,7 +82,7 @@ class ExamplesDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Open Example")
         v = QVBoxLayout(self)
-        self.list = QListWidget()
+        self.list = _RowList()
         self.list.setObjectName("examples")
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         v.addWidget(self.list)
