@@ -251,6 +251,7 @@ def test_impedance_tab(window):
     tab.calc_gap.setText("0.1")
     tab.calculate()
     assert "Zdiff" in tab.calc_out.text() and "microstrip" in tab.calc_out.text()
+    assert tab.calc_out.text().count("<tr>") == 12          # a row for each property
     # The field view: drawn in the background, odd mode first, then even.
     assert tab.calc_mode.isEnabled()
     assert tab.wait_field()
@@ -273,11 +274,18 @@ def test_impedance_tab(window):
     tab.calc_gap.setText("")
     tab.calculate()
     assert not tab.calc_mode.isEnabled()
+    assert tab.calc_out.text().count("<tr>") == 6 and "Zdiff" not in tab.calc_out.text()
     assert tab.wait_field()
     assert "1 V" in tab.field_plot.axes().get_title()
     tab.calc_width.setText("-1")
     tab.calculate()
     assert "positive" in tab.calc_out.text()
+
+
+def test_calculator_result_shows_a_layer_name_as_text():
+    from fysa.viewer.impedance_tab import _result_table
+    text = _result_table([[("Reference", "<img src='x'>")]])
+    assert "<img" not in text and "&lt;img" in text
 
 
 def _slot_filled(plot) -> tuple[float, float]:

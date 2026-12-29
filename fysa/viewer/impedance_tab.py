@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from html import escape
 
 from PySide6.QtCore import QItemSelectionModel, QObject, Qt, QThread, Signal
 from PySide6.QtWidgets import (
@@ -29,12 +30,14 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -274,6 +277,18 @@ class ClassTargetsDialog(QDialog):
         self.project.targets = {**(self.project.targets or {}), "classes": classes}
 
 
+def _result_table(groups: list[list[tuple[str, str]]]) -> str:
+    """The calculator's result as HTML: a row for each property, with a gap
+    between groups."""
+    rows = []
+    for k, group in enumerate(groups):
+        for i, (name, value) in enumerate(group):
+            top = 6 if k and not i else 0
+            rows.append(f'<tr><td style="padding:{top}px 12px 0 0">{escape(name)}</td>'
+                        f'<td style="padding:{top}px 0 0 0"><b>{escape(value)}</b></td></tr>')
+    return f'<table cellspacing="0" cellpadding="0">{"".join(rows)}</table>'
+
+
 class ImpedanceTab(QWidget):
     """Owned by the main window; ``set_board`` on every load."""
 
@@ -407,7 +422,13 @@ class ImpedanceTab(QWidget):
         f.addRow("Pair drive", self.calc_mode)
         f.addRow("", btn)
         f.addRow("Result", self.calc_out)
-        g.setMaximumWidth(420)
+        # A short panel scrolls to the end of the result.
+        side = QScrollArea()
+        side.setFrameShape(QFrame.Shape.NoFrame)
+        side.setWidgetResizable(True)
+        side.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        side.setWidget(g)
+        side.setFixedWidth(320)
         self.field_plot = PlotCanvas()
         self.field_plot.setToolTip(
             "The field solver's own solution for this cross-section. Colour: field "
@@ -417,7 +438,7 @@ class ImpedanceTab(QWidget):
         cw = QWidget()
         cl = QHBoxLayout(cw)
         cl.setContentsMargins(0, 0, 0, 0)
-        cl.addWidget(g)
+        cl.addWidget(side)
         cl.addWidget(self.field_plot, 1)
         self.views.addTab(cw, "Calculator")
         self.field_runner = BackgroundRun(_FieldOwner(self))
@@ -837,15 +858,21 @@ class ImpedanceTab(QWidget):
             self.calc_out.setText("Width and gap must be positive.")
             return
         z = trace_impedance(self.board.stackup, lid, w)
-        text = (f"{z.kind}, reference {' / '.join(z.refs)}: Z0 {z.z0:.2f} Ω "
-                f"({z.accuracy_level} ±{z.accuracy_pct:g} %), "
-                f"eff. Dk {z.eps_eff:.3f}, {z.delay_ps_per_mm:.3f} ps/mm")
+        rows = [[("Type", z.kind),
+                 ("Reference", " / ".join(z.refs)),
+                 ("Z0", f"{z.z0:.2f} Ω"),
+                 ("Z0 accuracy", f"±{z.accuracy_pct:g} % ({z.accuracy_level})"),
+                 ("Eff. Dk", f"{z.eps_eff:.3f}"),
+                 ("Delay", f"{z.delay_ps_per_mm:.3f} ps/mm")]]
         if gap is not None:
             q = pair_impedance(self.board.stackup, lid, w, gap)
-            text += (f"\nPair: Zdiff {q.zdiff:.2f} Ω, Zodd {q.z_odd:.2f} Ω, "
-                     f"Zeven {q.z_even:.2f} Ω, kL {q.k_l:.4f}, kC {q.k_c:.4f}, "
-                     f"NEXT coefficient {q.next_coefficient:.4f}")
-        self.calc_out.setText(plain(text))
+            rows.append([("Zdiff", f"{q.zdiff:.2f} Ω"),
+                         ("Zodd", f"{q.z_odd:.2f} Ω"),
+                         ("Zeven", f"{q.z_even:.2f} Ω"),
+                         ("kL", f"{q.k_l:.4f}"),
+                         ("kC", f"{q.k_c:.4f}"),
+                         ("NEXT coeff.", f"{q.next_coefficient:.4f}")])
+        self.calc_out.setText(_result_table(rows))
         self.calc_mode.setEnabled(gap is not None)
         self._field_args = {"stackup": self.board.stackup, "layer_id": lid, "width": w,
                             "gap": gap}
