@@ -206,6 +206,11 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         self.visible_layers: set[int] = set()
         self.active_layer: int | None = None
         self.highlights: list[tuple[frozenset[str], str]] = []   # (nets, colour)
+        #: Shapes a result colours apart from their net's other copper:
+        #: ``(colour, triangles in mm per layer)``, over the highlights.
+        self.result_tris: list[tuple[str, dict[int, np.ndarray]]] = []
+        self._result_gpu: dict[int, list[tuple[str, _GpuLayer]]] = {}
+        self._result_dirty = False
         self.selected_nets: frozenset[str] = frozenset()
         self._selection_paths: dict[int, QPainterPath] = {}
         #: Layers drawn faint (plane layers: a full sheet would hide the rest).
@@ -345,6 +350,22 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
                 if not path.isEmpty():
                     self._selection_paths[lid] = path
         self.update()
+
+    def set_result_tris(self, tris: list[tuple[str, dict[int, np.ndarray]]]) -> None:
+        if tris is not self.result_tris and (tris or self.result_tris):
+            self.result_tris = tris
+            self._result_dirty = True
+            self.update()
+
+    def _upload_result(self, GL) -> None:
+        for layer in self._result_gpu.values():
+            for _colour, g in layer:
+                self._free(GL, g)
+        self._result_gpu = {}
+        for colour, by_layer in self.result_tris:
+            for lid, v in by_layer.items():
+                self._result_gpu.setdefault(lid, []).append((colour, self._make_buffer(GL, v)))
+        self._result_dirty = False
 
     def has_board(self) -> bool:
         return self._copper is not None
@@ -630,10 +651,16 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
                 GL.glUniform4f(self._uni["color"], *_rgba(colour, 0.95))
                 for f, n in zip(firsts.tolist(), counts.tolist(), strict=True):
                     GL.glDrawArrays(GL.GL_TRIANGLES, f, n)
+            for colour, part in self._result_gpu.get(lid, ()):
+                GL.glUniform4f(self._uni["color"], *_rgba(colour))
+                GL.glBindVertexArray(part.vao)
+                GL.glDrawArrays(GL.GL_TRIANGLES, 0, part.n)
 
     def _paint(self, GL) -> None:
         if self._pending_upload:
             self._upload(GL)
+        if self._result_dirty:
+            self._upload_result(GL)
         GL.glClearColor(0.0, 0.0, 0.0, 1.0)
         GL.glClear(GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT)
         GL.glDisable(GL.GL_DEPTH_TEST)

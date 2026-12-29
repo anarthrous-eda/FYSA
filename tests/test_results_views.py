@@ -9,11 +9,14 @@ import os
 import shutil
 
 import pytest
+import shapely
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from fysa.cli import main  # noqa: E402
+from fysa.impedance_sections import TraceStretch  # noqa: E402
 from fysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, ProjectFile  # noqa: E402
+from fysa.targets import Target  # noqa: E402
 from fysa.viewer import board_colours as bc  # noqa: E402
 
 from .conftest import KICAD_SANDBOX, SANDBOX  # noqa: E402
@@ -21,22 +24,41 @@ from .conftest import KICAD_SANDBOX, SANDBOX  # noqa: E402
 
 # --- colour buckets (no Qt) -----------------------------------------------------------
 
-class _Net:
-    def __init__(self, dev):
-        self.dev_pct = dev
+FIFTY = Target(50.0, False, 10.0, "typed in")
+
+
+def _stretch(net, z0, x=0.0, zdiff=None):
+    line = shapely.LineString([(x, 0.0), (x + 2.0, 0.0)])
+    return TraceStretch(net, 1, 0.2, line, line.length, line.buffer(0.1), z0, zdiff)
 
 
 def test_impedance_buckets_and_legend():
-    groups, legend, title = bc.impedance_groups({
-        "A": _Net(-20.0), "B": _Net(-7.0), "C": _Net(1.0), "D": _Net(8.0), "E": _Net(30.0),
-        "F": _Net(None)})
-    colour_of = {n: c for nets, c in groups for n in nets}
-    assert [colour_of[n] for n in "ABCDE"] == [c for _hi, c, _l in bc.IMPEDANCE_BUCKETS]
-    assert colour_of["F"] == bc.GREY
-    assert len(legend) == 6 and all("(1)" in label for _c, label in legend)
+    stretches = [_stretch(n, z) for n, z in
+                 (("A", 40.0), ("B", 46.5), ("C", 50.5), ("D", 54.0), ("E", 65.0), ("F", 50.0))]
+    groups, legend, title, tris = bc.impedance_groups(
+        stretches, dict.fromkeys("ABCDE", FIFTY))
+    assert groups == [({"F"}, bc.GREY), (set("ABCDE"), bc.NO_RESULT[0])]
+    assert {c for c, _t in tris} == {c for _hi, c, _l in bc.IMPEDANCE_BUCKETS}
+    assert len(legend) == 6 and all("(1 net, 2.0 mm)" in label for _c, label in legend)
     assert "target" in title
     # The worst buckets are drawn last, so they land on top.
-    assert groups[-1][1] == bc.IMPEDANCE_BUCKETS[-1][1]
+    assert tris[-1][0] == bc.IMPEDANCE_BUCKETS[-1][1]
+
+
+def test_a_net_has_the_colour_of_each_of_its_stretches():
+    _low, _lowish, green, _highish, high = (c for _hi, c, _l in bc.IMPEDANCE_BUCKETS)
+    # On average the net is on target; its neck is not.
+    _g, legend, _t, tris = bc.impedance_groups(
+        [_stretch("A", 50.0), _stretch("A", 50.0, 2.0), _stretch("A", 60.0, 4.0)],
+        {"A": FIFTY})
+    where = {c: (t[1][:, 0].min(), t[1][:, 0].max()) for c, t in tris}
+    assert where[green] == pytest.approx((-0.1, 4.1)) and where[high] == pytest.approx((3.9, 6.1))
+    assert [label.split("(")[-1] for _c, label in legend] == [
+        "0)", "0)", "1 net, 4.0 mm)", "0)", "1 net, 2.0 mm)", "0)"]
+    # A differential target compares Zdiff, or twice Z0 with no pair.
+    diff = Target(100.0, True, 10.0, "typed in")
+    assert _stretch("A", 57.5, zdiff=99.0).deviation_pct(diff) == pytest.approx(-1.0)
+    assert _stretch("A", 57.5).deviation_pct(diff) == pytest.approx(15.0)
 
 
 def test_crosstalk_buckets_follow_the_limit():
@@ -194,18 +216,21 @@ def test_board_colour_modes(window):
     assert window.imp_tab.wait(300)
     assert window.canvas.legend_title == "Impedance against target"
     low = bc.IMPEDANCE_BUCKETS[0][1]
-    painted = {n for nets, c in window.canvas.highlights if c == low for n in nets}
-    assert {"P1V_TRACE", "P1V_ARC"} <= painted           # all far below 50 ohm
+    painted = dict(window.canvas.result_tris)[low][1]     # all far below 50 ohm
+    for net in ("P1V_TRACE", "P1V_ARC"):
+        x0, y0, x1, y1 = window.copper.shapes[(1, net)].bounds
+        assert ((painted >= (x0, y0)) & (painted <= (x1, y1))).all(axis=1).any()
     assert window.canvas.dim_others
     # The rest is one grey: a red layer would read as a failure.
     assert window.canvas.base_colour == bc.NO_RESULT[0]
-    assert window.canvas.legend[-1] == bc.NO_RESULT
+    assert window.canvas.legend[-1] == bc.PAD_OR_NO_RESULT
     # Selection outlines leave the result colours intact.
     colours = window.canvas.highlights.copy()
     window.select("P1V_TRACE")
     assert window.canvas.highlights == colours
     assert window.canvas.selected_nets == {"P1V_TRACE"}
     window.set_colour_mode(bc.MODE_VERDICT)
+    assert window.canvas.result_tris == []
     fails = {n for nets, c in window.canvas.highlights
              if c == bc.STATUS_COLOUR["FAIL"] for n in nets}
     assert {"P1V_TRACE", "P1V_ARC"} <= fails

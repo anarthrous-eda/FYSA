@@ -107,7 +107,7 @@ def outline_segments(geom: BaseGeometry) -> np.ndarray:
     return np.concatenate(out) if out else np.zeros((0, 2))
 
 
-def _triangles(geom: BaseGeometry) -> np.ndarray:
+def triangles(geom: BaseGeometry) -> np.ndarray:
     """``(n, 3, 2)`` triangles covering *geom* exactly."""
     if geom.is_empty:
         return np.zeros((0, 3, 2))
@@ -148,7 +148,7 @@ def build_copper(board: Board,
     say(f"Triangulating copper ({len(shapes)} net shapes)…")
     keys = sorted(shapes, key=lambda k: (k[0], k[1]))
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as ex:
-        tris = list(ex.map(lambda k: _triangles(shapes[k]), keys))
+        tris = list(ex.map(lambda k: triangles(shapes[k]), keys))
         lines = list(ex.map(lambda k: outline_segments(shapes[k]), keys))
 
     layers: dict[int, LayerMesh] = {}

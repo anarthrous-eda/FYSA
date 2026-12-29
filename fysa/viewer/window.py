@@ -807,8 +807,8 @@ class FysaWindow(TitledWindow):
         self.colour_by_section = add_section(
             side, "colour_by", "Colour by", "colours",
             "What the copper's colours mean. Tags and selection: aggressors, victims and "
-            "what you picked. Impedance deviation: every net against its target (run "
-            "Impedance first). Crosstalk: each victim's worst coupled pair (run Coupling "
+            "what you picked. Impedance deviation: every stretch of trace against its net's "
+            "target (run Impedance first). Crosstalk: each victim's worst coupled pair (run Coupling "
             "first). Verdict: the worst status any analysis gave each net. The legend on "
             "the board names every colour. A dashed yellow outline marks selected copper.",
             self.colour_combo)
@@ -2023,11 +2023,11 @@ class FysaWindow(TitledWindow):
         and a legend row that says what to run."""
         mode = self.colour_mode()
         if mode == bc.MODE_IMPEDANCE:
-            nets = self.imp_tab.net_status()
-            if not nets:
+            colours = self.imp_tab.board_colours()
+            if colours is None:
                 return [], [(bc.GREY, "Run Impedance > Compute impedances first")], \
                     "Impedance against target"
-            return bc.impedance_groups(nets)
+            return colours[:3]
         if mode == bc.MODE_CROSSTALK:
             scores = self.coupling_tab.victim_scores()
             if not scores:
@@ -2076,13 +2076,17 @@ class FysaWindow(TitledWindow):
                 hl.append((nets, self._tag_colour(tag)))
 
         result = self._result_colours()
+        by_stretch = self.colour_mode() == bc.MODE_IMPEDANCE
+        colours = self.imp_tab.board_colours() if by_stretch else None
+        self.canvas.set_result_tris(colours[3] if colours is not None else [])
         self.canvas.legend_title, self.canvas.legend = ("", []) if result is None else (
             result[2], result[1])
         if result is not None:
             # A result colours the board; tags are not drawn over it.
             hl += result[0]
             if hl:
-                self.canvas.legend = [*result[1], bc.NO_RESULT]
+                self.canvas.legend = [*result[1],
+                                      bc.PAD_OR_NO_RESULT if by_stretch else bc.NO_RESULT]
         elif self.show_tags_box.isChecked() and self.tags is not None \
                 and self.xnets is not None:
             members = {x.name: x.nets for x in self.xnets.xnets}

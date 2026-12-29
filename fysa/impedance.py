@@ -11,10 +11,15 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from fysa.board import NET_SIGNAL, Board
 from fysa.targets import Target
 from fysa.solver2d.board_xsec import TraceImpedance, trace_impedance
+
+if TYPE_CHECKING:
+    from fysa.coupling import Stretch
+    from fysa.sim.channel import PairSection
 
 #: Widths closer than this are the same width (mm).
 WIDTH_ROUND = 4
@@ -109,35 +114,60 @@ class RowCheck:
     status: str
 
 
-def pair_zdiff(board: Board, nets: Iterable[str],
-               progress: Callable[[int, int], None] | None = None
-               ) -> dict[tuple[str, int], float]:
-    """Length-weighted differential impedance per (net, layer) of the
-    coupled stretches of every declared pair with a leg in *nets*, from the
-    field solver at each stretch's measured gap."""
+@dataclass(frozen=True)
+class PairCoupling:
+    """A declared pair's coupled stretches, each with its impedance."""
+    positive: str
+    negative: str
+    #: The scan's stretches (``a0``/``a1`` on the positive leg, ``v0``/``v1``
+    #: on the negative) with their cross-sections.
+    stretches: tuple[tuple[Stretch, PairSection], ...]
+
+
+def pair_coupling(board: Board, nets: Iterable[str],
+                  progress: Callable[[int, int], None] | None = None) -> list[PairCoupling]:
+    """The coupled stretches of every declared pair with a leg in *nets*,
+    from the field solver at each stretch's measured gap."""
     from fysa.importers.netclasses import design_classes
     from fysa.sim.channel import pair_sections, pair_stretches
     wanted = set(nets)
     pairs = [p for p in design_classes(board).diff_pairs
              if (p.positive in wanted or p.negative in wanted)
              and p.positive in board.nets and p.negative in board.nets]
-    out: dict[tuple[str, int], float] = {}
+    out = []
     for i, p in enumerate(pairs):
         try:
-            secs = pair_sections(board, pair_stretches(board, p.positive, p.negative))
+            found = tuple((s, sec) for s in pair_stretches(board, p.positive, p.negative)
+                          for sec in pair_sections(board, [s]))
         except Exception:  # noqa: BLE001 - one bad pair must not stop the table
-            secs = []
+            found = ()
+        out.append(PairCoupling(p.positive, p.negative, found))
+        if progress is not None:
+            progress(i + 1, len(pairs))
+    return out
+
+
+def zdiff_by_layer(pairs: Iterable[PairCoupling]) -> dict[tuple[str, int], float]:
+    """Length-weighted differential impedance per (net, layer) of the pairs'
+    coupled stretches."""
+    out: dict[tuple[str, int], float] = {}
+    for p in pairs:
         by_layer: dict[int, list[tuple[float, float]]] = defaultdict(list)
-        for sec in secs:
+        for _s, sec in p.stretches:
             by_layer[sec.layer_id].append((sec.length_mm, sec.zdiff))
         for lid, items in by_layer.items():
             total = sum(ln for ln, _ in items)
             if total > 0:
                 z = sum(ln * zd for ln, zd in items) / total
                 out[(p.positive, lid)] = out[(p.negative, lid)] = z
-        if progress is not None:
-            progress(i + 1, len(pairs))
     return out
+
+
+def pair_zdiff(board: Board, nets: Iterable[str],
+               progress: Callable[[int, int], None] | None = None
+               ) -> dict[tuple[str, int], float]:
+    """:func:`zdiff_by_layer` of every declared pair with a leg in *nets*."""
+    return zdiff_by_layer(pair_coupling(board, nets, progress))
 
 
 def evaluate(rows: list[ImpedanceRow], targets: Mapping[str, Target],

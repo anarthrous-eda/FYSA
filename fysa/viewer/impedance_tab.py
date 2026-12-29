@@ -54,9 +54,13 @@ from fysa.impedance import (
     evaluate,
     impedance_rows,
     net_checks,
-    pair_zdiff,
+    pair_coupling,
+    zdiff_by_layer,
 )
+from fysa.impedance_sections import TraceStretch, trace_stretches
 from fysa.solver2d.board_xsec import pair_impedance, trace_impedance
+from fysa.targets import Target
+from fysa.viewer.board_colours import Groups, Legend, Tris, impedance_groups
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
 from fysa.viewer.item_colours import recolour, set_flagged, status_item
@@ -85,16 +89,21 @@ class _Worker(QObject):
     def run(self) -> None:
         try:
             rows = impedance_rows(self.board, progress=self.progress.emit)
-            zdiff = {}
+            pairs = []
             try:
                 from fysa.targets import net_targets
                 targets = net_targets(self.board, self.project)
                 diff = {r.net for r in rows if r.net in targets and targets[r.net].diff}
                 if diff:
-                    zdiff = pair_zdiff(self.board, diff)
+                    pairs = pair_coupling(self.board, diff)
             except Exception:  # noqa: BLE001 - the table still lists Z0
                 log.exception("Pair impedances failed")
-            self.done.emit((rows, zdiff))
+            stretches = []
+            try:
+                stretches = trace_stretches(self.board, rows, pairs)
+            except Exception:  # noqa: BLE001 - only the board's colours need them
+                log.exception("Dividing the traces failed")
+            self.done.emit((rows, zdiff_by_layer(pairs), stretches))
         except Exception as e:  # noqa: BLE001 - shown to the user
             log.exception("Impedance solve failed")
             self.failed.emit(f"{type(e).__name__}: {e}")
@@ -287,6 +296,9 @@ class ImpedanceTab(QWidget):
         self.checks: list[RowCheck] = []
         self.nets: dict[str, NetCheck] = {}
         self.zdiff: dict[tuple[str, int], float] = {}
+        self.stretches: list[TraceStretch] = []
+        self.targets: dict[str, Target] = {}
+        self._colours: tuple[Groups, Legend, str, Tris] | None = None
         self.stale = False
         self.profile = None                       # fysa.sim.tdr.PathProfile
         self._profile_for: tuple[str, ...] = ()
@@ -427,6 +439,7 @@ class ImpedanceTab(QWidget):
         if project is not None:
             self.project = project
         self.rows, self.checks, self.nets, self.zdiff = [], [], {}, {}
+        self.stretches, self.targets, self._colours = [], {}, None
         self.profile, self._profile_for, self._wanted = None, (), None
         self.table.setRowCount(0)
         self.kpi.clear()
@@ -501,8 +514,8 @@ class ImpedanceTab(QWidget):
             self._start_path(pending)
 
     def _on_done(self, res) -> None:
-        rows, zdiff = res
-        self.rows, self.zdiff = rows, zdiff
+        rows, self.zdiff, self.stretches = res
+        self.rows = rows
         t = self.table
         t.setSortingEnabled(False)
         t.setRowCount(len(rows))
@@ -548,6 +561,7 @@ class ImpedanceTab(QWidget):
         except Exception:  # noqa: BLE001 - classes are optional
             log.exception("Targets failed")
             targets = {}
+        self.targets, self._colours = targets, None
         self.checks = evaluate(self.rows, targets, self.zdiff)
         self.nets = net_checks(self.rows, self.checks)
         t = self.table
@@ -642,8 +656,15 @@ class ImpedanceTab(QWidget):
             self.compute()
 
     def net_status(self) -> dict[str, NetCheck]:
-        """Per net: deviation and status (for colouring the board)."""
+        """Per net: deviation and status."""
         return dict(self.nets)
+
+    def board_colours(self) -> tuple[Groups, Legend, str, Tris] | None:
+        """The board's impedance colours, or None with nothing computed.
+        Kept until the results or the targets change."""
+        if self._colours is None and self.rows:
+            self._colours = impedance_groups(self.stretches, self.targets)
+        return self._colours
 
     # --- table -------------------------------------------------------------------
 

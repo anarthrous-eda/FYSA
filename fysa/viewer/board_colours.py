@@ -4,9 +4,11 @@ The board's default colouring is the layers with the tagged and selected
 signals highlighted. A colour mode replaces that with a result, one colour
 per bucket, and a legend on the canvas:
 
-* **Impedance deviation**: each net by its length-weighted deviation from
-  its target (blue low, green on target, amber and red high; grey with no
-  target). Needs the Impedance tab computed.
+* **Impedance deviation**: each stretch of trace by its own deviation from
+  the net's target (blue low, green on target, amber and red high; grey with
+  no target), so a net can have several colours. The stretches are those of
+  :mod:`fysa.impedance_sections`; pads are not judged and stay grey. Needs
+  the Impedance tab computed.
 * **Crosstalk**: each victim by its worst pair's estimate from the coupling
   scan (green to red against the report's limit).
 * **Scenario change**: each net by how far the scenario selected on the
@@ -16,14 +18,22 @@ per bucket, and a legend on the canvas:
 
 A mode returns highlight groups for :attr:`fysa.viewer.canvas.BoardCanvas.
 highlights` (drawn in order, so the worst bucket is last and lands on top)
-and the legend rows. Diverging and sequential ramps are colour-blind-safe
+and the legend rows; the impedance mode also returns the shapes of its
+stretches (:attr:`fysa.viewer.canvas.BoardCanvas.result_tris`). Diverging and sequential ramps are colour-blind-safe
 enough to read by lightness, and every bucket is named in the legend.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING
+
+import numpy as np
 
 from fysa.viewer.kpi import FAIL, PASS, UNCHECKED, WARN
+
+if TYPE_CHECKING:
+    from fysa.impedance_sections import TraceStretch
+    from fysa.targets import Target
 
 MODE_TAGS = "tags"
 MODE_IMPEDANCE = "impedance"
@@ -56,32 +66,55 @@ SCENARIO_BUCKETS = (
 NO_TARGET = (GREY, "no target")
 #: The copper a result says nothing about, darker than any bucket's grey.
 NO_RESULT = ("#6c7076", "no result")
+#: The same in the impedance mode, which leaves the pads out.
+PAD_OR_NO_RESULT = (NO_RESULT[0], "pads, or no result")
 
 Groups = list[tuple[frozenset[str], str]]
 Legend = list[tuple[str, str]]
+#: Triangles (mm) per layer in one colour, the first drawn first.
+Tris = list[tuple[str, dict[int, np.ndarray]]]
 
 
-def impedance_groups(nets: Mapping[str, object]) -> tuple[Groups, Legend, str]:
-    """From :meth:`fysa.viewer.impedance_tab.ImpedanceTab.net_status`."""
-    buckets: list[set[str]] = [set() for _ in IMPEDANCE_BUCKETS]
+def _count(nets: set[str], length_mm: float) -> str:
+    if not nets:
+        return "(0)"
+    long = "under 0.1" if length_mm < 0.1 else f"{length_mm:.{0 if length_mm >= 100 else 1}f}"
+    return f"({len(nets)} net{'s' * (len(nets) > 1)}, {long} mm)"
+
+
+def impedance_groups(stretches: Iterable[TraceStretch], targets: Mapping[str, Target]
+                     ) -> tuple[Groups, Legend, str, Tris]:
+    """Each stretch of trace in its own bucket. The groups are the nets'
+    copper under them, which shows at the pads. The legend counts the nets
+    with trace in a bucket, and its length: a net can be in several."""
+    from fysa.viewer.copper import triangles
+    n = len(IMPEDANCE_BUCKETS)
+    nets: list[set[str]] = [set() for _ in range(n)]
+    length = [0.0] * n
+    parts: list[dict[int, list[np.ndarray]]] = [{} for _ in range(n)]
     none: set[str] = set()
-    for name, n in nets.items():
-        dev = getattr(n, "dev_pct", None)
+    none_mm = 0.0
+    for s in stretches:
+        dev = s.deviation_pct(targets.get(s.net))
         if dev is None:
-            none.add(name)
+            none.add(s.net)
+            none_mm += s.length_mm
             continue
-        for i, (hi, _c, _l) in enumerate(IMPEDANCE_BUCKETS):
-            if dev <= hi:
-                buckets[i].add(name)
-                break
+        i = next(i for i, (hi, _c, _l) in enumerate(IMPEDANCE_BUCKETS) if dev <= hi)
+        nets[i].add(s.net)
+        length[i] += s.length_mm
+        parts[i].setdefault(s.layer_id, []).append(triangles(s.shape).reshape(-1, 2))
+    judged = set().union(*nets)
+    groups: Groups = [(frozenset(g), c) for g, c in ((none, NO_TARGET[0]), (judged, NO_RESULT[0]))
+                      if g]
     # On-target first, the far-off buckets last so they draw on top.
-    order = [2, 1, 3, 0, 4]
-    groups: Groups = [(frozenset(none), NO_TARGET[0])] if none else []
-    groups += [(frozenset(buckets[i]), IMPEDANCE_BUCKETS[i][1]) for i in order if buckets[i]]
-    legend: Legend = [(c, f"{label} ({len(b)})")
-                      for (_hi, c, label), b in zip(IMPEDANCE_BUCKETS, buckets, strict=True)]
-    legend.append((NO_TARGET[0], f"{NO_TARGET[1]} ({len(none)})"))
-    return groups, legend, "Impedance against target"
+    tris: Tris = [(IMPEDANCE_BUCKETS[i][1],
+                   {lid: np.concatenate(v).astype(np.float32) for lid, v in parts[i].items()})
+                  for i in (2, 1, 3, 0, 4) if parts[i]]
+    legend: Legend = [(c, f"{label} {_count(nets[i], length[i])}")
+                      for i, (_hi, c, label) in enumerate(IMPEDANCE_BUCKETS)]
+    legend.append((NO_TARGET[0], f"{NO_TARGET[1]} {_count(none, none_mm)}"))
+    return groups, legend, "Impedance against target", tris
 
 
 def crosstalk_groups(scores: Mapping[str, float], members: Mapping[str, tuple[str, ...]],
