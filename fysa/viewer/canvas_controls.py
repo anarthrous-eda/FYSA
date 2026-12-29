@@ -23,6 +23,8 @@ _GAP = 6
 _LEFT = 12
 #: The narrowest board view that shows the buttons' names.
 _CAPTIONS_FROM_PX = 680
+#: Why Scenario change is greyed out.
+NO_SCENARIOS_TIP = "No scenarios yet: create one on the Scenarios tab first"
 
 _TEXT = Qt.ToolButtonStyle.ToolButtonTextBesideIcon
 _ICON = Qt.ToolButtonStyle.ToolButtonIconOnly
@@ -99,6 +101,9 @@ class CanvasControls(QFrame):
                                  combo.itemText(i))
             act.setCheckable(True)
             act.setChecked(i == combo.currentIndex())
+            if not self.win.colour_mode_offered(combo.itemData(i)):
+                act.setEnabled(False)
+                act.setToolTip(plain(NO_SCENARIOS_TIP))
             act.triggered.connect(lambda _on=False, n=i: combo.setCurrentIndex(n))
 
     def _fill_more_menu(self) -> None:
@@ -120,6 +125,7 @@ class CanvasControls(QFrame):
         QToolButton#canvasAction:hover {{background:{bg_hover_strong};border-color:{accent};}}
         QToolButton#canvasAction:disabled {{color:{fg_dim};}}
         QToolButton#canvasAction::menu-indicator {{width:0;}}
+        QMenu::item:disabled {{color:{fg_dim};}}
         """.format(**current_theme())
         for widget in (self, self.mode, self.more):
             if widget.styleSheet() != sheet:
