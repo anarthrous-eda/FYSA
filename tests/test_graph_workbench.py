@@ -112,6 +112,26 @@ def test_finite_extrema_and_section_gaps():
     assert np.isnan(s.coordinates()[1][2])
 
 
+def test_sections_that_touch_are_joined_and_can_slope(graph):
+    # A pad, a slope down to a level stretch, a via's height, a level stretch.
+    x, ends = np.array([0.0, 1, 3, 7]), np.array([1.0, 3, 6, 9])
+    s = Trace("Zdiff", x, np.array([70.0, 112, 98, 98]), ends=ends,
+              y_ends=np.array([70.0, 100, 98, 98]))
+    px, py = s.coordinates()
+    assert px[:6].tolist() == [0, 1, 1, 1, 3, 3]            # upright at 1, not a gap
+    assert py[:6].tolist() == [70, 70, 70, 112, 100, 100]
+    assert np.flatnonzero(np.isnan(py)).tolist() == [8, 11]
+    assert s.sample(0.5) == 70 and s.sample(1) == 112 and s.sample(2) == pytest.approx(106)
+    assert s.sample(4) == 98 and np.isnan(s.sample(6.5))
+    assert s.extreme(True) == Point(1, 112) and s.extreme(False) == Point(0.5, 70)
+    assert s.extreme(True, (2, 5)) == Point(2, 106)
+    assert s.extreme(False, (2, 5)) == Point(4, 98)
+    assert s.extreme(True, (6.2, 6.8)) is None
+    graph.set_traces("Pair", [s], y_label="Zdiff", unit="Ω", x_unit="mm")
+    assert rows(graph)[0][-1] == "End Zdiff (Ω)" and rows(graph)[2][1:] == ["1.0", "3.0", "112.0",
+                                                                            "100.0"]
+
+
 def test_context_menu_and_inspector_jump_different_cursors(graph, qapp):
     g = graph
     waves(g)
