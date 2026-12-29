@@ -189,7 +189,8 @@ On Linux or macOS, or to work on the code, see
    medium priority is open for it.
 3. **Say which signals matter.** Click a signal on the board and tag it
    **Aggressor** (`A`) or **Victim** (`V`); `Ctrl`+click to tag several at
-   once. Or set rules by net class and name pattern on the *Simulation* tab.
+   once. Or pick net classes, single nets, differential pairs and name patterns
+   on the *Simulation* tab.
 4. **Press Run**, at the right of the tabs. It runs *Impedance*, *Coupling*,
    *Noise*, *SI* and *Channels* in turn, skipping any whose results are up to
    date; each tab can also be run by itself. Each starts with tiles that
@@ -426,7 +427,8 @@ and not judged. `python FYSA.py whatif masks` lists them with their sources.
 ## Setting up signals by rule
 
 On a board with many buses, tag by rule rather than by hand. Rules live in
-the project file and add to the tags you set yourself:
+the project file and add to the tags you set yourself; a signal's own tag
+comes before a rule:
 
 ```text
 Aggressors:  net class  SPI_BUSES          (read from the design)
@@ -434,7 +436,8 @@ Victims:     pattern    AIN_[0-7]*         (wildcards with ranges)
              pattern    re:^SENSE\d+$      (or a regular expression)
 ```
 
-Set them on *Simulation > Signals*, or from the command line:
+Set them on *Simulation > Signals*, where the same lists also pick single nets
+and differential pairs, or from the command line:
 
 ```sh
 python FYSA.py rules YourBoard.PrjPcb --aggressor-class SPI_BUSES --victim-pattern "AIN_[0-7]*"

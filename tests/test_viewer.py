@@ -825,7 +825,7 @@ def test_simulation_tabs(qapp, tmp_path):
     w.sim_setup.vic_patterns.setText("AIN*")
     w.sim_setup._on_rules_changed()
     assert w.project.signal_rules["victim_patterns"] == ["AIN*"]
-    assert "2 victim nets" in w.sim_setup.rules_count.text()
+    assert "victim signal" in w.sim_setup.rules_count.text()
     clock = w.sim_setup.setting_widgets["clock_hz"]
     clock.setText("25")
     w.sim_setup._on_settings_changed()

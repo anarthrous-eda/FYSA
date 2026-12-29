@@ -77,6 +77,9 @@ class ResolvedTags:
     by_xnet: dict[str, str]
     conflicts: tuple[str, ...]
     unknown_nets: tuple[str, ...]
+    #: Those of ``by_xnet`` picked by a net class or a name pattern, not a tag
+    #: (:func:`fysa.signals.resolve_signals`).
+    from_rules: frozenset[str] = frozenset()
 
     def of(self, xnet: str) -> str | None:
         return self.by_xnet.get(xnet)

@@ -49,6 +49,8 @@ class NetRow:
     length_mm: float
     layers: str
     suggestion: str
+    #: Tagged by a net class or a name pattern, not by itself.
+    by_rule: bool = False
 
 
 def routed_length(board: Board, x: ExtendedNet) -> tuple[float, list[int]]:
@@ -80,6 +82,7 @@ def net_rows(board: Board, xnets: XnetResult, tags: ResolvedTags,
             length_mm=length,
             layers=", ".join(names.get(lid, str(lid)) for lid in used),
             suggestion=sugg.get(x.name, ""),
+            by_rule=x.name in tags.from_rules,
         ))
     return rows
 

@@ -182,8 +182,16 @@ def design_classes(board) -> DesignClasses:
 def match_nets(nets: Iterable[str], patterns: Iterable[str]) -> list[str]:
     """Nets matching any of *patterns*: shell wildcards (``*``, ``?``,
     ``[0-3]``), or a regular expression when the pattern starts with
-    ``re:``. Case-sensitive."""
-    pats = [p.strip() for p in patterns if p and p.strip()]
+    ``re:``. Case-sensitive. A regular expression that does not compile matches
+    nothing."""
+    pats = []
+    for p in (p.strip() for p in patterns if p and p.strip()):
+        try:
+            re.compile(p[3:] if p.startswith("re:") else "")
+        except re.error as e:
+            log.warning("The name pattern %s is not a valid regular expression (%s).", p, e)
+            continue
+        pats.append(p)
     out = []
     for n in nets:
         for p in pats:

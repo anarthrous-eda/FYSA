@@ -83,7 +83,8 @@ from fysa.project_file import (
     save_copy,
     save_beside,
 )
-from fysa.tags import ResolvedTags, Suggestion, resolve_tags, suggest_aggressors, tag_xnet
+from fysa.signals import SignalRules, resolve_signals
+from fysa.tags import ResolvedTags, Suggestion, suggest_aggressors, tag_xnet
 from fysa.trace_props import net_segments, segment, segment_at
 from fysa.units import parse_si_value
 from fysa.viewer import board_colours as bc
@@ -1717,7 +1718,8 @@ class FysaWindow(TitledWindow):
 
     def _recompute_tags(self) -> None:
         assert self.board is not None and self.project is not None and self.xnets is not None
-        self.tags = resolve_tags(self.project.net_tags, self.xnets)
+        self.tags = resolve_signals(self.board, self.xnets, self.project.net_tags,
+                                    SignalRules.from_dict(self.project.signal_rules))
         self.suggestions = suggest_aggressors(self.board, self.xnets, self.tags.by_xnet)
         for x in self.tags.conflicts:
             log.warning("%s is tagged both aggressor and victim; the tag is not used.", x)
@@ -1835,6 +1837,29 @@ class FysaWindow(TitledWindow):
         self._recompute_tags()
         self._save_project()
         self._refresh_all()
+        self._note_still_ruled([self.selected], tag)
+
+    def retag(self, xnets: list[str], tag: str | None) -> None:
+        """Tag signals from the Simulation tab, whatever is selected here."""
+        self._mark_results_stale()
+        self.tag_many(xnets, tag)
+
+    def signal_rules_changed(self) -> None:
+        """The project's net classes or name patterns changed."""
+        if self.board is None or self.project is None or self.xnets is None:
+            return
+        self._mark_results_stale()
+        self._recompute_tags()
+        self._save_project()
+        self._refresh_all()
+
+    def _note_still_ruled(self, xnets: list[str], tag: str | None) -> None:
+        """Say why a signal whose tag was cleared is still marked."""
+        ruled = [x for x in xnets if tag is None and self.tags and x in self.tags.from_rules]
+        if ruled:
+            who = f"{ruled[0]} is" if len(ruled) == 1 else f"{len(ruled)} signals are"
+            self.notify(f"{who} still chosen by net class or name pattern: change that on "
+                        "Simulation > Signals.", 10000)
 
     def tag_many(self, xnets: list[str], tag: str | None) -> None:
         if self.project is None or self.xnets is None:
@@ -1844,6 +1869,7 @@ class FysaWindow(TitledWindow):
         self._recompute_tags()
         self._save_project()
         self._refresh_all()
+        self._note_still_ruled(xnets, tag)
 
     def set_selected_pin_role(self, role: str | None) -> None:
         if self.selected_pin is None or self.project is None:
@@ -1979,6 +2005,7 @@ class FysaWindow(TitledWindow):
     def _refresh_all(self) -> None:
         self._fill_signal_list()
         self._fill_nets_table()
+        self.sim_setup.refresh_signals()
         self._refresh_selection()
         self._refresh_canvas()
         self._sync_lists_to_selection()
@@ -2212,10 +2239,12 @@ class FysaWindow(TitledWindow):
             self._set_selection_enabled(False)
         else:
             tag = self.tags.of(x.name) if self.tags else None
+            by_rule = (", by net class or name pattern"
+                       if self.tags and x.name in self.tags.from_rules else "")
             length, used = model.routed_length(board, x)
             names = {c.layer_id: c.name for c in board.stackup.copper}
             parts = [f"<b>{html.escape(x.name)}</b>"
-                     + (f" &nbsp;<i>{TAG_LABEL[tag]}</i>" if tag else "")]
+                     + (f" &nbsp;<i>{TAG_LABEL[tag]}{by_rule}</i>" if tag else "")]
             if x.is_extended:
                 parts.append("Nets: " + html.escape(", ".join(x.nets)))
             for lk in x.links:
@@ -2343,7 +2372,9 @@ class FysaWindow(TitledWindow):
             name = _item(r.xnet)
             name.setData(Qt.ItemDataRole.UserRole + 1, r.xnet)
             t.setItem(i, 0, name)
-            tag = _item(TAG_LABEL[r.tag])
+            tag = _item(TAG_LABEL[r.tag] + (" (rule)" if r.by_rule else ""))
+            if r.by_rule:
+                tag.setToolTip("Chosen by a net class or a name pattern on Simulation > Signals")
             if r.tag:
                 tag.setForeground(QColor(self._tag_colour(r.tag)))
             t.setItem(i, 1, tag)
@@ -2376,9 +2407,9 @@ class FysaWindow(TitledWindow):
             if mode == 1:
                 show = show and "," in nets_item.text()
             elif mode == 2:
-                show = show and tag == TAG_LABEL[TAG_AGGRESSOR]
+                show = show and tag.startswith(TAG_LABEL[TAG_AGGRESSOR])
             elif mode == 3:
-                show = show and tag == TAG_LABEL[TAG_VICTIM]
+                show = show and tag.startswith(TAG_LABEL[TAG_VICTIM])
             elif mode == 4:
                 show = show and not tag
             elif mode == 5:

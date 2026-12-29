@@ -2,8 +2,8 @@
 
 Three pages:
 
-* **Signals** - the signal rules (:mod:`fysa.signals`): aggressor and
-  victim net classes, picked from the design's classes, and name patterns
+* **Signals** - aggressors and victims, by net class, single net or
+  differential pair (:mod:`fysa.viewer.signal_picker`), and name patterns
   (wildcards with ranges, or ``re:`` regular expressions), with a live
   count of the nets they match. Tags set on the board still apply too.
 * **Settings** - every :class:`fysa.sim.settings.SimSettings` value, in
@@ -33,8 +33,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
     QPushButton,
     QScrollArea,
     QTableWidget,
@@ -44,11 +42,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fysa.signals import SignalRules, rule_nets
+from fysa.coupling import choose_signals
+from fysa.project_file import TAG_AGGRESSOR, TAG_VICTIM
+from fysa.signals import SignalRules
 from fysa.sim.eye_mask import MaskChoice
 from fysa.sim.models import ModelSet
 from fysa.sim.settings import SimSettings, settings_fields
 from fysa.viewer.plain_text import plain
+from fysa.viewer.signal_picker import SignalPicker
 
 log = logging.getLogger(__name__)
 
@@ -83,70 +84,57 @@ class SimSetupTab(QWidget):
 
     # --- signals ------------------------------------------------------------------
 
-    def _class_list(self) -> QListWidget:
-        lst = QListWidget()
-        lst.itemChanged.connect(self._on_rules_changed)
-        return lst
-
     def _build_signals(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
         intro = QLabel(
-            "Choose aggressors and victims by rule: the design's net classes and net-name "
-            "patterns. Patterns are wildcards with ranges, e.g. <code>SIG_[0-3]?_*</code>, "
-            "or regular expressions written <code>re:...</code>; separate several with "
-            "commas. Nets tagged on the board are used as well.")
+            "Choose the aggressors and the victims by net class, single net or differential "
+            "pair; each list keeps what was chosen in the others. Name patterns are wildcards "
+            "with ranges, e.g. <code>SIG_[0-3]?_*</code>, or regular expressions written "
+            "<code>re:...</code>; separate several with commas. Single nets and pairs are the "
+            "tags the Board tab sets, and come before a net class or a pattern.")
         intro.setWordWrap(True)
         intro.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(intro)
         row = QHBoxLayout()
-        self.agg_classes = self._class_list()
-        self.vic_classes = self._class_list()
-        self.agg_patterns = QLineEdit()
-        self.vic_patterns = QLineEdit()
-        for title, lst, pat in (("Aggressors", self.agg_classes, self.agg_patterns),
-                                ("Victims", self.vic_classes, self.vic_patterns)):
-            g = QGroupBox(title)
-            gl = QVBoxLayout(g)
-            gl.addWidget(QLabel("Net classes"))
-            gl.addWidget(lst, 1)
-            gl.addWidget(QLabel("Name patterns"))
-            pat.setPlaceholderText("e.g. SCLK*, re:CS\\d+")
-            pat.editingFinished.connect(self._on_rules_changed)
-            gl.addWidget(pat)
-            row.addWidget(g, 1)
+        self.agg_picker = SignalPicker(self.main, TAG_AGGRESSOR, "Aggressors",
+                                       self._on_rules_changed)
+        self.vic_picker = SignalPicker(self.main, TAG_VICTIM, "Victims", self._on_rules_changed)
+        self.agg_patterns = self.agg_picker.patterns
+        self.vic_patterns = self.vic_picker.patterns
+        row.addWidget(self.agg_picker, 1)
+        row.addWidget(self.vic_picker, 1)
         lay.addLayout(row, 1)
         self.rules_count = QLabel("")
         lay.addWidget(self.rules_count)
         return w
 
     def _rules(self) -> SignalRules:
-        def checked(lst: QListWidget) -> tuple[str, ...]:
-            return tuple(lst.item(i).text() for i in range(lst.count())
-                         if lst.item(i).checkState() == Qt.CheckState.Checked)
-
-        def pats(e: QLineEdit) -> tuple[str, ...]:
-            return tuple(p.strip() for p in e.text().split(",") if p.strip())
-        return SignalRules(checked(self.agg_classes), pats(self.agg_patterns),
-                           checked(self.vic_classes), pats(self.vic_patterns))
+        return SignalRules(*self.agg_picker.rule(), *self.vic_picker.rule())
 
     def _on_rules_changed(self, *_a) -> None:
         if self._loading or self.main.project is None:
             return
-        rules = self._rules()
-        if rules.to_dict() == SignalRules.from_dict(self.main.project.signal_rules).to_dict():
-            self._count_rules(rules)
+        rules = self._rules().to_dict()
+        if rules == SignalRules.from_dict(self.main.project.signal_rules).to_dict():
             return
-        self.main.project.signal_rules = rules.to_dict()
-        self._count_rules(rules)
-        self._changed()
+        self.main.project.signal_rules = rules
+        self.main.signal_rules_changed()
 
-    def _count_rules(self, rules: SignalRules) -> None:
-        if self.main.board is None:
+    def refresh_signals(self) -> None:
+        """The tags or the rules changed, here or on the Board tab."""
+        w = self.main
+        if w.board is None or w.project is None or w.xnets is None:
             return
-        a, v = rule_nets(self.main.board, rules)
-        self.rules_count.setText(plain(f"The rules match {len(a)} aggressor nets and {len(v)} "
-                                 "victim nets."))
+        self.agg_picker.refresh()
+        self.vic_picker.refresh()
+        aggs, agg_from, vics, vic_from = choose_signals(w.board, w.project, w.xnets)
+
+        def count(names: list[str], what: str, where: str) -> str:
+            return f"{len(names)} {what}{'' if len(names) == 1 else 's'} ({where})"
+        self.rules_count.setText(plain(
+            f"The simulation uses {count(aggs, 'aggressor signal', agg_from)} and "
+            f"{count(vics, 'victim signal', vic_from)}."))
 
     # --- settings --------------------------------------------------------------------
 
@@ -598,23 +586,9 @@ class SimSetupTab(QWidget):
         self._loading = True
         try:
             rules = SignalRules.from_dict(project.signal_rules)
-            classes = sorted(design_classes(board).net_classes) if board is not None else []
-            for lst, chosen in ((self.agg_classes, rules.aggressor_classes),
-                                (self.vic_classes, rules.victim_classes)):
-                lst.clear()
-                names = list(dict.fromkeys([*classes, *chosen]))
-                for name in names:
-                    it = QListWidgetItem(name)
-                    it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                    it.setCheckState(Qt.CheckState.Checked if name in chosen
-                                     else Qt.CheckState.Unchecked)
-                    lst.addItem(it)
-                if not names:
-                    it = QListWidgetItem("(the design has no net classes)")
-                    it.setFlags(Qt.ItemFlag.NoItemFlags)
-                    lst.addItem(it)
-            self.agg_patterns.setText(", ".join(rules.aggressor_patterns))
-            self.vic_patterns.setText(", ".join(rules.victim_patterns))
+            has_classes = board is not None and bool(design_classes(board).net_classes)
+            self.agg_picker.set_board(rules, has_classes or bool(rules.aggressor_classes))
+            self.vic_picker.set_board(rules, has_classes or bool(rules.victim_classes))
             self._show_settings(SimSettings.from_dict(project.sim_settings))
             ms = ModelSet.from_dict(project.models)
             self.parts.setRowCount(0)
@@ -632,7 +606,6 @@ class SimSetupTab(QWidget):
             self._fill_pdn_files(0)
         finally:
             self._loading = False
-        self._count_rules(SignalRules.from_dict(project.signal_rules))
 
     def _changed(self) -> None:
         self.main._save_project()

@@ -146,7 +146,8 @@ everywhere or on the selected and tagged signals only.</li>
 <li><b>Selection</b>: what is selected, the tag buttons, and driver / receiver for a
 pin.</li>
 <li><b>Signals</b>: every signal; <kbd>Ctrl</kbd> or <kbd>Shift</kbd>+click selects several.
-&#9650; marks an aggressor, &#9670; a victim.</li>
+&#9650; marks an aggressor, &#9670; a victim, tagged by hand or chosen by a net class or
+name pattern.</li>
 </ul>
 <h3>Board colours</h3>
 <p>Pick them from the list at the top left of the board, or press <kbd>M</kbd> or
@@ -239,6 +240,7 @@ value you typed is right.</p>
 <p>Every signal as a table: its nets (a signal spans nets joined by series parts),
 tag, series parts and shunts, routed length and layers, and whether FYSA suggests it
 as an aggressor. Filter by name or tag, or with each column's filter; export to CSV.
+A tag marked <i>(rule)</i> comes from a net class or a name pattern.
 <kbd>Ctrl</kbd>/<kbd>Shift</kbd>+click selects several rows to tag together;
 double-click shows a signal on the board.</p>
 """),
@@ -332,9 +334,13 @@ ODB++ is a trademark of Siemens.</p>
     ("Simulation", """
 <p>The setup every simulation uses, on three pages:</p>
 <ul>
-<li><b>Signals</b>: aggressors and victims by net class (read from the design) and by
-name pattern, with wildcards and ranges (<kbd>SCLK*</kbd>, <kbd>AIN_[0-7]</kbd>) or
-<kbd>re:</kbd> regular expressions. Rules add to the tags you set by hand.</li>
+<li><b>Signals</b>: the aggressors and the victims. The list at the top of each side picks
+from the design's net classes, its single nets or its differential pairs; <i>Chosen</i>
+shows everything picked, whichever list it came from. Name patterns take wildcards and
+ranges (<kbd>SCLK*</kbd>, <kbd>AIN_[0-7]</kbd>) or <kbd>re:</kbd> regular expressions.
+A single net or a pair picked here is the same tag the Board tab's buttons set, and it
+comes before a net class or a pattern: to take one net out of an aggressor class, make
+it a victim.</li>
 <li><b>Settings</b>: clock, edge rate, activity, losses, supply path, timing and
 channel settings, each with its unit and help.</li>
 <li><b>Models</b>: per part, an IBIS file, PSRR, EMIRR, a regulator flag and an edge
