@@ -3,10 +3,12 @@
 """The controls floating over the board view: what the copper's colours show
 at the top left, the view's own buttons at the top middle.
 
-Every button drives a menu entry or the sidebar's Colour by list and follows
+Every button drives a menu entry or the window's choice of colours and follows
 it back, so there is one state whichever way it is changed.
 """
 from __future__ import annotations
+
+import textwrap
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QMenu, QToolButton
@@ -143,7 +145,8 @@ class CanvasControls(QFrame):
         self.mode.setText(combo.currentText())
         self.mode.setIcon(icon(MODE_ICONS[combo.currentData()], current_theme()["accent"]))
         self.mode.setAccessibleName(f"Colour by {combo.currentText()}")
-        self.mode.setToolTip(plain(f"Colour by: {combo.currentText()} (M / Shift+M)"))
+        self.mode.setToolTip(plain(f"Colour by: {combo.currentText()} (M / Shift+M)\n\n"
+                                   + textwrap.fill(w.colour_by_help, 70)))
         self.more.setIcon(icon("more", current_theme()["fg_muted"]))
         self._show("dimension", "cube" if in_3d else "square", "3D" if in_3d else "2D",
                    "Switch to 2D (2)" if in_3d else "Switch to 3D (3)")

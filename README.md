@@ -193,7 +193,7 @@ On Linux or macOS, or to work on the code, see
    date; each tab can also be run by itself. Each starts with tiles that
    count what passed and what was flagged, lists the worst first and says
    what it assumed.
-5. **Look at the board.** *Colour by* on the Board tab paints a result onto
+5. **Look at the board.** The list at the top left of the board paints a result onto
    the copper, with a legend; its last choice, *Copper*, is the plain board in
    its layer colours. The buttons over the board switch between 2D and
    3D, and between the layers and a realistic picture of the finished board

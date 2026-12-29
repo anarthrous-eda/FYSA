@@ -58,7 +58,7 @@ def test_the_side_panel_stays_together_as_the_window_grows(window):
     app = QApplication.instance()
     sections = [(window.layers_section, window.layers_panel),
                 (window.features_section, window.features_panel),
-                (window.colour_by_section, window.colour_combo)]
+                (window.selection_section, window.btn_aggr)]
     side = window._sidebar_widget
 
     def places():
@@ -132,8 +132,11 @@ def test_canvas_controls_follow_the_menus(window):
     assert button["projection"].isHidden()
 
 
-def test_colour_by_button_and_list_agree(window):
+def test_board_colours_are_picked_over_the_board(window):
     controls = window.canvas_controls
+    # That list is the only one: the side panel has none.
+    assert not window._sidebar_widget.isAncestorOf(window.colour_combo)
+    assert window.colour_combo.isHidden()
     controls._fill_mode_menu()
     actions = controls.mode.menu().actions()
     assert [a.text() for a in actions] == [
@@ -141,6 +144,8 @@ def test_colour_by_button_and_list_agree(window):
     actions[1].trigger()
     assert window.colour_combo.currentIndex() == 1
     assert controls.mode.text() == window.colour_combo.itemText(1)
+    tip = " ".join(controls.mode.toolTip().split())
+    assert all(label in tip for label in ("Impedance deviation", "Crosstalk", "Verdict", "Copper"))
     window.colour_combo.setCurrentIndex(0)
     assert controls.mode.text() == window.colour_combo.itemText(0)
 
