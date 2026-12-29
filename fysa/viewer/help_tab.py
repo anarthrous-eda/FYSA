@@ -187,9 +187,9 @@ The Impedance tab judges the pair on its average, and its path plot takes the le
 apart wherever they aren't parallel, so it reads higher there. In the pair's graph a slope is
 where the legs draw apart or together, and an upright line is a step: a pad, or a change of
 width.</li>
-<li>A <b>graph</b> of Z&#8320; from one end to the other appears when the width or the layer
-changes, or the trace runs into a pad: a surface pad is wider than its trace, so Z&#8320; dips
-there (<i>Model surface pads</i> on the Simulation tab turns this off). A pad is so short that
+<li>A <b>graph</b> of Z&#8320; from one end to the other, a level line where the trace is the
+same all the way. A surface pad is wider than its trace, so Z&#8320; dips there
+(<i>Model surface pads</i> on the Simulation tab turns this off). A pad is so short that
 a slow edge hardly sees the dip; the TDR shows how much a fast one does; its cursor marks the place on the board. <b>Impedance Tab</b> opens the same path
 there, with its TDR, and picks the net in the table. On the demo board, <b>STEPPED</b>
 changes width three times.</li>
