@@ -206,10 +206,12 @@ On Linux or macOS, or to work on the code, see
 the launcher; *File > Exit* (Ctrl+Q) quits FYSA.
 
 To try it without your own board, click **Try an example board…** on the
-launcher's Board card (or *File > Open Example*). The
+launcher's Board card, or **Try an example What-if…** on its What-if card (or
+*File > Open Example*). Each example has tags that say what it is for: demo,
+tutorial, user guide, validation (it has published measurements to compare with)
+or verification (it has known answers to check against). The
 [demo board](ExampleDesigns/Demo_Board) comes set up: press **Run** and every
-results tab has something to show. The others are smaller boards that FYSA is
-tested on. The **Help** tab (`F1`) has every shortcut and what each tab does.
+results tab has something to show. The **Help** tab (`F1`) has every shortcut and what each tab does.
 
 ## Documentation
 

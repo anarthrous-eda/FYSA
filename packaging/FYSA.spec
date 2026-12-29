@@ -65,6 +65,18 @@ _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
     (p, os.path.join('ExampleDesigns', 'Demo_Board', '3dmodels'))
     for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Demo_Board', '3dmodels',
                                     '*.step'))
+] + [
+    # The validation cases: boards, What-if designs, licences, notes and
+    # reference data. Not the scripts, which need a source checkout, nor the
+    # fysa_* files they write.
+    (p, os.path.relpath(os.path.dirname(p), _REPO_ROOT))
+    for ext in ('kicad_pcb', 'example.fysa', 'whatif', 'md', 'csv', 's2p', 'json', 'png')
+    for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Validation_*', '**',
+                                    '*.' + ext), recursive=True)
+    if not os.path.basename(p).startswith('fysa_')
+] + [
+    (p, os.path.relpath(os.path.dirname(p), _REPO_ROOT))
+    for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Validation_*', 'LICENSE'))
 ]
 
 # cascadio ships the Open CASCADE DLLs in a sibling directory.

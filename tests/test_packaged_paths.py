@@ -9,6 +9,7 @@
 An installer replaces that whole folder on every update, so the cache, the log
 and an opened example must live in the user's own FYSA folder.
 """
+import glob
 import os
 import subprocess
 import sys
@@ -120,12 +121,29 @@ def test_every_shipped_example_opens_from_its_copy(monkeypatch, tmp_path):
     """The projects name their design by a relative path, so a whole folder is
     copied, and two examples in one folder share one copy."""
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    shipped = [path for _label, path, _desc in examples.example_designs()]
+    shipped = [e.path for e in examples.example_designs()]
     assert shipped
     for path in shipped:
         copy = examples.working_copy(path, tmp_path)
-        assert copy == tmp_path / path.parent.name / path.name
-        assert examples._hashes(copy.parent) == examples._hashes(path.parent)
+        folder = examples._folder(path)
+        assert folder.parent.name == "ExampleDesigns"
+        assert copy == tmp_path / folder.name / path.relative_to(folder)
+        assert examples._hashes(tmp_path / folder.name) == examples._hashes(folder)
+
+
+def test_the_build_ships_every_example():
+    """FYSA.spec's own file list, without running PyInstaller."""
+    spec = (REPO_ROOT / "packaging" / "FYSA.spec").read_text(encoding="utf-8")
+    start = spec.index("_assets = [")
+    ns = {"os": os, "glob": glob, "_REPO_ROOT": str(REPO_ROOT)}
+    exec(spec[start:spec.index("# cascadio ships", start)], ns)
+    shipped = {Path(dest) / Path(src).name for src, dest in ns["_assets"]}
+    for e in examples.example_designs():
+        assert e.path.relative_to(REPO_ROOT) in shipped
+    for case in (REPO_ROOT / "ExampleDesigns").glob("Validation_*"):
+        for name in ("README.md", "LICENSE"):
+            if (case / name).is_file():
+                assert (case / name).relative_to(REPO_ROOT) in shipped
 
 
 
