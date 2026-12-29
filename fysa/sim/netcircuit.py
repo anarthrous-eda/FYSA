@@ -247,13 +247,14 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
                       settings: SimSettings | None = None, models: ModelSet | None = None,
                       depth: int = 2, losses: bool | None = None,
                       include_pins: bool = True, agg_stretches: Sequence = (),
-                      bundle: bool = False) -> NetCircuit:
+                      bundle: bool = False, port_nodes: Iterable[str] = ()) -> NetCircuit:
     """The circuit of *nets* (distributed) and what hangs off them.
     *roles* gives pins a role (``driver``/``receiver``); *drivers* maps
     driver pins to the source name they get (a driver pin not in *drivers*
     is a quiet driver: its output resistance only). With
     ``include_pins=False`` active pins get no model (for S-parameter
-    extraction of the bare interconnect)."""
+    extraction of the bare interconnect). *port_nodes* are ends of the copper
+    that a port is put on: they are not open."""
     s = settings or SimSettings()
     mset = models or ModelSet()
     roles = dict(roles or {})
@@ -300,7 +301,7 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
             _z0, ee, cpm = imp(layer, width)
             m = microstrip_of(st, layer, width, ee)
             return Section(m.height_m, m.dk, ee, cpm) if m is not None else None
-        more = extras_of(g, section)
+        more = extras_of(g, section, port_nodes)
     for node, farad in more.caps:
         c.add_c(node, GROUND, farad)
     for na, nb, henry in more.coils:

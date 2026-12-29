@@ -422,6 +422,9 @@ section (a pair's as Zdiff), dotted lines at vias, the target's window, and a
 cursor over the plot and a yellow ring marks that position on the board. The TDR sits a
 little above the sections further along the line: series loss does that, as on an
 instrument. Features shorter than about 3 mm blur.</p>
+<p>A net with no routed pin, such as a bare test trace, runs between the two ends of its
+copper that are furthest apart, from the left one to the right one (or top to bottom).
+The note under the plot says which end it started from and where that is.</p>
 <h3>Calculator</h3>
 <p>One trace or a pair on any layer of the stackup, with the <b>field</b> beside it: the
 field solver's own solution, on the mesh the impedance came from. Colour is the field

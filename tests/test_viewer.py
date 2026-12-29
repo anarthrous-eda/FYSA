@@ -238,6 +238,19 @@ def test_nets_table_filter(window):
     assert shown == ["P1V_TRACE"]
 
 
+def test_impedance_tab_says_which_end_a_path_without_pins_starts_from(window):
+    from .design_builder import DesignBuilder
+    from .test_coupling import four_layer_stackup
+
+    from fysa.sim.tdr import net_path_profile
+    d = DesignBuilder(stackup=four_layer_stackup())
+    d.track("SIG", (0, 0), (40, 0))
+    tab = window.imp_tab
+    tab._show_profile(net_path_profile(d.board(), None, ["SIG"]))
+    text = tab.path_note.text()
+    assert "starts from the left end" in text[:100] and text.count("no routed pin") == 1
+
+
 def test_impedance_tab(window):
     tab = window.imp_tab
     tab.compute()

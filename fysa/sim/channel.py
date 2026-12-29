@@ -457,27 +457,32 @@ def judge_mask(res: ChannelResult, s: SimSettings) -> None:
     res.flagged = v.status != prof.PASS
 
 
-def export_sparams(board, nets: Sequence[str], ports: Sequence[tuple[str, str]],
+def export_sparams(board, nets: Sequence[str], ports: Sequence[tuple[str, str] | str],
                    path: str | Path | None, *, freqs: np.ndarray | None = None,
                    stretches: Sequence = (), z_ref: float = 50.0,
                    settings: SimSettings | None = None) -> Network:
     """The bare interconnect of *nets* between pin *ports*, as S-parameters
-    (and a Touchstone file at *path* unless ``None``)."""
+    (and a Touchstone file at *path* unless ``None``). A port can also be a
+    node of the nets' graph: an end of the copper that has no pin."""
     s = settings or SimSettings()
     f = np.asarray(freqs if freqs is not None else np.linspace(10e6, 20e9, 1000), float)
     nc = build_net_circuit(board, nets, stretches=stretches, settings=s, depth=0,
-                           include_pins=False)
+                           include_pins=False,
+                           port_nodes=[k for k in ports if isinstance(k, str)])
+    names = [k if isinstance(k, str) else f"{k[0]}.{k[1]}" for k in ports]
     nodes = []
-    for k in ports:
-        node = nc.pin_nodes.get(k)
+    for k, label in zip(ports, names, strict=True):
+        if isinstance(k, str):
+            node = k if k in nc.graph.node_xy else None
+        else:
+            node = nc.pin_nodes.get(k)
         if node is None:
-            raise KeyError(f"{k[0]}.{k[1]} is not on {', '.join(nets)}")
+            raise KeyError(f"{label} is not on {', '.join(nets)}")
         nodes.append(node)
     # A little series resistance per port keeps the Z matrix finite where a
     # port is shorted to another (two pins on one node).
     z = nc.circuit.port_impedance(f, [(n, GROUND) for n in nodes])
     sm = z_to_s(z, z_ref)
-    names = [f"{d}.{p}" for d, p in ports]
     net = Network(freqs_hz=f, s=sm, z0=np.full(len(ports), z_ref), comments=[
         f"FYSA bare interconnect of {', '.join(nets)}", "ports: " + ", ".join(names)],
         ports=names)

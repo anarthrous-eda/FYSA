@@ -1441,6 +1441,12 @@ judged.
   pair it reads 96.3 Ω against a 94.4 Ω coupled section.
 - **Distance.** Time maps to distance through the path's own delays, half an
   edge late; a width step at 50 mm appears at 50 mm.
+- **Nets with no routed pin.** The path runs between the two open ends of the
+  copper that are furthest apart by delay, from the left one (the top one
+  where they lie more above each other), and the first note says which. A
+  closed loop runs between its two points furthest apart. The width step
+  above gives the same trace impedances and TDR without its two parts
+  (`test_path_of_a_net_without_pins_starts_at_the_left_end`).
 
 ### What it leaves out
 
