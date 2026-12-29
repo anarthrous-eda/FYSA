@@ -99,6 +99,7 @@ from fysa.viewer.prelayout.workspace import (
 from fysa.viewer.prelayout.schematic import (
     BLOCK_MIME,
     PALETTE,
+    BOTH_LEGS,
     PAIR_INSERTS,
     SINGLE_INSERTS,
     SchematicScene,
@@ -208,10 +209,14 @@ class _Palette(QListWidget):
         self.setIconSize(symbol_pixmap("driver", 34).size())
         self.setSpacing(2)
         for t, label in PALETTE.items():
-            pixmap = symbol_pixmap(t.removeprefix("diff_"), 34, diff=t.startswith("diff_"))
-            it = QListWidgetItem(QIcon(pixmap), label)
+            it = QListWidgetItem(QIcon(symbol_pixmap(t, 34)), label)
             it.setData(Qt.ItemDataRole.UserRole, t)
-            it.setToolTip(plain(f"Drag onto the schematic, or double-click to add a {label.lower()}"))
+            tip = f"Drag onto the schematic, or double-click to add a {label.lower()}"
+            if any(p.key == "diff" for p in param_specs(t)):
+                tip += "\nFor a pair, tick Differential in its Properties"
+            if t in BOTH_LEGS:
+                tip += "\nHold Shift as you drop it on a pair to insert it in both wires"
+            it.setToolTip(plain(tip))
             self.addItem(it)
 
     def mimeData(self, items):  # noqa: N802 - Qt override
@@ -382,12 +387,13 @@ you close or replace this topology. Reports and CSV use the current run only.</p
 single-ended wire to insert it in series. Ctrl+Z reverses the insertion and placement.</li>
 <li>Wire pins by dragging from one pin to another. A pin takes any number of
 wires: three or more pins on a node is a multi-drop junction.</li>
-<li>Choose a <b>differential</b> block or enable <i>Differential</i> in Properties.
+<li>For a differential pair, add the ordinary driver, receiver, transmission line or via
+and tick <i>Differential</i> at the top of its Properties, or right-click it.
 Drag from the upper P (+) or lower N (−) pin to route one leg. Shift-drag from
 P to P or N to N to connect both. Use two transmission lines to set different
 lengths or impedances, or one differential line to model the pair together.
-Drop a differential line, differential via or coupled lines on a straight-through pair to
-insert both channels when both wires highlight. Click a pin for its voltage
+Hold Shift as you drop a transmission line or via on a straight-through pair to insert it
+in both wires. Coupled lines always take both. Both wires highlight first. Click a pin for its voltage
 or select the block for the differential voltage.</li>
 <li>Drag a box on bare canvas to select. Drag it <b>upward</b> (start below where
 you finish) and only blocks and wires wholly inside are taken; drag it <b>downward</b>
@@ -1137,8 +1143,7 @@ class PrelayoutWindow(TitledWindow):
         holder: dict[str, str] = {}
 
         def fn(t: Topology) -> None:
-            params = {"diff": True} if block_type.startswith("diff_") else {}
-            holder["id"] = t.add_block(block_type.removeprefix("diff_"), (x, y), params).id
+            holder["id"] = t.add_block(block_type, (x, y)).id
         if self.commit(f"Add {PALETTE[block_type].lower()}", fn):
             self.scene.select_block(holder.get("id"))
 

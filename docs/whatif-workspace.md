@@ -111,8 +111,9 @@ in the file. **Home** fits the drawing. Zoom or pan to keep a manual view.
 
 ### Route a differential link
 
-Choose **Differential driver**, **Differential line** and **Differential
-receiver** in **Blocks**, or enable **Differential** in a block's properties.
+Add an ordinary **Driver**, **Transmission line** and **Receiver** from
+**Blocks**, then tick **Differential** at the top of each one's **Properties**,
+or right-click the block and choose **Differential**. A **Via** has the same option.
 The upper pin is P (+) and the lower pin is N (−). The polarity marks
 remain visible with pin names off.
 
@@ -126,13 +127,13 @@ the other connected.
 | Routing choice | How to draw it |
 | --- | --- |
 | Independent lines | Connect each leg to its own **Transmission line**. Set its length, Z0 and loss separately. |
-| One differential section | Use **Differential line**. Connect P and N at both ends. A simple model uses differential and common-mode impedance. |
+| One differential section | Use a **Transmission line** with **Differential pair** ticked. Connect P and N at both ends. A simple model uses differential and common-mode impedance. |
 | Coupled conductors | Use **Coupled lines**. Connect each leg to a numbered channel and use its matching output, such as a1 to b1. A block supports two to eight channels. |
 
-To insert a differential line, differential via or two-channel coupled section into an
-existing pair, drag the block onto either straight-through connection
-between the same two differential ports. Both wires highlight before
-the drop. The coupled section uses channel 1 for P and channel 2 for N.
+To insert a line or via into both wires of an existing pair, hold **Shift**
+as you drag the block onto either straight-through connection between the same
+two differential ports. Without **Shift** it goes into that one leg. A two-channel
+coupled section always takes both. Both wires highlight before the drop. The coupled section uses channel 1 for P and channel 2 for N.
 
 Try **LVDS with breakouts** from the template menu or run
 `python FYSA.py gui --whatif split`. Change **TX_N** from 8 mm to 16 mm
@@ -264,7 +265,7 @@ connections to fix.
 
 ### Change layer through a via
 
-Drop a **Via** where the signal changes layer. Use **Differential via** for
+Drop a **Via** where the signal changes layer. Tick **Differential pair** for
 two barrels with identical geometry, or place a separate via on each
 leg to adjust them independently. **Length** is the barrel
 between the two layers. **Hole**, **Antipad** and **Dk** set its impedance,

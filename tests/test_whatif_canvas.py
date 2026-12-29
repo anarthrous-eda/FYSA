@@ -211,13 +211,18 @@ def test_refit_on_resize_until_manual_navigation(canvas, app):
     assert view.transform().m11() == manual
 
 
-@pytest.mark.parametrize(("template", "kind", "insert"), [
-    (cmos, "resistor", True), (cmos, "tline", True), (cmos, "via", True),
-    (lvds, "via", True), (lvds, "diff_via", True),
-    (lvds, "capacitor", True), (cmos, "receiver", False),
-    (lvds, "diff_tline", True), (lvds, "coupled", True), (cmos, "diff_tline", False),
+SHIFT, PLAIN = Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.NoModifier
+
+
+@pytest.mark.parametrize(("template", "kind", "held", "insert"), [
+    (cmos, "resistor", PLAIN, "resistor"), (cmos, "tline", PLAIN, "tline"),
+    (cmos, "via", PLAIN, "via"), (lvds, "via", PLAIN, "via"), (lvds, "tline", PLAIN, "tline"),
+    (lvds, "via", SHIFT, "diff_via"), (lvds, "tline", SHIFT, "diff_tline"),
+    (lvds, "capacitor", PLAIN, "capacitor"), (lvds, "capacitor", SHIFT, "capacitor"),
+    (cmos, "receiver", PLAIN, None), (lvds, "coupled", PLAIN, "coupled"),
+    (lvds, "coupled", SHIFT, "coupled"), (cmos, "tline", SHIFT, None),
 ])
-def test_palette_drop_previews_only_safe_insertions(canvas, app, template, kind, insert):
+def test_palette_drop_previews_only_safe_insertions(canvas, app, template, kind, held, insert):
     scene, view = canvas
     scene.sync(template())
     view.fit()
@@ -231,12 +236,12 @@ def test_palette_drop_previews_only_safe_insertions(canvas, app, template, kind,
     for event in (QDragEnterEvent, QDragMoveEvent, QDropEvent):
         app.sendEvent(view.viewport(),
                       event(pos, Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton,
-                            Qt.KeyboardModifier.NoModifier))
+                            held))
         if event is QDragMoveEvent:
-            assert (scene._insert is not None) == insert
+            assert (scene._insert is not None) == bool(insert)
     assert scene._insert is None
     if insert:
-        assert split[0][:3] == (kind, wire.a, wire.b)
+        assert split[0][:3] == (insert, wire.a, wire.b)
         assert not added
     else:
         assert added[0][0] == kind and not split
