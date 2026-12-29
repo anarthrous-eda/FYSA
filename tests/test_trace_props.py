@@ -753,8 +753,9 @@ def test_the_panel_shows_how_far_a_pair_has_got(window, monkeypatch):
     finally:
         panel.busy_bar.valueChanged.disconnect(watch)
         panel._late.setInterval(trace_panel.PROGRESS_AFTER_MS)
+    assert seen.pop()[0] == 0                    # ready for the next
     values = [v for v, _f, _t in seen]
-    assert values == sorted(values) and values[-1] == panel.busy_bar.maximum()
+    assert values == sorted(values) and values[-1] == 1000
     assert any(f == "Solving 3 / 7" and "Step 2 of 3" in t for _v, f, t in seen)
     # Gone with the answer, and not back for figures already worked out.
     assert panel.pair is not None and panel.busy.isHidden() and not panel.sub.isHidden()
