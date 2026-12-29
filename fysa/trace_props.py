@@ -4,7 +4,10 @@ What the board view's Trace panel (:mod:`fysa.viewer.trace_panel`) shows for
 the net clicked, without Qt:
 
 * **Per unit length**: each cross-section (layer and width) with its Z0, C,
-  L and delay from the 2D field solver, and the length routed at it.
+  L and delay from the 2D field solver, and the length routed at it. One of
+  them stands for the trace: the one most of it is routed at
+  (:attr:`TraceProps.main`). The stretches inside surface pads are sections
+  too, kept with the pads.
 * **Totals** of the routed copper. Capacitance is a shunt quantity, so it is
   summed over all of the net's copper. Inductance, delay, resistance and loss
   are series quantities, so on a net that branches they are summed along the
@@ -154,12 +157,19 @@ def segments_between(board: Board, a: SegRef, b: SegRef) -> list[SegRef]:
 
 @dataclass(frozen=True)
 class Section:
-    """The routing at one layer and width."""
+    """The routing at one layer and width, or inside one pad."""
     layer_id: int
     layer: str
     width_mm: float
     length_mm: float
     z: TraceImpedance
+    #: The pad it is in ("R1.2"), ``width_mm`` then being the pad's across
+    #: the trace.
+    pad: str = ""
+
+    @property
+    def key(self) -> tuple[str, int, float]:
+        return self.pad, self.layer_id, self.width_mm
 
 
 @dataclass(frozen=True)
@@ -188,6 +198,8 @@ class PadTotals:
     c_pf: float
     #: Lowest and highest impedance in a pad on the path (None: none on it).
     z: tuple[float, float] | None
+    #: The trace inside each pad, those on the path first, in its order.
+    sections: tuple[Section, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -242,6 +254,11 @@ class TraceProps:
     #: Where the segments lie on the path (mm from its start).
     on_path: list[tuple[float, float]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+
+    @property
+    def main(self) -> Section:
+        """The layer and width most of the trace is routed at."""
+        return max(self.sections, key=lambda s: s.length_mm)
 
     @property
     def z_range(self) -> tuple[float, float]:
@@ -325,12 +342,26 @@ def net_path(board: Board, project, net: str, models: ModelSet | None = None
                          delay_ps=sum(s.delay_s for s in on) * 1e12)
     pads = None
     if g.pads:
+        def solved(layer: int, w: float) -> TraceImpedance:
+            return trace_impedance(board.stackup, layer, round(w, WIDTH_ROUND))
+
         def c_per_mm(layer: int, w: float) -> float:
-            return trace_impedance(board.stackup, layer, round(w, WIDTH_ROUND)).c_pf_per_mm
+            return solved(layer, w).c_pf_per_mm
         extra = sum((c_per_mm(p.layer_id, p.width_mm) - c_per_mm(p.layer_id, p.trace_width_mm))
                     * p.length_mm for p in g.lines if p.pad)
         extra += sum(c_per_mm(p.layer_id, p.width_mm) * p.length_mm for p in g.pad_stubs)
-        pads = PadTotals(len(g.pads), extra, path.pad_range if path is not None else None)
+        inside: dict[tuple[str, int, float], float] = {}
+        if path is not None:
+            inside = {(p.pad, p.layer_id, round(p.width_mm, WIDTH_ROUND)): 0.0
+                      for p in path.sections if p.kind == PAD and p.layer_id is not None}
+        for q in g.lines:
+            if q.pad:
+                key = (q.pad, q.layer_id, round(q.width_mm, WIDTH_ROUND))
+                inside[key] = inside.get(key, 0.0) + q.length_mm
+        pads = PadTotals(
+            len(g.pads), extra, path.pad_range if path is not None else None,
+            tuple(Section(lid, board.stackup.layer(lid).name, w, ln, solved(lid, w), name)
+                  for (name, lid, w), ln in inside.items()))
     return path, vias, pads, list(g.notes)
 
 

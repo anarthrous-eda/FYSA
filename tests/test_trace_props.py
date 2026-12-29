@@ -169,6 +169,69 @@ def test_stopped_and_unrouted(demo):
     assert trace_props(board, project, "no such net") is None
 
 
+def test_the_main_section_is_the_longest_and_the_pads_are_sections_too(demo):
+    board, project = demo
+    p = trace_props(board, project, "STEPPED")
+    assert p.main.width_mm == 0.19 and p.main.length_mm == pytest.approx(24.0)
+    pads = p.base.pads.sections
+    assert [(s.pad, s.width_mm) for s in pads] == [("J4.1", 0.6), ("J5.1", 0.6)]
+    assert [s.length_mm for s in pads] == pytest.approx([0.7, 0.7])
+    assert pads[0].z.z0 == pytest.approx(p.base.pads.z[0])
+    # A pad the trace runs right through is one section.
+    ain = trace_props(board, project, "AIN").base.pads.sections
+    assert [s.pad for s in ain] == ["R1.2", "C1.2", "U2.1"]
+    assert ain[1].length_mm == pytest.approx(0.9)
+
+
+def _taper(teardrop: bool = False):
+    """A 0.2 mm trace that widens to 0.6 mm in ten tracks, and a teardrop
+    drawn as copper where it starts."""
+    from .design_builder import DesignBuilder
+    from .test_coupling import four_layer_stackup
+    d = DesignBuilder(stackup=four_layer_stackup())
+    d.part("U1", "IC", {"1": "SIG"}, at=(0, 0))
+    d.part("U2", "IC", {"1": "SIG"}, at=(32, 0))
+    d.track("SIG", (0, 0), (20, 0), width=0.2)
+    for i in range(10):
+        d.track("SIG", (20 + 0.2 * i, 0), (20.2 + 0.2 * i, 0), width=0.22 + 0.04 * i)
+    d.track("SIG", (22, 0), (32, 0), width=0.6)
+    if teardrop:
+        d.pour("SIG", 0, -0.3, 1.5, 0.3, 1)
+    board = d.board()
+    board.attach_copper(build_copper(board).shapes)
+    return board
+
+
+def test_a_taper_is_added_up_track_by_track_and_a_teardrop_is_not():
+    from fysa.project_file import ProjectFile
+    board = _taper()
+    p = trace_props(board, ProjectFile(), "SIG")
+    assert len(p.sections) == 12 and p.main.width_mm == 0.2
+    c = [trace_impedance(board.stackup, 1, round(w, 4)).c_pf_per_mm
+         for w in (0.2, *(0.22 + 0.04 * i for i in range(10)), 0.6)]
+    assert p.c_pf == pytest.approx(20 * c[0] + 0.2 * sum(c[1:-1]) + 10 * c[-1])
+    assert c[0] < p.c_pf / p.length_mm < c[-1]
+    q = trace_props(_taper(teardrop=True), ProjectFile(), "SIG")
+    assert (q.c_pf, q.l_nh, q.length_mm) == pytest.approx((p.c_pf, p.l_nh, p.length_mm))
+
+
+def test_the_total_with_pads_and_vias(demo):
+    from fysa.viewer.trace_panel import as_text, property_groups
+    board, project = demo
+    p = trace_props(board, project, "SPI_CS")
+    groups = {g.title: g for g in property_groups(p)}
+    c = p.c_pf + p.base.pads.c_pf + p.base.vias.c_pf
+    assert groups["Total with its pads and vias"].rows == [
+        ("Capacitance", f"{c:.3f} pF", ""),
+        ("Delay", f"{p.base.path.delay_s * 1e12:.1f} ps", "")]
+    assert "2 layers" in groups["Total of the trace"].note
+    # The copied text has every section.
+    assert "\nPad U1.4\tF.Cu\t0.6\t0.700" in as_text(p) and "\nTrace\tB.Cu\t0.2\t12.000" in as_text(p)
+    part = trace_props(board, project, "SPI_CS", net_segments(board, "SPI_CS")[:1], p.base)
+    titles = [g.title for g in property_groups(part)]
+    assert "Total of 1 segment" in titles and not any("pads" in t.lower() for t in titles)
+
+
 # --- the panel --------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
@@ -227,8 +290,9 @@ def test_click_opens_the_panel_and_keeps_the_board_still(window):
     text = w.trace_panel.body.text()
     assert "3.549 pF" in text and "8.907 nH" in text
     # One width, and a pad at each end.
-    assert not w.trace_panel.plot.isHidden() and "Largest step" not in text
-    assert "In&nbsp;its&nbsp;pads" in text and "Pads, not in the totals" in text
+    assert not w.trace_panel.plot.isHidden() and "Largest" not in w.trace_panel.imp_body.text()
+    assert "In&nbsp;its&nbsp;pads" in w.trace_panel.imp_body.text()
+    assert "Pads, not in the total above" in text
     w.trace_panel._on_copy()
     from PySide6.QtWidgets import QApplication
     assert "Capacitance\t3.549 pF" in QApplication.clipboard().text()
@@ -395,6 +459,32 @@ def test_stepped_trace_shows_its_widths(window):
     for s in q.sections[1:-1]:
         at = float(q.tdr_z[np.searchsorted(q.tdr_d, (s.start_mm + s.end_mm) / 2)])
         assert at == pytest.approx(s.z, rel=0.05)
+
+
+def test_the_per_unit_length_figures_say_what_they_are_of(window):
+    w, panel = window, window.trace_panel
+    box = panel.section_box
+    _click(w, net_segments(w.board, "STEPPED")[0])
+    assert panel.wait() and not box.isHidden() and box.currentIndex() == 0
+    assert [box.itemText(i) for i in range(box.count())] == [
+        "0.19 mm on F.Cu, 50 % of the trace", "0.08 mm on F.Cu, 25 % of the trace",
+        "0.125 mm on F.Cu, 25 % of the trace", "Pad J4.1: 0.6 mm on F.Cu",
+        "Pad J5.1: 0.6 mm on F.Cu"]
+    assert "51.4 Ω" in panel.section_body.text()
+    total = panel.body.text()
+    box.setCurrentIndex(1)
+    box.activated.emit(1)
+    assert "73.4 Ω" in panel.section_body.text() and panel.body.text() == total
+    panel.refresh()                               # the choice is kept on the same net
+    assert panel.wait() and box.currentIndex() == 1
+    box.setCurrentIndex(3)
+    box.activated.emit(3)
+    assert "inside the pad" in panel.section_body.text()
+    # One segment: one section, so nothing to pick. The title says which.
+    _click(w, net_segments(w.board, "STEPPED")[0], shift=True)
+    assert panel.wait() and box.isHidden() and "0.19 mm on F.Cu" in panel.section_title.text()
+    _click(w, net_segments(w.board, "SPI_MOSI")[0])
+    assert panel.wait() and box.currentIndex() == 0
 
 
 def test_folded_by_hand_it_stays_folded(window):

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import math
+from typing import NamedTuple
 
 import numpy as np
 from PySide6.QtCore import QSize, Qt, Signal
@@ -28,7 +29,14 @@ from PySide6.QtWidgets import (
 
 from fysa.board import NET_SIGNAL
 from fysa.impedance import FAIL, PASS
-from fysa.trace_props import REF_OK, SegRef, TraceProps, net_segments, trace_props
+from fysa.trace_props import (
+    REF_OK,
+    Section,
+    SegRef,
+    TraceProps,
+    net_segments,
+    trace_props,
+)
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.fypa_copies.widgets import HelpBadge, _ClickAbsorbingPanel
 from fysa.viewer.kpi import STATUS_GLYPH, WARN, status_colour
@@ -47,16 +55,27 @@ HELP = (
     "<p>Impedance, capacitance and inductance come from the 2D field solver, for the trace on "
     "its own over <b>solid planes</b> on the neighbouring copper layers. <i>Reference copper</i> "
     "says how much of the trace really has a plane there. Copper beside the trace on its own "
-    "layer and connected pins are not included. <b>Pads</b> are in the graph, and what they add "
-    "is listed apart from the totals.</p>"
+    "layer and connected pins are not included.</p>"
+    "<p><b>Per unit length</b> figures are of one width on one layer, or of one pad: the box "
+    "says which. It starts at the one most of the trace is routed at.</p>"
+    "<p>The <b>total of the trace</b> adds up every width and layer, each over its own length. "
+    "It takes the trace at its own width inside its <b>pads</b>; what the pads and vias add is "
+    "listed below it, and then the total with them. A taper drawn as tracks is added up track "
+    "by track. A teardrop drawn as a copper shape is not included.</p>"
     "<p><b>Capacitance</b> is summed over all the net's trace. <b>Inductance, delay, resistance "
     "and loss</b> are summed from one end to the other, so branches off that path are left out. "
     "The inductance is that of the loop the trace makes with its planes.</p>"
     "<p><b>Loss</b> is for a matched line, with the losses and copper roughness set on the "
-    "Simulation tab. <b>Vias</b> are a reduced model, good to about 25&nbsp;%, and are not in "
-    "the totals.</p>")
+    "Simulation tab. <b>Vias</b> are a reduced model, good to about 25&nbsp;%.</p>")
 
 Row = tuple[str, str, str]          # label, value, verdict ("" for none)
+
+
+class Group(NamedTuple):
+    """Rows under a title, with a line saying what they are of."""
+    title: str
+    rows: list[Row]
+    note: str = ""
 
 
 def num(v: float, digits: int = 4) -> str:
@@ -72,14 +91,49 @@ def _range(lo: float, hi: float) -> str:
     return a if a == b else f"{a} to {b}"
 
 
-def property_groups(p: TraceProps) -> list[tuple[str, list[Row]]]:
-    """The panel's figures as titled groups of rows, in plain text."""
-    out: list[tuple[str, list[Row]]] = []
+def choices(p: TraceProps) -> list[Section]:
+    """The sections the per unit length figures can be of: the trace's, the
+    longest first, then the stretches inside its pads."""
+    pads = p.base.pads.sections if p.base.pads is not None and not p.segments else ()
+    return [*sorted(p.sections, key=lambda s: -s.length_mm), *pads]
+
+
+def section_name(p: TraceProps, s: Section) -> str:
+    """Which section it is, and how much of the trace."""
+    if s.pad:
+        return f"Pad {s.pad}: {s.width_mm:.3g} mm on {s.layer}"
+    share = s.length_mm / p.length_mm * 100
+    of = "the picked" if p.segments else "the trace"
+    return (f"{s.width_mm:.3g} mm on {s.layer}, "
+            + (f"{share:.0f} %" if share >= 1 else "under 1 %") + f" of {of}")
+
+
+def section_group(p: TraceProps, s: Section) -> Group:
+    """The per unit length figures of one section."""
+    z = s.z
+    return Group("Per unit length", [
+        ("Z₀ here", f"{z.z0:.1f} Ω  (± {z.accuracy_pct:g} %)", ""),
+        ("Length", f"{s.length_mm:.2f} mm" + (" inside the pad" if s.pad else ""), ""),
+        ("Capacitance", f"{num(z.c_pf_per_mm)} pF/mm", ""),
+        ("Inductance", f"{num(z.l_nh_per_mm)} nH/mm", ""),
+        ("Delay", f"{num(z.delay_ps_per_mm)} ps/mm", ""),
+        ("Effective Dk", f"{z.eps_eff:.2f}", ""),
+        ("Speed", f"{100 / math.sqrt(z.eps_eff):.0f} % of light", "")])
+
+
+def property_groups(p: TraceProps) -> list[Group]:
+    """The panel's other figures, the impedance first, in plain text."""
+    out: list[Group] = []
     one = p.sections[0].z if len(p.sections) == 1 else None
 
     rows: list[Row] = []
     acc = max(s.z.accuracy_pct for s in p.sections)
-    rows.append(("Z₀", f"{_range(*p.z_range)} Ω  (± {acc:g} %)", ""))
+    lo, hi = p.z_range
+    if f"{lo:.1f}" == f"{hi:.1f}":
+        rows.append(("Z₀", f"{lo:.1f} Ω  (± {acc:g} %)", ""))
+    else:
+        rows += [("Z₀, most of it", f"{p.main.z.z0:.1f} Ω  (± {acc:g} %)", ""),
+                 ("Z₀, all of it", f"{lo:.1f} to {hi:.1f} Ω", "")]
     if p.pair is not None and p.pair.zdiff is not None:
         rows.append(("Zdiff, coupled", f"{_range(*p.pair.zdiff)} Ω", ""))
     if p.target is not None:
@@ -95,15 +149,11 @@ def property_groups(p: TraceProps) -> list[tuple[str, list[Row]]]:
     pads = p.base.pads
     if pads is not None and pads.z is not None and not p.segments:
         rows.append(("In its pads", f"{_range(*pads.z)} Ω", ""))
-    out.append(("Impedance", rows))
-
-    if one is not None:
-        out.append(("Per unit length", [
-            ("Capacitance", f"{num(one.c_pf_per_mm)} pF/mm", ""),
-            ("Inductance", f"{num(one.l_nh_per_mm)} nH/mm", ""),
-            ("Delay", f"{num(one.delay_ps_per_mm)} ps/mm", ""),
-            ("Effective Dk", f"{one.eps_eff:.2f}", ""),
-            ("Speed", f"{100 / math.sqrt(one.eps_eff):.0f} % of light", "")]))
+    v = p.base.vias if not p.segments else None
+    if p.segments:
+        pads = None
+    apart = " and ".join(w for w, there in (("pads", pads), ("vias", v)) if there is not None)
+    out.append(Group("Impedance", rows, f"Of the trace itself, not its {apart}." if apart else ""))
 
     rows = [("Length", f"{p.length_mm:.2f} mm", "")]
     if p.branched:
@@ -113,21 +163,29 @@ def property_groups(p: TraceProps) -> list[tuple[str, list[Row]]]:
              ("Delay", f"{num(p.delay_ps)} ps", ""),
              ("DC resistance", f"{num(p.r_ohm * 1e3, 3)} mΩ at 20 °C", "")]
     rows += [(f"Loss at {f / 1e9:g} GHz", f"{num(db, 3)} dB", "") for f, db in p.loss_db.items()]
-    out.append((f"Total of {len(p.segments)} segment{'s' * (len(p.segments) > 1)}"
-                if p.segments else "Total of the trace", rows))
+    n = len({s.width_mm for s in p.sections}), len({s.layer_id for s in p.sections})
+    added = " and ".join(f"{k} {w}s" for k, w in zip(n, ("width", "layer"), strict=True) if k > 1)
+    note = " ".join(([f"Adds up its {added}."] if added else [])
+                    + ([f"Its {apart} are listed below."] if apart else []))
+    out.append(Group(f"Total of {len(p.segments)} segment{'s' * (len(p.segments) > 1)}"
+                     if p.segments else "Total of the trace", rows, note))
 
-    v = p.base.vias
-    if v is not None and not p.segments:
+    if v is not None:
         rows = [("Number", str(v.count), ""), ("Capacitance", f"{num(v.c_pf, 2)} pF", "")]
         if v.height_mm > 0:
             rows += [("Inductance", f"{num(v.l_nh, 2)} nH", ""),
                      ("Delay", f"{num(v.delay_ps, 2)} ps", "")]
-        out.append(("Vias, not in the totals", rows))
-
-    if pads is not None and not p.segments:
-        out.append(("Pads, not in the totals", [
+        out.append(Group("Vias, not in the total above", rows))
+    if pads is not None:
+        out.append(Group("Pads, not in the total above", [
             ("Number", str(pads.count), ""),
             ("Added capacitance", f"{num(pads.c_pf, 2)} pF", "")]))
+    if apart:
+        c = p.c_pf + (v.c_pf if v is not None else 0.0) + (pads.c_pf if pads is not None else 0.0)
+        rows = [("Capacitance", f"{num(c)} pF", "")]
+        if p.base.path is not None:
+            rows.append(("Delay", f"{num(p.base.path.delay_s * 1e12)} ps", ""))
+        out.append(Group(f"Total with its {apart}", rows))
 
     rows = []
     for r in p.refs:
@@ -141,38 +199,39 @@ def property_groups(p: TraceProps) -> list[tuple[str, list[Row]]]:
     if one is not None and one.height_mm > 0:
         rows.append(("Height over plane", f"{one.height_mm:.3f} mm", ""))
     if rows:
-        out.append(("Reference copper along it", rows))
+        out.append(Group("Reference copper along it", rows))
 
     if not p.segments and p.base.path is not None:
         edge = p.base.edge_s
         delay = p.base.path.delay_s
         long = p.is_long
         rows = [("Path", f"{p.base.path.tx} to {p.base.path.rx}", ""),
-                ("Delay with vias", f"{num(delay * 1e12)} ps", ""),
                 ("Against the edge", f"{delay / edge * 100:.0f} % of {num(edge * 1e9, 3)} ns", ""),
                 ("Behaves as", "a transmission line" if long else "a short connection", "")]
-        out.append(("Signal", rows))
+        out.append(Group("Signal", rows))
     if p.pair is not None:
         q = p.pair
         rows = [("Partner", q.partner, ""), ("Coupled length", f"{q.coupled_mm:.2f} mm", "")]
         if q.length_diff_mm is not None and q.delay_diff_ps is not None:
             rows += [("Length difference", f"{q.length_diff_mm:+.3f} mm", ""),
                      ("Delay difference", f"{q.delay_diff_ps:+.2f} ps", "")]
-        out.append((f"Differential pair {q.name}", rows))
+        out.append(Group(f"Differential pair {q.name}", rows))
     return out
 
 
 def as_text(p: TraceProps) -> str:
-    """Everything in the panel, tab separated, for the clipboard."""
-    lines = [p.net + (f" ({len(p.segments)} segment{'s' * (len(p.segments) > 1)})" if p.segments else "")]
-    if len(p.sections) > 1:
-        lines += ["", "\t".join(("Layer", "Width mm", "Length mm", "Z0 ohm", "pF/mm", "nH/mm",
-                                 "ps/mm"))]
-        lines += ["\t".join((s.layer, f"{s.width_mm:g}", f"{s.length_mm:.3f}", f"{s.z.z0:.2f}",
-                             num(s.z.c_pf_per_mm), num(s.z.l_nh_per_mm),
-                             num(s.z.delay_ps_per_mm))) for s in p.sections]
-    for title, rows in property_groups(p):
-        lines += ["", title, *(f"{a}\t{b}" for a, b, _v in rows)]
+    """Everything in the panel, tab separated, for the clipboard, with every
+    section's figures per unit length."""
+    lines = [p.net + (f" ({len(p.segments)} segment{'s' * (len(p.segments) > 1)})" if p.segments else ""),
+             "", "Per unit length",
+             "\t".join(("Section", "Layer", "Width mm", "Length mm", "Z0 ohm", "pF/mm", "nH/mm",
+                        "ps/mm", "Effective Dk"))]
+    lines += ["\t".join((f"Pad {s.pad}" if s.pad else "Trace", s.layer, f"{s.width_mm:g}",
+                         f"{s.length_mm:.3f}", f"{s.z.z0:.2f}", num(s.z.c_pf_per_mm),
+                         num(s.z.l_nh_per_mm), num(s.z.delay_ps_per_mm), f"{s.z.eps_eff:.2f}"))
+              for s in choices(p)]
+    for title, rows, note in property_groups(p):
+        lines += ["", title, *([note] if note else []), *(f"{a}\t{b}" for a, b, _v in rows)]
     return "\n".join([*lines, *([""] + p.notes if p.notes else [])])
 
 
@@ -200,6 +259,7 @@ class TracePanel(_ClickAbsorbingPanel):
         self.net: str | None = None
         self.segments: list[SegRef] = []
         self.props: TraceProps | None = None
+        self._section: tuple[str, int, float] | None = None    # the one chosen (None: main)
         self._note = ""
         self._base = None                    # what the net's last figures found
         self._wanted = False                 # figures are due for net and segments
@@ -259,11 +319,24 @@ class TracePanel(_ClickAbsorbingPanel):
         self.plot.probe.connect(self._on_probe)
         self.plot.probeLeft.connect(self._on_probe_left)
         col.addWidget(self.plot)
-        self.body = QLabel()
-        self.body.setWordWrap(True)
-        self.body.setTextFormat(Qt.TextFormat.RichText)
-        self.body.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        # The impedance, one section's figures per unit length, the rest.
+        self.imp_body, self.section_body, self.body = (self._text() for _ in range(3))
+        self.section_box = QComboBox()
+        self.section_box.setToolTip(
+            "Which part of the trace these figures are of. The one most of it is routed at "
+            "comes first, then its other widths and layers, then its pads")
+        # As narrow as the panel, however long the names are.
+        self.section_box.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.section_box.setMinimumContentsLength(12)
+        self.section_box.activated.connect(self._on_section_box)
+        per_unit = QVBoxLayout()
+        per_unit.setSpacing(2)
+        self.section_title = self._text()
+        for w in (self.section_title, self.section_box, self.section_body):
+            per_unit.addWidget(w)
+        col.addWidget(self.imp_body)
+        col.addLayout(per_unit)
         col.addWidget(self.body)
         col.addStretch(1)
         self.scroll_area = QScrollArea()
@@ -344,6 +417,7 @@ class TracePanel(_ClickAbsorbingPanel):
         old = self.props
         if net != self.net:
             self.props = None
+            self._section = None
         self.net, self.segments = net, segs
         if net is not None:
             self._note = ""
@@ -437,52 +511,73 @@ class TracePanel(_ClickAbsorbingPanel):
             w = [s.width_mm for s in p.sections]
             width = f"{min(w):.3g}" + (f" to {max(w):.3g}" if max(w) > min(w) else "")
             self.sub.setText(plain(f"{what}. {width} mm wide on {where}."))
-        self.body.setVisible(p is not None)
+        for w in (self.imp_body, self.section_title, self.section_body, self.body):
+            w.setVisible(p is not None)
+        self.section_box.setVisible(False)
         if p is not None:
-            self.body.setText(self._html(p, dim=not fresh))
+            groups = property_groups(p)
+            self.imp_body.setText(self._table(groups[:1], dim=not fresh))
+            self.body.setText(self._table(groups[1:], dim=not fresh)
+                              + self._remarks(p))
+            self._show_section(p, dim=not fresh)
         self._draw_profile(p)
 
     @staticmethod
-    def _html(p: TraceProps, dim: bool) -> str:
+    def _text() -> QLabel:
+        w = QLabel()
+        w.setWordWrap(True)
+        w.setTextFormat(Qt.TextFormat.RichText)
+        w.setAlignment(Qt.AlignmentFlag.AlignTop)
+        w.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        return w
+
+    def _show_section(self, p: TraceProps, dim: bool = False) -> None:
+        """One section's figures per unit length, and the box to pick it in
+        when there are several."""
+        offered = choices(p)
+        at = next((i for i, s in enumerate(offered) if s.key == self._section), 0)
+        self.section_box.clear()
+        for s in offered:
+            self.section_box.addItem(section_name(p, s))
+        self.section_box.setCurrentIndex(at)
+        several = len(offered) > 1
+        self.section_box.setVisible(several)
+        title, rows, _note = section_group(p, offered[at])
+        s = offered[at]
+        self.section_title.setText("<b>" + html.escape(
+            title + (" of this section" if several else f", {s.width_mm:.3g} mm on {s.layer}"))
+            + "</b>")
+        self.section_body.setText(self._table([Group("", rows)], dim))
+
+    @staticmethod
+    def _table(groups: list[Group], dim: bool) -> str:
         t = _T()
         esc = html.escape
         fg, soft = (t["fg_dim"], t["fg_dim"]) if dim else (t["fg_strong"], t["fg_dim"])
-        out = []
-
-        def heading(text: str) -> str:
-            return (f"<tr><td colspan='7' style='padding-top:9px; padding-bottom:2px;'>"
-                    f"<b>{esc(text)}</b></td></tr>")
-        table = "<table width='100%' cellspacing='0' cellpadding='2'>"
-        out.append(table)
-        for i, (title, rows) in enumerate(property_groups(p)):
-            out.append(heading(title))
+        out = ["<table width='100%' cellspacing='0' cellpadding='2'>"]
+        for title, rows, note in groups:
+            if title:
+                out.append("<tr><td colspan='2' style='padding-top:9px; padding-bottom:2px;'>"
+                           f"<b>{esc(title)}</b>"
+                           + (f"<br><span style='color:{soft};'>{esc(note)}</span>" if note else "")
+                           + "</td></tr>")
             for label, value, verdict in rows:
                 colour = status_colour(verdict) if verdict and not dim else fg
                 mark = STATUS_GLYPH[verdict] + " " if verdict else ""
                 name = esc(label).replace(" ", "&nbsp;")
                 out.append(f"<tr><td width='42%' style='color:{soft};'>{name}</td>"
                            f"<td style='color:{colour};'>{esc(mark + value)}</td></tr>")
-            if i == 0 and len(p.sections) > 1:
-                head = "".join(f"<td align='right' style='color:{soft};'>{h}</td>" for h in
-                               ("mm wide", "mm long", "Z₀ Ω", "pF/mm", "nH/mm"))
-                out.append("</table>" + table + heading("Per unit length, by layer and width")
-                           + f"<tr><td style='color:{soft};'>Layer</td>{head}</tr>")
-                for s in p.sections:
-                    cells = (f"{s.width_mm:.3g}", f"{s.length_mm:.2f}", f"{s.z.z0:.1f}",
-                             num(s.z.c_pf_per_mm, 3), num(s.z.l_nh_per_mm, 3))
-                    out.append(f"<tr><td style='color:{fg};'>{esc(s.layer)}</td>" + "".join(
-                        f"<td align='right' style='color:{fg};'>{c}</td>" for c in cells)
-                        + "</tr>")
-                out.append("</table>" + table)
-        out.append("</table>")
+        return "".join([*out, "</table>"])
+
+    @staticmethod
+    def _remarks(p: TraceProps) -> str:
+        """What to bear in mind about the figures."""
+        said = []
         if any(r.share is not None and r.share < REF_OK for r in p.refs):
-            out.append(f"<p style='color:{t['fg_dim']};'>Where the trace has no plane under it "
-                       "its real impedance is higher than shown.</p>")
-        for note in p.notes:
-            out.append(f"<p style='color:{t['fg_dim']};'>{esc(note)}</p>")
-        out.append(f"<p style='color:{t['fg_dim']};'>Solved over solid planes on the "
-                   "neighbouring layers.</p>")
-        return "".join(out)
+            said.append("Where the trace has no plane under it its real impedance is higher "
+                        "than shown.")
+        said += [*p.notes, "Solved over solid planes on the neighbouring layers."]
+        return "".join(f"<p style='color:{_T()['fg_dim']};'>{html.escape(x)}</p>" for x in said)
 
     def _draw_profile(self, p: TraceProps | None) -> None:
         """Z₀ from one end to the other, for a trace that isn't the same all
@@ -526,6 +621,11 @@ class TracePanel(_ClickAbsorbingPanel):
 
     def _on_net_box(self, index: int) -> None:
         self._ask(self.net_box.itemData(index), [])
+
+    def _on_section_box(self, index: int) -> None:
+        if self.props is not None:
+            self._section = choices(self.props)[index].key
+            self._show_section(self.props)
 
     def _on_open_impedance(self) -> None:
         if self.net is not None:

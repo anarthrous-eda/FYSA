@@ -171,13 +171,18 @@ there (<i>Model surface pads</i> on the Simulation tab turns this off). A pad is
 a slow edge hardly sees the dip; the TDR shows how much a fast one does; its cursor marks the place on the board. <b>Impedance Tab</b> opens the same path
 there, with its TDR, and picks the net in the table. On the demo board, <b>STEPPED</b>
 changes width three times.</li>
-<li><b>Per unit length</b>: capacitance, inductance, delay and effective Dk, for each layer
-and width.</li>
-<li><b>Totals</b>: capacitance of all the net's trace; inductance, delay, DC resistance and
+<li><b>Per unit length</b>: Z&#8320;, capacitance, inductance, delay and effective Dk of one
+section. The box above them says which, starting with the width and layer most of the trace is
+routed at; pick another width, layer or pad there. <b>Copy</b> copies them all.</li>
+<li><b>Total of the trace</b>: every width and layer, each over its own length, with the trace
+at its own width inside its pads. Capacitance is of all the net's trace; inductance, delay, DC resistance and
 loss from one end to the other, leaving out branches. The inductance is that of the loop the
 trace makes with its planes. Loss is for a matched line, with the losses and roughness set
 on the Simulation tab.</li>
-<li><b>Vias</b>, kept out of the totals: a reduced model, good to about 25&nbsp;%.</li>
+<li><b>Vias</b> and <b>pads</b>: what they add, and then the total with them. Vias are a
+reduced model, good to about 25&nbsp;%.</li>
+<li>A <b>taper</b> drawn as tracks is added up track by track. A teardrop drawn as a copper
+shape is not included in any of the figures.</li>
 <li><b>Reference copper</b>: how much of the trace really has a ground or supply plane on
 each neighbouring layer. Every figure above is solved over <i>solid</i> planes there, for the
 trace on its own, so where this is below 100&nbsp;% the real impedance is higher.
