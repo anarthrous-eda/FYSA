@@ -40,13 +40,16 @@ c.set_copper(SimpleNamespace(bounds=(-30.0, -20.0, 30.0, 20.0),
                              layers={1: mesh(WIDE), 2: mesh(HALF)}), [])
 c.layer_order, c.visible_layers, c.layer_z = [2, 1], {1, 2}, {1: 0.0, 2: -3.0}
 c.layer_colours = {1: "#ff0000", 2: "#0000ff"}
-c.layer_alpha = lambda lid: 1.0
+c.plain_copper = True
 c.fit()
 
-def at(x):
+def pixel(x):
     img = c.grabFramebuffer()
     px, py = c.world_to_screen(x, 0.0)
-    q = img.pixelColor(int(px * img.devicePixelRatio()), int(py * img.devicePixelRatio()))
+    return img.pixelColor(int(px * img.devicePixelRatio()), int(py * img.devicePixelRatio()))
+
+def at(x):
+    q = pixel(x)
     if q.red() > 200 and max(q.green(), q.blue()) < 60:
         return "r"
     return "b" if q.blue() > 200 and max(q.green(), q.red()) < 60 else "?"
@@ -62,6 +65,22 @@ for mode in ("2d", "3d"):
 c.set_view_mode("2d")
 c.active_layer = 2
 assert at(15) == "b"
+
+# A plane layer covers what is under it too, unless it is set see-through.
+c.faint_layers = {2}
+for mode in ("2d", "3d"):
+    c.set_view_mode(mode)
+    c.active_layer = 2 if mode == "2d" else 1
+    if mode == "3d":
+        c.flip_board()                      # the plane is the lower layer
+    assert at(15) == "b", (mode, at(15))
+    c.layer_opacity = {2: 0.5}
+    q = pixel(15)
+    assert 90 < q.red() < 165 and 90 < q.blue() < 165, (mode, q.getRgb())
+    c.layer_opacity = {}
+c.flip_board()
+c.set_view_mode("2d")
+c.active_layer, c.faint_layers = 2, set()
 
 # The selected plane starts at the centre of the view. Count separate yellow
 # dashes along its left edge, clear of the corners and any other copper edges.
