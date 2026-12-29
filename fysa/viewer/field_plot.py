@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from fysa.plot_style import FIELD_MAP
+from fysa.plot_style import FIELD_MAPS
 from fysa.solver2d.board_xsec import STRIPLINE, TraceSection
 from fysa.solver2d.fem import CrossSection, FieldSolution
 from fysa.viewer.plot_data import Grid
@@ -192,8 +192,19 @@ class FieldLayers:
     fill: FillPanel | None = None
 
 
+def colour_field(img, streamlines: list, colours: str) -> None:
+    """Show the field in *colours* (a name in FIELD_MAPS). White field lines get
+    a thin dark edge where the strongest field is bright yellow."""
+    from matplotlib.patheffects import Normal, withStroke
+    img.set_cmap(FIELD_MAPS[colours])
+    edge = ([] if colours == "blue_orange"
+            else [withStroke(linewidth=1.4, foreground=(0.16, 0.02, 0.22, 0.28)), Normal()])
+    for artist in streamlines:
+        artist.set_path_effects(edge)
+
+
 def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
-               *, layers: FieldLayers | None = None):
+               *, layers: FieldLayers | None = None, colours: str = "purple_yellow"):
     """Draw *sol* on *ax*; returns the colour mappable (for a colour bar)."""
     import matplotlib.tri as mtri
     from matplotlib.colors import LogNorm
@@ -241,7 +252,7 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
     # leave a dark fringe along the copper's faces.
     shade = np.clip(np.where(np.isfinite(E), E, vmax), vmax * 2e-3, None)
     img = ax.imshow(shade, origin="lower",
-                    extent=(x0, x1, y0, y1), cmap=FIELD_MAP, norm=norm,
+                    extent=(x0, x1, y0, y1), cmap=FIELD_MAPS[colours], norm=norm,
                     interpolation="bilinear", aspect="equal", zorder=0,
                     interpolation_stage="data")     # colours only the screen's pixels
 
@@ -253,6 +264,7 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
                                  alpha=0.32, zorder=2)
         if layers is not None:
             layers.contours.append(contours)
+    lines: list = []
     ok = np.isfinite(Ex) & np.isfinite(Ey)
     # Started inside the view, the lines there do not depend on the region.
     seeds = field_line_seeds(ts, sol, gx[core[1]], gy[core[0]], Ex[core], Ey[core])
@@ -265,9 +277,11 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
                       broken_streamlines=False, color=(1, 1, 1, 0.5), linewidth=0.6,
                       arrowsize=0.5, zorder=3, density=(2 * wider, 2 * higher),
                       minlength=0.1 / max(wider, higher))
+        # Matplotlib attaches the arrow patches separately from the streamlines.
+        lines = [a for a in ax.get_children() if a not in before]
         if layers is not None:
-            # Matplotlib attaches the arrow patches separately from the streamlines.
-            layers.streamlines.extend(a for a in ax.get_children() if a not in before)
+            layers.streamlines.extend(lines)
+    colour_field(img, lines, colours)
 
     # Dielectric interfaces inside the window (not the planes themselves).
     for xa, ya in interfaces(xs):
@@ -299,4 +313,4 @@ def draw_field(ax, ts: TraceSection, sol: FieldSolution, title: str = "",
     return img
 
 
-__all__ = ["FillPanel", "draw_field", "drawn_region", "fit_window", "view_window"]
+__all__ = ["FillPanel", "colour_field", "draw_field", "drawn_region", "fit_window", "view_window"]

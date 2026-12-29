@@ -282,6 +282,36 @@ def test_impedance_tab(window):
     assert "positive" in tab.calc_out.text()
 
 
+def test_field_colours_are_chosen_and_remembered(field_canvas):
+    from PySide6.QtWidgets import QComboBox
+
+    from fysa.plot_style import FIELD_MAP_NAMES, FIELD_MAPS
+    from fysa.viewer import prefs
+    from fysa.viewer.logo import RAMP
+
+    def box():
+        return next(b for b in field_canvas.key.findChildren(QComboBox)
+                    if b is field_canvas.key.widgetForAction(field_canvas.key.actionAt(b.pos())))
+    assert tuple(FIELD_MAPS) == tuple(FIELD_MAP_NAMES) == prefs.FIELD_COLOURS
+    assert prefs.load_field_colours() == "purple_yellow"
+    # The default is the logo's own colours.
+    assert np.allclose(FIELD_MAPS["purple_yellow"]([0.0, 1.0]),
+                       [[int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)] + [1]
+                        for _at, c in (RAMP[0], RAMP[-1])])
+    plot = field_canvas.show_field(1110, 378, 1, 0.1, 0.2)
+    try:
+        assert plot._field_image.get_cmap().name == "purple_yellow"
+        limits, view = plot._field_image.get_clim(), _limits(plot.axes())
+        box().setCurrentIndex(box().findData("blue_orange"))
+        assert plot._field_image.get_cmap().name == "blue_orange"
+        assert plot._field_image.get_clim() == limits and _limits(plot.axes()) == view
+        plot = field_canvas.show_field(1110, 378, 1, 0.1)       # the next solve keeps it
+        assert plot._field_image.get_cmap().name == "blue_orange"
+        assert box().currentData() == "blue_orange"
+    finally:
+        prefs.save_field_colours("purple_yellow")
+
+
 def test_calculator_result_shows_a_layer_name_as_text():
     from fysa.viewer.impedance_tab import _result_table
     text = _result_table([[("Reference", "<img src='x'>")]])

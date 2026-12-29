@@ -12,18 +12,19 @@ from matplotlib.lines import Line2D
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QHBoxLayout, QMenu, QMessageBox, QScrollArea,
+    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QMenu, QMessageBox, QScrollArea,
     QSizePolicy, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
 from fysa.atomic_write import replacing
-from fysa.plot_style import DARK, LIGHT, draw_eye, draw_mask, style_axes
+from fysa.plot_style import DARK, FIELD_MAP_NAMES, FIELD_MAPS, LIGHT, draw_eye, draw_mask, style_axes
 from fysa.spreadsheet import excel_text
 from fysa.viewer import prefs
 from fysa.viewer.fypa_copies.theme import _T, current_theme_mode
 from fysa.viewer.plain_text import plain
 from fysa.viewer.plot_controls import (
-    CursorButton, ElidedLabel, GraphCanvas, Inspector, RouteStrip, TraceGestures, swatch, tool_icon,
+    CursorButton, ElidedLabel, GraphCanvas, Inspector, RouteStrip, TraceGestures, ramp_icon,
+    swatch, tool_icon,
 )
 from fysa.viewer.plot_data import Grid, Point, Trace, quantity
 
@@ -602,7 +603,8 @@ class PlotCanvas(QWidget):
         layers = FieldLayers()
         self._new_axes()
         ax = self.axes()
-        img = draw_field(ax, section, solution, title, layers=layers)
+        img = draw_field(ax, section, solution, title, layers=layers,
+                         colours=prefs.load_field_colours())
         self._field_image = img
         self._auto_limits = img.get_clim()
         if self._field_limits is not None:
@@ -617,6 +619,25 @@ class PlotCanvas(QWidget):
         lo, hi = img.get_clim()
         self._image_key = f"|E| · log · {lo:.3g} – {hi:.3g} V/mm"
         self._ready()
+
+    def _colour_selector(self) -> QComboBox:
+        box = QComboBox()
+        box.setAccessibleName("Field colours")
+        box.setToolTip("Colours of the field strength")
+        box.setIconSize(QSize(60, 10))
+        for name, colours in FIELD_MAPS.items():
+            box.addItem(ramp_icon(colours), FIELD_MAP_NAMES[name], name)
+        box.setMinimumWidth(box.sizeHint().width() + 12)     # the theme's arrow covers the end
+        box.setCurrentIndex(box.findData(prefs.load_field_colours()))
+        box.currentIndexChanged.connect(lambda i: self._set_field_colours(box.itemData(i)))
+        return box
+
+    def _set_field_colours(self, name: str) -> None:
+        from fysa.viewer.field_plot import colour_field
+        prefs.save_field_colours(name)
+        if self._field_image is not None:
+            colour_field(self._field_image, self.layers["Field lines"], name)
+            self.canvas.draw_idle()
 
     def _lock_scale(self, lock: bool) -> None:
         if self._field_image is None:
@@ -721,6 +742,7 @@ class PlotCanvas(QWidget):
                 lock.setChecked(self._field_limits is not None)
                 lock.setToolTip("Keep these field colour limits for subsequent calculations")
                 lock.triggered.connect(self._lock_scale)
+                self.key.addWidget(self._colour_selector())
             self.key.addAction(self._image_key).setEnabled(False)
             if self.metrics:
                 self.key.addAction("  ·  ".join(self.metrics)).setEnabled(False)

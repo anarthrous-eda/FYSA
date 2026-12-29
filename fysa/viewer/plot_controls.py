@@ -5,7 +5,7 @@ from html import escape
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
     QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
@@ -32,6 +32,15 @@ def swatch(colour: str, style: str = "-", width: float | None = None, alpha: flo
         p.setPen(pen)
         p.drawLine(0, 6, 20, 6)
     return QIcon(pix)
+
+
+def ramp_icon(colours, width: int = 60, height: int = 10) -> QIcon:
+    """A strip of a Matplotlib colour map, low to high."""
+    image = QImage(width, 1, QImage.Format.Format_RGB32)
+    for x in range(width):
+        r, g, b, _a = colours(x / (width - 1))
+        image.setPixelColor(x, 0, QColor.fromRgbF(r, g, b))
+    return QIcon(QPixmap.fromImage(image.scaled(width, height)))
 
 
 def tool_icon(name: str, colour: str) -> QIcon:

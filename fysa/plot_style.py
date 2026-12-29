@@ -29,8 +29,20 @@ LIGHT = Palette("#ffffff", "#202c39", "#485d71", "#bccbd9",
 STYLES = ("-", "--", ":", "-.")
 EYE_MAP = LinearSegmentedColormap.from_list(
     "eye_density", ["#0b1422", "#173372", "#2467ad", "#15b1d1", "#47e3c1", "#f6e875", "#fff8ce"])
-FIELD_MAP = LinearSegmentedColormap.from_list(
-    "electric_field", ["#0a1531", "#213e83", "#116d9e", "#01a7ad", "#8fd490", "#ffe58a", "#ff9657"])
+#: The logo's colours (fysa.viewer.logo.RAMP, repeated here: this module has no Qt).
+_LOGO = ((0.0, "#8f0da4"), (0.4, "#e16462"), (0.75, "#fca636"), (1.0, "#f0f921"))
+#: The field plot's colours by the name the preference keeps, the default first.
+FIELD_MAPS = {
+    "purple_yellow": LinearSegmentedColormap.from_list("purple_yellow", _LOGO),
+    "dark_yellow": LinearSegmentedColormap.from_list(
+        "dark_yellow", [(0.0, "#0d0a1c"), (0.12, "#2a0a52"),
+                        *((0.27 + 0.73 * at, c) for at, c in _LOGO)]),
+    "blue_orange": LinearSegmentedColormap.from_list(
+        "blue_orange", ["#0a1531", "#213e83", "#116d9e", "#01a7ad", "#8fd490", "#ffe58a",
+                        "#ff9657"]),
+}
+FIELD_MAP_NAMES = {"purple_yellow": "Purple to yellow", "dark_yellow": "Dark to yellow",
+                   "blue_orange": "Blue to orange"}
 
 
 def style_axes(ax, palette: Palette, *, image: bool = False, field: bool = False) -> None:

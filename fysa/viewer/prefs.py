@@ -104,6 +104,20 @@ def save_colour_scheme(scheme: str) -> None:
     _save(_COLOUR_SCHEME_QS_KEY, scheme)
 
 
+_FIELD_COLOURS_QS_KEY = "ui/field_colours"
+#: As fysa.plot_style.FIELD_MAPS, the default first.
+FIELD_COLOURS = ("purple_yellow", "dark_yellow", "blue_orange")
+
+
+def load_field_colours() -> str:
+    """The calculator's field plot colours."""
+    return _load_choice(_FIELD_COLOURS_QS_KEY, FIELD_COLOURS)
+
+
+def save_field_colours(name: str) -> None:
+    _save(_FIELD_COLOURS_QS_KEY, name)
+
+
 def load_allowed_shares() -> list[str]:
     """The servers' shares the user let designs name files on."""
     try:
