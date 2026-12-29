@@ -46,7 +46,6 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -120,6 +119,7 @@ from fysa.viewer.fypa_copies.theme import (
     current_theme_mode,
 )
 from fysa.viewer.live_theme import add_theme_controls, switch_theme, sync_theme_controls, themed_style
+from fysa.viewer.page_list import PagedTab
 from fysa.viewer.plain_text import plain
 from fysa.viewer.prefs import (
     add_recent_design,
@@ -134,7 +134,7 @@ from fysa.viewer.run_button import RunButton, RunQueue, Step
 from fysa.viewer.sections import add_section, show_section
 from fysa.viewer.stackup_tab import StackupTab
 from fysa.viewer.trace_panel import TracePanel
-from fysa.viewer.update_ui import add_update_controls, update_session
+from fysa.viewer.update_ui import add_update_controls, update_session, update_settings_status
 from fysa.xnets import (
     DEFAULT_MAX_SERIES_OHM,
     DEFAULT_MIN_SERIES_FARAD,
@@ -1275,12 +1275,13 @@ class FysaWindow(TitledWindow):
         return w
 
     def _build_settings_tab(self) -> QWidget:
-        w = QWidget()
-        outer = QVBoxLayout(w)
-        outer.addWidget(self._build_settings_file_box())
+        """The app's settings: pages behind a list on the left, as FYTA's and
+        FYPA's, each row saying how its page is set."""
+        tab = PagedTab()
 
-        g = QGroupBox("Appearance")
-        f = QFormLayout(g)
+        lay = tab.add_page("appearance", "Appearance")
+        f = QFormLayout()
+        lay.addLayout(f)
         self.theme_combo, self.scheme_combo = add_theme_controls(f)
         self.look_combos: dict[str, QComboBox] = {}
         look = saved_look()
@@ -1308,10 +1309,11 @@ class FysaWindow(TitledWindow):
             self.colour_btns[tag] = b
             f.addRow(f"{TAG_LABEL[tag]} colour", b)
         self._update_colour_buttons()
-        outer.addWidget(g)
+        lay.addStretch(1)
 
-        g = QGroupBox("Extended nets")
-        f = QFormLayout(g)
+        lay = tab.add_page("xnets", "Extended nets")
+        f = QFormLayout()
+        lay.addLayout(f)
         self.max_r_edit = QLineEdit()
         self.max_r_edit.setToolTip("Largest resistor joined into a signal (blank: no limit)")
         self.min_c_edit = QLineEdit()
@@ -1322,26 +1324,52 @@ class FysaWindow(TitledWindow):
         btn = QPushButton("Apply")
         btn.clicked.connect(self._on_apply_rules)
         f.addRow("", btn)
-        outer.addWidget(g)
+        lay.addStretch(1)
 
-        g = QGroupBox("Assembly variant")
-        f = QFormLayout(g)
+        lay = tab.add_page("variant", "Assembly variant")
+        f = QFormLayout()
+        lay.addLayout(f)
         self.variant_combo = QComboBox()
         self.variant_combo.activated.connect(self._on_variant)
         f.addRow("Variant", self.variant_combo)
-        outer.addWidget(g)
+        lay.addStretch(1)
 
-        g = QGroupBox("Updates")
-        self.update_channel_combo = add_update_controls(QFormLayout(g), self)
-        outer.addWidget(g)
-        outer.addStretch(1)
-        return w
+        lay = tab.add_page("share", "Share settings")
+        self._build_settings_file_form(lay)
+        lay.addStretch(1)
 
-    def _build_settings_file_box(self) -> QGroupBox:
+        lay = tab.add_page("updates", "Updates")
+        f = QFormLayout()
+        lay.addLayout(f)
+        self.update_channel_combo = add_update_controls(f, self)
+        self.update_channel_combo.currentIndexChanged.connect(
+            lambda _i: self._show_settings_status())
+        lay.addStretch(1)
+
+        self.settings_tab = tab
+        self._show_settings_status()
+        return tab
+
+    def _show_settings_status(self) -> None:
+        """A word beside each Settings page's name on how it is set."""
+        xnets = variant = ""
+        if self.project is not None:
+            xnets = "defaults" if self._rules() == XnetRules() else "edited"
+            if self.variant_combo.count():
+                value = self.variant_combo.currentData()
+                variant = ("design default" if value is None else
+                           "none" if value == "" else str(value))
+        self.settings_tab.set_status({
+            "appearance": current_theme_mode()
+                          + (", blue" if current_colour_scheme() == "blue" else ""),
+            "xnets": xnets,
+            "variant": variant,
+            "updates": update_settings_status(),
+        })
+
+    def _build_settings_file_form(self, lay: QVBoxLayout) -> None:
         """Export Settings / Import Settings, to share the settings with
         another computer or user (also on the File menu)."""
-        g = QGroupBox("Share settings")
-        lay = QVBoxLayout(g)
         note = QLabel("Save FYSA's settings to a file, or read them from one, to use the same "
                       "settings on another computer or across a team. Theme, colour scheme, aggressor and "
                       "victim colours, the scale bar, table export and What-if's Live re-runs; not recent "
@@ -1359,7 +1387,6 @@ class FysaWindow(TitledWindow):
         row.addWidget(btn)
         row.addStretch(1)
         lay.addLayout(row)
-        return g
 
     def _settings_start_dir(self) -> str:
         return str(self.design.parent) if self.design else ""
@@ -2712,6 +2739,7 @@ class FysaWindow(TitledWindow):
         r = self._rules()
         self.max_r_edit.setText("" if r.max_series_ohm is None else f"{r.max_series_ohm:g}")
         self.min_c_edit.setText("" if r.min_series_farad is None else f"{r.min_series_farad:g}")
+        self._show_settings_status()
 
     def _on_apply_rules(self) -> None:
         if self.project is None:
@@ -2729,6 +2757,7 @@ class FysaWindow(TitledWindow):
                 QMessageBox.warning(self, "FYSA", plain(f"{text!r} is not a value."))
                 return
         self.project.xnet_rules = rules
+        self._show_settings_status()
         self._save_project()
         self._mark_results_stale()
         self._recompute_xnets()
@@ -2749,6 +2778,7 @@ class FysaWindow(TitledWindow):
             self.variant_combo.addItem(name, name)
         idx = self.variant_combo.findData(self.project.variant)
         self.variant_combo.setCurrentIndex(max(idx, 0) if self.project.variant is not None else 0)
+        self._show_settings_status()
 
     def _on_variant(self, index: int) -> None:
         if self.project is None:
@@ -2763,6 +2793,7 @@ class FysaWindow(TitledWindow):
     def apply_theme(self) -> None:
         """After a theme switch: what the theme's stylesheet does not reach."""
         sync_theme_controls(self.theme_combo, self.scheme_combo)
+        self._show_settings_status()
         self.whatif_tab.refresh()
         if self.project is not None:
             self._refresh_all()
