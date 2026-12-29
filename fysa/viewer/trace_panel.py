@@ -853,9 +853,8 @@ class TracePanel(_ClickAbsorbingPanel):
         """Zdiff from one end to the other, along the positive leg."""
         path = v.legs[0].path if v is not None else None
         parts = v.profile if v is not None else []
-        changes = len({round(z, 1) for _a, _b, z in parts}) > 1
-        self.plot.setVisible(changes)
-        if v is None or path is None or not changes:
+        self.plot.setVisible(path is not None and bool(parts))
+        if v is None or path is None or not parts:
             return
         a, b, z = (np.array(c) for c in zip(*parts, strict=True))
         t = v.target
@@ -877,14 +876,12 @@ class TracePanel(_ClickAbsorbingPanel):
             xlim=(0.0, max(path.length_mm, 1e-3)))
 
     def _draw_profile(self, p: TraceProps | None) -> None:
-        """Z₀ from one end to the other, for a trace that isn't the same all
-        the way."""
+        """Z₀ from one end to the other, also where it is the same all the
+        way."""
         path = p.base.path if p is not None else None
         lines = [s for s in path.sections if s.kind != "via"] if path is not None else []
-        changes = path is not None and len({(s.layer_id, round(s.width_mm, 4))
-                                            for s in lines}) > 1
-        self.plot.setVisible(changes)
-        if p is None or path is None or not changes:
+        self.plot.setVisible(bool(lines))
+        if p is None or path is None or not lines:
             return
         vias = [s for s in path.sections if s.kind == "via"]
         traces = [Trace("Z₀", np.array([s.start_mm for s in lines]),

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -561,6 +562,26 @@ def test_stepped_trace_shows_its_widths(window):
     for s in q.sections[1:-1]:
         at = float(q.tdr_z[np.searchsorted(q.tdr_d, (s.start_mm + s.end_mm) / 2)])
         assert at == pytest.approx(s.z, rel=0.05)
+
+
+def test_a_trace_that_is_the_same_all_the_way_has_its_graph(window):
+    w, panel = window, window.trace_panel
+    board, project = _load(STEP)
+    panel._draw_profile(trace_props(board, project, "L50_0MM"))
+    assert not panel.plot.isHidden()
+    line = panel.plot.traces[0]
+    assert (line.x[0], line.ends[-1]) == pytest.approx((0.0, 50.0))
+    assert np.ptp(line.y) == 0.0 and line.y[0] == pytest.approx(47.6, abs=0.1)
+    panel._draw_profile(None)
+    assert panel.plot.isHidden()
+    # So has a pair whose legs keep their distance.
+    _click(w, net_segments(w.board, "LINK_P")[0])
+    panel.pair_btn.click()
+    assert panel.wait() and panel.pair is not None
+    a, b, *_rest = panel.pair.profile[0]
+    panel._draw_pair_profile(replace(panel.pair, profile=[(a, b, *_rest)]))
+    assert not panel.plot.isHidden() and len(panel.plot.traces[0].x) == 1
+    panel.pair_btn.click()
 
 
 def test_the_per_unit_length_figures_say_what_they_are_of(window):
