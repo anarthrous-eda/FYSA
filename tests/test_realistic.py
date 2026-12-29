@@ -94,9 +94,11 @@ def test_realistic_view_and_its_rows(window):
         assert any(d.key == ("rl", "trace:bottom") for d in canvas.surface_draws)
         window.flip_board()
         # A result is drawn on the layers, and the switch steps aside.
-        window.set_colour_mode("impedance")
-        assert not canvas.surface_draws and canvas.layer_z == layered
-        assert window.canvas_controls.buttons["style"].isHidden()
+        # So is Copper: the layers' colours are what it is for.
+        for mode in ("impedance", "copper"):
+            window.set_colour_mode(mode)
+            assert not canvas.surface_draws and canvas.layer_z == layered
+            assert window.canvas_controls.buttons["style"].isHidden()
         window.set_colour_mode("tags")
         assert canvas.surface_draws
     finally:

@@ -151,7 +151,9 @@ report's limit; run Coupling first. <i>Verdict</i> colours each net by the worst
 any analysis gave it. <i>Scenario change</i> colours each net by how far the scenario
 selected on the Scenarios tab moves its impedance. A legend at the bottom left of the
 board names every colour. A dashed yellow outline marks selected copper in every mode
-so you can still see the colours underneath.</li>
+so you can still see the colours underneath. <i>Copper</i>, the last choice, is the plain
+board in its Physical layers colours: no tags, results or coupling marks, no legend, and
+never the realistic board. The driver and receiver triangles stay; click their rows in the key to hide them.</li>
 <li><b>Selection</b>: what is selected, the tag buttons, and driver / receiver for a
 pin.</li>
 <li><b>Signals</b>: every signal; <kbd>Ctrl</kbd> or <kbd>Shift</kbd>+click selects several.

@@ -8,6 +8,7 @@ import math
 import os
 import shutil
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -15,6 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from fysa.cli import main  # noqa: E402
 from fysa.project_file import TAG_AGGRESSOR, TAG_VICTIM, ProjectFile  # noqa: E402
 from fysa.viewer import board_colours as bc  # noqa: E402
+from fysa.viewer import board_key as bk  # noqa: E402
 
 from .conftest import KICAD_SANDBOX, SANDBOX  # noqa: E402
 
@@ -215,6 +217,44 @@ def test_board_colour_modes(window):
     window.set_colour_mode(bc.MODE_TAGS)
     assert window.canvas.legend == [] and window.canvas.legend_title == ""
     assert window.canvas.base_colour is None
+
+
+def test_copper_mode_is_the_plain_board(window):
+    canvas = window.canvas
+    assert bc.MODES[-1] == (bc.MODE_COPPER, "Copper")
+    for name, tag in (("P1V_TRACE", TAG_AGGRESSOR), ("P1V_ARC", TAG_VICTIM)):
+        window.select(name)
+        window.tag_selected(tag)
+    canvas.overlay_lines = np.array([[0, 0], [5, 0]], np.float32)
+    window.show_violations([(1.0, 1.0)])
+    pin = window.board.extract.pads[0]
+    part = window.board.extract.pcb_components[pin.component_index].designator
+    window.project.set_pin_role(part, pin.designator, "driver")
+
+    def shown():
+        return {r.key for r in canvas.key_rows()}, [len(v) > 0 for v in canvas._overlay_tris()]
+
+    window._refresh_canvas()
+    markers = canvas.markers
+    assert [m.role for m in markers] == ["driver"]
+    tagged = {bk.AGGRESSOR, bk.VICTIM, bk.COUPLED, bk.RETURN_PATH}
+    assert tagged <= shown()[0] and shown()[1] == [True, True]
+    assert canvas.highlights and canvas.dim_others
+
+    window.set_colour_mode(bc.MODE_COPPER)
+    # Each layer in its own colour at full strength, with no legend.
+    assert canvas.highlights == [] and not canvas.dim_others and canvas.base_colour is None
+    assert canvas.legend == [] and canvas.legend_title == ""
+    assert not tagged & shown()[0] and shown()[1] == [False, False]
+    # What is not a result stays: the pins' roles and the selection.
+    assert canvas.markers == markers and canvas.selected_nets == {"P1V_ARC"}
+    # A coupled pair picked meanwhile does not paint its nets either.
+    window.coupling_pair = ("P1V_TRACE", "P1V_ARC")
+    window._refresh_canvas()
+    assert canvas.highlights == [] and canvas.tag_rows == []
+
+    window.set_colour_mode(bc.MODE_TAGS)
+    assert tagged <= shown()[0] and shown()[1] == [True, True] and canvas.highlights
 
 
 def test_crosstalk_mode_and_coupling_tiles(window):

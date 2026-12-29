@@ -810,7 +810,8 @@ class FysaWindow(TitledWindow):
             "what you picked. Impedance deviation: every net against its target (run "
             "Impedance first). Crosstalk: each victim's worst coupled pair (run Coupling "
             "first). Verdict: the worst status any analysis gave each net. The legend on "
-            "the board names every colour. A dashed yellow outline marks selected copper.",
+            "the board names every colour. Copper: the plain board in its Physical layers "
+            "colours, without tags or results. A dashed yellow outline marks selected copper.",
             self.colour_combo)
 
         side.addSpacing(8)
@@ -2019,8 +2020,8 @@ class FysaWindow(TitledWindow):
 
     def _result_colours(self) -> tuple[list, list, str] | None:
         """Highlight groups, legend rows and title of the colour mode, or
-        ``None`` in the tags mode. A mode with no result yet has no groups
-        and a legend row that says what to run."""
+        ``None`` in the tags and copper modes. A mode with no result yet has
+        no groups and a legend row that says what to run."""
         mode = self.colour_mode()
         if mode == bc.MODE_IMPEDANCE:
             nets = self.imp_tab.net_status()
@@ -2075,6 +2076,8 @@ class FysaWindow(TitledWindow):
             if _TAG_KEYS[tag][0] not in self.canvas.hidden_keys:
                 hl.append((nets, self._tag_colour(tag)))
 
+        plain = self.colour_mode() == bc.MODE_COPPER
+        self.canvas.show_scan = not plain
         result = self._result_colours()
         self.canvas.legend_title, self.canvas.legend = ("", []) if result is None else (
             result[2], result[1])
@@ -2084,14 +2087,14 @@ class FysaWindow(TitledWindow):
             if hl:
                 self.canvas.legend = [*result[1], bc.NO_RESULT]
         elif self.show_tags_box.isChecked() and self.tags is not None \
-                and self.xnets is not None:
+                and self.xnets is not None and not plain:
             members = {x.name: x.nets for x in self.xnets.xnets}
             for tag in (TAG_VICTIM, TAG_AGGRESSOR):
                 nets = frozenset(n for xn, t in self.tags.by_xnet.items() if t == tag
                                  for n in members.get(xn, ()))
                 if nets:
                     add_tag(nets, tag)
-        pair = self.coupling_pair if result is None else None
+        pair = self.coupling_pair if result is None and not plain else None
         if pair is not None:
             for name, tag in ((pair[1], TAG_VICTIM), (pair[0], TAG_AGGRESSOR)):
                 x = self._xnet(name)

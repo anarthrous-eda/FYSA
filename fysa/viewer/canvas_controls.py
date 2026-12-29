@@ -33,6 +33,7 @@ MODE_ICONS = {
     bc.MODE_CROSSTALK: "coupling",
     bc.MODE_VERDICT: "check",
     bc.MODE_SCENARIO: "compare",
+    bc.MODE_COPPER: "layers",
 }
 
 

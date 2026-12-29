@@ -215,6 +215,9 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         self.layer_opacity: dict[int, float] = {}
         self.layer_solid: dict[int, bool] = {}
         self.feature_draws: list[FeatureDraw] = []
+        #: Whether the coupling scan's overlay below is drawn: not on the plain
+        #: board (Colour by: Copper).
+        self.show_scan = True
         #: Coupling-scan overlay: line segments (pairs of points) drawn as
         #: bands a few pixels wide, and violation points drawn as red rings.
         self.overlay_lines = np.zeros((0, 2), np.float32)
@@ -838,11 +841,12 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         world-space triangles sized in screen pixels."""
         k = self._mm_per_px()
         bands: list[list[float]] = []
-        pts = self.overlay_lines if bk.COUPLED not in self.hidden_keys else ()
+        pts = self.overlay_lines if self.show_scan and bk.COUPLED not in self.hidden_keys else ()
         for i in range(0, len(pts) - 1, 2):
             bands += _outline_tris([tuple(pts[i]), tuple(pts[i + 1])], 4.0 * k)[:6]
         rings: list[list[float]] = []
-        for x, y in self.violations if bk.RETURN_PATH not in self.hidden_keys else ():
+        issues = self.show_scan and bk.RETURN_PATH not in self.hidden_keys
+        for x, y in self.violations if issues else ():
             r = (14.0 if (x, y) == self.focus_violation else 9.0) * k
             circle = [(x + r * math.cos(t), y + r * math.sin(t))
                       for t in np.linspace(0, 2 * math.pi, 20, endpoint=False)]
@@ -1077,10 +1081,10 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
                                            (bk.RECEIVER, "Receiver", RECEIVER_COLOUR))
                 if key in roles]
         rows += self.tag_rows
-        if len(self.overlay_lines):
+        if self.show_scan and len(self.overlay_lines):
             rows.append(bk.KeyRow(bk.COUPLED, "Coupled stretch", "line",
                                   QColor.fromRgbF(*self.overlay_rgba[:3]).name()))
-        if self.violations:
+        if self.show_scan and self.violations:
             rows.append(bk.KeyRow(bk.RETURN_PATH, "Return path issue", "ring",
                                   QColor.fromRgbF(*VIOLATION_RGBA[:3]).name()))
         return rows
