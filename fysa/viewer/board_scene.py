@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 
 import numpy as np
 from PySide6.QtCore import QCoreApplication, QObject, QThreadPool, Signal, Slot
@@ -17,7 +19,7 @@ from fysa.board import Board
 from fysa.viewer.component_models import Cancelled, component_meshes
 from fysa.viewer.copper import BoardCopper
 from fysa.viewer.features import BOTTOM, TOP, pad_box
-from fysa.viewer.lit_surface import SurfaceDraw
+from fysa.viewer.lit_surface import SurfaceDraw, merge_ranges
 from fysa.viewer.prefs import view_choice
 from fysa.viewer.realistic import RealisticBoard, RealisticLook, _tris, look_from_dict
 from fysa.viewer.realistic_features import Artwork, board_shape, build_artwork
@@ -89,6 +91,42 @@ def part_boxes(board: Board) -> list[dict]:
     return out
 
 
+@dataclass
+class BodyBatch:
+    """The bodies on one side in one material, as one buffer: a board has
+    thousands of parts, and a draw for each takes far longer than drawing them."""
+    side: str
+    approx: bool
+    names: list[str]
+    verts: np.ndarray
+    first: np.ndarray
+    count: np.ndarray
+
+    @property
+    def key(self) -> tuple[str, str, bool]:
+        return ("bodies", self.side, self.approx)
+
+    def ranges(self, visible: Callable[[str], bool]) -> tuple[np.ndarray, np.ndarray]:
+        """The vertices of the bodies shown, as :class:`SurfaceDraw` takes them."""
+        on = np.array([visible(n) for n in self.names], bool)
+        return merge_ranges(self.first[on], self.count[on])
+
+
+def batch_bodies(models: dict) -> list[BodyBatch]:
+    """``{name: (side, vertices, approximate)}`` in as few buffers as there
+    are sides and materials."""
+    groups: dict[tuple[str, bool], list[str]] = {}
+    for name, (side, _mesh, approx) in models.items():
+        groups.setdefault((side, bool(approx)), []).append(name)
+    out = []
+    for (side, approx), names in groups.items():
+        meshes = [models[n][1] for n in names]
+        count = np.array([len(m) for m in meshes], np.int32)
+        first = np.concatenate([[0], np.cumsum(count)[:-1]]).astype(np.int32)
+        out.append(BodyBatch(side, approx, names, np.concatenate(meshes), first, count))
+    return out
+
+
 class BoardScene(QObject):
     _ready = Signal(object, str, object, str)          # (design, key, result, error)
     _progress = Signal(object, str, int, int)          # (design, stage, done, total)
@@ -98,6 +136,7 @@ class BoardScene(QObject):
         self.w = win
         self.canvas = win.canvas
         self.data: dict[str, object] = {}
+        self._batches: list[BodyBatch] = []
         self.pending: set[str] = set()
         self._token = object()                         # a new one for each design
         self._quitting = False
@@ -137,6 +176,7 @@ class BoardScene(QObject):
         """Another design: let go of the last one's geometry."""
         self._token = object()
         self.data.clear()
+        self._batches = []
         self.pending.clear()
         for key in (_REAL, _BODIES):
             self.w.statusBar().end_progress(key)
@@ -209,6 +249,7 @@ class BoardScene(QObject):
                              15000, always=bool(error))
         else:
             self.data[key] = result
+            self._batches = batch_bodies(result or {})
             self.w.models_panel.populate(result or {})
             bar.end_progress(key, f"Can't load the 3D bodies: {error}" if error
                              else bodies_done_text(result), 15000 if error else 6000,
@@ -259,19 +300,18 @@ class BoardScene(QObject):
         if self.bodies_wanted():
             z = dict(zip((BOTTOM, TOP), canvas._stack_z(), strict=True))
             own = w.model_colours_box.isChecked()
-            for name, (side, mesh, approx) in self.bodies().items():
-                key = ("body", name)
-                keys.append(key)
-                if not w.models_panel.visible(name):
-                    continue
-                if not canvas.lit.has_geometry(key, self._token):
-                    canvas.lit.set_geometry(key, mesh, self._token)
-                canvas.body_draws[side].append(SurfaceDraw(
-                    key, _OUTLINE_RGBA if approx else _BODY_RGBA, z=z[side], base=True,
-                    own_colours=own))
+            for batch in self._batches:
+                keys.append(batch.key)
+                if not canvas.lit.has_geometry(batch.key, self._token):
+                    canvas.lit.set_geometry(batch.key, batch.verts, self._token)
+                ranges = batch.ranges(w.models_panel.visible)
+                if len(ranges[0]):
+                    canvas.body_draws[batch.side].append(SurfaceDraw(
+                        batch.key, _OUTLINE_RGBA if batch.approx else _BODY_RGBA,
+                        z=z[batch.side], base=True, own_colours=own, ranges=ranges))
         else:
             # Kept on the graphics card: 3D will want them again.
-            keys += [("body", name) for name in self.bodies()]
+            keys += [batch.key for batch in self._batches]
         canvas.lit.retain(set(keys))
         w.sync_scene_panels(real is not None)
         canvas.update()

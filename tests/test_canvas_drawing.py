@@ -129,6 +129,35 @@ for projection in ("perspective", "orthographic"):
     # Over the layers the part still covers what is under it.
     c.surface_draws = []
     assert min(rgb(15)) > 120 and rgb(-15)[0] > 200, (rgb(15), rgb(-15))
+
+# Of a buffer holding several parts, only the runs asked for are drawn.
+two = np.concatenate([part, part])
+two[6:, 0] -= 30.0
+c.lit.set_geometry("two", two)
+c.surface_draws = [SurfaceDraw("board", green, spec=0.0, base=True)]
+def parts(first):
+    runs = np.array(first, np.int32), np.full(len(first), 6, np.int32)
+    c.body_draws = {"top": [SurfaceDraw("two", white, spec=0.0, base=True, ranges=runs)],
+                    "bottom": []}
+    return min(rgb(-15)) > 120, min(rgb(15)) > 120
+assert parts([6]) == (True, False) and parts([0]) == (False, True)
+assert parts([0, 6]) == (True, True) and parts([]) == (False, False)
+
+# Each face's paint shows from its own side only.
+c.body_draws = {"top": [], "bottom": []}
+red, blue = (0.8, 0.0, 0.0, 1.0), (0.0, 0.0, 0.8, 1.0)
+c.surface_draws = [SurfaceDraw("board", green, spec=0.0, base=True),
+                   SurfaceDraw("board", green, z=-1.6, nz=-1.0, spec=0.0, base=True),
+                   SurfaceDraw("board", red, spec=0.0),
+                   SurfaceDraw("board", blue, z=-1.6, nz=-1.0, spec=0.0)]
+for projection in ("perspective", "orthographic"):
+    c.set_projection(projection)
+    r, g, b = rgb(-15)
+    assert r > 60 > max(g, b), ("top", r, g, b)
+    c.flip_board()
+    r, g, b = rgb(-15)
+    assert b > 60 > max(r, g), ("bottom", r, g, b)
+    c.flip_board()
 assert c.gl_error is None, c.gl_error
 print("ok")
 '''
