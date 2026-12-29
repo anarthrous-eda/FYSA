@@ -6,8 +6,8 @@ Three pages:
   victim net classes, picked from the design's classes, and name patterns
   (wildcards with ranges, or ``re:`` regular expressions), with a live
   count of the nets they match. Tags set on the board still apply too.
-* **Settings** - every :class:`fysa.sim.settings.SimSettings` value, in
-  groups, with units and help.
+* **Settings** - every :class:`fysa.sim.settings.SimSettings` value, a
+  page per group behind a list on the left, with units and help.
 * **Models** - per part: an IBIS file and component, PSRR, EMIRR, and
   whether it is a regulator; per pin: a resistance / capacitance override
   and a role; the PDN Touchstone files FYPA exports (one per rail), their
@@ -36,7 +36,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -48,6 +47,7 @@ from fysa.signals import SignalRules, rule_nets
 from fysa.sim.eye_mask import MaskChoice
 from fysa.sim.models import ModelSet
 from fysa.sim.settings import SimSettings, settings_fields
+from fysa.viewer.page_list import PagedTab
 from fysa.viewer.plain_text import plain
 
 log = logging.getLogger(__name__)
@@ -151,23 +151,25 @@ class SimSetupTab(QWidget):
     # --- settings --------------------------------------------------------------------
 
     def _build_settings(self) -> QWidget:
+        """The simulation settings: a page per group behind a list on the
+        left, as the Settings tab, each row saying whether its page is at the
+        defaults."""
         outer = QWidget()
         ol = QVBoxLayout(outer)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        inner = QWidget()
-        grid = QHBoxLayout(inner)
+        margins = ol.contentsMargins()
+        ol.setContentsMargins(0, 0, 0, 0)       # the pages bring their own
+        ol.setSpacing(0)
+        tab = self.setting_pages = PagedTab()
+        tab.pages.setFixedWidth(280)            # the longest group's name and its word
         self.setting_widgets: dict[str, QWidget] = {}
         groups: dict[str, QFormLayout] = {}
-        cols = [QVBoxLayout(), QVBoxLayout()]
-        for c in cols:
-            grid.addLayout(c, 1)
         for name, meta, default in settings_fields():
             group = meta.get("group", "")
             if group not in groups:
-                box = QGroupBox(group)
-                groups[group] = QFormLayout(box)
-                cols[len(groups) % 2 == 0].addWidget(box)
+                page = tab.add_page(group, group)
+                groups[group] = QFormLayout()
+                page.addLayout(groups[group])
+                page.addStretch(1)
             unit = meta.get("unit", "")
             label = meta["label"] + (f" ({unit})" if unit else "")
             if isinstance(default, bool):
@@ -176,6 +178,7 @@ class SimSetupTab(QWidget):
             elif meta.get("choices"):
                 wdg = QComboBox()
                 wdg.addItems(list(meta["choices"]))
+                wdg.setMaximumWidth(320)
                 wdg.currentIndexChanged.connect(self._on_settings_changed)
             else:
                 wdg = QLineEdit()
@@ -186,12 +189,11 @@ class SimSetupTab(QWidget):
             lab.setToolTip(plain(meta.get("help", "")))
             groups[group].addRow(lab, wdg)
             self.setting_widgets[name] = wdg
-        for c in cols:
-            c.addStretch(1)
-        scroll.setWidget(inner)
-        ol.addWidget(scroll, 1)
+        ol.addWidget(tab, 1)
         bar = QHBoxLayout()
-        reset = QPushButton("Reset to defaults")
+        bar.setContentsMargins(margins.left(), 0, margins.right(), margins.bottom())
+        reset = QPushButton("Reset all to defaults")
+        reset.setToolTip("Put every setting on every page here back to its default")
         reset.clicked.connect(self._reset_settings)
         bar.addStretch(1)
         bar.addWidget(reset)
@@ -210,6 +212,11 @@ class SimSetupTab(QWidget):
                 w.setCurrentText(str(v))
             elif isinstance(w, QLineEdit):
                 w.setText(f"{v / scale:g}" if isinstance(v, (int, float)) else str(v))
+        changed: dict[str, int] = {}
+        for name, m, default in settings_fields():
+            changed[m["group"]] = changed.get(m["group"], 0) + (getattr(s, name) != default)
+        self.setting_pages.set_status({group: f"{n} changed" if n else "defaults"
+                                       for group, n in changed.items()})
 
     def settings(self) -> SimSettings:
         meta = {name: m for name, m, _ in settings_fields()}

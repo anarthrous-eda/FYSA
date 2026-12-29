@@ -336,7 +336,9 @@ ODB++ is a trademark of Siemens.</p>
 name pattern, with wildcards and ranges (<kbd>SCLK*</kbd>, <kbd>AIN_[0-7]</kbd>) or
 <kbd>re:</kbd> regular expressions. Rules add to the tags you set by hand.</li>
 <li><b>Settings</b>: clock, edge rate, activity, losses, supply path, timing and
-channel settings, each with its unit and help.</li>
+channel settings, each with its unit and help. Pick a group in the list on the left; the
+word beside it says whether the group is at its defaults or how many settings are
+changed.</li>
 <li><b>Models</b>: per part, an IBIS file, PSRR, EMIRR, a regulator flag and an edge
 rate; per pin, a resistance / capacitance, role and edge rate; and the PDN files
 exported from FYPA, one per rail.</li>
@@ -578,7 +580,8 @@ amber with ! a warning, red with &#10007; a failure; the same three mark a row's
 and the board's <i>Verdict</i> colours.</p>
 """),
     ("Messages and Settings", """
-<p><b>Messages</b> keeps the log. <b>Settings</b>: theme and colour
+<p><b>Messages</b> keeps the log. <b>Settings</b> is a list of pages, each
+row saying how its page is set: theme and colour
 scheme (every open window changes at once), the aggressor / victim
 colours, and how extended nets are joined (the largest series resistor and smallest
 series capacitor that still join two nets into one signal).</p>

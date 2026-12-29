@@ -901,6 +901,54 @@ def test_simulation_tabs(qapp, tmp_path):
     w.close()
 
 
+def test_settings_pages(window):
+    """The Settings tab and the Simulation tab's Settings are pages behind a
+    list, as in FYTA and FYPA, and each row says how its page is set."""
+    from fysa.sim.settings import settings_fields
+    from fysa.viewer.page_list import STATUS_ROLE
+    w = window
+
+    def status(tab, key: str) -> str:
+        return tab.pages.item(tab.page_keys().index(key)).data(STATUS_ROLE)
+
+    def page(tab, key: str):
+        return tab.stack.widget(tab.page_keys().index(key))
+
+    tab = w.settings_tab
+    assert tab.page_keys() == ["appearance", "xnets", "variant", "share", "updates"]
+    for key, widgets in (("appearance", [w.theme_combo, w.scheme_combo, w.captions_box,
+                                         *w.look_combos.values(), *w.colour_btns.values()]),
+                         ("xnets", [w.max_r_edit, w.min_c_edit]),
+                         ("variant", [w.variant_combo]),
+                         ("updates", [w.update_channel_combo])):
+        assert all(page(tab, key).isAncestorOf(x) for x in widgets)
+    assert status(tab, "appearance") in ("dark", "light")
+    assert status(tab, "xnets") == "defaults"
+    assert status(tab, "variant") == "design default"
+    was = (w.max_r_edit.text(), w.min_c_edit.text())
+    w.max_r_edit.setText("10k")
+    w._on_apply_rules()
+    assert status(tab, "xnets") == "edited"
+    w.max_r_edit.setText(was[0])
+    w._on_apply_rules()
+    assert status(tab, "xnets") == "defaults"
+
+    # A page per group of simulation settings, with every setting on its group's.
+    sim = w.sim_setup
+    tab = sim.setting_pages
+    for name, meta, _default in settings_fields():
+        assert page(tab, meta["group"]).isAncestorOf(sim.setting_widgets[name])
+    tab.show_page("Losses")
+    assert tab.stack.currentWidget() is page(tab, "Losses")
+    assert status(tab, "Losses") == status(tab, "Timing") == "defaults"
+    sim.setting_widgets["roughness_um"].setText("1.5")
+    sim.setting_widgets["losses"].setChecked(False)
+    assert w.project.sim_settings == {"losses": False, "roughness_um": 1.5}
+    assert status(tab, "Losses") == "2 changed" and status(tab, "Timing") == "defaults"
+    sim._reset_settings()
+    assert w.project.sim_settings == {} and status(tab, "Losses") == "defaults"
+
+
 def test_viewer_features(qapp, tmp_path):
     """FYPA's viewer features: toasts instead of a status bar, the readout
     strip, multi-select, the design-changed chip and the Help tab."""
