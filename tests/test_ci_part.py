@@ -1,0 +1,46 @@
+"""packaging/ci_part.py: CI's parallel jobs together run every test file once."""
+from __future__ import annotations
+
+import importlib.util
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+_FILE = REPO / "packaging" / "ci_part.py"
+_spec = importlib.util.spec_from_file_location("ci_part", _FILE)
+assert _spec is not None and _spec.loader is not None
+P = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(P)
+
+
+@pytest.mark.parametrize("parts", [1, 2, 3, 4])
+def test_every_file_is_in_exactly_one_part(parts):
+    files = P.test_files()
+    assert "tests/test_ci_part.py" in files
+    split = P.split(files, parts)
+    assert len(split) == parts and all(split)
+    assert sorted(f for part in split for f in part) == files
+
+
+def test_a_file_without_a_time_is_still_run():
+    assert sorted(sum(P.split(["tests/test_new.py", *P.SECONDS], 3), [])) \
+        == sorted(["tests/test_new.py", *P.SECONDS])
+
+
+def test_the_command_prints_the_files_of_its_part():
+    out = subprocess.run([sys.executable, str(_FILE), "2", "3"], capture_output=True,
+                         encoding="utf-8", check=True).stdout
+    assert out.split() == P.split(P.test_files(), 3)[1]
+
+
+def test_the_workflow_runs_every_part():
+    text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    listed = re.search(r"part: \[([\d, ]+)\]", text)
+    assert listed is not None
+    parts = [int(n) for n in listed[1].split(",")]
+    assert parts == list(range(1, len(parts) + 1))
+    assert f"ci_part.py ${{{{ matrix.part }}}} {len(parts)})" in text
