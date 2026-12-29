@@ -45,7 +45,6 @@ PATHS = {
     "rails": "M2 6h15m-11 0 9 12h2M17 4h4v4h-4zM17 16h4v4h-4z",
     "pins": "M4 5h16v14H4zM8 9h.1m4 0h.1m4 0h.1M8 15h.1m4 0h.1m4 0h.1",
     # FYSA's own.
-    "colours": "M12 2a10 10 0 1 0 0 20q3 0 2-3t2-3h3q3 0 3-4 0-10-10-10M7 11h.1M10 7h.1M15 7h.1",
     "pointer": "M5 3v15l4-4 3 7 3-1-3-7h6z",
     "imp": "M3 5h11L3 17h11M19 14a2 3 0 1 0 .01 0",
     "signal": "M2 4h20v13H2zM8 21h8M6 13h3V8h6v5h3",

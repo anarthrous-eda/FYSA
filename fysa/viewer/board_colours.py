@@ -14,6 +14,10 @@ per bucket, and a legend on the canvas:
 * **Verdict**: each net by the worst status any analysis gave it: the
   impedance check, the noise limit, the SI flags and the channel verdicts.
 
+**Copper** is the plain board, as in FYPA and FYTA: the layers' own colours
+with no tags, no results and no legend. Unlike there it is always drawn in
+layers: the realistic board, on by default, would hide the colours it is for.
+
 A mode returns highlight groups for :attr:`fysa.viewer.canvas.BoardCanvas.
 highlights` (drawn in order, so the worst bucket is last and lands on top)
 and the legend rows. Diverging and sequential ramps are colour-blind-safe
@@ -30,9 +34,11 @@ MODE_IMPEDANCE = "impedance"
 MODE_CROSSTALK = "crosstalk"
 MODE_VERDICT = "verdict"
 MODE_SCENARIO = "scenario"
+MODE_COPPER = "copper"
 MODES = ((MODE_TAGS, "Tags and selection"), (MODE_IMPEDANCE, "Impedance deviation"),
          (MODE_CROSSTALK, "Crosstalk"), (MODE_VERDICT, "Verdict"),
-         (MODE_SCENARIO, "Scenario change"))
+         (MODE_SCENARIO, "Scenario change"),
+         (MODE_COPPER, "Copper"))
 
 GREY = "#7d7d7d"
 #: The verdict colours on the board, whose background no theme changes.

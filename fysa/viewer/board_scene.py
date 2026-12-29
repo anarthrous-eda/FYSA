@@ -113,8 +113,8 @@ class BoardScene(QObject):
     # --- what is wanted ------------------------------------------------------------
 
     def realistic_available(self) -> bool:
-        """A result colours the layers' copper, which the realistic board
-        would hide."""
+        """Every other mode colours the layers' copper, which the realistic
+        board would hide."""
         from fysa.viewer.board_colours import MODE_TAGS
         return self.w.colour_mode() == MODE_TAGS
 

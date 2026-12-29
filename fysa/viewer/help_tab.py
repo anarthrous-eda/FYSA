@@ -53,7 +53,7 @@ name pattern on the <i>Simulation</i> tab.</li>
 <b>Noise</b>, <b>SI</b> and <b>Channels</b> in turn, skipping any that are up to date. It is
 grey when they all are; <kbd>Ctrl</kbd>+click then runs them again. Each tab also has a
 button to run it by itself, and says what it assumed.</li>
-<li>Set <b>Colour by</b> on the Board tab to paint a result onto the copper.</li>
+<li>Pick from the list at the top left of the board to paint a result onto the copper.</li>
 <li><b>Reports &gt; Generate Report</b> writes HTML or PDF.</li>
 </ol>
 <p class='muted'>Everything you set is saved in a <i>.fysa</i> project file beside the
@@ -70,7 +70,7 @@ with that setup. If the design has moved, FYSA asks where it is.</p>
   <tr><td><kbd>0</kbd></td><td>Reset the 3D view</td></tr>
   <tr><td><kbd>R</kbd></td><td>Layers / the realistic board</td></tr>
   <tr><td><kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Show or hide the parts' bodies in 3D</td></tr>
-  <tr><td><kbd>M</kbd> / <kbd>Shift</kbd>+<kbd>M</kbd></td><td>Next / previous <i>Colour by</i></td></tr>
+  <tr><td><kbd>M</kbd> / <kbd>Shift</kbd>+<kbd>M</kbd></td><td>Next / previous board colours</td></tr>
   <tr><td><kbd>Home</kbd></td><td>Fit the board</td></tr>
   <tr><td><kbd>F</kbd></td><td>Zoom to the selected signal</td></tr>
   <tr><td><kbd>T</kbd></td><td>Cursor tooltip on or off</td></tr>
@@ -143,6 +143,15 @@ it.</p>
 an eye isolates that layer. Click a layer's swatch to change its colour.</li>
 <li><b>Board features</b>: components, pads, overlay, designators, vias and holes,
 everywhere or on the selected and tagged signals only.</li>
+<li><b>Selection</b>: what is selected, the tag buttons, and driver / receiver for a
+pin.</li>
+<li><b>Signals</b>: every signal; <kbd>Ctrl</kbd> or <kbd>Shift</kbd>+click selects several.
+&#9650; marks an aggressor, &#9670; a victim.</li>
+</ul>
+<h3>Board colours</h3>
+<p>Pick them from the list at the top left of the board, or press <kbd>M</kbd> or
+<kbd>Shift</kbd>+<kbd>M</kbd>.</p>
+<ul>
 <li><b>Colour by</b>: what the copper's colours mean. <i>Tags and selection</i> is the
 default. <i>Impedance deviation</i> colours every net by how far it is from its target
 (blue low, green on target, amber and red high, grey with no target); run Impedance
@@ -151,11 +160,9 @@ report's limit; run Coupling first. <i>Verdict</i> colours each net by the worst
 any analysis gave it. <i>Scenario change</i> colours each net by how far the scenario
 selected on the Scenarios tab moves its impedance. A legend at the bottom left of the
 board names every colour. A dashed yellow outline marks selected copper in every mode
-so you can still see the colours underneath.</li>
-<li><b>Selection</b>: what is selected, the tag buttons, and driver / receiver for a
-pin.</li>
-<li><b>Signals</b>: every signal; <kbd>Ctrl</kbd> or <kbd>Shift</kbd>+click selects several.
-&#9650; marks an aggressor, &#9670; a victim.</li>
+so you can still see the colours underneath. <i>Copper</i>, the last choice, is the plain
+board in its Physical layers colours: no tags, results or coupling marks, no legend, and
+never the realistic board. The driver and receiver triangles stay; click their rows in the key to hide them.</li>
 </ul>
 <h3>Trace properties</h3>
 <p>Click a trace and the panel on the right of the board shows its figures; for picked
