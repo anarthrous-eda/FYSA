@@ -4,7 +4,7 @@ Laid out like FYPA's viewer (:mod:`fypa.viewer.window`): a sidebar with the
 physical layers, the current selection and the extended-net list; tabs for
 the board, the nets table, the stackup, messages and settings. Opening a
 design runs the import, extended nets and copper triangulation in a worker
-thread; the window stays live and says what it is doing.
+thread, with FYPA's loading dialog over the window until it is done.
 
 Every change the user makes (tags, pin roles, stackup edits, rules, variant)
 is saved straight away to the project file beside the design
@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMenu,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -100,6 +101,7 @@ from fysa.sim.settings import SimSettings
 from fysa.viewer.driver_panel import DriverPanel
 from fysa.viewer.models_panel import ModelsPanel
 from fysa.viewer.viewer_icons import swatch
+from fysa.viewer.fypa_copies.solve_progress import _SolveProgressUpdater
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.about import add_website_actions
 from fysa.viewer.assets import apply_window_icon
@@ -129,6 +131,7 @@ from fysa.viewer.prefs import (
     save_view_option,
     view_option,
 )
+from fysa.viewer.progress_dialog import progress_dialog
 from fysa.viewer.realistic import FINISHES, MASK_COLOURS, SILK_COLOURS
 from fysa.viewer.run_button import RunButton, RunQueue, Step
 from fysa.viewer.sections import add_section, show_section
@@ -176,7 +179,11 @@ class _Loaded:
 
 
 class _LoadWorker(QObject):
-    progress = Signal(str)
+    """Loads a design; its signals are what FYPA's progress dialog
+    (:mod:`fysa.viewer.fypa_copies.solve_progress`) listens to."""
+
+    stage_changed = Signal(str)
+    substage_changed = Signal(str)
     done = Signal(object)
     failed = Signal(str)
 
@@ -185,28 +192,48 @@ class _LoadWorker(QObject):
         self.path = path
         self.clean = clean
         self.project_path = project_path
+        # Set by Cancel on the dialog. The steps can't be interrupted, so the
+        # load runs on and its result is dropped.
+        self.cancel = False
 
     def run(self) -> None:
         try:
-            self.progress.emit(f"Reading {self.path.name}…")
+            self.stage_changed.emit(f"Reading {self.path.name}…")
             project = (load_beside(self.path) if self.project_path is None
                        else ProjectFile.load(self.project_path))
             board = load_board(self.path, read_cache=not self.clean,
                                variant=project.variant)
             board.set_stackup_overrides(project.stackup_overrides)
-            self.progress.emit("Finding traces…")
+            self.stage_changed.emit("Finding traces…")
             _ = board.traces
             from fysa.board import project_cache_dir
             copper = load_or_build_copper(board, project_cache_dir(self.path),
                                           read_cache=not self.clean,
-                                          progress=self.progress.emit)
-            self.progress.emit("Board features…")
+                                          progress=self.stage_changed.emit)
+            self.stage_changed.emit("Board features…")
             features = load_or_build_features(board, project_cache_dir(self.path),
                                               read_cache=not self.clean)
             self.done.emit(_Loaded(board, project, copper, features))
         except Exception as e:  # noqa: BLE001 - reported to the user
             log.exception("Loading %s failed", self.path)
             self.failed.emit(f"{type(e).__name__}: {e}")
+
+
+#: Cancelled loads whose window closed before their current step ended.
+_leftover_loads: set[tuple[QThread, _LoadWorker]] = set()
+
+
+def _outlive_window(thread: QThread, worker: _LoadWorker) -> None:
+    """Let a load run on without its window: Qt crashes the program when a
+    running thread is deleted, with the window that owns it or on quitting."""
+    worker.cancel = True
+    entry = (thread, worker)
+    _leftover_loads.add(entry)
+    thread.setParent(None)
+    thread.finished.connect(lambda: _leftover_loads.discard(entry))
+    app = QApplication.instance()
+    if app is not None:
+        app.aboutToQuit.connect(lambda: thread.wait() if entry in _leftover_loads else None)
 
 
 def _swatch(colour: str, size: int = 12) -> QIcon:
@@ -280,6 +307,9 @@ class FysaWindow(TitledWindow):
         self._pending_project_path: Path | None = None
         self._thread: QThread | None = None
         self._worker: _LoadWorker | None = None
+        #: The loading dialog and what fills it in, while a design loads.
+        self._load_dialog: QProgressDialog | None = None
+        self._load_updater: _SolveProgressUpdater | None = None
         self._last_rows: list[model.NetRow] = []
         self.last_report: Path | None = None
 
@@ -1561,14 +1591,13 @@ class FysaWindow(TitledWindow):
         if not self._shares_allowed(path, project_path):
             return
         self._flush_view_save()
-        self.canvas.message = f"Loading {path.name}…"
-        self.canvas.update()
-        self.statusBar().showMessage(f"Loading {path.name}…")
+        if self.design is None:
+            self.canvas.message = ""        # not "No design open" behind the dialog
+            self.canvas.update()
         thread = QThread(self)
         worker = _LoadWorker(path, clean, project_path)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
-        worker.progress.connect(self._on_progress)
         worker.done.connect(self._on_worker_done)
         worker.failed.connect(self._on_worker_failed)
         worker.done.connect(thread.quit)
@@ -1577,7 +1606,41 @@ class FysaWindow(TitledWindow):
         self._thread, self._worker = thread, worker
         self._pending_path = path
         self._pending_project_path = project_path
+        self._open_load_dialog(worker, path, clean)
         thread.start()
+
+    # The loading dialog is FYTA's (fyta/viewer/window.py at commit 9afbc5e).
+
+    def _open_load_dialog(self, worker: _LoadWorker, path: Path, clean: bool) -> None:
+        """FYPA's import dialog (fypa/viewer/project_open.py, 'Loading project'):
+        the stage with its time, the total elapsed time and Cancel."""
+        title = "Loading project (clean)" if clean else "Loading project"
+        text = (f"Loading {path.name} (ignoring cache)…" if clean
+                else f"Loading {path.name}…")
+        dlg = progress_dialog(self, title, text, self._cancel_load)
+        self._load_dialog = dlg
+        self._load_updater = _SolveProgressUpdater(dlg, worker, self)
+
+    def _close_load_dialog(self) -> None:
+        dlg, upd = self._load_dialog, self._load_updater
+        self._load_dialog = self._load_updater = None
+        if upd is not None:
+            upd.stop()
+            upd.deleteLater()
+        if dlg is not None:
+            dlg.canceled.disconnect(self._cancel_load)
+            dlg.hide()
+            dlg.deleteLater()
+
+    def _cancel_load(self) -> None:
+        """Cancel on the loading dialog: forget the load (it finishes in the
+        background, and its result is dropped)."""
+        if self._worker is not None:
+            self._worker.cancel = True
+        self._close_load_dialog()
+        if self.design is None:
+            self._show_empty_state()
+        log.info("Loading %s cancelled", getattr(self, "_pending_path", "?"))
 
     def _shares_allowed(self, path: Path, project_path: Path | None = None) -> bool:
         """Ask before the setup (*project_path*, else the one beside *path*)
@@ -1632,12 +1695,8 @@ class FysaWindow(TitledWindow):
             time.sleep(0.01)
         return self._thread is None
 
-    def _on_progress(self, msg: str) -> None:
-        self.canvas.message = msg
-        self.canvas.update()
-        self.statusBar().showMessage(msg)
-
     def _on_thread_finished(self) -> None:
+        self._close_load_dialog()
         if self._thread is not None:
             self._thread.deleteLater()
         if self._worker is not None:
@@ -1646,14 +1705,26 @@ class FysaWindow(TitledWindow):
         self._worker = None
 
     def _on_worker_failed(self, msg: str) -> None:
-        self.canvas.message = f"Could not open the design.\n\n{msg}"
-        self.canvas.update()
-        self.statusBar().showMessage("Could not open the design.", 8000)
-        log.error("Could not open %s: %s", getattr(self, "_pending_path", "?"), msg)
+        self._close_load_dialog()
+        path = getattr(self, "_pending_path", None)
+        log.error("Could not open %s: %s", path or "?", msg)
+        if self._worker is not None and self._worker.cancel:
+            return
+        if self.design is None:
+            self._show_empty_state()
+        box = QMessageBox(QMessageBox.Icon.Critical, "Loading project",
+                          plain(f"Could not open {path.name if path else 'the design'}.\n\n{msg}"
+                          "\n\nMessages has the details."),
+                          QMessageBox.StandardButton.Ok, self)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.open()
 
     def _on_worker_done(self, res: _Loaded) -> None:
+        if self._worker is not None and self._worker.cancel:
+            return
         self.show_loaded(self._pending_path, res.board, res.project, res.copper,
                          res.features, project_path=self._pending_project_path)
+        self._close_load_dialog()
 
     def show_loaded(self, path: Path, board: Board, project: ProjectFile,
                     copper: BoardCopper, features: BoardFeatures | None = None,
@@ -2880,7 +2951,8 @@ class FysaWindow(TitledWindow):
             self.spacemouse.shutdown()
         if self._thread is not None:
             self._thread.quit()
-            self._thread.wait(2000)
+            if not self._thread.wait(2000) and self._worker is not None:
+                _outlive_window(self._thread, self._worker)
         self.trace_panel.shutdown()
         if self.solve3d is not None:
             self.solve3d.shutdown()
