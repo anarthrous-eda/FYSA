@@ -270,6 +270,14 @@ def test_copper_mode_is_the_plain_board(window):
     # Each layer in its own colour at full strength, with no legend.
     assert canvas.highlights == [] and not canvas.dim_others and canvas.base_colour is None
     assert canvas.legend == [] and canvas.legend_title == ""
+    # Only the transparency buttons fade a layer, planes and inactive ones too.
+    assert canvas.faint_layers and canvas.active_layer is not None
+    assert {canvas.layer_alpha(lid) for lid in canvas.layer_order} == {1.0}
+    lid = canvas.layer_order[0]
+    window.layers_panel.transp[lid].setStep(4)
+    assert canvas.layer_alpha(lid) == 0.5
+    assert {canvas.layer_alpha(x) for x in canvas.layer_order if x != lid} == {1.0}
+    window.layers_panel.transp[lid].setStep(0)
     assert not tagged & shown()[0] and shown()[1] == [False, False]
     # What is not a result stays: the pins' roles and the selection.
     assert canvas.markers == markers and canvas.selected_nets == {"P1V_ARC"}
@@ -280,6 +288,7 @@ def test_copper_mode_is_the_plain_board(window):
 
     window.set_colour_mode(bc.MODE_TAGS)
     assert tagged <= shown()[0] and shown()[1] == [True, True] and canvas.highlights
+    assert max(canvas.layer_alpha(lid) for lid in canvas.layer_order) < 1.0
 
 
 def test_crosstalk_mode_and_coupling_tiles(window):

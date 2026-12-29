@@ -2167,6 +2167,7 @@ class FysaWindow(TitledWindow):
 
         plain = self.colour_mode() == bc.MODE_COPPER
         self.canvas.show_scan = not plain
+        self.canvas.plain_copper = plain
         result = self._result_colours()
         by_stretch = self.colour_mode() == bc.MODE_IMPEDANCE
         colours = self.imp_tab.board_colours() if by_stretch else None

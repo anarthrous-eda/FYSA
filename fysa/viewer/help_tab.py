@@ -165,7 +165,8 @@ selected on the Scenarios tab moves its impedance. A legend at the bottom left o
 board names every colour. A dashed yellow outline marks selected copper in every mode
 so you can still see the colours underneath. <i>Copper</i>, the last choice, is the plain
 board in its Physical layers colours: no tags, results or coupling marks, no legend, and
-never the realistic board. The driver and receiver triangles stay; click their rows in the key to hide them.</li>
+never the realistic board. There a layer is solid unless you set a transparency for it under
+Physical layers; the other choices also dim the copper, so tags and results stand out. The driver and receiver triangles stay; click their rows in the key to hide them.</li>
 </ul>
 <h3>Trace properties</h3>
 <p>Click a trace and the panel on the right of the board shows its figures; for picked

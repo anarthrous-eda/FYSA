@@ -216,10 +216,13 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         #: Layers drawn faint (plane layers: a full sheet would hide the rest).
         self.faint_layers: set[int] = set()
         #: Per-layer opacity from the Physical layers transparency buttons
-        #: (1 = as drawn, 0 = invisible), and wire (False) / solid (True).
+        #: (1 = none set, 0 = invisible), and wire (False) / solid (True).
         self.layer_opacity: dict[int, float] = {}
         self.layer_solid: dict[int, bool] = {}
         self.feature_draws: list[FeatureDraw] = []
+        #: The plain board (Colour by: Copper): no layer is dimmed to make tags
+        #: and results stand out (see :meth:`layer_alpha`).
+        self.plain_copper = False
         #: Whether the coupling scan's overlay below is drawn: not on the plain
         #: board (Colour by: Copper).
         self.show_scan = True
@@ -598,8 +601,12 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             log.exception("Board canvas draw failed")
 
     def layer_alpha(self, lid: int) -> float:
-        """Opacity of a layer's base copper: the active layer strongest,
-        plane layers faint, everything halved while nets are highlighted."""
+        """Opacity of a layer's base copper. On the plain board (Colour by:
+        Copper), the layer's own transparency setting and nothing else. Under
+        tags and results the active layer is strongest, plane layers faint and
+        everything halved while nets are highlighted, so those stand out."""
+        if self.plain_copper:
+            return self.layer_opacity.get(lid, 1.0)
         if lid in self.faint_layers:
             a = 0.12
         elif lid == self.active_layer:
@@ -636,12 +643,13 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
                 GL.glUniform4f(self._uni["color"], *colour)
                 GL.glDrawArrays(GL.GL_TRIANGLES, 0, gpu.n)
             else:
-                # Wire style: the copper outlines, a little stronger so the
-                # thin lines read.
+                # Wire style: the copper outlines, a little stronger where the
+                # copper is dimmed, so the thin lines read.
+                boost = 1.0 if self.plain_copper else 1.8
                 edges = self._gpu_edges.get(lid)
                 if edges is not None and edges.n:
                     GL.glUniform4f(self._uni["color"], colour[0], colour[1], colour[2],
-                                   min(1.0, colour[3] * 1.8))
+                                   min(1.0, colour[3] * boost))
                     GL.glBindVertexArray(edges.vao)
                     GL.glDrawArrays(GL.GL_LINES, 0, edges.n)
                     GL.glBindVertexArray(gpu.vao)
