@@ -119,7 +119,7 @@ class PlotCanvas(QWidget):
             bar.setIconSize(QSize(17, 17))
             bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             bar.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-            bar.setFixedHeight(28)
+            bar.setMinimumHeight(28)     # taller where the font needs it
         self.split = self.tools.addAction("Split traces")
         self.split.setCheckable(True)
         self.split.setToolTip("Give visible traces separate axes with a shared cursor")

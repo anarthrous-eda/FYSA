@@ -32,11 +32,12 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from fysa.sim import eye as eyemod
-from fysa.sim.eye_mask import MaskResult
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet
 from fysa.sim.settings import SimSettings
 from fysa.sim.stimulus import Activity
-from fysa.sim.si import NetSI, ReceiverResult, clamp_levels, eye_mask, step_metrics
+from fysa.sim.si import (
+    NetSI, ReceiverEye, ReceiverEyes, ReceiverResult, clamp_levels, eye_mask, step_metrics,
+)
 
 log = logging.getLogger(__name__)
 
@@ -50,19 +51,17 @@ _EYE_PER_EDGE = 6                  # time steps on the fastest edge, for the eye
 
 
 @dataclass
-class AccurateSI:
+class AccurateSI(ReceiverEyes):
     """One net's Accurate run."""
     corner: str
     receivers: list[ReceiverResult]
     flagged: bool
     t: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
     waves: dict[str, np.ndarray] = field(repr=False, default_factory=dict)
-    eye: eyemod.EyeMetrics | None = None
-    eye_wave: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
-    eye_spu: int = 32
+    #: The falling edge, over the same times.
+    waves_falling: dict[str, np.ndarray] = field(repr=False, default_factory=dict)
+    eyes: dict[str, ReceiverEye] = field(repr=False, default_factory=dict)
     notes: list[str] = field(default_factory=list)
-    #: The eye against the chosen eye mask.
-    mask: MaskResult | None = None
 
     @property
     def worst_overshoot(self) -> float:
@@ -134,7 +133,8 @@ def simulate_net_accurate(board, project, xnets, linear: NetSI, *,
     topo.block(blocks[drv]).params.pop("invert", None)
     tables = [k for k, b in blocks.items() if topo.block(b).p("source") == "ibis"]
     if not tables:
-        raise ValueError("no pin has an IBIS model, so Accurate would repeat the linear result")
+        raise ValueError("no pin has an IBIS model, so the result would not change. Assign one "
+                         "on Simulation > Drivers and receivers, then run it again")
     net = build(topo, corner)
     notes = [n for n in topo.notes.splitlines()[1:] if n.strip()] + list(net.notes)
     ideal = [f"{d}.{p}" for d, p in blocks if (d, p) not in tables]
@@ -166,7 +166,7 @@ def simulate_net_accurate(board, project, xnets, linear: NetSI, *,
 
     t_edge = t[: 2 * spu] - shift
     first = int(np.argmax(t_edge >= -t_ref))
-    results, waves = [], {}
+    results, waves, falling = [], {}, {}
     for k, node in probes.items():
         w = at_pin(k, v[node])
         up, down = w[spu:3 * spu], w[3 * spu:]
@@ -175,25 +175,26 @@ def simulate_net_accurate(board, project, xnets, linear: NetSI, *,
         edges = [step_metrics(t_edge, x, t_ref, math.inf) for x in (up - up[0], down[0] - down)]
         results.append(ReceiverResult(f"{k[0]}.{k[1]}", *_worse(*edges)))
         waves[f"{k[0]}.{k[1]}"] = up[first:]
+        falling[f"{k[0]}.{k[1]}"] = down[first:]
     if not results:
         raise ValueError("no receiver on the net")
     out = AccurateSI(
         corner=corner, receivers=results, t=t_edge[first:], waves=waves,
+        waves_falling=falling,
         flagged=any(r.overshoot > s.overshoot_limit or not r.monotonic for r in results),
         notes=list(dict.fromkeys(notes)))
     if with_eye:
-        k = next(iter(probes))
-        out.eye, out.eye_wave, out.eye_spu, more = _eye(
-            net, probes[k], lambda w: at_pin(k, w), models.activity(*drv, s),
-            linear.delay_s)
+        act = models.activity(*drv, s)
+        out.eyes, more = _eyes(net, probes, at_pin, act, linear.delay_s)
         out.notes += [n for n in more if n not in out.notes]
-        out.mask = eye_mask(out.eye_wave, out.eye_spu, s, models.activity(*drv, s))
+        for e in out.eyes.values():
+            e.mask = eye_mask(e.wave, e.spu, s, act)
     return out
 
 
-def _eye(net, node: str, at_pin: Callable[[np.ndarray], np.ndarray], act: Activity,
-         delay_s: float):
-    """What the driver sends, at *node*."""
+def _eyes(net, probes: dict, at_pin: Callable[..., np.ndarray], act: Activity,
+          delay_s: float) -> tuple[dict[str, ReceiverEye], list[str]]:
+    """What the driver sends, at each receiver of *probes* (pin -> node)."""
     from fysa.prelayout.engine_nonlinear import run_accurate
     from fysa.prelayout.stimulus import Pattern, time_step
     ui = act.ui_s
@@ -201,20 +202,22 @@ def _eye(net, node: str, at_pin: Callable[[np.ndarray], np.ndarray], act: Activi
     pattern = Pattern("prbs", bits, ui)
     dt, spu, notes = time_step(pattern, net.edge_min_s, per_edge=_EYE_PER_EDGE)
     _t, v, more = run_accurate(net, pattern, dt)
-    wave = at_pin(v[node])
-    if spu > _MAX_SPU:
-        keep = _MAX_SPU
-        x = np.arange(len(bits) * keep) / keep
-        wave = np.interp(x, np.arange(len(wave)) / spu, wave)
-        spu = keep
-    try:
-        met = eyemod.clock_metrics(wave, spu, skip_ui=_EYE_SKIP) if act.clock_eye \
-            else eyemod.eye_metrics(wave, spu, bits=bits, skip_ui=_EYE_SKIP,
-                                    max_delay_ui=min(8 + math.ceil(delay_s / ui), 64))
-    except Exception as e:  # noqa: BLE001 - an eye that can't be measured is reported
-        log.debug("eye metrics failed: %s", e)
-        met = None
-    return met, wave, spu, notes + more
+    keep = min(spu, _MAX_SPU)
+    out = {}
+    for k, node in probes.items():
+        wave = at_pin(k, v[node])
+        if spu > keep:
+            x = np.arange(len(bits) * keep) / keep
+            wave = np.interp(x, np.arange(len(wave)) / spu, wave)
+        try:
+            met = eyemod.clock_metrics(wave, keep, skip_ui=_EYE_SKIP) if act.clock_eye \
+                else eyemod.eye_metrics(wave, keep, bits=bits, skip_ui=_EYE_SKIP,
+                                        max_delay_ui=min(8 + math.ceil(delay_s / ui), 64))
+        except Exception as e:  # noqa: BLE001 - an eye that can't be measured is reported
+            log.debug("eye metrics failed: %s", e)
+            met = None
+        out[f"{k[0]}.{k[1]}"] = ReceiverEye(met, wave, keep)
+    return out, notes + more
 
 
 def run_accurate_nets(board, project, xnets, nets: Sequence[NetSI], *, settings: SimSettings,

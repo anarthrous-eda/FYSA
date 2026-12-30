@@ -163,7 +163,7 @@ def test_the_si_tab_runs_it(routed, tmp_path):
     before = len(tab.wave_plot.traces)
     tab.run_accurate()
     assert tab.wait(120), tab.status.text()
-    assert "1 net run" in tab.status.text() and "PLAIN" in tab.status.text()
+    assert w.statusBar().currentMessage() == "Accurate finished on 1 net."
     assert sorted(tab.nets.selected_keys()) == ["DATA", "PLAIN"]
     net = next(r for r in tab.result.nets if r.net == "DATA")
     assert net.accurate is not None

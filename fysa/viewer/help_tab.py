@@ -579,6 +579,17 @@ cavity between its two reference planes.</p>
 <p>Each signal from its driver to every receiver: overshoot, ringing, monotonic edges,
 a suggested series resistor, bus skew and SPI round-trip timing, via stubs and eye
 diagrams. This check uses a linear version of each buffer, so it is quick on many nets.</p>
+<h3>Receivers and edges</h3>
+<p>The other parts' and connectors' pins on a net are its receivers. The <b>Receiver</b> column has the first and how
+many more there are; point at it for the list. On a net with several, Overshoot, Delay and
+Eye height are the worst receiver's, and Monotonic is yes only if every receiver is. The mask
+margin is the least of them, which can be at another receiver than the smallest eye: point at
+either cell to see which.</p>
+<p><b>Receiver</b>, above the graphs, picks the one both graphs show. <i>All receivers</i>
+draws every waveform, and the eye at the receiver with the smallest eye height. <b>Edge</b>
+picks the rising edge, the falling edge or both; with both, ↑ marks rising and ↓ falling, which is dotted.</p>
+<p>A driver marked <i>inferred</i> is FYSA's own pick. If it is wrong, set it on
+Simulation &gt; Drivers and receivers.</p>
 <h3>Full IBIS tables</h3>
 <p><b>Run Accurate</b>, under the nets table, runs nets again with their full IBIS
 curves, clamps and switching waveforms, as SI Lab's Accurate engine does. Pick

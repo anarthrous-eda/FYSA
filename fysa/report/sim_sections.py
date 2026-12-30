@@ -85,7 +85,8 @@ def si_sections(si) -> tuple[list[SimSection], list[Finding]]:
                  if s.rx_clamps else "; linear (no clamps)")
               + ". Flagged: overshoot over "
               f"{s.overshoot_limit:.0%} or a non-monotonic edge; the series R is Z0 minus the "
-              "driver's resistance (E24), with the overshoot it leaves."
+              "driver's resistance (E24), with the overshoot it leaves. On a net with several "
+              "receivers each figure is the worst receiver's."
               + (f" {len(accurate)} nets were also run with their full IBIS tables (Accurate, at "
                  "the IBIS corner shown); that result decides their verdict." if accurate
                  else "") + _mask_note(masked)),

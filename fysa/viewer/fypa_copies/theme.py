@@ -82,6 +82,7 @@ _THEME_PRESETS: dict[str, dict[str, str]] = {
         "toast_fg":        "#ffffff",
         "toast_border":    "#8090a8",
         "toast_stripe":    "#ffffff",
+        "toast_warn":      "#ffb84d",   # a warning card's stripe, border and mark (FYSA)
         "toast_close":     "#d5dbe5",   # the dismiss button, at rest
         "toast_hover":     "#5d6a80",   # the dismiss button's hover fill
         # Help tip cards (ToastBar.tip): the toast's slate under a darker
@@ -139,6 +140,7 @@ _THEME_PRESETS: dict[str, dict[str, str]] = {
         "toast_fg":        "#ffffff",
         "toast_border":    "#2f3847",   # darker: has to show on light panels
         "toast_stripe":    "#ffffff",
+        "toast_warn":      "#ffb84d",   # a warning card's stripe, border and mark (FYSA)
         "toast_close":     "#d5dbe5",
         "toast_hover":     "#5d6a80",
         "tip_head":        "#3c4657",

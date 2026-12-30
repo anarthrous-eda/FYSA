@@ -524,11 +524,11 @@ def _accurate_job(*, board, project, xnets, settings, models, base, nets, corner
                                    models=models, corner=corner, progress=progress)
 
 
-SI_COLUMNS = ["Net", "Driver", "Z0 (Ω)", "Length (mm)", "Delay (ps)", "Overshoot (%)",
+SI_COLUMNS = ["Net", "Driver", "Receiver", "Z0 (Ω)", "Length (mm)", "Delay (ps)", "Overshoot (%)",
               "Monotonic", "Accurate overshoot (%)", "Accurate monotonic", "Series R (Ω)",
               "Overshoot with R (%)", "Eye height (V)", "Accurate eye height (V)",
               "Eye mask margin (%)"]
-SI_NUMERIC = (2, 3, 4, 5, 7, 9, 10, 11, 12, 13)
+SI_NUMERIC = (3, 4, 5, 6, 8, 10, 11, 12, 13, 14)
 BUS_COLUMNS = ["Bus", "Nets", "Skew (ps)", "Round-trip margin (ns)", "Detail"]
 STUB_COLUMNS = ["Net", "X (mm)", "Y (mm)", "Stub (mm)", "Resonance (GHz)", "Back-drilled"]
 
@@ -566,9 +566,39 @@ class SITab(_SimTab):
         self.eye_plot = PlotCanvas()
         plots.addWidget(self.wave_plot)
         plots.addWidget(self._eye_pane(self.eye_plot))
-        split.addWidget(plots)
+        graphs = QWidget()
+        gl = QVBoxLayout(graphs)
+        gl.setContentsMargins(0, 0, 0, 0)
+        gl.addLayout(self._graph_bar())
+        gl.addWidget(plots, 1)
+        split.addWidget(graphs)
         split.setSizes([300, 400])
         self.body.addWidget(split)
+        self._drawn_net: str | None = None
+
+    def _graph_bar(self) -> QHBoxLayout:
+        """What the two graphs show of the net selected."""
+        hb = QHBoxLayout()
+        self.receiver = QComboBox()
+        self.receiver.setAccessibleName("Receiver")
+        self.receiver.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.receiver.setMinimumWidth(170)
+        self.receiver.setEnabled(False)
+        self.receiver.setToolTip(plain(
+            "The receiver both graphs show. With All, the waveforms are every receiver's and "
+            "the eye is at the one with the smallest eye height."))
+        self.receiver.currentIndexChanged.connect(self._draw)
+        self.edge = QComboBox()
+        self.edge.setAccessibleName("Edge")
+        for name, key in (("Rising", "rising"), ("Falling", "falling"), ("Both", "both")):
+            self.edge.addItem(name, key)
+        self.edge.setToolTip("The edge on the waveform graph. An eye always has both.")
+        self.edge.currentIndexChanged.connect(self._draw)
+        for label, box in (("Receiver:", self.receiver), ("Edge:", self.edge)):
+            hb.addWidget(QLabel(label))
+            hb.addWidget(box)
+        hb.addStretch(1)
+        return hb
 
     def _accurate_bar(self) -> QHBoxLayout:
         from fysa.sim.si_accurate import CORNER_NAMES
@@ -607,6 +637,11 @@ class SITab(_SimTab):
 
     def clear(self) -> None:
         super().clear()
+        self._drawn_net = None
+        self.receiver.blockSignals(True)
+        self.receiver.clear()
+        self.receiver.setEnabled(False)
+        self.receiver.blockSignals(False)
         self._refresh_accurate()
 
     def set_stale(self, stale: bool) -> None:
@@ -617,40 +652,41 @@ class SITab(_SimTab):
         """The chosen nets of the last run, again with their full IBIS tables."""
         w = self.main
         if not self.ready() or w.xnets is None or self.result is None or self.stale:
-            self.notify("Run Check signal integrity first.")
+            w.statusBar().warn("Accurate didn't run: run Check signal integrity first.")
             return
         if self.accurate_nets.currentData() == "flagged":
             nets = [r for r in self.result.nets if r.flagged]
-            none = "No net is flagged."
+            none = "Accurate didn't run: no net is flagged."
         else:
             keys = self.nets.selected_keys()
             nets = [r for r in self.result.nets if r.net in keys]
-            none = "Select one or more nets in the table first."
+            none = "Accurate didn't run: select one or more nets in the table first."
         if not nets:
-            self.notify(none)
+            w.statusBar().warn(none)
             return
         self._start(_accurate_job, board=w.board, project=w.project, xnets=w.xnets,
                     settings=self.settings(), models=self.models(), base=self.result,
                     nets=nets, corner=self.accurate_corner.currentData())
 
     def _on_accurate(self, base, run) -> None:
-        from fysa.sim.si import eye_mask
+        from fysa.sim.si import judge_masks
         if base is not self.result or self.stale:
-            self.status.setText("The setup changed during the Accurate run: run it again.")
+            if self.result is not None:
+                self.status.setText(self._summary(self.result))
+            self.main.statusBar().warn("Accurate results dropped: the setup changed during "
+                                       "the run. Run it again.")
             return
-        for r in self.result.nets:
-            if r.net in run.nets:
-                r.accurate = run.nets[r.net]
-                r.accurate.mask = eye_mask(r.accurate.eye_wave, r.accurate.eye_spu,
-                                           self.result.settings, r.activity)
+        ran = [r for r in self.result.nets if r.net in run.nets]
+        for r in ran:
+            r.accurate = run.nets[r.net]
+        judge_masks(ran, self.result.settings)
         keys = self.nets.selected_keys()
         self._show_result()
         self.nets.select_keys(keys)
-        text = f"Accurate: {len(run.nets)} net{'' if len(run.nets) == 1 else 's'} run."
+        if ran:
+            self.notify(f"Accurate finished on {len(ran)} net{'' if len(ran) == 1 else 's'}.")
         if run.skipped:
-            text += f" {len(run.skipped)} not run: {'; '.join(run.skipped[:3])}" + (
-                f"; and {len(run.skipped) - 3} more" if len(run.skipped) > 3 else "") + "."
-        self.status.setText(plain(text))
+            self.main.statusBar().warn(_not_run_text(run.skipped))
         self.computed.emit()
 
     def run(self) -> None:
@@ -705,7 +741,11 @@ class SITab(_SimTab):
             mono = all(q.monotonic for q in r.receivers)
             acc_over, acc_mono, acc_eye = _accurate_items(r.accurate)
             rows.append([
-                _item(r.net, flag=r.needs_attention), _item(r.driver), _item(f"{r.z0:.1f}", r.z0),
+                _item(r.net, flag=r.needs_attention),
+                _tipped(_item(r.driver), "Inferred from the board. Set it on Simulation > "
+                        "Drivers and receivers if it is wrong." if r.driver_inferred else ""),
+                _tipped(_item(_receivers_text(r)), "\n".join(q.pin for q in r.receivers)),
+                _item(f"{r.z0:.1f}", r.z0),
                 _item(f"{r.length_mm:.1f}", r.length_mm),
                 _item(f"{r.delay_s * 1e12:.0f}", r.delay_s * 1e12),
                 _item(f"{r.worst_overshoot * 100:.1f}", r.worst_overshoot * 100),
@@ -715,9 +755,9 @@ class SITab(_SimTab):
                 _item("-" if r.overshoot_terminated is None
                       else f"{r.overshoot_terminated * 100:.1f}",
                       (r.overshoot_terminated or 0.0) * 100),
-                _item("-" if r.eye is None else f"{r.eye.height_v:.3g}",
-                      r.eye.height_v if r.eye else 0.0),
-                acc_eye, _mask_item(r.mask if r.accurate is None else r.accurate.mask)])
+                _tipped(_item("-" if r.eye is None else f"{r.eye.height_v:.3g}",
+                              r.eye.height_v if r.eye else 0.0), _at(r)),
+                acc_eye, _mask_item(r if r.accurate is None else r.accurate)])
             keys.append(r.net)
         self.nets.fill(rows, keys)
         rows, keys = [], []
@@ -739,10 +779,7 @@ class SITab(_SimTab):
             keys.append(str(i))
         self.stubs.fill(rows, keys)
         flagged = sum(r.needs_attention for r in res.nets)
-        self.status.setText(
-            plain(f"{len(res.nets)} nets ({flagged} flagged), {len(res.buses)} buses, "
-            f"{len(res.stubs)} via stubs ({sum(v.flagged for v in res.stubs)} flagged)."
-            + (f" {len(res.skipped)} skipped." if res.skipped else "")))
+        self.status.setText(self._summary(res))
         bus_flag = sum(b.flagged for b in res.buses)
         stub_flag = sum(v.flagged for v in res.stubs)
         self.kpi.set_tiles([
@@ -754,52 +791,173 @@ class SITab(_SimTab):
             (f"{stub_flag} / {len(res.stubs)}", "via stubs resonating in band",
              bad_tone(stub_flag, len(res.stubs)))])
 
+    @staticmethod
+    def _summary(res) -> str:
+        flagged = sum(r.needs_attention for r in res.nets)
+        return plain(f"{len(res.nets)} nets ({flagged} flagged), {len(res.buses)} buses, "
+                     f"{len(res.stubs)} via stubs ({sum(v.flagged for v in res.stubs)} flagged)."
+                     + (f" {len(res.skipped)} skipped." if res.skipped else ""))
+
     def statuses(self) -> dict[str, str]:
         if self.result is None:
             return {}
         return {r.net: ("WARN" if r.needs_attention else "PASS") for r in self.result.nets}
 
-    def _on_pick(self) -> None:
+    def _picked(self):
+        """The net whose graphs are on show: the first row selected."""
         key = self.nets.selected_key()
         if key is None or self.result is None:
-            return
-        r = next((x for x in self.result.nets if x.net == key), None)
+            return None
+        return next((x for x in self.result.nets if x.net == key), None)
+
+    def _on_pick(self) -> None:
+        r = self._picked()
         if r is None:
             return
         self.netPicked.emit(r.nets[0])
+        self._list_receivers(r)
+        self._draw()
+
+    def _list_receivers(self, r) -> None:
+        """The Receiver list for net *r*; the pin chosen stays while the net does."""
+        box = self.receiver
+        keep = box.currentData() if self._drawn_net == r.net else None
+        self._drawn_net = r.net
+        eyes = _shown_eyes(r)
+        pins = [q.pin for q in r.receivers]
+        box.blockSignals(True)
+        box.clear()
+        if len(pins) > 1:
+            box.addItem(f"All {len(pins)} receivers", None)
+        for pin in pins:
+            smallest = len(pins) > 1 and eyes is not None and pin == eyes.eye_pin
+            box.addItem(pin + (" (smallest eye)" if smallest else ""), pin)
+        box.setCurrentIndex(max(0, box.findData(keep) if keep is not None else 0))
+        box.setEnabled(len(pins) > 1)
+        box.blockSignals(False)
+
+    def _draw(self) -> None:
+        """Both graphs, for the net, receiver and edge chosen."""
+        r = self._picked()
+        if r is None or self.result is None:
+            return
         from fysa.sim.si_accurate import CORNER_NAMES
-        n = len(r.t) // 2
-        t = r.t[:n] * 1e9
-        waves = []
-        for i, (pin, v) in enumerate(r.waves.items()):
-            waves.append(Trace(pin, t, v[:n], i))
-            if pin in r.waves_terminated:
-                waves.append(Trace(f"{pin} · {r.suggested_r:g} Ω series", t,
-                                   r.waves_terminated[pin][:n], i, "--"))
+        chosen = self.receiver.currentData()
+        edge = self.edge.currentData()
         acc = r.accurate
-        if acc is not None:
-            corner = f"Accurate, {CORNER_NAMES[acc.corner]}"
-            for i, (pin, v) in enumerate(acc.waves.items(), start=len(r.waves)):
-                waves.append(Trace(f"{pin} · {corner}", acc.t * 1e9, v, i))
-        metrics = [f"Overshoot {r.worst_overshoot * 100:.2f}%"
-                   + ("" if acc is None else f" linear, {acc.worst_overshoot * 100:.2f}% Accurate"),
-                   f"Flight time {eng(r.delay_s, 's')}"]
-        if r.overshoot_terminated is not None:
-            metrics.append(f"Terminated {r.overshoot_terminated * 100:.3g}%")
-        if self.result.settings.rx_clamps:
-            metrics.append("Receiver clamp estimate enabled")
-        self.wave_plot.set_traces(f"{r.net} · Rising edge from {r.driver}", waves,
-                                  y_label="Receiver", unit="V", metrics=metrics)
-        rate = r.activity.eye_text if r.activity is not None else "at the clock rate"
-        if acc is not None and acc.eye_wave.size:
-            _draw_eye(self.eye_plot, self.mask_bar, acc.eye_wave, acc.eye_spu,
-                      f"{r.net} {rate} · {corner}", acc.eye, acc.mask)
-        elif r.eye_wave.size:
-            _draw_eye(self.eye_plot, self.mask_bar, r.eye_wave, r.eye_spu,
-                      f"{r.net} {rate}", r.eye, r.mask)
-        else:
+        corner = "" if acc is None else f"Accurate, {CORNER_NAMES[acc.corner]}"
+        half = len(r.t) // 2
+        down = int(np.searchsorted(r.t, r.fall_start_s))
+        parts = {"rising": (r.t[:half], slice(0, half)),
+                 "falling": (r.t[down:] - r.fall_start_s, slice(down, None))}
+        waves = []
+        for name in ("rising", "falling") if edge == "both" else (edge,):
+            t, part = parts[name]
+            # Together, the falling edges are dotted.
+            line, with_r = (":", "-.") if edge == "both" and name == "falling" else ("-", "--")
+            tail = {"rising": " ↑", "falling": " ↓"}[name] if edge == "both" else ""
+            for i, (pin, v) in enumerate(r.waves.items()):
+                if chosen not in (None, pin):
+                    continue
+                waves.append(Trace(f"{pin} (receiver){tail}", t * 1e9, v[part], i, line))
+                if pin in r.waves_terminated:
+                    waves.append(Trace(f"{pin} · {r.suggested_r:g} Ω series{tail}", t * 1e9,
+                                       r.waves_terminated[pin][part], i, with_r))
+            if acc is not None:
+                held = acc.waves if name == "rising" else acc.waves_falling
+                for i, (pin, v) in enumerate(held.items(), start=len(r.waves)):
+                    if chosen in (None, pin):
+                        waves.append(Trace(f"{pin} · {corner}{tail}", acc.t * 1e9, v, i, line))
+        where = _receivers_text(r) if chosen is None else chosen
+        edges = {"rising": "Rising edge", "falling": "Falling edge",
+                 "both": "Both edges"}[edge]
+        self.wave_plot.set_traces(
+            f"{r.net} · {edges} · Driver {r.driver}{' (inferred)' if r.driver_inferred else ''} "
+            f"→ Receiver {where}", waves, y_label="Receiver", unit="V",
+            metrics=self._wave_metrics(r, chosen, self.result.settings.rx_clamps))
+        eyes = _shown_eyes(r)
+        if eyes is None:
             self.mask_bar.show_result(None)
             self.eye_plot.clear("Eyes are drawn for the 20 nets with the most overshoot.")
+            return
+        pin = chosen or eyes.eye_pin
+        e = eyes.eyes.get(pin)
+        if e is None:
+            self.mask_bar.show_result(None)
+            self.eye_plot.clear(f"No eye at receiver {pin}.")
+            return
+        rate = r.activity.eye_text if r.activity is not None else "at the clock rate"
+        smallest = " (smallest of " + str(len(eyes.eyes)) + ")" \
+            if len(eyes.eyes) > 1 and pin == eyes.eye_pin else ""
+        _draw_eye(self.eye_plot, self.mask_bar, e.wave, e.spu,
+                  f"{r.net} · Eye at receiver {pin}{smallest} · {rate}"
+                  + (f" · {corner}" if eyes is acc else ""), e.metrics, e.mask)
+
+    @staticmethod
+    def _wave_metrics(r, pin: str | None, clamps: bool) -> list[str]:
+        """The Inspector's figures: receiver *pin*'s, or the worst of them all."""
+        def over(run) -> float:
+            return run.worst_overshoot if pin is None else next(
+                (q.overshoot for q in run.receivers if q.pin == pin), 0.0)
+        several = pin is None and len(r.receivers) > 1
+        out = [("Worst overshoot" if several else "Overshoot") + f" {over(r) * 100:.2f}%"
+               + ("" if r.accurate is None
+                  else f" linear, {over(r.accurate) * 100:.2f}% Accurate")]
+        flights = [q.flight_s for q in r.receivers if pin in (None, q.pin)]
+        if flights:
+            out.append(("Longest flight time" if several else "Flight time")
+                       + f" {eng(max(flights), 's')}")
+        if r.overshoot_terminated is not None:
+            out.append(("Terminated" if len(r.receivers) == 1 else "Worst terminated")
+                       + f" {r.overshoot_terminated * 100:.3g}%")
+        if clamps:
+            out.append("Receiver clamp estimate enabled")
+        return out
+
+
+def _shown_eyes(r):
+    """The run whose eyes are drawn for net *r*: Accurate where there is one."""
+    if r.accurate is not None and r.accurate.eyes:
+        return r.accurate
+    return r if r.eyes else None
+
+
+def _receivers_text(r) -> str:
+    """A net's receivers in brief: the first, and how many more."""
+    pins = [q.pin for q in r.receivers]
+    if not pins:
+        return "-"
+    return pins[0] + (f" +{len(pins) - 1}" if len(pins) > 1 else "")
+
+
+def _tipped(item: QTableWidgetItem, tip: str) -> QTableWidgetItem:
+    if tip:
+        item.setToolTip(plain(tip))
+    return item
+
+
+def _at(run) -> str:
+    """Which receiver an eye height in the table is from."""
+    if run is None or run.eye_pin is None:
+        return ""
+    n = len(run.eyes)
+    return f"At receiver {run.eye_pin}" + (f", the smallest of {n}" if n > 1 else "")
+
+
+def _not_run_text(skipped: list[str]) -> str:
+    """Why Accurate left nets out, for a warning card: a line per reason."""
+    why: dict[str, list[str]] = {}
+    for entry in skipped:
+        net, _, reason = entry.partition(": ")
+        why.setdefault(reason, []).append(net)
+    lines = []
+    for reason, nets in list(why.items())[:3]:
+        names = ", ".join(nets[:3]) + (f" and {len(nets) - 3} more" if len(nets) > 3 else "")
+        lines.append(f"Accurate didn't run on {names}: {reason}.")
+    if len(why) > 3:
+        left = sum(len(v) for v in list(why.values())[3:])
+        lines.append(f"{left} more net{'' if left == 1 else 's'} not run.")
+    return "\n".join(lines)
 
 
 def _accurate_items(acc) -> list[QTableWidgetItem]:
@@ -815,18 +973,25 @@ def _accurate_items(acc) -> list[QTableWidgetItem]:
     tip = "\n".join([f"Full IBIS tables, {CORNER_NAMES[acc.corner]} corner", *acc.notes])
     for c in cells:
         c.setToolTip(plain(tip))
+    if acc.eye_pin is not None:
+        cells[2].setToolTip(plain(f"{_at(acc)}\n{tip}"))
     return cells
 
 
-def _mask_item(mask) -> QTableWidgetItem:
-    """An eye's margin to its mask as a table cell."""
+def _mask_item(run) -> QTableWidgetItem:
+    """An eye's margin to its mask as a table cell. *run* is a channel's
+    result, or a net's, which has an eye for each receiver."""
+    mask = run.mask
     if mask is None:
         return _item("-", 0.0)
     if not mask.judged:
         it = _item("not judged", 0.0)
     else:
         it = _item(f"{mask.margin_pct:+.0f}", mask.margin_pct, flag=mask.status == "FAIL")
-    it.setToolTip(plain(mask.verdict()))
+    pin = getattr(run, "mask_pin", None)
+    at = f"At receiver {pin}" + (f", the least of {len(run.eyes)}" if len(run.eyes) > 1 else "") \
+        + "\n" if pin else ""
+    it.setToolTip(plain(at + mask.verdict()))
     return it
 
 

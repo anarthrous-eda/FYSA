@@ -158,6 +158,7 @@ def si_doc(board, res) -> dict:
         "suggested_series_r_ohm": r.suggested_r,
         "overshoot_with_series_r": r.overshoot_terminated,
         "eye_height_v": r.eye.height_v if r.eye else None,
+        "eye_receiver": r.eye_pin,
         "eye_mask": r.mask.to_json() if r.mask else None,
         "receivers": [{"pin": q.pin, "overshoot": q.overshoot, "undershoot": q.undershoot,
                        "settle_s": q.settle_s, "flight_s": q.flight_s,

@@ -22,7 +22,7 @@
   is flagged when below the margin times the signal's knee frequency
   (0.35 / rise time).
 * **Eye diagrams.** A PRBS at the clock rate through the net's step response
-  (:mod:`fysa.sim.eye`). A driver with its own frequency and pattern
+  (:mod:`fysa.sim.eye`), at every receiver; a net's figure is its smallest. A driver with its own frequency and pattern
   (:mod:`fysa.sim.stimulus`) runs at those: random data at its bit rate, or
   its clock, whose "eye" is the clock's two halves laid over each other.
 
@@ -89,7 +89,65 @@ class ReceiverResult:
 
 
 @dataclass
-class NetSI:
+class ReceiverEye:
+    """The eye at one receiver."""
+    #: ``None``: it could not be measured.
+    metrics: eyemod.EyeMetrics | None
+    wave: np.ndarray = field(repr=False)
+    spu: int
+    #: The eye against the chosen eye mask (:func:`judge_masks`).
+    mask: MaskResult | None = None
+
+
+class ReceiverEyes:
+    """What a run says about its eyes, one per receiver pin. *eye* and
+    *eye_wave* are the receiver's with the smallest eye height, and *mask*
+    the closest to its mask (or furthest into it), which can be another's."""
+    eyes: dict[str, ReceiverEye]
+
+    @property
+    def eye_pin(self) -> str | None:
+        """The receiver with the smallest eye height. One whose eye can't be
+        measured comes first: it has no opening to report."""
+        heights = [(-math.inf if e.metrics is None else e.metrics.height_v, i, k)
+                   for i, (k, e) in enumerate(self.eyes.items())]
+        return min(heights)[2] if heights else None
+
+    @property
+    def _worst_eye(self) -> ReceiverEye | None:
+        pin = self.eye_pin
+        return None if pin is None else self.eyes[pin]
+
+    @property
+    def eye(self) -> eyemod.EyeMetrics | None:
+        e = self._worst_eye
+        return None if e is None else e.metrics
+
+    @property
+    def eye_wave(self) -> np.ndarray:
+        e = self._worst_eye
+        return np.zeros(0) if e is None else e.wave
+
+    @property
+    def eye_spu(self) -> int:
+        e = self._worst_eye
+        return 32 if e is None else e.spu
+
+    @property
+    def mask_pin(self) -> str | None:
+        """The receiver whose eye has the least room to the mask."""
+        room = [(e.mask.margin_pct if e.mask.judged else math.inf, i, k)
+                for i, (k, e) in enumerate(self.eyes.items()) if e.mask is not None]
+        return min(room)[2] if room else None
+
+    @property
+    def mask(self) -> MaskResult | None:
+        pin = self.mask_pin
+        return None if pin is None else self.eyes[pin].mask
+
+
+@dataclass
+class NetSI(ReceiverEyes):
     net: str
     nets: tuple[str, ...]
     driver: str
@@ -104,13 +162,13 @@ class NetSI:
     t: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
     waves: dict[str, np.ndarray] = field(repr=False, default_factory=dict)
     waves_terminated: dict[str, np.ndarray] = field(repr=False, default_factory=dict)
-    eye: eyemod.EyeMetrics | None = None
-    eye_wave: np.ndarray = field(repr=False, default_factory=lambda: np.zeros(0))
-    eye_spu: int = 32
+    eyes: dict[str, ReceiverEye] = field(repr=False, default_factory=dict)
     notes: list[str] = field(default_factory=list)
     driver_pin: tuple[str, str] | None = None
-    #: The eye against the chosen eye mask (:func:`judge_masks`).
-    mask: MaskResult | None = None
+    #: FYSA picked the driver itself: no role, driver model or stimulus names it.
+    driver_inferred: bool = False
+    #: When the falling edge starts in *waves* (the rising one starts at 0).
+    fall_start_s: float = 0.0
     #: The full-table run, where one was asked for.
     accurate: AccurateSI | None = None
     #: What the driver sends, for the eye.
@@ -343,6 +401,9 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
                 driver_model=m.describe() if m else "", z0=z0, length_mm=length,
                 delay_s=total_delay, receivers=results, t=t, waves=waves,
                 notes=list(nc.notes), driver_pin=drv,
+                driver_inferred=not (project is not None and project.pin_role(*drv) == DRIVER
+                                     or mset.driver_setup(*drv) or mset.stimulus(*drv)),
+                fall_start_s=rise / 0.8 + period / 2,
                 activity=mset.activity(*drv, s))
     if clipped:
         out.notes.append("Receiver clamp estimate: clipped at " + ", ".join(clipped[:4])
@@ -364,8 +425,7 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
             out.overshoot_terminated = term.worst_overshoot
             out.waves_terminated = term.waves
     if with_eye and rx and waves:
-        out.eye, out.eye_wave, out.eye_spu = _eye_for(
-            nc, rx[0], s, rise, swing, fall, v_low, mset.activity(*drv, s))
+        out.eyes = _eyes_for(nc, rx, s, rise, swing, fall, v_low, mset.activity(*drv, s))
     return out
 
 
@@ -398,11 +458,11 @@ def _add_driver_r(nc: NetCircuit, r: float) -> None:
     c.sources[:] = new
 
 
-def _eye_for(nc: NetCircuit, rx: tuple[str, str], s: SimSettings, rise: float,
-             swing: float, fall: float, v_low: float, act: Activity
-             ) -> tuple[eyemod.EyeMetrics | None, np.ndarray, int]:
+def _eyes_for(nc: NetCircuit, rx: Sequence[tuple[str, str]], s: SimSettings, rise: float,
+              swing: float, fall: float, v_low: float, act: Activity
+              ) -> dict[str, ReceiverEye]:
     """What the driver sends (PRBS7 at the clock rate, unless it is set to
-    something else) through the net, at receiver *rx*."""
+    something else) through the net, at each receiver of *rx*."""
     ui = act.ui_s
     # Samples per UI: a quarter of the edge, between 32 and 512.
     spu = int(min(max(32, math.ceil(ui / (min(rise, fall) / 4))), 512))
@@ -410,22 +470,27 @@ def _eye_for(nc: NetCircuit, rx: tuple[str, str], s: SimSettings, rise: float,
     period = ui * 160
     stim = wf.bit(ui, rise, period)
     n = min(int(s.fmax(min(rise, fall)) * period), 160 * spu // 2 - 1)
-    h = nc.circuit.solve(stim.freqs(n)).transfer(nc.pin_nodes[rx], "drv")
-    _t, pulse = wf.synthesize(stim.harmonics(n) * h, period, 160 * spu)
+    sol = nc.circuit.solve(stim.freqs(n))
+    sent = stim.harmonics(n)
+    change = wf.edge_change(rise, fall, period).harmonics(n) if fall != rise else None
     bits = act.eye_bits(nbits * 3)
-    p_short = pulse[: 40 * spu]
-    wave = eyemod.waveform_from_pulse(p_short, bits, spu, v_high=v_low + swing, v_low=v_low)
-    if fall != rise:
-        change = wf.edge_change(rise, fall, period)
-        _t, bump = wf.synthesize(change.harmonics(n) * h, period, 160 * spu)
-        wave = eyemod.add_falling_edges(wave, swing * bump[: 40 * spu], bits, spu)
-    try:
-        met = eyemod.clock_metrics(wave, spu) if act.clock_eye else eyemod.eye_metrics(
-            wave, spu, bits=bits, max_delay_ui=eyemod.delay_search_ui(p_short, spu))
-    except Exception as e:  # noqa: BLE001 - an eye that can't be measured is reported
-        log.debug("eye metrics failed: %s", e)
-        met = None
-    return met, wave, spu
+    out = {}
+    for k in rx:
+        h = sol.transfer(nc.pin_nodes[k], "drv")
+        _t, pulse = wf.synthesize(sent * h, period, 160 * spu)
+        p_short = pulse[: 40 * spu]
+        wave = eyemod.waveform_from_pulse(p_short, bits, spu, v_high=v_low + swing, v_low=v_low)
+        if change is not None:
+            _t, bump = wf.synthesize(change * h, period, 160 * spu)
+            wave = eyemod.add_falling_edges(wave, swing * bump[: 40 * spu], bits, spu)
+        try:
+            met = eyemod.clock_metrics(wave, spu) if act.clock_eye else eyemod.eye_metrics(
+                wave, spu, bits=bits, max_delay_ui=eyemod.delay_search_ui(p_short, spu))
+        except Exception as e:  # noqa: BLE001 - an eye that can't be measured is reported
+            log.debug("eye metrics failed: %s", e)
+            met = None
+        out[f"{k[0]}.{k[1]}"] = ReceiverEye(met, wave, spu)
+    return out
 
 
 def eye_mask(wave: np.ndarray, spu: int, s: SimSettings, act: Activity | None = None
@@ -447,10 +512,9 @@ def judge_masks(nets: Sequence[NetSI], s: SimSettings) -> None:
     """Set the mask result of every eye of *nets*, without running them again.
     It is shown beside a net's verdict, which stays the one on its edges."""
     for r in nets:
-        r.mask = eye_mask(r.eye_wave, r.eye_spu, s, r.activity)
-        if r.accurate is not None:
-            r.accurate.mask = eye_mask(r.accurate.eye_wave, r.accurate.eye_spu, s,
-                                       r.activity)
+        for run in (r, r.accurate):
+            for e in run.eyes.values() if run is not None else ():
+                e.mask = eye_mask(e.wave, e.spu, s, r.activity)
 
 
 # --- buses, timing, stubs --------------------------------------------------------------
@@ -542,7 +606,7 @@ def run_si(board, project, xnets, names: Sequence[str], *,
             full = simulate_net(board, project, xnets, r.net, settings=s, models=mset,
                                 bus_parts=bus, with_eye=True)
             if full is not None:
-                r.eye, r.eye_wave, r.eye_spu = full.eye, full.eye_wave, full.eye_spu
+                r.eyes = full.eyes
         except Exception as e:  # noqa: BLE001
             log.debug("eye failed for %s: %s", r.net, e)
     # Stubs.

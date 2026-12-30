@@ -187,7 +187,7 @@ class AllPairsTab(InterfacePage):
                 _item("-" if c.mode_conv_db_nyquist is None
                       else f"{c.mode_conv_db_nyquist:.0f}",
                       -200.0 if c.mode_conv_db_nyquist is None else c.mode_conv_db_nyquist),
-                _mask_item(c.mask), _item(c.reasons)])
+                _mask_item(c), _item(c.reasons)])
             keys.append(c.name)
         self.chans.fill(rows, keys)
         s = res.settings

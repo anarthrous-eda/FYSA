@@ -4,7 +4,7 @@
 # Copied from FYPA (github.com/anarthrous-eda/FYPA) fypa/viewer/toast.py at commit 9a991e6;
 # its progress cards (ToastBar.progress / end_progress) brought over at d48cd93.
 # Changes: import paths, swiping a card off to the right, and help tip cards
-# (ToastBar.tip). AGPL-3.0-or-later; see NOTICE.
+# (ToastBar.tip), and warning cards (ToastBar.warn). AGPL-3.0-or-later; see NOTICE.
 # Text goes to Qt through plain(), as on FYPA's fix/security-audit branch (from
 # commit a0b699c).
 """Toast notifications for the main window, in place of a status bar.
@@ -20,7 +20,8 @@ Cards stack upward from that corner: the status message keeps the bottom slot
 (a new one replaces it, as on a status bar) and :meth:`ToastBar.notify` adds
 further cards above it. :meth:`ToastBar.progress` shows a card with a progress
 bar for a long job, updated in place, and :meth:`ToastBar.end_progress`
-turns it into a closing message.
+turns it into a closing message. :meth:`ToastBar.warn` shows an amber card
+with a warning mark, for something asked for that did not happen.
 
 :meth:`ToastBar.tip` adds a help tip: a card of the same width under a TIP
 strip, with "Don't show again", "Hide all tips" and "Got it". What hiding
@@ -34,7 +35,8 @@ import html
 
 from PySide6.QtCore import (QEasingCurve, QElapsedTimer, QEvent, QObject, QPoint,
                             QPointF, QRectF, Qt, QTimer, QVariantAnimation)
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen,
+                           QPolygonF)
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QProgressBar,
                                QPushButton, QToolButton, QVBoxLayout, QWidget)
 
@@ -271,6 +273,28 @@ class _SwipeCard(QFrame):
             self.timer.start(int(ms))
 
 
+class _WarningIcon(QWidget):
+    """The triangle with an exclamation mark on a warning card."""
+
+    def __init__(self, parent) -> None:
+        super().__init__(parent)
+        self.setFixedSize(18, 17)
+        self.setAccessibleName("Warning")
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        amber, ink = QColor(_T()["toast_warn"]), QColor("#20262f")
+        p.setPen(QPen(amber, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                      Qt.PenJoinStyle.RoundJoin))
+        p.setBrush(amber)
+        p.drawPolygon(QPolygonF([QPointF(9, 2), QPointF(16.5, 15), QPointF(1.5, 15)]))
+        p.setPen(QPen(ink, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(9, 6.5), QPointF(9, 10))
+        p.drawPoint(QPointF(9, 13))
+        p.end()
+
+
 class _Toast(_SwipeCard):
     """One status card: wrapped text, an optional progress bar under it and
     a × button."""
@@ -280,10 +304,15 @@ class _Toast(_SwipeCard):
         self.setObjectName("fypaToast")
         #: The :meth:`ToastBar.progress` key of a progress card, else None.
         self.key: str | None = None
+        #: A warning card (:meth:`ToastBar.warn`): amber, with a mark.
+        self.warning = False
         row = QHBoxLayout(self)
         row.setContentsMargins(_MARGIN_L, _MARGIN_V, _MARGIN_R, _MARGIN_V)
         row.setSpacing(_SPACING_PX)
         # Its own size is cached apart from the row's: see _resize.
+        self.mark = _WarningIcon(self)
+        self.mark.hide()
+        row.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignTop)
         column = self._column = QVBoxLayout()
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(6)
@@ -313,8 +342,9 @@ class _Toast(_SwipeCard):
     def _restyle(self) -> None:
         themed_style(self, lambda t: (      # FYSA: follows a theme switch
             f"QFrame#fypaToast {{ background: {t['toast_bg']}; "
-            f"border: 1px solid {t['toast_border']}; "
-            f"border-left: {_STRIPE_PX}px solid {t['toast_stripe']}; "
+            f"border: 1px solid {t['toast_warn' if self.warning else 'toast_border']}; "
+            f"border-left: {_STRIPE_PX}px solid "
+            f"{t['toast_warn' if self.warning else 'toast_stripe']}; "
             "border-radius: 6px; }"
             f"QFrame#fypaToast QLabel {{ color: {t['toast_fg']}; "
             "background: transparent; border: none; }"
@@ -636,6 +666,23 @@ class ToastBar(QObject):
         toast = _Toast(self._window, self._close)
         self._extra.append(toast)
         toast.set_message(text, timeout_ms, link=link, on_link=on_link)
+        toast.show()
+        self._place()
+
+    def warn(self, text: str, timeout_ms: int = 15000) -> None:
+        """Show ``text`` on an amber card with a warning mark: something
+        asked for did not happen. The same warning again restarts the card
+        already showing it."""
+        if not text:
+            return
+        toast = next((c for c in self._extra if isinstance(c, _Toast) and c.warning
+                      and c.isVisible() and c.label.text() == text), None)
+        if toast is None:
+            toast = _Toast(self._window, self._close)
+            toast.warning = True
+            toast.mark.show()
+            self._extra.append(toast)
+        toast.set_message(text, timeout_ms)
         toast.show()
         self._place()
 
