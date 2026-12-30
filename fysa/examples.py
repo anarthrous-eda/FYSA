@@ -6,8 +6,8 @@
 ``ExampleDesigns/`` holds a small Altium board and its KiCad twin (FYPA's
 sandboxes), boards with published measurements to validate against (each README
 has the comparison), a board and What-if designs of worked cases from a textbook,
-and a made-up demo board that comes with its setup
-(``tools/make_example_board.py`` writes it). Each has tags (:data:`TAGS`) that say
+a made-up demo board that comes with its setup and a made-up board with an I2C
+bus (``tools/make_example_board.py`` and ``tools/make_i2c_board.py`` write them). Each has tags (:data:`TAGS`) that say
 what it is for. They sit beside the ``fysa`` package: at the
 repository root in a working copy, and in the application folder of a packaged
 build (``packaging/FYSA.spec`` copies them). The launcher's cards and the board
@@ -59,6 +59,9 @@ _EXAMPLES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("Demo board", "Demo_Board/Demo_Board.kicad_pcb",
      "A small KiCad board set up so that every analysis has a result: press Run",
      ("demo", "tutorial", "guide")),
+    ("I2C bus", "I2C_Board/I2C_Board.kicad_pcb",
+     "One I2C bus that passes at 100 kHz and needs other pull-ups for 400 kHz",
+     ("demo", "tutorial")),
     ("Sandbox (Altium)", "Sandbox/Sandbox.PrjPcb",
      "A four-layer Altium board of test traces, pours and vias", ("demo",)),
     ("Sandbox (KiCad)", "KiCad_Sandbox/KiCad_Sandbox.kicad_pcb",

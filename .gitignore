@@ -53,6 +53,11 @@ ExampleDesigns/Demo_Board/*
 !ExampleDesigns/Demo_Board/*.kicad_pro
 !ExampleDesigns/Demo_Board/*.example.fysa
 !ExampleDesigns/Demo_Board/3dmodels/
+!ExampleDesigns/I2C_Board/
+ExampleDesigns/I2C_Board/*
+!ExampleDesigns/I2C_Board/README.md
+!ExampleDesigns/I2C_Board/*.kicad_pcb
+!ExampleDesigns/I2C_Board/*.kicad_pro
 !ExampleDesigns/Validation_FR4_Microstrip/
 ExampleDesigns/Validation_FR4_Microstrip/*
 !ExampleDesigns/Validation_FR4_Microstrip/*.example.fysa

@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import math
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from fysa.board import load_board
 from fysa.i2c_bus import I2cSetup, bus_devices, library, line_of_name, recognise
 from fysa.project_file import ProjectFile
 from fysa.sim import i2c
@@ -423,3 +425,18 @@ def test_tab_keeps_what_is_typed_during_a_run():
     app.processEvents()
     assert tab.result is not old and cell(6).text() == "8"
     tab.close()
+
+
+def test_example_board_is_what_its_tool_writes_and_fails_at_400_khz():
+    import importlib.util
+
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("make_i2c_board", root / "tools/make_i2c_board.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    for name, text in tool.board_files().items():
+        assert (tool.OUT / name).read_text(encoding="utf-8") == text, name
+    board = load_board(tool.OUT / "I2C_Board.kicad_pcb")
+    (bus,) = run_i2c(board, ProjectFile(), build_extended_nets(board)).buses
+    assert [m.verdict for m in bus.modes] == ["PASS", "FAIL", "FAIL"]
+    assert [d.designator for d in bus.lines["scl"].devices] == ["U1", "U2", "U3", "U4", "J1"]

@@ -221,7 +221,8 @@ launcher's Board card, or **Try an example What-if…** on its What-if card (or
 tutorial, user guide, validation (it has published measurements to compare with)
 or verification (it has known answers to check against). The
 [demo board](ExampleDesigns/Demo_Board) comes set up: press **Run** and every
-results tab has something to show. The **Help** tab (`F1`) has every shortcut and what each tab does.
+results tab has something to show. The [I2C board](ExampleDesigns/I2C_Board) has a
+bus to check on the *I2C* tab. The **Help** tab (`F1`) has every shortcut and what each tab does.
 
 ## Documentation
 

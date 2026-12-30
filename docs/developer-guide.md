@@ -130,6 +130,7 @@ An example can ship with a setup: `<design>.example.fysa` beside it, which is
 read when the design has no `.fysa` of its own and is never written to.
 `tools/make_example_board.py` writes the demo board, its setup and its part
 models; run it after changing it, and commit what it writes.
+`tools/make_i2c_board.py` does the same for the I2C board, which has no setup.
 
 ### Updates
 

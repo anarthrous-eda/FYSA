@@ -68,6 +68,10 @@ _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
     for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Demo_Board', '3dmodels',
                                     '*.step'))
 ] + [
+    (p, os.path.join('ExampleDesigns', 'I2C_Board'))
+    for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'I2C_Board', '*.kicad_p*'))
+    if p.endswith(('.kicad_pcb', '.kicad_pro'))
+] + [
     # The validation cases: boards, What-if designs, licences, notes and
     # reference data. Not the scripts, which need a source checkout, nor the
     # fysa_* files they write.
