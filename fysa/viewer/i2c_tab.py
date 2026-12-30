@@ -1,4 +1,4 @@
-"""The I2C tab: every I2C bus of the board against the standard at 100 kHz,
+"""The Interfaces tab's I2C page: every I2C bus of the board against the standard at 100 kHz,
 400 kHz and 1 MHz (:mod:`fysa.sim.i2c`).
 
 The upper table has a row for each bus and speed: the verdict, the slowest
@@ -9,7 +9,7 @@ capacitance, are typed in here and saved with the project.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fysa.i2c_bus import I2cSetup
+from fysa.i2c_bus import I2cSetup, recognise
 from fysa.sim.i2c import (
     ABOUT,
     LINES,
@@ -39,12 +39,13 @@ from fysa.sim.i2c import (
     waveforms,
 )
 from fysa.units import parse_si_value
+from fysa.viewer.interface_page import InterfacePage
 from fysa.viewer.item_colours import status_item
 from fysa.viewer.kpi import bad_tone, good_tone
 from fysa.viewer.plain_text import plain
 from fysa.viewer.plot_data import Trace
 from fysa.viewer.plotting import PlotCanvas
-from fysa.viewer.sim_tabs import _item, _num, _SimTab, _Table
+from fysa.viewer.sim_tabs import _item, _num, _Table
 
 BUS_COLUMNS = ["Bus", "Speed", "Verdict", "Rise time (ns)", "Rise limit (ns)", "Margin (%)",
                "Capacitance (pF)", "Pull-up now", "Pull-up range", "Change", "Highest clock"]
@@ -68,11 +69,7 @@ def _both(texts: dict[str, str]) -> str:
     return a if a == b else f"SCL {a}; SDA {b}"
 
 
-class I2cTab(_SimTab):
-    netPicked = Signal(str)
-    #: The project's ``i2c`` section was edited here.
-    setupChanged = Signal()
-
+class I2cTab(InterfacePage):
     def __init__(self, window, notify, file_stem, start_dir, parent=None) -> None:
         super().__init__(window, notify, file_stem, start_dir, "Check I2C buses", parent)
         self._filling = False
@@ -138,12 +135,8 @@ class I2cTab(_SimTab):
         self.body.addWidget(split)
 
     @staticmethod
-    def _pane(table: _Table, title: str) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.addLayout(table.bar(title))
-        lay.addWidget(table.table)
-        return w
+    def count_on(board, project, xnets) -> int:
+        return len(recognise(board, I2cSetup.of(project), xnets))
 
     # --- running ----------------------------------------------------------------------
 

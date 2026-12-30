@@ -46,7 +46,8 @@ class ReportDialog(QDialog):
         self.si.setChecked(settings.include_si)
         self.channels = QCheckBox("Include differential pairs and channels (Channels tab)")
         self.channels.setChecked(settings.include_channels)
-        self.i2c = QCheckBox("Include I2C buses: margins, clock limit and pull-ups (I2C tab)")
+        self.i2c = QCheckBox("Include I2C buses: margins, clock limit and pull-ups"
+                             " (Interfaces tab)")
         self.i2c.setChecked(settings.include_i2c)
         for cb in (self.noise, self.si, self.channels, self.i2c):
             cb.setToolTip("Uses the tab's results when it has been run; otherwise the "
@@ -172,7 +173,7 @@ def generate_report(window, path: str | None = None, settings: ReportSettings | 
         sims["si"] = si
     if settings.include_channels and (channels := window.current_result(window.channel_tab)):
         sims["channels"] = channels
-    if settings.include_i2c and (i2c := window.current_result(window.i2c_tab)):
+    if settings.include_i2c and (i2c := window.current_result(window.interfaces_tab.pages["I2C"])):
         sims["i2c"] = i2c
     worker = _Worker(window.board, window.project, settings, rows,
                      window.whatif_tab.current_results(), Path(path),

@@ -73,7 +73,7 @@ TAB_ICONS = {
     "Noise": "noise",
     "SI": "eye_diagram",
     "Channels": "channel",
-    "I2C": "i2c",
+    "Interfaces": "i2c",
     "Messages": "chat",
     "Settings": "tune",
     "Help": "help",

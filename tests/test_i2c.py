@@ -440,3 +440,41 @@ def test_example_board_is_what_its_tool_writes_and_fails_at_400_khz():
     (bus,) = run_i2c(board, ProjectFile(), build_extended_nets(board)).buses
     assert [m.verdict for m in bus.modes] == ["PASS", "FAIL", "FAIL"]
     assert [d.designator for d in bus.lines["scl"].devices] == ["U1", "U2", "U3", "U4", "J1"]
+
+
+def test_interfaces_tab_shows_what_the_board_has():
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from fysa.viewer.interfaces_tab import InterfacesTab
+    main = _Main(design().board(), ProjectFile())
+    tab = InterfacesTab(main, print, lambda: "x", lambda: "")
+    tab.refresh_found()
+    names = [tab.views.tabText(i) for i in range(tab.views.count()) if tab.views.isTabVisible(i)]
+    assert names == ["I2C (1)"] and tab.state() is None
+
+    def run() -> None:
+        tab.run()
+        page = tab.pages["I2C"]
+        assert tab.busy and not tab.run_btn.isEnabled()
+        assert page.wait(60)
+        while tab.busy:
+            app.processEvents()
+    run()
+    assert tab.run_btn.isEnabled() and tab.state() == ""
+    assert tab.statuses() == {"I2C1_SCL": "PASS", "I2C1_SDA": "PASS"}
+    tab.mark_stale()
+    assert tab.state() == "stale" and tab.pages["I2C"].stale
+    run()
+    assert tab.state() == ""
+
+    # Another board with none of them: nothing to run, and that is a result.
+    main.board = DesignBuilder().board()
+    main.xnets = build_extended_nets(main.board)
+    tab.clear()
+    assert not any(tab.views.isTabVisible(i) for i in range(tab.views.count()))
+    assert tab.state() is None and "found by net name" in tab.status.text()
+    tab.run()
+    assert tab.state() == "" and tab.statuses() == {}
+    tab.show_all.setChecked(True)
+    assert all(tab.views.isTabVisible(i) for i in range(tab.views.count()))

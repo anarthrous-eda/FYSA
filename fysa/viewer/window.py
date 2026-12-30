@@ -107,7 +107,7 @@ from fysa.viewer.about import add_website_actions
 from fysa.viewer.assets import apply_window_icon
 from fysa.viewer.coupling_tab import CouplingTab
 from fysa.viewer.sim_setup_tab import SimSetupTab
-from fysa.viewer.i2c_tab import I2cTab
+from fysa.viewer.interfaces_tab import InterfacesTab
 from fysa.viewer.sim_tabs import ChannelTab, NoiseTab, SITab
 from fysa.viewer.fypa_copies.tab_strip import GroupedTabWidget, TabGroup, TabStrip
 from fysa.viewer.fypa_copies.widgets import SidebarToggleButton
@@ -706,10 +706,10 @@ class FysaWindow(TitledWindow):
         self.channel_tab.netPicked.connect(self._on_impedance_pick)
         self.channel_tab.maskChanged.connect(self._on_mask)
         self._tab_channels = self.tabs.addTab(self.channel_tab, "Channels")
-        self.i2c_tab = I2cTab(self, *tab_args)
-        self.i2c_tab.netPicked.connect(self._on_impedance_pick)
-        self.i2c_tab.setupChanged.connect(self._save_project)
-        self._tab_i2c = self.tabs.addTab(self.i2c_tab, "I2C")
+        self.interfaces_tab = InterfacesTab(self, *tab_args)
+        self.interfaces_tab.netPicked.connect(self._on_impedance_pick)
+        self.interfaces_tab.setupChanged.connect(self._on_interface_setup)
+        self._tab_interfaces = self.tabs.addTab(self.interfaces_tab, "Interfaces")
         from fysa.viewer.messages_tab import MessagesTab
         self.messages = MessagesTab(
             self, live=True, notify=lambda m: self.statusBar().showMessage(m, 6000),
@@ -729,7 +729,8 @@ class FysaWindow(TitledWindow):
             TabGroup([self._tab_checklist, self._tab_nets, self._tab_stackup,
                       self._tab_simsetup], caption="SETUP", key="setup", tone="accent"),
             TabGroup([self._tab_whatif, self._tab_impedance, self._tab_coupling,
-                      self._tab_noise, self._tab_si, self._tab_channels, self._tab_i2c],
+                      self._tab_noise, self._tab_si, self._tab_channels,
+                      self._tab_interfaces],
                      caption="RESULTS", key="results", tone="dim"),
             TabGroup([self._tab_messages, self._tab_settings, self._tab_help], caption="APP", key="app",
                      tone="neutral"),
@@ -740,10 +741,10 @@ class FysaWindow(TitledWindow):
         self.noise_tab.computed.connect(lambda: self._mark_result(self._tab_noise))
         self.si_tab.computed.connect(lambda: self._mark_result(self._tab_si))
         self.channel_tab.computed.connect(lambda: self._mark_result(self._tab_channels))
-        self.i2c_tab.computed.connect(lambda: self._mark_result(self._tab_i2c))
+        self.interfaces_tab.computed.connect(self._on_interfaces)
         # A fresh result repaints the board when a colour mode shows it.
         for tab in (self.imp_tab, self.coupling_tab, self.noise_tab, self.si_tab,
-                    self.channel_tab, self.i2c_tab):
+                    self.channel_tab, self.interfaces_tab):
             tab.computed.connect(self._refresh_canvas)
         self.whatif_tab.resultsChanged.connect(self._on_scenario_shown)
         self.run_btn = RunButton()
@@ -1082,8 +1083,23 @@ class FysaWindow(TitledWindow):
         self._results_state[tab] = ""
         self._refresh_tab_strip_state()
 
+    def _on_interfaces(self) -> None:
+        """A page of the Interfaces tab has run. The tab holds several results,
+        so it says itself whether they are all there and current."""
+        state = self.interfaces_tab.state()
+        if state is None:
+            self._results_state.pop(self._tab_interfaces, None)
+        else:
+            self._results_state[self._tab_interfaces] = state
+        self._refresh_tab_strip_state()
+
+    def _on_interface_setup(self) -> None:
+        self._save_project()
+        self._queue_checklist()
+
     def _mark_results_stale(self) -> None:
         """The setup changed: results already shown pre-date it."""
+        self.interfaces_tab.mark_stale()
         for k in self._results_state:
             self._results_state[k] = "stale"
         self._refresh_tab_strip_state()
@@ -1095,7 +1111,8 @@ class FysaWindow(TitledWindow):
     def current_result(self, tab):
         """An analysis tab's result, or None when it has none or the setup
         has changed since: for a report, which runs what is missing."""
-        stale = self._results_state.get(self.tabs.indexOf(tab)) == "stale"
+        stale = tab.stale if tab in self.interfaces_tab.pages.values() else (
+            self._results_state.get(self.tabs.indexOf(tab)) == "stale")
         return None if stale else tab.result
 
     def open_solve3d(self):
@@ -1122,9 +1139,10 @@ class FysaWindow(TitledWindow):
                (self._tab_coupling, Step("Coupling", coup.run, lambda: coup.busy))]
         for index, name, tab in ((self._tab_noise, "Noise", self.noise_tab),
                                  (self._tab_si, "SI", self.si_tab),
-                                 (self._tab_channels, "Channels", self.channel_tab),
-                                 (self._tab_i2c, "I2C", self.i2c_tab)):
+                                 (self._tab_channels, "Channels", self.channel_tab)):
             out.append((index, Step(name, tab.run, lambda t=tab: t.runner.busy)))
+        out.append((self._tab_interfaces, Step("Interfaces", self.interfaces_tab.run,
+                                               lambda: self.interfaces_tab.busy)))
         return out
 
     def run_analyses(self, again: bool = False) -> None:
@@ -1158,7 +1176,7 @@ class FysaWindow(TitledWindow):
 
     def _nothing_to_check(self) -> list[str]:
         """The analyses that ran and found nothing in the design to work on.
-        I2C is left out: a board with no such bus lacks nothing."""
+        Interfaces are left out: a board without them lacks nothing."""
         out = []
         if self.coupling_tab.result is not None and not self.coupling_tab.result.coupling.pairs:
             out.append("Coupling")
@@ -1203,7 +1221,8 @@ class FysaWindow(TitledWindow):
         pages = {"Board": self.board_page, "Stackup": self.stackup_tab,
                  "Simulation": self.sim_setup, "Impedance": self.imp_tab,
                  "Settings": self.tabs.widget(self._tab_settings),
-                 "Channels": self.channel_tab, "Nets": self.tabs.widget(self._tab_nets)}
+                 "Channels": self.channel_tab,
+                 "Interfaces": self.interfaces_tab, "Nets": self.tabs.widget(self._tab_nets)}
         page = pages.get(name)
         if page is not None:
             self.tabs.setCurrentWidget(page)
@@ -1257,7 +1276,7 @@ class FysaWindow(TitledWindow):
             return
         self._refresh_run_button()
         tabs = (self._tab_whatif, self._tab_impedance, self._tab_coupling, self._tab_noise,
-                self._tab_si, self._tab_channels, self._tab_i2c)
+                self._tab_si, self._tab_channels, self._tab_interfaces)
         has = bool(self._results_state)
         stale = any(v == "stale" for v in self._results_state.values())
         if not has:
@@ -1271,8 +1290,7 @@ class FysaWindow(TitledWindow):
         for t in tabs:
             state = self._results_state.get(t)
             page = self.tabs.widget(t)
-            if isinstance(page, (ImpedanceTab, CouplingTab, NoiseTab, SITab, ChannelTab,
-                                 I2cTab)):
+            if isinstance(page, (ImpedanceTab, CouplingTab, NoiseTab, SITab, ChannelTab)):
                 page.set_stale(state == "stale")
             strip.set_tab_pending(t, state is None)
             if state is None:
@@ -1784,7 +1802,7 @@ class FysaWindow(TitledWindow):
         self.imp_tab.set_board(board, project)
         self.whatif_tab.set_board(board, project.what_ifs)
         self.coupling_tab.clear()
-        for tab in (self.noise_tab, self.si_tab, self.channel_tab, self.i2c_tab):
+        for tab in (self.noise_tab, self.si_tab, self.channel_tab, self.interfaces_tab):
             tab.clear()
         self.sim_setup.set_board(board, project)
         self.show_mask_choice()
@@ -2167,7 +2185,7 @@ class FysaWindow(TitledWindow):
         for net, n in self.imp_tab.net_status().items():
             if n.status != "UNCHECKED":
                 add(net, n.status)
-        for tab in (self.noise_tab, self.si_tab, self.channel_tab, self.i2c_tab):
+        for tab in (self.noise_tab, self.si_tab, self.channel_tab, self.interfaces_tab):
             for name, status in tab.statuses().items():
                 add(name, status)
         lim = self.coupling_tab.limit_pct()
