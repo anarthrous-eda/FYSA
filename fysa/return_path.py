@@ -61,7 +61,8 @@ LAYER_CHANGE = "layer change"
 class ReturnSettings:
     min_void_mm: float = 0.3
     via_clearance_mm: float = 0.6
-    stitch_via_mm: float = 2.0
+    #: TI SPRAAR7 2.4 (200 mil), as Board check's S2.
+    stitch_via_mm: float = 5.08
     stitch_cap_mm: float = 5.0
 
 
@@ -94,6 +95,8 @@ class RefCopper:
         for (lid, net), g in shapes.items():
             if net and board.net_role(net) != NET_SIGNAL:
                 self.by_layer.setdefault(lid, []).append((net, g))
+        for items in self.by_layer.values():
+            shapely.prepare([g for _, g in items])
         self.trees = {lid: STRtree([g for _, g in items]) for lid, items in self.by_layer.items()}
         self.union = {lid: shapely.union_all([g for _, g in items])
                       for lid, items in self.by_layer.items()}
@@ -106,7 +109,8 @@ class RefCopper:
         out = []
         for i in tree.query(line):
             net, g = items[int(i)]
-            part = line.intersection(g)
+            # Most traces lie wholly over a plane, and that is quick to tell.
+            part = line if shapely.covers(g, line) else line.intersection(g)
             if not part.is_empty and part.length > 0:
                 out.append((net, part))
         return out

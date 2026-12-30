@@ -1844,7 +1844,7 @@ With *Model plane gaps* on (the default) and the board's copper read, a trace
 that crosses an opening in its reference plane gets the opening's impedance in
 series at the crossing. It reaches reflections, channels and eyes, S-parameter
 export, the TDR and a signal sent to SI Lab (as an inductor), and the
-return-path issue list shows the value ("modelled as 1.23 nH in series,
+Board check finding (S1) shows the value ("modelled as 1.23 nH in series,
 +12.5 ps at low frequency, and a resonant slot near 9.1 GHz"). The geometry
 comes from the copper polygons (`fysa/return_path.py`, `plane_gaps`): the
 opening's outline, how far it runs either side of the trace, the nets either
@@ -2243,6 +2243,41 @@ The Checklist reports defaults in force; it computes nothing. Its tests
 `test_gaps_close_as_the_setup_is_filled_in`) check that each item appears
 when its default is in use and goes when the value is set. It does not know
 whether a value that was typed in is right.
+
+## Board check (`fysa/boardcheck`)
+
+Geometry rules read from the layout. They compare distances, lengths and counts
+with a limit; apart from R7 (impedance on target) and X5 (the coupling
+estimate), nothing is simulated.
+
+**Limits.** Each names its source on the tab and in `check --rules`. The published
+ones are from TI SPRAAR7 (high-speed interface layout), TI's ESD layout guide,
+LearnEMC's design rules and D. Telian's via stub rule. The rest are marked
+"FYSA's starting value, no published source": they are a place to start, not a
+rule, so what breaks them is a warning and never a fail until you type your
+own limit. A published rule is one writer's advice for the boards they had in
+mind. Breaking it does not show that a board fails, and passing it does not
+show that it works.
+
+**Verdicts.** A check that has nothing to look at, or lacks what it needs, says
+*not checked* and why. It is never counted as passed. A differential pair with
+a page on the Interfaces tab has its length matching judged there, and the check
+points to it.
+
+**Tests.** `tests/test_board_check.py` lays out a small board that keeps each rule
+and one that breaks it.
+
+### What it leaves out
+
+- Which nets are high-speed pairs, critical or sensitive comes from their names,
+  classes and tags, and what a part is comes from its designator, value and
+  footprint. Both are guesses, listed on the tab to be corrected.
+- A capacitor's value is read from its value text. A termination or an ESD
+  structure inside a chip cannot be seen.
+- *Capacitor within* and *Distance* limits are straight lines on the board, not
+  the loop's inductance.
+- It is not a manufacturing check: clearances, annular rings, drill sizes and
+  copper to the board's edge are for the layout tool's own rules.
 
 ## Comparison with measured hardware (open data)
 

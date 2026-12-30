@@ -103,7 +103,8 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
                  whatif_results: dict[str, WhatIfResult] | None = None,
                  run_missing_whatifs: bool = True,
                  phase1=None, noise=None, supply=None, si=None, channels=None,
-                 i2c=None, ddr=None, pcie=None, progress: Callable[[str], None] | None = None) -> Report:
+                 i2c=None, ddr=None, pcie=None, board_check=None,
+                 progress: Callable[[str], None] | None = None) -> Report:
     s = settings or ReportSettings.from_dict(project.report_settings)
     say = progress or (lambda _m: None)
     r = project.xnet_rules
@@ -264,7 +265,7 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
                 ", ".join(f"{n} {k}" for k, n in kinds.most_common())))
 
     sim_sections, sim_assumptions = _simulation(board, project, s, xnets, phase1, noise,
-                                                supply, si, channels, i2c, ddr, pcie,
+                                                supply, si, channels, i2c, ddr, pcie, board_check,
                                                findings, say)
 
     gaps: list[dict] = []
@@ -303,7 +304,7 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
 
 
 def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply, si,
-                channels, i2c, ddr, pcie, findings: list[Finding], say):
+                channels, i2c, ddr, pcie, board_check, findings: list[Finding], say):
     """The simulation sections: from results passed in, else run when the
     report settings ask for them."""
     from fysa.report import sim_sections as ss
@@ -366,6 +367,16 @@ def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply,
     if i2c is not None and i2c.buses:
         from fysa.report.i2c_section import i2c_sections
         secs, f = i2c_sections(i2c)
+        sections += secs
+        findings += f
+    if board_check is None and s.include_board_check:
+        from fysa.boardcheck import run_board_check
+        board_check = run_board_check(
+            board, project, xnets=xnets,
+            coupling=phase1.coupling if phase1 is not None else None, progress=say)
+    if board_check is not None:
+        from fysa.report.board_check_section import board_check_sections
+        secs, f = board_check_sections(board_check)
         sections += secs
         findings += f
     assumptions = (ss.settings_assumptions(SimSettings.from_dict(project.sim_settings))

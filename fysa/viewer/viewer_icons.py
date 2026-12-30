@@ -18,6 +18,7 @@ PATHS = {
     "tag": "M3 4h10l9 9-9 9-10-10zM8 8a1 1 0 1 0 .01 0",
     "board": "M3 4h18v16H3z M7 8h5v5H7z M16 8h1m-1 4h1M7 16h10",
     "check": "M4 5h16v16H4z M8 3h8v4H8z M8 13l3 3 5-6",
+    "board_check": "M10 20H3V4h15v6M7 8h7M7 12h3M15.5 12a4 4 0 1 0 .01 0M18.5 19l3 3",
     "chip": "M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3",
     "chip_hidden": (
         "M2 2l20 20M10 5h9v9M5 5v14h14M9 2v1m6-1v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-1 6h1"
@@ -68,6 +69,7 @@ TAB_ICONS = {
     "Stackup": "stack",
     "Simulation": "signal",
     "Scenarios": "compare",
+    "Board check": "board_check",
     "Impedance": "imp",
     "Coupling": "coupling",
     "Noise": "noise",

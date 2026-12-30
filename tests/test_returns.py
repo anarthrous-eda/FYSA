@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from fysa.return_path import LAYER_CHANGE
+from fysa.return_path import LAYER_CHANGE, ReturnSettings
 from fysa.scan import run_phase1
 from fysa.sim.crosstalk import run_noise
 from fysa.sim.settings import SimSettings
@@ -101,7 +101,8 @@ def test_a_stitching_via_between_ground_planes_returns_the_current():
     def diff_at(stitch):
         b = layer_change_board(lower="GND", stitch_at=stitch).board()
         cu = build_copper(b)
-        p1 = run_phase1(b, tagged(["SCLK"], ["AIN"]), copper=cu, use_cache=False)
+        p1 = run_phase1(b, tagged(["SCLK"], ["AIN"]), copper=cu, use_cache=False,
+                        return_settings=ReturnSettings(stitch_via_mm=2.0))
         (iss,) = [i for i in p1.returns if i.kind == LAYER_CHANGE]
         cav = build_issue_cavity(b, cu, iss, {"AIN|src": (10.0, 20.0), "AIN|rx": (70.0, 20.0)},
                                  f_max=5e9, port_r_mm=0.25, cap_esr=0.015, cap_esl=0.6e-9)
@@ -109,7 +110,7 @@ def test_a_stitching_via_between_ground_planes_returns_the_current():
         return np.abs(cav.transfer("AIN|src", "AIN|rx", np.array([5e7, 2e8])))
 
     bare = diff_at(None)
-    near = diff_at((33.0, 10.0))           # 3 mm (the check wants 2 mm)
+    near = diff_at((33.0, 10.0))           # 3 mm, past the 2 mm asked for above
     far = diff_at((30.0, 40.0))            # 30 mm: out of the model's reach
     assert np.all(near < 0.35 * bare)
     assert np.allclose(far, bare)

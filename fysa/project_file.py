@@ -123,6 +123,9 @@ class ProjectFile:
     # PCI Express links (fysa.pcie_links.PcieSetup.to_dict): what the board is to
     # each, its share of the loss, the generation wanted, corrected pairs.
     pcie: dict[str, Any] = field(default_factory=dict)
+    # Board check (fysa.boardcheck.setup.CheckSetup.to_dict): limits, checks switched
+    # off, nets and parts sorted by hand, accepted findings.
+    board_check: dict[str, Any] = field(default_factory=dict)
 
     # --- tags ----------------------------------------------------------------
 
@@ -178,6 +181,8 @@ class ProjectFile:
             doc["i2c"] = dict(self.i2c)
         if self.pcie:
             doc["pcie"] = dict(self.pcie)
+        if self.board_check:
+            doc["board_check"] = dict(self.board_check)
         return doc
 
     def save(self, path: str | Path) -> None:
@@ -225,6 +230,8 @@ class ProjectFile:
             ddr=dict(doc.get("ddr") or {}) if isinstance(doc.get("ddr"), dict) else {},
             i2c=dict(doc.get("i2c") or {}) if isinstance(doc.get("i2c"), dict) else {},
             pcie=dict(doc.get("pcie") or {}) if isinstance(doc.get("pcie"), dict) else {},
+            board_check=(dict(doc["board_check"]) if isinstance(doc.get("board_check"), dict)
+                         else {}),
         )
 
 

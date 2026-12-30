@@ -1187,7 +1187,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             rows.append(bk.KeyRow(bk.COUPLED, "Coupled stretch", "line",
                                   QColor.fromRgbF(*self.overlay_rgba[:3]).name()))
         if self.show_scan and self.violations:
-            rows.append(bk.KeyRow(bk.RETURN_PATH, "Return path issue", "ring",
+            rows.append(bk.KeyRow(bk.RETURN_PATH, "Board check finding", "ring",
                                   QColor.fromRgbF(*VIOLATION_RGBA[:3]).name()))
         return rows
 

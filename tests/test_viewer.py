@@ -760,17 +760,14 @@ def test_coupling_tab_on_sandbox(window):
     assert res is not None and res.coupling.aggressors == ["P1V_ARC"]
     assert res.coupling.settings.rise_time_ns == 0.5
     assert tab.pairs.rowCount() == len(res.coupling.pairs)
-    assert tab.issues.rowCount() == len(res.returns)
-    assert window.canvas.violations == [(i.x, i.y) for i in res.returns]
     if res.coupling.pairs:
         tab.pairs.selectRow(0)
         assert window.coupling_pair is not None
         assert len(window.canvas.overlay_lines) > 0
 
 
-def test_coupling_tables_keep_useful_order(window):
+def test_the_coupling_table_keeps_a_useful_order(window):
     from fysa.coupling import BROADSIDE, SAME, PairResult, ScanResult, ScanSettings, Stretch
-    from fysa.return_path import LAYER_CHANGE, VOID, ReturnIssue
     from fysa.scan import Phase1Result
 
     def pair(a, nxt):
@@ -779,13 +776,9 @@ def test_coupling_tables_keep_useful_order(window):
         return PairResult(a, "V", [s])
     sc = ScanResult([pair("A", 0.01), pair("B", 0.05), pair("C", 0.02)], ["A", "B", "C"],
                     ["V"], "tags", "tags", ScanSettings())
-    issues = [ReturnIssue(VOID, "n", "x", 1, 0, 0, 1.0, "v"),
-              ReturnIssue(LAYER_CHANGE, "n", "x", 1, 0, 0, 0.0, "l")]
-    window.coupling_tab._on_done(Phase1Result(sc, issues, ["A"]))
+    window.coupling_tab._on_done(Phase1Result(sc, [], ["A"]))
     t = window.coupling_tab.pairs
     assert [t.item(r, 0).text() for r in range(3)] == ["B", "C", "A"]     # worst first
-    u = window.coupling_tab.issues
-    assert [u.item(r, 0).text() for r in range(2)] == [VOID, LAYER_CHANGE]
     assert BROADSIDE   # imported for completeness of the scan kinds
 
 

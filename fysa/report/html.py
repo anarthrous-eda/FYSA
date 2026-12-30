@@ -249,8 +249,8 @@ def _coupling(r: Report, n: int) -> str:
             f"<tr><td>{esc(i.kind)}</td><td>{esc(i.signal)}</td><td>{esc(i.layer)}</td>"
             f"<td class='num'>{i.x:.2f}, {i.y:.2f}</td><td>{esc(i.detail)}</td></tr>"
             for i in r.returns[:RETURN_ROWS])
-        more = (f"<p class='note'>{len(r.returns) - RETURN_ROWS} more in FYSA's Coupling "
-                "tab.</p>" if len(r.returns) > RETURN_ROWS else "")
+        more = (f"<p class='note'>{len(r.returns) - RETURN_ROWS} more in FYSA's Board "
+                "check tab.</p>" if len(r.returns) > RETURN_ROWS else "")
         out.append("<h3>Return paths</h3><div class='scroll'><table><thead><tr><th>Issue</th>"
                    "<th>Signal</th><th>Layer</th><th class='num'>At (mm)</th><th>Detail</th>"
                    f"</tr></thead><tbody>{rr}</tbody></table></div>{more}")

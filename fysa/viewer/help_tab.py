@@ -50,7 +50,7 @@ with a default, most important first, each with a button to the tab that sets it
 signals): tag them on the board or in the Nets tab, or set rules by net class and
 name pattern on the <i>Simulation</i> tab.</li>
 <li>Press <b>Run</b>, at the right of the tabs: it runs <b>Impedance</b>, <b>Coupling</b>,
-<b>Noise</b>, <b>Signal Integrity</b> and <b>Interfaces</b> in turn, skipping any that are up to date. It is
+<b>Board check</b>, <b>Noise</b>, <b>Signal Integrity</b> and <b>Interfaces</b> in turn, skipping any that are up to date. It is
 grey when they all are; <kbd>Ctrl</kbd>+click then runs them again. Each tab also has a
 button to run it by itself, and says what it assumed.</li>
 <li>Pick from the list at the top left of the board to paint a result onto the copper.</li>
@@ -135,7 +135,7 @@ selection; a click on the board takes the ring away.</p>
 <h3>Key</h3>
 <p>The key at the top right of the board names the markers and tag colours on it: the
 drivers (purple triangles), the receivers (yellow triangles), aggressors, victims, coupled
-stretches and return path issues. Click a row to hide what it names, and again to show
+stretches and Board check findings. Click a row to hide what it names, and again to show
 it.</p>
 <h3>Side panel</h3>
 <ul>
@@ -517,11 +517,28 @@ samples of the visible traces as CSV. The spectrum excludes DC and <b>Full
 range</b> reveals low harmonics. <b>Lock scale</b> keeps the same field colour
 limits across calculator solves.</p>
 """),
+    ("Board check", """
+<p>Geometry rules read from the layout: the copper under each trace, spacing, routing and
+vias, differential pairs, supplies and decoupling, connectors, ESD parts and crystals.</p>
+<p><b>Findings</b> lists what breaks a rule, worst first. Select one to mark it on the board
+and read what to do; double-click it to go there. <b>Accept&hellip;</b> keeps a finding that is
+fine, with a note, and stops counting it. It comes back if the copper there changes.
+<i>Show accepted</i> lists those too, to take one back.</p>
+<p><b>Checks and limits</b> has every check. Untick one, or a whole group, to leave it out.
+Double-click a limit to type your own; empty it for FYSA's. Each limit names its source. One
+marked <i>no published source</i> is only a place to start, so it warns and never fails until
+you set your own. <i>Not checked</i> means there was nothing to look at or something is
+missing, and the row says what.</p>
+<p><b>Net groups</b> and <b>Part types</b> show what each net and part was taken for. The
+group decides which checks a net gets. Select rows, choose, and press <i>Set for the
+selected rows</i>, then run the check again.</p>
+<p>Your limits, groups and accepted findings are saved in the project.</p>
+"""),
     ("Coupling", """
 <p>The geometric scan: a ranked table of aggressor &rarr; victim pairs (coupled length,
-spacing, coupling coefficients) and the return-path issues: a trace over a void in its
-reference plane, crossing a split, or changing layer without a nearby return via. Select a pair to see its coupled
-stretches on the board, or an issue to zoom to it.</p>
+spacing, coupling coefficients). Select a pair to see its coupled stretches on the
+board. Traces over a void or split, and layer changes with no return via, are on the
+<i>Board check</i> tab.</p>
 <p><b>NEXT</b> and <b>FEXT</b> are quick estimates for ranking pairs. They take both ends of
 every line as matched and add every coupled stretch as if all arrived together. A victim that
 is not matched, such as one with a low-impedance driver and an open receiver, can pick up more

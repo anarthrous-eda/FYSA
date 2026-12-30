@@ -15,6 +15,8 @@
                             (:mod:`fysa.cli_i2c`)
     python FYSA.py pcie     DESIGN [--json]   PCI Express links: loss, skew, highest generation
                             (:mod:`fysa.cli_pcie`)
+    python FYSA.py check    DESIGN [--json]   board check: geometry rules on the layout
+                            (:mod:`fysa.cli_check`)
     python FYSA.py gui      [DESIGN]          the board viewer (or a .whatif file)
     python FYSA.py silab    new|check|run|ibis ...   SI Lab, no board
                             (:mod:`fysa.prelayout.cli`)
@@ -24,7 +26,7 @@ stackup overrides, extended-net rules and tags; options override it. Only
 ``tags --accept`` / ``--set`` write it.
 
 ``impedance``, ``coupling``, ``noise``, ``si``, ``channel``, ``ddr``, ``i2c``, ``pcie``,
-``gaps`` and ``path`` take ``--json``: the full result on stdout as one JSON document
+``check``, ``gaps`` and ``path`` take ``--json``: the full result on stdout as one JSON document
 (:mod:`fysa.cli_json`), with progress on stderr. With ``--fail-exit`` they
 exit with status 1 when something fails or is flagged; a missing design or
 bad arguments exit with 2. ``report --json`` without an output file prints the
@@ -502,6 +504,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Include the DDR memory interface timing")
     sp.add_argument("--i2c", action="store_true",
                     help="Include the I2C buses: margins, clock limit and pull-ups")
+    sp.add_argument("--check", action="store_true",
+                    help="Include the board check, its geometry rules on the layout")
     sp.add_argument("--pcie", action="store_true",
                     help="Include the PCIe links: loss, skew and highest generation")
     sp.add_argument("--fail-exit", action="store_true",
@@ -523,6 +527,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_i2c(design_cmd)
     from fysa.cli_pcie import add_parser as add_pcie
     add_pcie(design_cmd)
+    from fysa.cli_check import add_parser as add_check
+    add_check(design_cmd)
     from fysa.cli_3d import add_parser as add_3d
     add_3d(design_cmd)
     from fysa.prelayout.cli import add_parser as add_whatif
@@ -609,7 +615,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                            ("include_channels", args.channels or None),
                            ("include_ddr", args.ddr or None),
                            ("include_i2c", args.i2c or None),
-                           ("include_pcie", args.pcie or None)):
+                           ("include_pcie", args.pcie or None),
+                           ("include_board_check", args.check or None)):
             if value is not None:
                 setattr(settings, key, value)
         report = build_report(board, project, settings)
@@ -632,11 +639,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Saved {where}", file=sys.stderr)
             else:
                 out += f"\nSaved {where}"
-    elif args.command in ("ddr", "i2c", "pcie"):
+    elif args.command in ("ddr", "i2c", "pcie", "check"):
+        from fysa.cli_check import cmd_check
         from fysa.cli_ddr import cmd_ddr
         from fysa.cli_i2c import cmd_i2c
         from fysa.cli_pcie import cmd_pcie
-        cmd = {"ddr": cmd_ddr, "i2c": cmd_i2c, "pcie": cmd_pcie}[args.command]
+        cmd = {"ddr": cmd_ddr, "i2c": cmd_i2c, "pcie": cmd_pcie,
+               "check": cmd_check}[args.command]
         out, changed, failed = cmd(board, project, args)
         if changed:
             where = save_beside(project, args.design)

@@ -117,7 +117,8 @@ def test_run_gives_every_tab_results(demo):
     QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton)
     assert asked == []
     QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier)
-    assert [s.name for s in asked[0]] == ["Impedance", "Coupling", "Noise", "Signal Integrity", "Interfaces"]
+    assert [s.name for s in asked[0]] == [
+        "Impedance", "Coupling", "Board check", "Noise", "Signal Integrity", "Interfaces"]
 
     # Only what is out of date is run by a plain click.
     w._results_state[w._tab_si] = "stale"
@@ -161,7 +162,7 @@ def test_key_names_what_is_on_the_board_and_hides_it(demo):
 
     assert labels() == ["Driver", "Receiver", "Aggressor", "Victim"]
     w.show_violations([(140.0, -127.0)])
-    assert labels()[-1] == "Return path issue"
+    assert labels()[-1] == "Board check finding"
 
     # Receivers are solid, as drivers are: one triangle each.
     tris = c._marker_triangles()
@@ -172,12 +173,12 @@ def test_key_names_what_is_on_the_board_and_hides_it(demo):
     click("Receiver")
     assert not len(c._marker_triangles()["receiver"]) and len(c._marker_triangles()["driver"])
     assert "Receiver" in labels(), "a hidden row stays, to be shown again"
-    click("Return path issue")
+    click("Board check finding")
     assert not len(c._overlay_tris()[1])
     before = len(c.highlights)
     click("Victim")
     assert len(c.highlights) == before - 1
-    for label in ("Victim", "Return path issue", "Receiver"):
+    for label in ("Victim", "Board check finding", "Receiver"):
         click(label)
     assert not c.hidden_keys and len(c.highlights) == before
     assert clicked == [] and w.selected == picked, "a click on the key is not one on the board"

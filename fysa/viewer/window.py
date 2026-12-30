@@ -105,6 +105,7 @@ from fysa.viewer.fypa_copies.solve_progress import _SolveProgressUpdater
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.about import add_website_actions
 from fysa.viewer.assets import apply_window_icon
+from fysa.viewer.board_check_tab import BoardCheckTab
 from fysa.viewer.coupling_tab import CouplingTab
 from fysa.viewer.sim_setup_tab import SimSetupTab
 from fysa.viewer.interfaces_tab import ALL_PAIRS, InterfacesTab
@@ -672,6 +673,15 @@ class FysaWindow(TitledWindow):
         self.whatif_tab.showOnBoard.connect(self._show_scenario)
         self.whatif_tab.makeBase.connect(self._apply_stackup)
         self._tab_whatif = self.tabs.addTab(self.whatif_tab, "Scenarios")
+        self.check_tab = BoardCheckTab(
+            self, notify=lambda m: self.statusBar().showMessage(m, 6000),
+            file_stem=lambda: self.design.stem if self.design else "design",
+            start_dir=lambda: str(self.design.parent) if self.design else "")
+        self.check_tab.findingPicked.connect(self._on_finding)
+        self.check_tab.setupChanged.connect(self._save_project)
+        self.check_tab.findings.table.cellDoubleClicked.connect(
+            lambda _r, _c: self.tabs.setCurrentWidget(self.board_page))
+        self._tab_check = self.tabs.addTab(self.check_tab, "Board check")
         self.imp_tab = ImpedanceTab(
             notify=lambda m: self.statusBar().showMessage(m, 6000),
             file_stem=lambda: self.design.stem if self.design else "design",
@@ -685,10 +695,7 @@ class FysaWindow(TitledWindow):
             file_stem=lambda: self.design.stem if self.design else "design",
             start_dir=lambda: str(self.design.parent) if self.design else "")
         self.coupling_tab.pairPicked.connect(self._on_coupling_pair)
-        self.coupling_tab.issuePicked.connect(self._on_return_issue)
         self.coupling_tab.pairs.cellDoubleClicked.connect(
-            lambda _r, _c: self.tabs.setCurrentWidget(self.board_page))
-        self.coupling_tab.issues.cellDoubleClicked.connect(
             lambda _r, _c: self.tabs.setCurrentWidget(self.board_page))
         self._tab_coupling = self.tabs.addTab(self.coupling_tab, "Coupling")
         notify = self.statusBar().showMessage
@@ -726,12 +733,13 @@ class FysaWindow(TitledWindow):
                      tone_end="dim"),
             TabGroup([self._tab_checklist, self._tab_nets, self._tab_stackup,
                       self._tab_simsetup], caption="SETUP", key="setup", tone="accent"),
-            TabGroup([self._tab_whatif, self._tab_impedance, self._tab_coupling,
-                      self._tab_noise, self._tab_si, self._tab_interfaces],
+            TabGroup([self._tab_whatif, self._tab_check, self._tab_impedance,
+                      self._tab_coupling, self._tab_noise, self._tab_si, self._tab_interfaces],
                      caption="RESULTS", key="results", tone="dim"),
             TabGroup([self._tab_messages, self._tab_settings, self._tab_help], caption="APP", key="app",
                      tone="neutral"),
         ])
+        self.check_tab.computed.connect(lambda: self._mark_result(self._tab_check))
         self.imp_tab.computed.connect(lambda: self._mark_result(self._tab_impedance))
         self.coupling_tab.computed.connect(lambda: self._mark_result(self._tab_coupling))
         self.whatif_tab.computed.connect(lambda: self._mark_result(self._tab_whatif))
@@ -1087,6 +1095,7 @@ class FysaWindow(TitledWindow):
             self._results_state.pop(self._tab_interfaces, None)
         else:
             self._results_state[self._tab_interfaces] = state
+        self.check_tab.pages_changed()
         self._refresh_tab_strip_state()
 
     def _on_interface_setup(self) -> None:
@@ -1132,7 +1141,10 @@ class FysaWindow(TitledWindow):
         Scenarios are run from their own tab."""
         imp, coup = self.imp_tab, self.coupling_tab
         out = [(self._tab_impedance, Step("Impedance", imp.compute, lambda: imp.busy)),
-               (self._tab_coupling, Step("Coupling", coup.run, lambda: coup.busy))]
+               (self._tab_coupling, Step("Coupling", coup.run, lambda: coup.busy)),
+               # After Coupling, whose scan it uses.
+               (self._tab_check, Step("Board check", self.check_tab.run,
+                                      lambda: self.check_tab.runner.busy))]
         for index, name, tab in ((self._tab_noise, "Noise", self.noise_tab),
                                  (self._tab_si, "Signal Integrity", self.si_tab)):
             out.append((index, Step(name, tab.run, lambda t=tab: t.runner.busy)))
@@ -1190,8 +1202,8 @@ class FysaWindow(TitledWindow):
             "Open a design first." if self.board is None else
             "Running…" if running else
             "The results are up to date. Ctrl+click runs every analysis again." if fresh else
-            "Run Impedance, Coupling, Noise, Signal Integrity and Interfaces, one after another. Results "
-            "that are up to date are kept. Scenarios are run from their own tab.")
+            "Run Impedance, Coupling, Board check, Noise, Signal Integrity and Interfaces, one after "
+            "another. Results that are up to date are kept. Scenarios are run from their own tab.")
 
     # --- checklist ------------------------------------------------------------------
 
@@ -1214,6 +1226,8 @@ class FysaWindow(TitledWindow):
         pages = {"Board": self.board_page, "Stackup": self.stackup_tab,
                  "Simulation": self.sim_setup, "Impedance": self.imp_tab,
                  "Settings": self.tabs.widget(self._tab_settings),
+                 "Board check": self.check_tab, "Coupling": self.coupling_tab,
+                 "Signal Integrity": self.si_tab,
                  "Interfaces": self.interfaces_tab, "Nets": self.tabs.widget(self._tab_nets)}
         if name in self.interfaces_tab.pages:
             self.interfaces_tab.show_page(name)
@@ -1268,7 +1282,7 @@ class FysaWindow(TitledWindow):
         if strip is None:
             return
         self._refresh_run_button()
-        tabs = (self._tab_whatif, self._tab_impedance, self._tab_coupling, self._tab_noise,
+        tabs = (self._tab_whatif, self._tab_check, self._tab_impedance, self._tab_coupling, self._tab_noise,
                 self._tab_si, self._tab_interfaces)
         has = bool(self._results_state)
         stale = any(v == "stale" for v in self._results_state.values())
@@ -1283,7 +1297,7 @@ class FysaWindow(TitledWindow):
         for t in tabs:
             state = self._results_state.get(t)
             page = self.tabs.widget(t)
-            if isinstance(page, (ImpedanceTab, CouplingTab, NoiseTab, SITab)):
+            if isinstance(page, (BoardCheckTab, ImpedanceTab, CouplingTab, NoiseTab, SITab)):
                 page.set_stale(state == "stale")
             strip.set_tab_pending(t, state is None)
             if state is None:
@@ -1795,7 +1809,7 @@ class FysaWindow(TitledWindow):
         self.imp_tab.set_board(board, project)
         self.whatif_tab.set_board(board, project.what_ifs)
         self.coupling_tab.clear()
-        for tab in (self.noise_tab, self.si_tab, self.interfaces_tab):
+        for tab in (self.check_tab, self.noise_tab, self.si_tab, self.interfaces_tab):
             tab.clear()
         self.sim_setup.set_board(board, project)
         self.show_mask_choice()
@@ -2608,9 +2622,36 @@ class FysaWindow(TitledWindow):
                 self.canvas.fit((min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad))
         self._refresh_canvas()
 
-    def _on_return_issue(self, x: float, y: float) -> None:
-        self.canvas.focus_violation = (x, y)
-        self.canvas.fit((x - 3.0, y - 3.0, x + 3.0, y + 3.0))
+    def show_findings(self, findings: list) -> None:
+        """Ring the Board check's open findings on the board."""
+        self.show_violations([p for f in findings for p in f.spots])
+
+    def _on_finding(self, f) -> None:
+        """A Board check finding picked: select its signals, mark its copper
+        and zoom to it, or to the worst place of a wide group."""
+        if self.board is None or self._run_queue.running:
+            return
+        names = [self.xnets.of(n).name for n in f.nets
+                 if self.xnets is not None and n in self.board.nets
+                 and self.board.net_role(n) == NET_SIGNAL]
+        self.coupling_pair = None
+        self.select_many(names)
+        pts = [p for line in f.lines for p in zip(line, line[1:], strict=False)]
+        self.canvas.overlay_lines = np.asarray(pts, np.float32).reshape(-1, 2)
+        self.canvas.focus_violation = (f.x, f.y)
+        xs = [f.x, *(p[0] for p in f.spots), *(p[0] for line in f.lines for p in line)]
+        ys = [f.y, *(p[1] for p in f.spots), *(p[1] for line in f.lines for p in line)]
+        box = (min(xs) - 2, min(ys) - 2, max(xs) + 2, max(ys) + 2)
+        if max(box[2] - box[0], box[3] - box[1]) > 30:
+            box = (f.x - 4, f.y - 4, f.x + 4, f.y + 4)
+        self.canvas.fit(box)
+        self._refresh_canvas()
+
+    def board_check_stale(self) -> None:
+        """Nets or parts were sorted by hand: only Board check used that."""
+        if self._tab_check in self._results_state:
+            self._results_state[self._tab_check] = "stale"
+            self._refresh_tab_strip_state()
 
     def _on_whatifs_changed(self, scenarios: list[dict]) -> None:
         if self.project is not None:

@@ -54,7 +54,10 @@ class ReportDialog(QDialog):
         self.pcie = QCheckBox("Include PCIe links: loss, skew and highest generation"
                               " (Interfaces tab)")
         self.pcie.setChecked(settings.include_pcie)
-        for cb in (self.noise, self.si, self.channels, self.i2c, self.ddr, self.pcie):
+        self.board_check = QCheckBox("Include the board check, its geometry rules on the layout")
+        self.board_check.setChecked(settings.include_board_check)
+        for cb in (self.noise, self.si, self.channels, self.i2c, self.ddr, self.pcie,
+                   self.board_check):
             cb.setToolTip("Uses the tab's results when it has been run; otherwise the "
                           "report runs it (this can take a while).")
         self.author = QLineEdit(settings.author)
@@ -70,6 +73,7 @@ class ReportDialog(QDialog):
         f.addRow("", self.i2c)
         f.addRow("", self.ddr)
         f.addRow("", self.pcie)
+        f.addRow("", self.board_check)
         f.addRow("Prepared by", self.author)
         f.addRow("Revision", self.revision)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
@@ -98,6 +102,7 @@ class ReportDialog(QDialog):
             include_channels=self.channels.isChecked(),
             include_i2c=self.i2c.isChecked(), include_ddr=self.ddr.isChecked(),
             include_pcie=self.pcie.isChecked(),
+            include_board_check=self.board_check.isChecked(),
             author=self.author.text().strip(), revision=self.revision.text().strip())
         self.accept()
 
@@ -181,6 +186,8 @@ def generate_report(window, path: str | None = None, settings: ReportSettings | 
         sims["si"] = si
     if settings.include_channels and (channels := window.current_result(window.channel_tab)):
         sims["channels"] = channels
+    if settings.include_board_check and (check := window.current_result(window.check_tab)):
+        sims["board_check"] = check
     pages = window.interfaces_tab.pages
     for name, key, want in (("I2C", "i2c", settings.include_i2c),
                             ("DDR", "ddr", settings.include_ddr),

@@ -38,7 +38,7 @@ def test_every_tab_has_its_icon(window):
 def test_a_tab_that_has_not_run_has_a_dot_on_its_own_icon(window):
     from fysa.viewer import viewer_icons
     images = {}
-    for title in ("Impedance", "Coupling", "Noise", "Signal Integrity", "Interfaces"):
+    for title in ("Board check", "Impedance", "Coupling", "Noise", "Signal Integrity", "Interfaces"):
         plain, dot = (viewer_icons.tab_icon(title, p).pixmap(28, 28).toImage()
                       for p in (False, True))
         assert plain != dot, title

@@ -20,9 +20,7 @@ and whether your fast signals arrive cleanly and on time.
 - Pick the aggressors (fast switching signals) and victims (sensitive
   signals) on the board, or by net class and name pattern.
 - A geometric coupling scan: every aggressor &rarr; victim pair ranked by
-  coupled length, spacing and coupling coefficients from a 2D field solver,
-  plus return-path problems (voids, split crossings, layer changes with no
-  return via).
+  coupled length, spacing and coupling coefficients from a 2D field solver.
 - Crosstalk simulated as coupled transmission lines, with every part around
   the victim: its amplifier, filter and converter. Aggressors that run
   beside a victim together are one coupled bundle.
@@ -35,6 +33,17 @@ and whether your fast signals arrive cleanly and on time.
   cross between reference planes.
 - A noise budget per victim, by path, in its own signal band, with scenarios:
   wider spacing, guard traces, a series resistor, slower edges.
+
+**Board check**
+
+- 48 geometry rules read from the layout: the copper under a trace (splits,
+  voids, layer changes with no return via), spacing, routing and vias,
+  differential pairs, supplies and decoupling, connectors, ESD parts and
+  crystals.
+- Every limit names its source and can be changed. One with no published source
+  only warns, until you set your own. A finding that is fine can be accepted with a
+  note, and comes back if the copper there changes. See
+  [what it rests on](docs/validation.md#board-check-fysaboardcheck).
 
 **Signal integrity**
 
@@ -54,7 +63,7 @@ and whether your fast signals arrive cleanly and on time.
   modelled, not only flagged: a slot adds its inductance in series (within a
   few percent of a 3D solver at low frequency), a split the path through the
   plane beyond it and the capacitors across it. It shows in the reflections,
-  eyes, TDR and exported S-parameters, and the return-path issue names the
+  eyes, TDR and exported S-parameters, and the Board check finding names the
   value. Above a slot's resonance, and for a split, it is an estimate: see
   [what it leaves out](docs/validation.md#plane-gaps-fysasimplanegappy).
 - **Solve in 3D**: a via, a pair's vias, a plane crossing or a footprint cut
@@ -204,7 +213,7 @@ On Linux or macOS, or to work on the code, see
    once. Or pick net classes, single nets, differential pairs and name patterns
    on the *Simulation* tab.
 4. **Press Run**, at the right of the tabs. It runs *Impedance*, *Coupling*,
-   *Noise*, *Signal Integrity* and *Interfaces* in turn, skipping any whose results are up to
+   *Board check*, *Noise*, *Signal Integrity* and *Interfaces* in turn, skipping any whose results are up to
    date; each tab can also be run by itself. Each starts with tiles that
    count what passed and what was flagged, lists the worst first and says
    what it assumed.
@@ -638,6 +647,7 @@ python FYSA.py gaps      YourBoard.PrjPcb            # the Checklist: what the d
 python FYSA.py impedance YourBoard.PrjPcb            # trace impedance against targets; --layer/--width for one trace
 python FYSA.py path      YourBoard.PrjPcb --net CLK  # impedance along a net and its TDR (two --net: a pair)
 python FYSA.py coupling  YourBoard.PrjPcb            # coupling scan and return paths
+python FYSA.py check     YourBoard.PrjPcb            # board check: 48 geometry rules on the layout
 python FYSA.py noise     YourBoard.PrjPcb            # crosstalk + supply noise per victim; --pdn FILE
 python FYSA.py si        YourBoard.PrjPcb            # reflections, termination, timing, via stubs
 python FYSA.py channel   YourBoard.PrjPcb            # differential pairs and channel eyes
@@ -647,10 +657,10 @@ python FYSA.py ddr       YourBoard.PrjPcb            # DDR interface timing: ske
 python FYSA.py i2c       YourBoard.PrjPcb            # I2C margins at three speeds, highest clock, pull-up range
 python FYSA.py pcie      YourBoard.PrjPcb            # PCIe links: loss, skew, highest generation
 python FYSA.py sparams   YourBoard.PrjPcb out.s2p --net N --port U1.1 --port U2.1
-python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels --ddr --i2c --pcie
+python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels --ddr --i2c --pcie --check
 ```
 
-`impedance`, `coupling`, `noise`, `si`, `channel`, `ddr`, `i2c`, `pcie`, `gaps` and
+`impedance`, `coupling`, `noise`, `si`, `channel`, `ddr`, `i2c`, `pcie`, `check`, `gaps` and
 `path` take `--json`: the whole result as one JSON document on standard output, with the
 settings and assumptions it rests on (progress goes to standard error). With
 `--fail-exit` they exit with status 1 when something fails or is flagged, as
@@ -695,6 +705,15 @@ python FYSA.py pcie YourBoard.PrjPcb --only PCIE                     # one link,
 python FYSA.py pcie YourBoard.PrjPcb --want PCIE=4 --board PCIE=card --save  # it is an add-in card, for Gen 4
 python FYSA.py pcie YourBoard.PrjPcb --share PCIE=60                 # this board's part of the loss, %
 python FYSA.py pcie YourBoard.PrjPcb --pair SSD_A_P,SSD_A_N=tx:0     # a pair it did not find
+```
+
+`check` lists what breaks a geometry rule, with where, the limit and its source:
+
+```sh
+python FYSA.py check YourBoard.PrjPcb --rules                        # the checks and their limits
+python FYSA.py check YourBoard.PrjPcb --all                          # every check, and why one was not judged
+python FYSA.py check YourBoard.PrjPcb --only S1 --only X2            # just these
+python FYSA.py check YourBoard.PrjPcb --limit X2.height=2 --off R1 --save   # your own limit, a check left out
 ```
 
 `--set name=value` changes a simulation setting for one run (for example

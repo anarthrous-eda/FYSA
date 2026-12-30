@@ -298,7 +298,7 @@ def test_crosstalk_mode_and_coupling_tiles(window):
     window.coupling_tab.run()
     assert window.coupling_tab.wait(600)
     tiles = window.coupling_tab.kpi.texts()
-    assert tiles[0].endswith("coupled pairs") and any("return-path" in t for t in tiles)
+    assert tiles[0].endswith("coupled pairs")
     window.set_colour_mode(bc.MODE_CROSSTALK)
     assert window.canvas.legend_title.startswith("Worst crosstalk")
     if window.coupling_tab.victim_scores():

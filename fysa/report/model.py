@@ -31,6 +31,7 @@ class ReportSettings:
     include_ddr: bool = False
     include_i2c: bool = False
     include_pcie: bool = False
+    include_board_check: bool = False
     xtalk_limit_pct: float = 5.0           # pair estimate above this: a warning
     author: str = ""
     revision: str = ""

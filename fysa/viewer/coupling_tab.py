@@ -1,9 +1,10 @@
 """The Coupling tab: the Phase 1 scan.
 
-Top: run the scan (worker thread) with a rise time; a ranked table of
-aggressor -> victim pairs. Bottom: the return-path issues. Selecting a pair
-shows both signals and their coupled stretches on the board; selecting an
-issue marks it with a red ring (red is kept for violations) and zooms to it.
+Run the scan (worker thread) with a rise time; a ranked table of aggressor
+-> victim pairs. Selecting a pair shows both signals and their coupled
+stretches on the board. The scan's return-path issues are for the Noise tab
+and the report; the user's list of them is on the Board check tab
+(:mod:`fysa.viewer.board_check_tab`).
 """
 from __future__ import annotations
 
@@ -16,7 +17,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
-    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -35,9 +35,6 @@ log = logging.getLogger(__name__)
 PAIR_COLUMNS = ["Aggressor", "Victim", "Same layer (mm)", "Broadside (mm)",
                 "Min spacing (mm)", "Max kC", "Max kL", "NEXT (%)", "FEXT (%)", "Layers"]
 PAIR_NUMERIC = (2, 3, 4, 5, 6, 7, 8)
-ISSUE_COLUMNS = ["Issue", "Signal", "Net", "Layer", "Length (mm)", "X (mm)", "Y (mm)",
-                 "Detail"]
-ISSUE_NUMERIC = (4, 5, 6)
 
 
 class _Worker(QObject):
@@ -70,8 +67,6 @@ def _ro(text: str, value: float | None = None) -> QTableWidgetItem:
 class CouplingTab(QWidget):
     #: (aggressor, victim) picked in the pairs table, or ("", "") for none.
     pairPicked = Signal(str, str)
-    #: An issue picked: x, y (mm).
-    issuePicked = Signal(float, float)
     #: The scan ran for the current setup.
     computed = Signal()
 
@@ -85,7 +80,7 @@ class CouplingTab(QWidget):
         lay = QVBoxLayout(self)
         bar = QHBoxLayout()
         self.run_btn = QPushButton("Run coupling scan")
-        self.run_btn.setToolTip("Find aggressor -> victim coupling and return-path problems "
+        self.run_btn.setToolTip("Find aggressor -> victim coupling "
                                 "(the first scan of a design solves the coupling curves; "
                                 "later scans reuse them)")
         self.run_btn.clicked.connect(self.run)
@@ -109,10 +104,6 @@ class CouplingTab(QWidget):
         self.kpi = KpiStrip()
         lay.addWidget(self.kpi)
 
-        split = QSplitter(Qt.Orientation.Vertical)
-        top = QWidget()
-        tl = QVBoxLayout(top)
-        tl.setContentsMargins(0, 0, 0, 0)
         self.pairs = QTableWidget(0, len(PAIR_COLUMNS))
         self.pairs.setHorizontalHeaderLabels(PAIR_COLUMNS)
         self.pairs.verticalHeader().setVisible(False)
@@ -129,40 +120,12 @@ class CouplingTab(QWidget):
         self.pair_export = TableCsvExport(self.pairs, name="Coupling", numeric_cols=PAIR_NUMERIC,
                                           file_stem=file_stem, start_dir=start_dir, notify=notify)
         hb.addWidget(self.pair_export.make_button())
-        tl.addLayout(hb)
-        tl.addWidget(self.pairs)
-        split.addWidget(top)
-
-        bottom = QWidget()
-        bl = QVBoxLayout(bottom)
-        bl.setContentsMargins(0, 0, 0, 0)
-        self.issues = QTableWidget(0, len(ISSUE_COLUMNS))
-        self.issues.setHorizontalHeaderLabels(ISSUE_COLUMNS)
-        self.issues.verticalHeader().setVisible(False)
-        self.issues.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.issues.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self.issues.setSortingEnabled(True)
-        self.issues.itemSelectionChanged.connect(self._on_issue)
-        self.issue_filter = TableColumnFilter(self.issues, numeric_cols=ISSUE_NUMERIC)
-        self.issue_filter.changed.connect(self._apply_filters)
-        hb = QHBoxLayout()
-        self.issue_label = QLabel("<b>Return paths</b>")
-        hb.addWidget(self.issue_label)
-        hb.addStretch(1)
-        hb.addWidget(self.issue_filter.make_clear_button())
-        self.issue_export = TableCsvExport(self.issues, name="Return paths",
-                                           numeric_cols=ISSUE_NUMERIC, file_stem=file_stem,
-                                           start_dir=start_dir, notify=notify)
-        hb.addWidget(self.issue_export.make_button())
-        bl.addLayout(hb)
-        bl.addWidget(self.issues)
-        split.addWidget(bottom)
-        lay.addWidget(split, 1)
+        lay.addLayout(hb)
+        lay.addWidget(self.pairs, 1)
 
     def clear(self) -> None:
         self.result = None
         self.pairs.setRowCount(0)
-        self.issues.setRowCount(0)
         self.status.setText("Not run yet.")
         self.kpi.clear()
 
@@ -252,11 +215,9 @@ class CouplingTab(QWidget):
         self.status.setText(
             plain(f"{len(sc.pairs)} coupled pairs: {len(sc.aggressors)} aggressors ({sc.aggressors_from}) "
             f"against {len(sc.victims)} victims ({sc.victims_from}), rise time "
-            f"{sc.settings.rise_time_ns:g} ns. {len(res.returns)} return-path issues on "
-            f"{len(res.checked)} signals."))
+            f"{sc.settings.rise_time_ns:g} ns."))
         t = self.pairs
         t.setSortingEnabled(False)
-        self.issues.setSortingEnabled(False)
         t.setRowCount(len(sc.pairs))
         for i, p in enumerate(sc.pairs):
             t.setItem(i, 0, _ro(p.aggressor))
@@ -273,29 +234,6 @@ class CouplingTab(QWidget):
         # Worst first: by the near-end estimate, largest at the top.
         t.sortItems(7, Qt.SortOrder.DescendingOrder)
         t.resizeColumnsToContents()
-        u = self.issues
-        u.setSortingEnabled(False)
-        u.setRowCount(len(res.returns))
-        for i, s in enumerate(res.returns):
-            kind_item = _ro(s.kind)
-            kind_item.setData(Qt.ItemDataRole.UserRole + 1, (s.x, s.y))
-            u.setItem(i, 0, kind_item)
-            u.setItem(i, 1, _ro(s.xnet))
-            u.setItem(i, 2, _ro(s.net))
-            u.setItem(i, 3, _ro(names.get(s.layer_id, str(s.layer_id))))
-            u.setItem(i, 4, _ro(f"{s.length_mm:.2f}", s.length_mm))
-            u.setItem(i, 5, _ro(f"{s.x:.2f}", s.x))
-            u.setItem(i, 6, _ro(f"{s.y:.2f}", s.y))
-            u.setItem(i, 7, _ro(s.detail))
-        # Keep the scan's order (voids, then splits, then layer changes) until
-        # the user sorts a column: clear the sort column before re-enabling
-        # sorting, which would otherwise re-sort at once.
-        u.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
-        u.setSortingEnabled(True)
-        u.resizeColumnsToContents()
-        self.issue_label.setText(f"<b>Return paths</b> ({len(res.returns)} on "
-                                 f"{len(res.checked)} signals)")
-        self.main.show_violations([(s.x, s.y) for s in res.returns])
         lim = self.limit_pct()
         over = sum(1 for p in sc.pairs if 100 * p.score > lim)
         worst = max((100 * p.score for p in sc.pairs), default=0.0)
@@ -304,17 +242,13 @@ class CouplingTab(QWidget):
             (str(len(sc.pairs) - over), f"at or under {lim:g} %",
              good_tone(len(sc.pairs) - over)),
             (str(over), f"over {lim:g} % crosstalk", bad_tone(over, len(sc.pairs))),
-            (f"{worst:.1f} %", "worst pair (matched ends)", "warn" if over else ""),
-            (str(len(res.returns)), f"return-path issues on {len(res.checked)} signals",
-             bad_tone(len(res.returns), len(res.checked)))])
+            (f"{worst:.1f} %", "worst pair (matched ends)", "warn" if over else "")])
         self.computed.emit()
         self._apply_filters()
 
     def _apply_filters(self) -> None:
         for row in range(self.pairs.rowCount()):
             self.pairs.setRowHidden(row, not self.pair_filter.accepts(row))
-        for row in range(self.issues.rowCount()):
-            self.issues.setRowHidden(row, not self.issue_filter.accepts(row))
 
     def _on_pair(self) -> None:
         rows = self.pairs.selectionModel().selectedRows()
@@ -325,12 +259,3 @@ class CouplingTab(QWidget):
         a, v = self.pairs.item(r, 0), self.pairs.item(r, 1)
         if a is not None and v is not None:
             self.pairPicked.emit(a.text(), v.text())
-
-    def _on_issue(self) -> None:
-        rows = self.issues.selectionModel().selectedRows()
-        if not rows:
-            return
-        it = self.issues.item(rows[0].row(), 0)
-        if it is not None:
-            x, y = it.data(Qt.ItemDataRole.UserRole + 1)
-            self.issuePicked.emit(float(x), float(y))
