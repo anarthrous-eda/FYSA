@@ -271,17 +271,21 @@ def spawn_kwargs() -> dict:
 def run_openems(exe: Path, folder: Path, xml: str, *, threads: int = 0, end_db: float = 40.0,
                 progress: Callable[[float], None] | None = None,
                 cancel: threading.Event | None = None, timeout_s: float = 3600.0,
-                expected_s: float = 0.0, stepping: threading.Event | None = None) -> RunStats:
+                expected_s: float = 0.0, stepping: threading.Event | None = None,
+                field_run: bool = False) -> RunStats:
     """Run *xml* in *folder*. *progress* gets 0..1, from how far the energy
     in the box has decayed towards *end_db*, and from the time gone by when
     *expected_s* is given: openEMS itself reports only every few seconds. The
     two are not in order; the caller keeps the larger. *stepping* is set when
-    the set-up is over."""
+    the set-up is over. A field run needs all its dumps, even after waves
+    leave the ports."""
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "ABORT").unlink(missing_ok=True)
     (folder / MODEL_FILE).write_text(xml, encoding="utf-8")
-    cmd = [str(exe), MODEL_FILE, "--disable-dumps", "--engine=multithreaded",
-           "--exact-endcriteria"]
+    cmd = [str(exe), MODEL_FILE]
+    if not field_run:
+        cmd.append("--disable-dumps")
+    cmd += ["--engine=multithreaded", "--exact-endcriteria"]
     if threads:
         cmd.append(f"--numThreads={threads}")
     t0 = time.monotonic()
@@ -306,7 +310,7 @@ def run_openems(exe: Path, folder: Path, xml: str, *, threads: int = 0, end_db: 
                 # than expected still moves and never reads as finished.
                 gone = time.monotonic() - t0
                 progress(0.95 * (1.0 - math.exp(-1.5 * gone / expected_s)))
-            if not told and time.monotonic() - looked > 1.0:
+            if not field_run and not told and time.monotonic() - looked > 1.0:
                 looked = time.monotonic()
                 if ports_quiet(folder):
                     # openEMS ends a run in good order when it finds this file.

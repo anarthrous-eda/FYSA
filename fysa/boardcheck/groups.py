@@ -106,6 +106,17 @@ def _pages(board: Board, project, xnets: XnetResult) -> dict[str, str]:
                 out.update({name_of.get(n, n): "PCIe" for n in (*pair.p_nets, *pair.n_nets)})
     except Exception:  # noqa: BLE001
         log.exception("Board check: PCIe nets")
+    # LVDS has a page too, but no skew budget of its own to be judged against.
+    from fysa.pair_links import PAGES
+    from fysa.pair_links import recognise as links
+    for page in ("usb", "mipi"):
+        try:
+            for link in links(board, project, PAGES[page], xnets)[0]:
+                for pair in link.pairs:
+                    out.update({name_of.get(n, n): PAGES[page].title
+                                for n in (*pair.p_nets, *pair.n_nets)})
+        except Exception:  # noqa: BLE001
+            log.exception("Board check: %s nets", page)
     return out
 
 

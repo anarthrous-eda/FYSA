@@ -23,6 +23,13 @@ from fysa.viewer.plain_text import plain
 
 log = logging.getLogger(__name__)
 
+#: The pages of :data:`fysa.report.model.PAGES`: what the box says, and the tab.
+PAGES = {"usb": "USB links: loss, skew, impedance and eye", "lvds": "LVDS links: skew to the clock "
+         "and termination", "mipi": "MIPI links: skew and highest rate",
+         "spi": "SPI buses: highest clock and ringing", "sd": "SD and eMMC buses: timing at each "
+         "speed mode"}
+NAMES = {"usb": "USB", "lvds": "LVDS", "mipi": "MIPI", "spi": "SPI", "sd": "SD/eMMC"}
+
 
 class ReportDialog(QDialog):
     def __init__(self, settings: ReportSettings, parent: QWidget | None = None) -> None:
@@ -56,8 +63,12 @@ class ReportDialog(QDialog):
         self.pcie.setChecked(settings.include_pcie)
         self.board_check = QCheckBox("Include the board check, its geometry rules on the layout")
         self.board_check.setChecked(settings.include_board_check)
+        #: Settings name -> its box, for the pages that share a section builder.
+        self.pages = {k: QCheckBox(f"Include {text} (Interfaces tab)") for k, text in PAGES.items()}
+        for k, cb in self.pages.items():
+            cb.setChecked(getattr(settings, f"include_{k}"))
         for cb in (self.noise, self.si, self.channels, self.i2c, self.ddr, self.pcie,
-                   self.board_check):
+                   *self.pages.values(), self.board_check):
             cb.setToolTip("Uses the tab's results when it has been run; otherwise the "
                           "report runs it (this can take a while).")
         self.author = QLineEdit(settings.author)
@@ -74,6 +85,8 @@ class ReportDialog(QDialog):
         f.addRow("", self.ddr)
         f.addRow("", self.pcie)
         f.addRow("", self.board_check)
+        for cb in self.pages.values():
+            f.addRow("", cb)
         f.addRow("Prepared by", self.author)
         f.addRow("Revision", self.revision)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
@@ -103,6 +116,7 @@ class ReportDialog(QDialog):
             include_i2c=self.i2c.isChecked(), include_ddr=self.ddr.isChecked(),
             include_pcie=self.pcie.isChecked(),
             include_board_check=self.board_check.isChecked(),
+            **{f"include_{k}": cb.isChecked() for k, cb in self.pages.items()},
             author=self.author.text().strip(), revision=self.revision.text().strip())
         self.accept()
 
@@ -194,6 +208,9 @@ def generate_report(window, path: str | None = None, settings: ReportSettings | 
                             ("PCIe", "pcie", settings.include_pcie)):
         if want and (res := window.current_result(pages[name])):
             sims[key] = res
+    sims["interfaces"] = {
+        k: res for k in PAGES if getattr(settings, f"include_{k}")
+        and (res := window.current_result(pages[NAMES[k]]))}
     worker = _Worker(window.board, window.project, settings, rows,
                      window.whatif_tab.current_results(), Path(path),
                      window.current_result(window.coupling_tab), sims)

@@ -31,7 +31,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -247,14 +247,16 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
                       settings: SimSettings | None = None, models: ModelSet | None = None,
                       depth: int = 2, losses: bool | None = None,
                       include_pins: bool = True, agg_stretches: Sequence = (),
-                      bundle: bool = False, port_nodes: Iterable[str] = ()) -> NetCircuit:
+                      bundle: bool = False, port_nodes: Iterable[str] = (),
+                      leave_out: Collection[str] = ()) -> NetCircuit:
     """The circuit of *nets* (distributed) and what hangs off them.
     *roles* gives pins a role (``driver``/``receiver``); *drivers* maps
     driver pins to the source name they get (a driver pin not in *drivers*
     is a quiet driver: its output resistance only). With
     ``include_pins=False`` active pins get no model (for S-parameter
     extraction of the bare interconnect). *port_nodes* are ends of the copper
-    that a port is put on: they are not open."""
+    that a port is put on: they are not open. Parts in *leave_out* are treated
+    as not fitted."""
     s = settings or SimSettings()
     mset = models or ModelSet()
     roles = dict(roles or {})
@@ -379,7 +381,7 @@ def build_net_circuit(board, nets: Iterable[str], *, stretches: Sequence = (),
     frontier = list(nets)
     comps_by_net: dict[str, list] = {}
     for comp in board.components:
-        if not comp.fitted:
+        if not comp.fitted or comp.designator in leave_out:
             continue
         for net in comp.nets:
             comps_by_net.setdefault(net, []).append(comp)

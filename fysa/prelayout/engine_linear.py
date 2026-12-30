@@ -25,6 +25,7 @@ from scipy.interpolate import CubicSpline
 
 from fysa.sim.circuit import GROUND, Circuit
 from fysa.prelayout.buffer import Buffer, linearise_driver, linearise_held, linearise_receiver
+from fysa.prelayout.current_probes import CurrentProbes
 from fysa.prelayout.dc import element_high, operating_point
 from fysa.prelayout.netlist import Netlist, Source
 from fysa.prelayout.stimulus import Pattern, bits_for, edge_train, ramp_edge, ramp_state
@@ -62,7 +63,8 @@ def k_shape(buf: Buffer):
 
 
 def transfers(c: Circuit, freqs: np.ndarray, nodes: list[str], names: list[str],
-              delay_s: float, spec: np.ndarray, swing_v: float) -> np.ndarray:
+              delay_s: float, spec: np.ndarray, swing_v: float,
+              monitor: CurrentProbes | None = None) -> np.ndarray:
     """(F, nodes, names) transfer at the harmonics *freqs*, from the sources
     *names* to *nodes*; both engines use it. Up to MAX_DIRECT
     are all solved. Beyond that a subset is solved and the rest interpolated
@@ -75,15 +77,29 @@ def transfers(c: Circuit, freqs: np.ndarray, nodes: list[str], names: list[str],
     the sources drive it. An unterminated net under a short, slow pattern has
     resonances only a few harmonics wide, so a fixed grid can miss them."""
     F = len(freqs)
-    if F <= MAX_DIRECT:
+    if monitor is None and F <= MAX_DIRECT:
         return _pick(c.solve(freqs), nodes, names)
-    out = np.zeros((F, len(nodes), len(names)), complex)
+    n_currents = len(monitor.labels) if monitor is not None else 0
+    out = np.zeros((F, len(nodes) + n_currents, len(names)), complex)
     turn = np.exp(2j * np.pi * freqs * delay_s)[:, None, None]
     weight = np.abs(spec)
 
     def solve(k: np.ndarray) -> None:
+        # Bound dense matrix memory for whole extracted board paths.
+        chunk = min(512, max(1, 2_000_000 // max(1, len(c.nodes))**2))
         for part in np.array_split(k, len(k) // 4096 + 1):
-            out[part] = _pick(c.solve(freqs[part]), nodes, names) * turn[part]
+            if monitor is not None and monitor.progress is not None:
+                monitor.progress("Solving circuit transfer functions")
+            sol = c.solve(freqs[part], chunk=chunk)
+            out[part, :len(nodes)] = _pick(sol, nodes, names)
+            if monitor is not None:
+                out[part, len(nodes):] = monitor.sample(sol, names)
+            if F > MAX_DIRECT:
+                out[part] *= turn[part]
+
+    if F <= MAX_DIRECT:
+        solve(np.arange(F))
+        return out
 
     # Every harmonic near DC, where skin effect bends the transfer most, then
     # a grid fine enough for the ripple of the longest path's reflections.
@@ -131,6 +147,49 @@ def _pick(sol, nodes: list[str], names: list[str]) -> np.ndarray:
         for j, nm in enumerate(names):
             out[:, i, j] = sol.transfer(nd, nm)
     return out
+
+
+def refine_transient_dc(c: Circuit, H: np.ndarray, df: float, nodes: list[str],
+                        names: list[str], monitor: CurrentProbes) -> None:
+    """Resolve slow poles even when a single-shot record is short.
+
+    A uniform FFT grid samples a pole much slower than the first harmonic
+    at DC only. Its inverse transform then contains the decaying tails of
+    previous copies of the shot, even before the first edge. Replace the
+    low-frequency part of the impulse response by numerical integration.
+    Smoothly taper to the ordinary FFT over the first 16 bins. The
+    correction is band-limited, so a small set of lag samples suffices.
+    The two halves of the FFT represent positive and negative lags,
+    respectively. For inputs supported on the first half this is linear
+    convolution. Only transient mode needs this, not periodic eyes.
+    """
+    m = 2 * (len(H) - 1)
+    k = min(16, m // 4)
+    # Gauss integration over unit intervals in Fourier-bin units, refined
+    # geometrically towards zero. O(200) extra solves irrespective of dt.
+    edges = np.r_[0., np.geomspace(1e-7, 1., 8), np.arange(2, k + 1)]
+    x, w = np.polynomial.legendre.leggauss(8)
+    h = np.diff(edges)[:, None] / 2
+    u = (edges[:-1, None] + h * (x + 1)).ravel()
+    sol = c.solve(u * df, chunk=max(1, 2_000_000 // max(len(c.nodes), 1)**2))
+    fine = np.concatenate([_pick(sol, nodes, names), monitor.sample(sol, names)], axis=1)
+    bins = np.r_[u, np.arange(k + 1)]
+    weight = np.r_[(w * h).ravel(), -0.5, -np.ones(k)]
+    # Fold negative frequencies onto positive, including half weight for DC.
+    z = np.clip((k - bins) / (0.8 * k), 0., 1.)
+    weight *= (2. / m) * z**3 * (10. - 15.*z + 6.*z**2)
+    grid = np.linspace(-.5, .5, 16 * k + 1)
+    kernels = weight * np.exp(2j * np.pi * grid[:, None] * bins)
+    lags = np.fft.fftfreq(m)
+    for i in range(0, H.shape[1], 32):
+        sl = slice(i, i + 32)
+        low = np.concatenate([fine[:, sl], H[:k + 1, sl]], axis=0)
+        # A frequency-independent transfer is an exact feedthrough, with
+        # no tail. Subtraction also preserves the source current balance.
+        low -= H[0, sl].real
+        correction = np.einsum("tf,fps->tps", kernels, low).real
+        delta = CubicSpline(grid, correction)(lags)
+        H[:, sl] += np.fft.rfft(delta, axis=0)
 
 
 def run_live(net: Netlist, pattern: Pattern, dt: float, *,

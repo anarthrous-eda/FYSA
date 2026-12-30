@@ -34,6 +34,8 @@ class Pattern:
     bits: np.ndarray               # 0 / 1
     ui_s: float
     order: int = 7                 # PRBS order (for an uncorrelated copy)
+    # A transient run can specify independent sampled bit trains per IBIS driver.
+    channels: dict[str, np.ndarray] | None = None
 
     @property
     def period_s(self) -> float:
@@ -79,6 +81,8 @@ def bits_for(pattern: Pattern, data: str, variant: int = 0) -> np.ndarray:
     of the same length (``other``: a PRBS from another seed - each
     aggressor, numbered by *variant*, its own - else the pattern rotated),
     or none (``quiet low`` / ``quiet high``)."""
+    if pattern.channels is not None and data in pattern.channels:
+        return pattern.channels[data]
     b = pattern.bits
     if data == "quiet low":
         return np.zeros_like(b)

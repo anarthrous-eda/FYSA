@@ -271,7 +271,14 @@ class Circuit:
                     rhs[:, self._nodes[s.a], k] += inj
                 if s.b in self._nodes:
                     rhs[:, self._nodes[s.b], k] -= inj
-            v[lo:lo + chunk] = np.linalg.solve(Y, rhs)
+            try:
+                v[lo:lo + chunk] = np.linalg.solve(Y, rhs)
+            except np.linalg.LinAlgError:
+                # A piece of copper joined to nothing else: GMIN is lost beside
+                # its own conductances. A gigaohm to ground holds it.
+                idx = np.arange(n)
+                Y[:, idx, idx] += 1e-9
+                v[lo:lo + chunk] = np.linalg.solve(Y, rhs)
         return Solution(freqs=f, nodes=dict(self._nodes), sources=srcs, v=v)
 
     def port_impedance(self, freqs: np.ndarray, ports: Sequence[tuple[str, str]]) -> np.ndarray:

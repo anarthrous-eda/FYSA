@@ -66,6 +66,11 @@ and whether your fast signals arrive cleanly and on time.
   eyes, TDR and exported S-parameters, and the Board check finding names the
   value. Above a slot's resonance, and for a split, it is an estimate: see
   [what it leaves out](docs/validation.md#plane-gaps-fysasimplanegappy).
+- **[Transient Simulator](docs/transient-simulator.md)** in Board and SI Lab
+  (`Ctrl+Shift+T`). Drive the circuit with a pulse or recorded waveform,
+  measure voltages and currents, and compare a via with and without local
+  returns. The built-in 3D solver animates the fields on a finite four-layer
+  coupon. Open **Via transition** in the examples to try it.
 - **Solve in 3D**: a via, a pair's vias, a plane crossing or a footprint cut
   out of the board and solved with openEMS (a separate program, downloaded on
   request). Via and plane-crossing results replace the fast models in every
@@ -117,6 +122,17 @@ and whether your fast signals arrive cleanly and on time.
   odd capacitors; and the fastest generation the routing supports, with what
   stops the next one. Guidance, not compliance
   ([what it rests on](docs/validation.md#pci-express-links-fysasimpciepy-fysapcie_linkspy)).
+- **USB, LVDS and MIPI links**: each link's loss, return loss, skew, impedance
+  and eye at each of its speeds, and the fastest its routing supports; the
+  capacitance of protection parts and the AC coupling for USB; the termination
+  and the skew to the clock for LVDS; the lane skew for MIPI D-PHY. Guidance,
+  not compliance
+  ([what it rests on](docs/validation.md#usb-lvds-and-mipi-links-fysasimpair_linkpy-fysapair_linkspy)).
+- **SPI, SD and eMMC buses**: every line's flight time and ringing, with a
+  series resistor to try; the setup and hold time left at each clock or speed
+  mode with the parts' figures from their datasheets; and the highest one that
+  passes. Guidance, not compliance
+  ([what it rests on](docs/validation.md#spi-sd-and-emmc-buses-fysasimclocked_buspy-fysaclocked_buspy)).
 - A design report (HTML or PDF), usable in CI.
 
 **Finding your way**
@@ -246,6 +262,7 @@ bus to check on the *Interfaces* tab. The **Help** tab (`F1`) has every shortcut
 | [Validation](docs/validation.md) | Every solver against exact results and published formulas, and a [measured microstrip](docs/validation.md#measured-microstrip-01---14-ghz-exampledesignsvalidation_fr4_microstrip); what each model leaves out |
 | [Similarity score](docs/validation.md#s-parameter-comparisons-fysavalidationsimilaritypy) | One number for how alike two sets of S-parameters are: `python -m fysa.validation.similarity a.s2p b.s2p` |
 | [Cross-check](docs/validation-crosscheck.md) | FYSA against independent free solvers: two 2D field solvers and openEMS in 3D, with every gap found |
+| [Transient Simulator](docs/transient-simulator.md) | Compare return paths, play 3D fields and probe transients in Board and SI Lab |
 | [Solve in 3D](docs/solver-3d.md) | Vias, plane crossings and footprints with a 3D field solver: use, accuracy, run times and what it leaves out |
 | [openEMS trial](docs/3d-solver-trial.md) | What a 3D solver took to install, set up and run: effort, run times, licences |
 | [Open measured data](docs/open-measured-data.md) | The public measurements FYSA is compared with, the ones that were not usable, and what no open data covers |
@@ -656,12 +673,14 @@ python FYSA.py silab    run LINK.whatif --mask custom --mask-set mask_inner_v=0.
 python FYSA.py ddr       YourBoard.PrjPcb            # DDR interface timing: skews, eyes, strobe position, margins
 python FYSA.py i2c       YourBoard.PrjPcb            # I2C margins at three speeds, highest clock, pull-up range
 python FYSA.py pcie      YourBoard.PrjPcb            # PCIe links: loss, skew, highest generation
+python FYSA.py usb       YourBoard.PrjPcb            # USB links; lvds and mipi work the same way
+python FYSA.py spi       YourBoard.PrjPcb            # SPI buses: timing, ringing, highest clock; sd for SD/eMMC
 python FYSA.py sparams   YourBoard.PrjPcb out.s2p --net N --port U1.1 --port U2.1
-python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels --ddr --i2c --pcie --check
+python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels --ddr --i2c --pcie --usb --spi --check
 ```
 
-`impedance`, `coupling`, `noise`, `si`, `channel`, `ddr`, `i2c`, `pcie`, `check`, `gaps` and
-`path` take `--json`: the whole result as one JSON document on standard output, with the
+`impedance`, `coupling`, `noise`, `si`, `channel`, `ddr`, `i2c`, `pcie`, `usb`, `lvds`,
+`mipi`, `spi`, `sd`, `check`, `gaps` and `path` take `--json`: the whole result as one JSON document on standard output, with the
 settings and assumptions it rests on (progress goes to standard error). With
 `--fail-exit` they exit with status 1 when something fails or is flagged, as
 `report --fail-exit` does. `report --json` without an output file prints the
@@ -705,6 +724,18 @@ python FYSA.py pcie YourBoard.PrjPcb --only PCIE                     # one link,
 python FYSA.py pcie YourBoard.PrjPcb --want PCIE=4 --board PCIE=card --save  # it is an add-in card, for Gen 4
 python FYSA.py pcie YourBoard.PrjPcb --share PCIE=60                 # this board's part of the loss, %
 python FYSA.py pcie YourBoard.PrjPcb --pair SSD_A_P,SSD_A_N=tx:0     # a pair it did not find
+```
+
+`usb`, `lvds` and `mipi` take a link's settings, `spi` and `sd` a bus's and its
+parts' datasheet figures:
+
+```sh
+python FYSA.py usb YourBoard.PrjPcb --link USB:want=2,extra_pf=0.4   # Gen 2, with a 0.4 pF protection part
+python FYSA.py lvds YourBoard.PrjPcb --link LVDS:rate_mbps=400,termination=inside
+python FYSA.py spi YourBoard.PrjPcb --bus FLASH:clock_mhz=50 \
+    --part U2:su_ns=2,h_ns=3,tv_ns=6 --part U1:su_ns=3,tv_ns=4 --save
+python FYSA.py spi YourBoard.PrjPcb --net CK=clk@ADC --net DO=miso@ADC   # a bus it did not find
+python FYSA.py sd YourBoard.PrjPcb --bus SD:want=4 --part U1:su_ns=1.5,tv_ns=2   # SDR50
 ```
 
 `check` lists what breaks a geometry rule, with where, the limit and its source:

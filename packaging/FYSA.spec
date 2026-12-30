@@ -60,6 +60,10 @@ _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
     (p, os.path.join('ExampleDesigns', 'KiCad_Sandbox'))
     for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'KiCad_Sandbox', '*.kicad_*'))
 ] + [
+    (p, os.path.join('ExampleDesigns', 'Via_Transition'))
+    for ext in ('kicad_pcb', 'example.fysa', 'whatif')
+    for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Via_Transition', '*.' + ext))
+] + [
     (p, os.path.join('ExampleDesigns', 'Demo_Board'))
     for ext in ('kicad_pcb', 'kicad_pro', 'example.fysa')
     for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Demo_Board', '*.' + ext))

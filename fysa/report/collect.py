@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as _dt
 from collections.abc import Callable
+from typing import Any
 
 from fysa.board import NET_GROUND, NET_POWER, NET_SIGNAL, Board
 from fysa.importers.altium.extract import STACK_PLY_COPPER
@@ -103,7 +104,8 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
                  whatif_results: dict[str, WhatIfResult] | None = None,
                  run_missing_whatifs: bool = True,
                  phase1=None, noise=None, supply=None, si=None, channels=None,
-                 i2c=None, ddr=None, pcie=None, board_check=None,
+                 i2c=None, ddr=None, pcie=None, interfaces: dict[str, Any] | None = None,
+                 board_check=None,
                  progress: Callable[[str], None] | None = None) -> Report:
     s = settings or ReportSettings.from_dict(project.report_settings)
     say = progress or (lambda _m: None)
@@ -265,8 +267,9 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
                 ", ".join(f"{n} {k}" for k, n in kinds.most_common())))
 
     sim_sections, sim_assumptions = _simulation(board, project, s, xnets, phase1, noise,
-                                                supply, si, channels, i2c, ddr, pcie, board_check,
-                                               findings, say)
+                                                supply, si, channels, i2c, ddr, pcie,
+                                                dict(interfaces or {}), board_check, findings,
+                                                say)
 
     gaps: list[dict] = []
     try:
@@ -304,9 +307,12 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
 
 
 def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply, si,
-                channels, i2c, ddr, pcie, board_check, findings: list[Finding], say):
+                channels, i2c, ddr, pcie, pages: dict[str, Any], board_check,
+                findings: list[Finding], say):
     """The simulation sections: from results passed in, else run when the
-    report settings ask for them."""
+    report settings ask for them. *pages* is the results of
+    :data:`fysa.report.model.PAGES`."""
+    from fysa.report.model import PAGES
     from fysa.report import sim_sections as ss
     sections = []
     want_noise = noise is not None or s.include_noise
@@ -340,6 +346,10 @@ def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply,
     if pcie is None and s.include_pcie:
         from fysa.sim.pcie import run_pcie
         pcie = run_pcie(board, project, xnets, progress=say)
+    for page in PAGES:
+        if page not in pages and getattr(s, f"include_{page}"):
+            from fysa.cli_interfaces import run_page
+            pages[page] = run_page(page, board, project, xnets, progress=say)
     if channels is None and s.include_channels:
         from fysa.sim.channel import run_channels
         channels = run_channels(board, project, progress=say)
@@ -347,7 +357,9 @@ def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply,
         from fysa.sim.channel import defer
         # A pair in a section of its own has that section's verdict here too.
         defer(channels.channels, {k: r.net_verdicts() for k, r in
-                                  (("DDR", ddr), ("PCIe", pcie)) if r is not None})
+                                  (("DDR", ddr), ("PCIe", pcie), ("USB", pages.get("usb")),
+                                   ("LVDS", pages.get("lvds")), ("MIPI", pages.get("mipi")))
+                                  if r is not None})
         sec, f = ss.channel_section(channels)
         sections.append(sec)
         findings += f
@@ -369,6 +381,12 @@ def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply,
         secs, f = i2c_sections(i2c)
         sections += secs
         findings += f
+    for page in PAGES:
+        if page in pages and pages[page].links:
+            from fysa.report.interfaces_section import interface_sections
+            secs, f = interface_sections(pages[page])
+            sections += secs
+            findings += f
     if board_check is None and s.include_board_check:
         from fysa.boardcheck import run_board_check
         board_check = run_board_check(

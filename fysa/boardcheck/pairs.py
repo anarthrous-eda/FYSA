@@ -62,9 +62,10 @@ def p1(c: Context, out: CheckResult) -> None:
         (out.notes if rest else out.missing).append(
             f"{paged} pairs are judged on their Interfaces page.")
     if unknown:
-        (out.notes if rest else out.missing).append(f"The interface of {len(unknown)} pairs is not known: "
-                           f"{', '.join(unknown[:5])}{' …' if len(unknown) > 5 else ''}. Type a "
-                           "limit for other pairs to check them.")
+        (out.notes if rest else out.missing).append(
+            f"{len(unknown)} pairs are not checked, as no limit is known for them: "
+            f"{', '.join(unknown[:5])}{' …' if len(unknown) > 5 else ''}. Type a limit for other "
+            "pairs to check them.")
 
 
 def _side_by_side(c: Context, a_net: str, b_net: str) -> list[tuple]:

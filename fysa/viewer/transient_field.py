@@ -1,0 +1,480 @@
+"""CPU-rendered section planes through sampled fields, including headless Qt."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QImage,
+    QLinearGradient,
+    QPainter,
+    QPen,
+    QPolygonF,
+    QTransform,
+)
+from PySide6.QtWidgets import QWidget
+
+from fysa.transient import Transition
+
+COMBINED = "E + surface current"
+FIELD_UNITS = {
+    COMBINED: "V/m",
+    "Electric field": "V/m",
+    "Magnetic field": "A/m",
+    "E z": "V/m",
+    "Surface current": "A/m",
+    "Displacement current": "A/m²",
+    "Power flow": "W/m²",
+    "Plane voltage": "mV",
+}
+_MAG = ["#081b37", "#154576", "#008fbc", "#28dec4", "#ebed62", "#ff9549", "#fff3e3"]
+_SIGN = ["#3ce9ee", "#1371c6", "#0a1d39", "#db4e57", "#ffe478"]
+
+
+def _palette(stops):
+    colors = np.array([QColor(k).getRgb() for k in stops])
+    return np.array(
+        [
+            np.interp(np.linspace(0, len(stops) - 1, 256), np.arange(len(stops)), c)
+            for c in colors.T
+        ],
+        "uint8",
+    ).T.copy()
+
+
+_TABLES = [_palette(c) for c in (_MAG, _SIGN)]
+
+
+class FieldView(QWidget):
+    """Drag to orbit, wheel to zoom, double-click the horizontal slice to probe."""
+
+    probe = Signal(float, float)
+    stitch = Signal(int, float, float)
+    pose_changed = Signal(float, float, float)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumSize(320, 180)
+        self.setMouseTracking(True)
+        self.caption = ""
+        self.t = Transition()
+        self.field = "Electric field"
+        self.plane = "XY + XZ"
+        self.level = 0.5
+        self.gain = 1.0
+        self.explode = 1.0
+        self.opacity = 0.9
+        self.geometry_on = True
+        self.frame = 0
+        self.probes = {}
+        self._drag = None
+        self._point = None
+        self._scale = {}
+        self.locked = {}
+        self.lock_scale = False
+        self.transfer = None
+        self._surface_mask = {}
+        self.movie = self.cavity = self.model = None
+        self.home()
+        self._xy = QTransform()
+        self._mapped = False
+
+    def home(self):
+        self.set_pose(-0.36, 0.62, 1.0)
+        self.pose_changed.emit(self.angle, self.elevation, self.zoom)
+
+    def set_pose(self, angle, elevation, zoom):
+        self.angle, self.elevation, self.zoom = angle, elevation, zoom
+        self.update()
+
+    def set_data(self, t, probes, *, movie=None, cavity=None, model=None):
+        self.t, self.probes = t, probes
+        self.movie, self.cavity, self.model = movie, cavity, model
+        self.frame = 0
+        if self._drag is not None and self._drag >= len(t.stitches):
+            self._drag = None
+        self._scale.clear()
+        self._surface_mask.clear()
+        self.transfer = None
+        self.update()
+
+    def _axes(self):
+        if self.movie is not None:
+            return self.movie.x_mm, self.movie.y_mm, self.movie.z_mm
+        if self.cavity is not None:
+            return self.cavity.x_mm, self.cavity.y_mm, np.array([0.0, self.t.length_mm])
+        return (
+            np.array([0.0, self.t.width_mm]),
+            np.array([0.0, self.t.height_mm]),
+            np.array([0.0, self.t.length_mm]),
+        )
+
+    def _values(self, frame, sl):
+        """Return signed scalar or vector norm, with in-plane vectors for arrows."""
+        if self.transfer is not None:
+            return self.transfer, None
+        if self.cavity is not None:
+            return 1000 * self.cavity.voltage_v[frame], None
+        m = self.movie
+        assert m is not None
+        e, h = m.e[frame][sl], m.h[frame][sl]
+        if self.field == "Surface current":
+            vector = self._current(h)
+        elif self.field == "E z":
+            return e[..., 2], None
+        elif self.field == "Displacement current":
+            i, j = max(frame - 1, 0), min(frame + 1, len(m.times_s) - 1)
+            dk = self.t.dk
+            if self.model is not None:
+                profile = np.ones_like(m.z_mm)
+                for slab in self.model.slabs:
+                    profile[(m.z_mm >= slab.z0) & (m.z_mm <= slab.z1)] = slab.dk
+                dk = profile[:, None, None] if isinstance(sl, tuple) else profile[sl]
+            vector = (m.e[j][sl] - m.e[i][sl]) * (
+                8.8541878128e-12 * dk / (m.times_s[j] - m.times_s[i])
+            )
+        elif self.field == "Power flow":
+            vector = np.cross(e, h)
+        else:
+            vector = h if self.field == "Magnetic field" else e
+        return np.linalg.norm(vector, axis=-1), vector
+
+    def _current(self, h):
+        # Exterior tangential H on a PEC, K = n cross H. Sample in the
+        # adjacent gap, never the sum of both faces of the sheet.
+        vector = np.stack((-h[..., 1], h[..., 0], np.zeros_like(h[..., 0])), -1)
+        if self.plane in ("L2 inner", "L3 outer"):
+            vector = -vector
+        vector *= self._surface_coverage()[..., None]
+        return vector
+
+    def _project(self, x, y, z):
+        return self._centre + (
+            self._ux * (x - self._mid[0])
+            + self._uy * (y - self._mid[1])
+            + self._uz * (z - self._mid[2])
+        )
+
+    def _faces(self):
+        if self.model is None:
+            return self.t.bottom_mm, self.t.bottom_mm + self.t.gap_mm
+        refs = [
+            min(q.refs, key=lambda z, q=q: abs(z - q.z)) if hasattr(q, "refs") else q.z_ref
+            for q in self.model.ports
+        ]
+        return min(refs), max(refs)
+
+    def _surface_coverage(self):
+        """Only display sheet current where the reference conductor exists."""
+        if self.plane not in self._surface_mask:
+            assert self.movie is not None
+            x, y = np.meshgrid(self.movie.x_mm, self.movie.y_mm)
+            if self.model is None:
+                mask = np.hypot(x - self.t.x_mm, y - self.t.y_mm) >= self.t.antipad_mm / 2
+            else:
+                from shapely import intersects_xy
+
+                height = self._faces()[int(self.plane.startswith("L2"))]
+                sheet = min(self.model.sheets, key=lambda s: abs(s.z - height))
+                mask = intersects_xy(sheet.shape, x, y)
+            self._surface_mask[self.plane] = mask
+        return self._surface_mask[self.plane]
+
+    def _texture(self, p, sl, u, v, origin, du, dv, indices):
+        key = self.field, self.plane, str(sl)
+        if self.transfer is not None:
+            self._scale.clear()
+            self._scale[key] = max(1e-15, float(np.max(self.transfer)))
+        if key not in self._scale:
+            if self.movie is not None:
+                n = len(self.movie.times_s)
+            else:
+                assert self.cavity is not None
+                n = len(self.cavity.frame_time_s)
+            self._scale[key] = max(
+                1e-15,
+                max(
+                    float(np.abs(self._values(i, sl)[0]).max())
+                    for i in range(0, n, max(1, n // 64))
+                ),
+            )
+        peak = self._scale[key]
+        if self.lock_scale:
+            peak = self.locked.setdefault(self.field, peak)
+        scale = peak / self.gain
+        data, vectors = self._values(self.frame, sl)
+        signed = self.field in ("Plane voltage", "E z")
+        levels = np.clip((data / scale * 0.5 + 0.5 if signed else data / scale), 0.0, 1.0)
+        rgba = _TABLES[int(signed)][np.rint(levels * 255).astype("uint8")]
+        height, width = data.shape
+        # Rectilinear openEMS coordinates can be highly non-uniform.
+        if not (np.allclose(np.diff(u), u[1] - u[0]) and np.allclose(np.diff(v), v[1] - v[0])):
+            from scipy.interpolate import RegularGridInterpolator
+
+            rows, cols = np.mgrid[v[0] : v[-1] : 160j, u[0] : u[-1] : 320j]
+            levels = RegularGridInterpolator((v, u), levels, bounds_error=False, fill_value=0.0)(
+                (rows, cols)
+            )
+            rgba = _TABLES[int(signed)][np.rint(levels * 255).astype("uint8")]
+            height, width = levels.shape
+        img = QImage(rgba.data, width, height, 4 * width, QImage.Format.Format_RGBA8888)
+        tr = QTransform(du.x(), du.y(), dv.x(), dv.y(), origin.x(), origin.y())
+        p.save()
+        p.setOpacity(self.opacity)
+        p.setTransform(tr)
+        p.drawImage(QRectF(0, 0, u[-1] - u[0], v[-1] - v[0]), img)
+        p.restore()
+        if vectors is not None and self.field in ("Surface current", "Power flow"):
+            self._arrows(p, vectors, data, scale, u, v, origin, du, dv, indices)
+        return scale
+
+    @staticmethod
+    def _arrows(p, vectors, data, scale, u, v, origin, du, dv, indices):
+        p.setPen(QPen(QColor("#e7ffff"), 1.2))
+        for j in range(0, len(v), max(1, len(v) // 12)):
+            for i in range(0, len(u), max(1, len(u) // 25)):
+                if data[j, i] < 0.08 * scale:
+                    continue
+                a = origin + du * (u[i] - u[0]) + dv * (v[j] - v[0])
+                d = du * float(vectors[j, i, indices[0]]) + dv * float(vectors[j, i, indices[1]])
+                if d.manhattanLength() < 1e-12:
+                    continue
+                d *= 12.0 / d.manhattanLength()
+                tip = a + d
+                p.drawLine(a, tip)
+                for sign in (-1, 1):
+                    p.drawLine(tip, tip - d * 0.32 + QPointF(-d.y(), d.x()) * (0.23 * sign))
+
+    def paintEvent(self, event):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.fillRect(self.rect(), QColor("#0c1725"))
+        w, h = self.width(), self.height()
+        x, y, z = self._axes()
+        sx, sy, sz = float(x[-1] - x[0]), float(y[-1] - y[0]), float(z[-1] - z[0])
+        if min(sx, sy, sz) <= 0:
+            p.end()
+            return
+        t = self.t
+        a, b = self.angle, self.elevation
+        c, s, sb = math.cos(a), math.sin(a), math.sin(b)
+        lift = max(sz, min(sx, sy) * 0.23) * self.explode
+        k = self.zoom * min(
+            (w - 48) / (abs(c) * sx + abs(s) * sy),
+            (h - 70) / ((abs(s) * sx + abs(c) * sy) * sb + lift * math.cos(b)),
+        )
+        self._centre = QPointF(w * 0.5, h * 0.5)
+        self._ux = QPointF(c, s * sb) * k
+        self._uy = QPointF(s, -c * sb) * k
+        self._uz = QPointF(0, -math.cos(b) * lift / sz) * k
+        self._mid = [(axis[0] + axis[-1]) / 2 for axis in (x, y, z)]
+        P = self._project
+        movie = self.movie
+        zlo, zhi = self._faces()
+        x0, x1, y0, y1, z0, z1 = (
+            (x[0], x[-1], y[0], y[-1], z[0], z[-1])
+            if self.model is not None
+            else (0.0, t.width_mm, 0.0, t.height_mm, 0.0, t.length_mm)
+        )
+        offset = {
+            "L2 outer": (zhi, 1),
+            "L2 inner": (zhi, -1),
+            "L3 outer": (zlo, -1),
+            "L3 inner": (zlo, 1),
+        }
+        iz = round((len(z) - 1) * self.level)
+        if self.plane in offset:
+            target, sign = offset[self.plane]
+            index = (
+                np.searchsorted(z, target, side="right")
+                if sign > 0
+                else np.searchsorted(z, target, side="left") - 1
+            )
+            iz = int(np.clip(index, 0, len(z) - 1))
+        paired = movie is not None and self.field == COMBINED and self.plane in offset
+        face_index = iz
+        if paired:
+            # Show E inside the cavity and directional arrows on the selected face.
+            iz = int(np.argmin(abs(z - (zhi + zlo) / 2)))
+        height = float(z[iz]) if movie is not None else (zhi + zlo) / 2
+        origin = P(x[0], y[0], height)
+        ref = P(0.0, 0.0, height)
+        self._xy = QTransform(
+            self._ux.x(), self._ux.y(), self._uy.x(), self._uy.y(), ref.x(), ref.y()
+        )
+        self._mapped = self.model is None and self._xy.isInvertible()
+
+        def outline(val, alpha):
+            poly = QPolygonF([P(i, j, val) for i, j in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
+            p.setBrush(QColor(46, 138, 189, alpha))
+            p.setPen(QPen(QColor(98, 174, 218, 135), 1.0))
+            p.drawPolygon(poly)
+
+        if self.geometry_on:
+            outline(z0, 20)
+            outline(zlo, 48)
+        scale = None
+        if self.cavity is not None or (movie is not None and self.plane not in ("XZ", "YZ")):
+            scale = self._texture(p, iz, x, y, origin, self._ux, self._uy, (0, 1))
+        if movie is not None and self.plane in ("XY + XZ", "XZ", "YZ"):
+            along_x = self.plane != "YZ"
+            axis = y if along_x else x
+            if self.plane == "XY + XZ":
+                pos = abs(axis - (t.y_mm if self.model is None else 0.0)).argmin()
+            else:
+                pos = round((len(axis) - 1) * self.level)
+            sl = (slice(None), pos) if along_x else (slice(None), slice(None), pos)
+            start = P(x[0], axis[pos], z[0]) if along_x else P(axis[pos], y[0], z[0])
+            # Shared scale across the two perpendicular cuts.
+            if scale is not None:
+                self._scale[self.field, self.plane, str(sl)] = scale * self.gain
+            scale = self._texture(
+                p,
+                sl,
+                x if along_x else y,
+                z,
+                start,
+                self._ux if along_x else self._uy,
+                self._uz,
+                (0 if along_x else 1, 2),
+            )
+        if paired:
+            current = self._current(movie.h[self.frame, face_index])
+            magnitude = np.linalg.norm(current, axis=-1)
+            key = "Return arrows", self.plane, face_index
+            if key not in self._scale:
+                h_face = movie.h[:, face_index]
+                self._scale[key] = max(
+                    1e-15,
+                    max(
+                        float(np.linalg.norm(self._current(v), axis=-1).max())
+                        for v in h_face[:: max(1, len(h_face) // 64)]
+                    ),
+                )
+            limit = self._scale[key]
+            if self.lock_scale:
+                limit = self.locked.setdefault(key[:2], limit)
+            self._arrows(
+                p,
+                current,
+                magnitude,
+                limit / self.gain,
+                x,
+                y,
+                P(x[0], y[0], offset[self.plane][0]),
+                self._ux,
+                self._uy,
+                (0, 1),
+            )
+        if self.geometry_on:
+            outline(zhi, 15)
+            outline(z1, 4)
+            if self.model is None:
+                p.setPen(
+                    QPen(
+                        QColor("#faad58"),
+                        max(2.0, k * t.trace_mm),
+                        Qt.PenStyle.SolidLine,
+                        Qt.PenCapStyle.RoundCap,
+                    )
+                )
+                p.drawLine(P(x0, t.y_mm, z1), P(t.x_mm, t.y_mm, z1))
+                p.drawLine(P(t.x_mm, t.y_mm, z0), P(x1, t.y_mm, z0))
+                posts = [
+                    (t.x_mm, t.y_mm, z0, z1, True),
+                    *((u, v, zlo, zhi, False) for u, v in t.stitches),
+                ]
+            else:
+                posts = [(q.x, q.y, q.z0, q.z1, q.signal) for q in self.model.barrels]
+            for u, v, lo, hi, signal in posts:
+                col = QColor("#ffb557" if signal else "#72f3c4")
+                p.setPen(
+                    QPen(
+                        col,
+                        max(3.0, k * t.drill_mm),
+                        Qt.PenStyle.SolidLine,
+                        Qt.PenCapStyle.RoundCap,
+                    )
+                )
+                p.drawLine(P(u, v, lo), P(u, v, hi))
+                p.setPen(QPen(col.lighter(130), 1.5))
+                p.setBrush(QColor("#112033"))
+                p.drawEllipse(P(u, v, hi), 3.0, 3.0)
+            if self.model is None:
+                p.setPen(QPen(QColor("#e99eff"), 3.0))
+                for u, v, *_ in t.caps:
+                    p.drawLine(P(u, v, zlo), P(u, v, zhi))
+                for name, (u, v) in self.probes.items():
+                    pt = P(u, v, height)
+                    p.setPen(QPen(QColor("#eefdff"), 1.4))
+                    p.drawEllipse(pt, 4.0, 4.0)
+                    p.drawText(pt + QPointF(6, -5), str(name)[:16])
+        p.setPen(QColor("#d8e9fa"))
+        p.drawText(
+            12,
+            20,
+            f"{self.caption}{self.field if scale is not None else 'Geometry'}    "
+            f"{x1 - x0:.2f} × {y1 - y0:.2f} mm",
+        )
+        if scale is not None:
+            signed = self.field in ("Plane voltage", "E z")
+            grad = QLinearGradient(16, 0, 134, 0)
+            stops = _SIGN if signed else _MAG
+            for i, colour in enumerate(stops):
+                grad.setColorAt(i / (len(stops) - 1), QColor(colour))
+            p.fillRect(QRectF(16, h - 21, 118, 8), QBrush(grad))
+            p.drawText(
+                143,
+                h - 12,
+                f"{'±' if signed else '0 – '}{scale:.3g} {FIELD_UNITS.get(self.field, 'Ω')}",
+            )
+        if w > 540:
+            p.setPen(QColor("#99b2ca"))
+            p.drawText(w - 255, h - 12, "Drag to orbit   •   Scroll to zoom")
+        p.end()
+
+    def _locate(self, event):
+        p = self._xy.inverted()[0].map(event.position())
+        return (max(0.0, min(p.x(), self.t.width_mm)), max(0.0, min(p.y(), self.t.height_mm)))
+
+    def mouseDoubleClickEvent(self, event):  # noqa: N802
+        if self._mapped:
+            self.probe.emit(*self._locate(event))
+
+    def mousePressEvent(self, event):  # noqa: N802
+        self._point = event.position()
+        if self._mapped and self.movie is None and self.cavity is None:
+            for i, (x, y) in enumerate(self.t.stitches):
+                point = self._project(x, y, self.t.bottom_mm + self.t.gap_mm)
+                if (point - self._point).manhattanLength() < 12:
+                    self._drag = i
+                    break
+
+    def mouseMoveEvent(self, event):  # noqa: N802
+        if self._point is None:
+            return
+        delta = event.position() - self._point
+        self._point = event.position()
+        if self._drag is not None:
+            x, y = self.t.stitches[self._drag]
+            pt = self._xy.map(QPointF(x, y)) + delta
+            loc = self._xy.inverted()[0].map(pt)
+            self.stitch.emit(self._drag, loc.x(), loc.y())
+        else:
+            self.angle += delta.x() * 0.012
+            self.elevation = max(0.065, min(math.pi / 2, self.elevation + delta.y() * 0.012))
+            self.pose_changed.emit(self.angle, self.elevation, self.zoom)
+            self.update()
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        self._point = self._drag = None
+
+    def wheelEvent(self, event):  # noqa: N802
+        self.zoom = max(0.25, min(5.0, self.zoom * 1.12 ** (event.angleDelta().y() / 120.0)))
+        self.pose_changed.emit(self.angle, self.elevation, self.zoom)
+        self.update()

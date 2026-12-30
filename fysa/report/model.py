@@ -15,6 +15,11 @@ DETAIL_ALL = "all"
 DETAIL_FAILING = "failing"
 
 
+#: The interface pages that share a section builder
+#: (:mod:`fysa.report.interfaces_section`), each with an ``include_`` setting.
+PAGES = ("usb", "lvds", "mipi", "spi", "sd")
+
+
 @dataclass
 class ReportSettings:
     """What the report checks and shows. Saved in the project file."""
@@ -32,6 +37,11 @@ class ReportSettings:
     include_i2c: bool = False
     include_pcie: bool = False
     include_board_check: bool = False
+    include_usb: bool = False
+    include_lvds: bool = False
+    include_mipi: bool = False
+    include_spi: bool = False
+    include_sd: bool = False
     xtalk_limit_pct: float = 5.0           # pair estimate above this: a warning
     author: str = ""
     revision: str = ""

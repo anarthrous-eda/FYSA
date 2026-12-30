@@ -517,6 +517,10 @@ class FysaWindow(TitledWindow):
         s.addAction(act)
 
         sim = mb.addMenu("Si&mulate")
+        self.transient_act = QAction("&Transient Simulator…", self)
+        self.transient_act.setShortcut("Ctrl+Shift+T")
+        self.transient_act.triggered.connect(self.open_transient)
+        sim.addAction(self.transient_act)
         self.solve3d_act = QAction("Solve in &3D…", self)
         self.solve3d_act.setToolTip("Solve a via, a plane crossing or a footprint of the selected "
                                     "signal with a 3D field solver")
@@ -946,6 +950,7 @@ class FysaWindow(TitledWindow):
         self.signal_list.itemSelectionChanged.connect(self._on_signal_list_multi)
         self.signal_list.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         self.signal_list.addAction(self.create_whatif_action)
+        self.signal_list.addAction(self.transient_act)
         lay.addWidget(self.signal_list, 1)
         self.signal_whatif_btn = QPushButton("Open in SI Lab…")
         self.signal_whatif_btn.clicked.connect(self.create_whatif_action.trigger)
@@ -1119,6 +1124,12 @@ class FysaWindow(TitledWindow):
         stale = tab.stale if tab in self.interfaces_tab.pages.values() else (
             self._results_state.get(self.tabs.indexOf(tab)) == "stale")
         return None if stale else tab.result
+
+    def open_transient(self):
+        from fysa.viewer.transient_dialog import TransientDialog
+        dialog = TransientDialog(self, board_mode=True)
+        dialog.open()
+        return dialog
 
     def open_solve3d(self):
         """The Solve in 3D window, on the selected signal."""
@@ -1335,6 +1346,7 @@ class FysaWindow(TitledWindow):
         self.nets_table.cellDoubleClicked.connect(self._on_nets_table_double)
         self.nets_table.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         self.nets_table.addAction(self.create_whatif_action)
+        self.nets_table.addAction(self.transient_act)
         self.nets_whatif_btn = QPushButton("Open in SI Lab…")
         self.nets_whatif_btn.clicked.connect(self.create_whatif_action.trigger)
         bar.addWidget(self.nets_whatif_btn)
@@ -1574,6 +1586,7 @@ class FysaWindow(TitledWindow):
             return
         menu = QMenu(self)
         menu.addAction(self.create_whatif_action)
+        menu.addAction(self.transient_act)
         menu.exec(pos)
         menu.deleteLater()
 
@@ -1597,7 +1610,7 @@ class FysaWindow(TitledWindow):
                     return None
                 topo = dialog.topology
             else:
-                topo = _extract(board=self.board, project=self.project,
+                topo = _extract(board=self.board, project=self.project, copper=self.copper,
                                 progress=lambda _: None, **dialog.options())
         except (ValueError, KeyError) as e:
             QMessageBox.warning(self, "Open in SI Lab", plain(str(e).strip("'\"")))

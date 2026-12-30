@@ -126,6 +126,9 @@ class ProjectFile:
     # Board check (fysa.boardcheck.setup.CheckSetup.to_dict): limits, checks switched
     # off, nets and parts sorted by hand, accepted findings.
     board_check: dict[str, Any] = field(default_factory=dict)
+    # The Interfaces tab's other pages, by page (usb, lvds, mipi, spi, sd): what
+    # fysa.pair_links.LinksSetup and fysa.clocked_bus.BusesSetup hold; additive.
+    interfaces: dict[str, Any] = field(default_factory=dict)
 
     # --- tags ----------------------------------------------------------------
 
@@ -183,6 +186,8 @@ class ProjectFile:
             doc["pcie"] = dict(self.pcie)
         if self.board_check:
             doc["board_check"] = dict(self.board_check)
+        if self.interfaces:
+            doc["interfaces"] = dict(self.interfaces)
         return doc
 
     def save(self, path: str | Path) -> None:
@@ -232,6 +237,8 @@ class ProjectFile:
             pcie=dict(doc.get("pcie") or {}) if isinstance(doc.get("pcie"), dict) else {},
             board_check=(dict(doc["board_check"]) if isinstance(doc.get("board_check"), dict)
                          else {}),
+            interfaces=dict(doc.get("interfaces") or {})
+            if isinstance(doc.get("interfaces"), dict) else {},
         )
 
 

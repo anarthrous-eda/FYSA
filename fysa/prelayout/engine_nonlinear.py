@@ -38,8 +38,9 @@ import math
 import numpy as np
 
 from fysa.sim.circuit import GROUND, Circuit
+from fysa.prelayout.current_probes import CurrentProbes
 from fysa.prelayout.dc import operating_point
-from fysa.prelayout.engine_linear import transfers
+from fysa.prelayout.engine_linear import refine_transient_dc, transfers
 from fysa.prelayout.netlist import Netlist
 from fysa.prelayout.supply import SupplyTables, exact_dc, rail_kernels
 from fysa.prelayout.stimulus import (
@@ -98,8 +99,12 @@ class _Tables:
 
 
 def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
-                 progress=None) -> tuple[np.ndarray, dict[str, np.ndarray], list[str]]:
-    """``(t, {node: v(t)}, notes)`` over one pass of the pattern."""
+                 progress=None, source_waves: dict[str, np.ndarray] | None = None,
+                 source_initial: dict[str, float] | None = None,
+                 monitor: CurrentProbes | None = None,
+                 fft_samples: int = 0) -> tuple[np.ndarray, dict[str, np.ndarray], list[str]]:
+    """``(t, {node: v(t)}, notes)`` over one pass of the pattern. A transient
+    simulation can supply sampled ideal sources and request extra current rows."""
     notes: list[str] = []
     ui = pattern.ui_s
     n = int(round(pattern.period_s / dt))
@@ -118,7 +123,11 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
                                                            d.variant))
     vals0: dict[str, float] = {}
     for s in net.sources:
-        if s.kind == "dc":
+        if source_initial is not None and s.name in source_initial:
+            vals0[s.name] = source_initial[s.name]
+        elif source_waves is not None and s.name in source_waves:
+            vals0[s.name] = float(source_waves[s.name][0])
+        elif s.kind == "dc":
             vals0[s.name] = s.v_low
         else:
             vals0[s.name] = s.v_high if last_high(pattern, s.data, s.polarity, s.variant) \
@@ -148,6 +157,9 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     for s in net.sources:
         if s.kind == "dc":
             continue
+        if source_waves is not None and s.name in source_waves:
+            src_waves[s.name] = source_waves[s.name] - vals0[s.name]
+            continue
         w = edge_train(bits_for(pattern, s.data, s.variant), ui, dt, n,
                        ramp_edge(s.v_low, s.v_high, s.rise_s, s.fall_s),
                        ramp_state(s.v_low, s.v_high), delay_s=s.delay_s,
@@ -175,13 +187,21 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     if sup is not None:
         KU[len(devs):] = sup.extra_current(net, pattern, dt, n)
     # Responses: ports and sources to every probe node and to the ports.
-    m = 2 * n
+    m = max(2 * n, fft_samples)
     nf = m // 2 + 1
     freqs = np.arange(nf) / (m * dt)
     targets = list(dict.fromkeys([*port_nodes, *probe_nodes]))
     src_names = [f"port{i}" for i in range(P)] + list(src_waves)
     spec, swing = _spectra(net, src_waves, KU, KD, P, m)
-    H = transfers(c, freqs, targets, src_names, net.delay_total_s, spec, swing)
+    H = transfers(c, freqs, targets, src_names, net.delay_total_s, spec, swing, monitor)
+    if monitor is not None:
+        # Supply port kernels use exact_dc below, which requires the
+        # original DC response of the linear network.
+        if sup is None:
+            refine_transient_dc(c, H, freqs[1], targets, src_names, monitor)
+        op.update({f"I|{label}": value
+                   for label, value in zip(monitor.labels, monitor.dc(op), strict=True)})
+        targets.extend(f"I|{label}" for label in monitor.labels)
     # Ideal sources: their change from DC, through the circuit.
     v_src = np.zeros((len(targets), n))
     for j, name in enumerate(src_names[P:], start=P):

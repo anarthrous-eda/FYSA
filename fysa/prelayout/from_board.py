@@ -44,6 +44,7 @@ import logging
 import re
 from collections import defaultdict, deque
 from collections.abc import Sequence
+from dataclasses import asdict
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -132,6 +133,11 @@ class _Builder:
             length_mm=p.length_mm)
         if isinstance(p, BarrelPiece):
             block.origin.update(via=[p.x, p.y], stub=p.stub)
+            if p.parts and block.type == "via":
+                # Preserve the frequency-dependent field solution for the
+                # transient engine. Edited barrels use the new dimensions.
+                block.origin["field_parts"] = [asdict(part) for part in p.parts]
+                block.origin["field_params"] = dict(block.params)
             if p.antipad_source != "measured":
                 self.notes.append(f"{block.id}: via antipad from {p.antipad_source} "
                                   f"({p.antipad_mm:.3g} mm)")
@@ -189,6 +195,8 @@ class _Builder:
         # reversing the pin names on its barrel.
         for block in self.topo.blocks:
             if block.type == "via" and f"{block.id}.a" in swap:
+                if "field_parts" in block.origin:
+                    block.origin["field_reversed"] = True
                 for key in ("layers", "layer_names"):
                     if key in block.origin:
                         block.origin[key].reverse()

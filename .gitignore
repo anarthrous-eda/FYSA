@@ -58,6 +58,11 @@ ExampleDesigns/I2C_Board/*
 !ExampleDesigns/I2C_Board/README.md
 !ExampleDesigns/I2C_Board/*.kicad_pcb
 !ExampleDesigns/I2C_Board/*.kicad_pro
+!ExampleDesigns/Via_Transition/
+ExampleDesigns/Via_Transition/*
+!ExampleDesigns/Via_Transition/Via_Transition.kicad_pcb
+!ExampleDesigns/Via_Transition/Via_Transition.whatif
+!ExampleDesigns/Via_Transition/Via_Transition.example.fysa
 !ExampleDesigns/Validation_FR4_Microstrip/
 ExampleDesigns/Validation_FR4_Microstrip/*
 !ExampleDesigns/Validation_FR4_Microstrip/*.example.fysa

@@ -18,10 +18,12 @@ from fysa.viewer.plain_text import plain
 from fysa.viewer.sim_worker import BackgroundRun
 
 
-def _extract(*, board, project, progress, **options) -> Topology:
+def _extract(*, board, project, progress, copper=None, **options) -> Topology:
     from fysa.prelayout.from_board import topology_from_selection
     progress("Tracing connections and solving line sections…")
     topo = topology_from_selection(board, project, **options)
+    from fysa.transient import attach_transitions
+    attach_transitions(topo, board, copper)
     topo.keep_board_reference(board.routing_key)
     return topo
 
@@ -107,6 +109,7 @@ class ExtractionDialog(QDialog):
     def __init__(self, parent, names, segments, aggressors=0):
         super().__init__(parent)
         self.board = parent.board
+        self.copper = getattr(parent, "copper", None)
         self.project = parent.project
         self.xnets = parent.xnets
         self.segments = list(segments)
@@ -330,7 +333,8 @@ class ExtractionDialog(QDialog):
             return
         self.next.setEnabled(False)
         self.pages.setEnabled(False)
-        self.runner.start(_extract, board=self.board, project=self.project, **options)
+        self.runner.start(_extract, board=self.board, project=self.project, copper=self.copper,
+                          **options)
 
     def _back(self):
         self.pages.setCurrentIndex(0)

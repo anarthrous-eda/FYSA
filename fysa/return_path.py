@@ -723,7 +723,11 @@ def add_crossings(circuit, pieces, c_per_m: Callable[[int, float], float]) -> li
             circuit.add_impedance(ps[0].a, ps[0].b, ps[0].model.impedance)
         else:
             def y(f: np.ndarray, ps=ps) -> np.ndarray:
-                q = np.linalg.inv(group_impedance(ps, f))
+                z = group_impedance(ps, f)
+                # Two crossings side by side can couple completely, which has no
+                # inverse: a millionth of their own impedance keeps them apart.
+                own = np.einsum("fii->fi", z)
+                q = np.linalg.inv(z + 1e-6 * own[:, :, None] * np.eye(len(ps)))
                 return np.block([[q, -q], [-q, q]])
             circuit.add_block([p.a for p in ps] + [p.b for p in ps], y,
                               label="shared plane opening")
