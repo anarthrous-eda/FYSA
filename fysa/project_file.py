@@ -123,6 +123,9 @@ class ProjectFile:
     # PCI Express links (fysa.pcie_links.PcieSetup.to_dict): what the board is to
     # each, its share of the loss, the generation wanted, corrected pairs.
     pcie: dict[str, Any] = field(default_factory=dict)
+    # The Interfaces tab's other pages, by page (usb, lvds, mipi, spi, sd): what
+    # fysa.pair_links.LinksSetup and fysa.clocked_bus.BusesSetup hold; additive.
+    interfaces: dict[str, Any] = field(default_factory=dict)
 
     # --- tags ----------------------------------------------------------------
 
@@ -178,6 +181,8 @@ class ProjectFile:
             doc["i2c"] = dict(self.i2c)
         if self.pcie:
             doc["pcie"] = dict(self.pcie)
+        if self.interfaces:
+            doc["interfaces"] = dict(self.interfaces)
         return doc
 
     def save(self, path: str | Path) -> None:
@@ -225,6 +230,8 @@ class ProjectFile:
             ddr=dict(doc.get("ddr") or {}) if isinstance(doc.get("ddr"), dict) else {},
             i2c=dict(doc.get("i2c") or {}) if isinstance(doc.get("i2c"), dict) else {},
             pcie=dict(doc.get("pcie") or {}) if isinstance(doc.get("pcie"), dict) else {},
+            interfaces=dict(doc.get("interfaces") or {})
+            if isinstance(doc.get("interfaces"), dict) else {},
         )
 
 

@@ -40,7 +40,7 @@ import heapq
 import logging
 import math
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -256,7 +256,9 @@ def _xnet(xnets, name: str):
 def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | None = None,
                  models: ModelSet | None = None, driver: tuple[str, str] | None = None,
                  bus_parts: dict[str, int] | None = None, series_r: float = 0.0,
-                 with_eye: bool = True) -> NetSI | None:
+                 with_eye: bool = True, leave_out: Collection[str] = ()) -> NetSI | None:
+    """One net driven from one pin. Parts in *leave_out* are treated as not
+    fitted."""
     s = settings or SimSettings()
     mset = models or ModelSet()
     from fysa.sim.crosstalk import choose_driver
@@ -267,7 +269,7 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
     pins = [(d, p) for n in x.nets for d, p in active_pins(board, n)]
     roles = {k: (DRIVER if k == drv else RECEIVER) for k in pins}
     nc = build_net_circuit(board, x.nets, roles=roles, drivers={drv: "drv"}, settings=s,
-                           models=mset, depth=1)
+                           models=mset, depth=1, leave_out=leave_out)
     if "drv" not in nc.sources:
         return None
     if series_r > 0:
@@ -357,7 +359,7 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
         rs = e24(z0 - r_drv)
         out.suggested_r = rs
         term = simulate_net(board, project, xnets, net, settings=s, models=mset, driver=drv,
-                            series_r=rs, with_eye=False)
+                            series_r=rs, with_eye=False, leave_out=leave_out)
         if term is not None:
             out.overshoot_terminated = term.worst_overshoot
             out.waves_terminated = term.waves

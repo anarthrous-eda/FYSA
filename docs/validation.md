@@ -1572,6 +1572,101 @@ equalisation, the far board and its connector, and the device's package beyond
 the root's allowance. From Gen 3 equalisation decides much of the result.
 Skew between lanes and the reference clock are listed, not judged.
 
+## USB, LVDS and MIPI links (`fysa/sim/pair_link.py`, `fysa/pair_links.py`)
+
+The *Interfaces* tab's pages of those names and `FYSA.py usb`, `lvds` and `mipi`.
+They are **guidance, not compliance**.
+
+**What is a link.** Pairs whose net or net class name says USB, LVDS, or MIPI
+(also CSI, DSI, CAM), grouped by the rest of the name. A pair is followed through
+capacitors, common-mode chokes and protection parts that it passes through. The
+copper on each side of a choke is counted; what is inside the choke is not.
+
+**How it is solved.** As a PCIe pair, 1 MHz to 20 GHz. The capacitance of a
+protection part is added where it is known. A termination resistor across the
+pair is left out of the loss, as the port at that end stands for it. The eye is
+of a PRBS7 pattern at the interface's own swing and edge, with matched ends.
+
+| Check | Limit | From |
+|---|---|---|
+| USB 3 loss | 6.5 / 8.5 dB for a Type-C host or device, 20 / 23 dB for the whole channel | USB-IF, "USB 3.1 Channel Loss Budgets", rev 1.0 |
+| USB 3 AC coupling | 75 to 265 nF where the board sends; 297 to 363 nF at a receiver | TI TUSB1002A datasheet |
+| Protection part | 4 pF per line for USB 2.0; 0.5 / 0.3 pF for Gen 1 / Gen 2 | TI SLVA793A and its part table. onsemi AND8319 passes 0.5 pF and fails 6 pF at USB 2.0 |
+| USB 2.0 eye | The USB 2.0 mask when one end is a connector, else half the swing and 0.6 UI | Mask: *Eye masks* above. The other two are FYSA's own guides |
+| MIPI clock to data | 0.075 UI | AMD UG863. TI SPRACP4A asks for 0.1 UI between lanes |
+| LVDS clock to data | 0.1 UI until the receiver's own figure is typed in; outside is a warning | FYSA's own guide: no published budget was found |
+| LVDS termination | One resistor of 90 to 110 Ω, under 10 mm from the receiver and 12 mm at most | 100 Ω: TI SLAA840. Range: a vendor white paper. Distance: TI DS90LV048A datasheet |
+| Loss for USB 2.0, LVDS and MIPI; return loss; skew in the pair; impedance; eye | The interface profile's | FYSA's own guides, except where the profile's `basis` says otherwise |
+
+No published loss limit for a MIPI D-PHY board was found.
+
+**Checked by** `tests/test_pair_links.py`: names that are and are not links; the
+delay between a data and a clock pair of known lengths; a link through a choke and
+through a protection part; its capacitance; capacitors and termination missing, of
+the wrong value or too far away.
+
+**Left out**: crosstalk, the cable and the far board, the packages, jitter and
+equalisation, and the single-ended low-power and full-speed modes.
+
+## SPI, SD and eMMC buses (`fysa/sim/clocked_bus.py`, `fysa/clocked_bus.py`)
+
+The *Interfaces* tab's SPI and SD/eMMC pages and `FYSA.py spi` and `sd`. They are
+**guidance, not compliance**.
+
+**What is a bus.** Nets named as a clock, MOSI, MISO, IO0 to IO7, CMD, DAT0 to DAT7
+or DS, grouped by the rest of the name. The host is the largest IC on the clock
+unless you name another.
+
+**How it is solved.** Each line is run as on the *Signal Integrity* tab, from each part that
+drives it, and its flight time is to half of the settled level. Then, with T the
+clock period and every time from the board or a datasheet:
+
+- write setup: T/2 - (host delay + data flight - clock flight) - device setup;
+- write hold: T/2 + (data flight - clock flight) - device hold;
+- read setup: the wait before the host reads - (clock flight + data flight back) -
+  device clock to output - host setup. The wait is T/2 for SPI, or T when the host
+  reads half a clock later.
+
+Data on both edges has T/4 to write and T/2 to read, on the data lines only. The
+method for read data is the one of Analog Devices AN-1248 and Freescale AN4375. A
+figure that is not known counts as zero and the check is *unchecked*, unless it
+fails even so.
+
+**Device timing**, setup / hold / clock to output in ns:
+
+| Mode | Clock | Data | From |
+|---|---|---|---|
+| SD default speed | 25 MHz | 5 / 5 / 14 | A card vendor's SD 6.x datasheet (Integral PS8210), section 5.2, for all SD modes |
+| SD high speed | 50 MHz | 6 / 2 / 14 | |
+| DDR50 | 50 MHz | 3 / 0.8 / 7.0 (CMD 13.7) | |
+| SDR50 | 100 MHz | 3 / 0.8 / 7.5 | |
+| SDR104 | 208 MHz | 1.4 / 0.8 / tuned | |
+| eMMC high speed SDR | 52 MHz | 3 / 3 / 13.7 | An eMMC 5.1 vendor datasheet (Intelligent Memory), tables 21 to 29, for all eMMC modes |
+| eMMC high speed DDR | 52 MHz | 2.5 / 2.5 / 7.0 (CMD 3 / 3 / 13.7) | |
+| HS200 | 200 MHz | 1.4 / 0.8 / tuned | |
+| HS400 | 200 MHz | 0.4 / 0.4 / strobe (CMD as HS200) | Samsung KLMBG2JETD agrees |
+
+The standards themselves were not opened. In the high-speed modes and SDR50 the host
+is taken to read a whole clock after the edge the device answers.
+
+**Tuned modes.** The host finds its own read point, so the round trip is not
+judged; how far apart the data lines arrive is, against 0.1 UI. That is what
+eMMC 5.1 lets the valid window lose between the device (0.575 UI) and the host
+(0.475 UI) in HS200. For SDR104 it is FYSA's own guide. No readable figure was found
+for the skew of HS400's read data to its strobe, so that is listed and not judged.
+
+**Pull-ups** on CMD and data: 4.7 to 100 kΩ, the widest of the SD (10 to 100 kΩ)
+and eMMC (from 4.7 kΩ on CMD) ranges. None is information only, as many hosts have
+their own. A pull-up whose value cannot be read is left out, with a warning.
+
+**Checked by** `tests/test_clocked_buses.py`: names that are and are not buses; the
+highest SPI clock against 0.5 / (there + back + the parts' figures), to 0.1 %; hold
+time lost to a longer clock; a resistor that cures ringing; and SD and eMMC modes
+that fail with length.
+
+**Left out**: crosstalk, clock jitter and duty cycle, chip select, the host's
+shortest delay (write hold counts it as zero), and what is past a connector.
+
 ## Vias from their fields (`fysa/sim/viafields.py`)
 
 With *Vias from their fields* on (the default), the board's copper read and a

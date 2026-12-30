@@ -24,9 +24,11 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.viewer.board_colours import worst_status
+from fysa.viewer.clocked_bus_tab import SdTab, SpiTab
 from fysa.viewer.ddr_tab import DdrTab
 from fysa.viewer.i2c_tab import I2cTab
 from fysa.viewer.interface_page import InterfacePage
+from fysa.viewer.pair_link_tab import LvdsTab, MipiTab, UsbTab
 from fysa.viewer.pairs_tab import AllPairsTab
 from fysa.viewer.pcie_tab import PcieTab
 from fysa.viewer.plain_text import plain
@@ -38,7 +40,8 @@ ALL_PAIRS = "All pairs"
 #: ``(name, page class)`` in the order shown and run. All pairs is last: it
 #: shows the verdicts of the others.
 PAGES: tuple[tuple[str, Callable[..., InterfacePage]], ...] = (
-    ("I2C", I2cTab), ("DDR", DdrTab), ("PCIe", PcieTab), (ALL_PAIRS, AllPairsTab))
+    ("I2C", I2cTab), ("SPI", SpiTab), ("SD/eMMC", SdTab), ("DDR", DdrTab), ("PCIe", PcieTab),
+    ("USB", UsbTab), ("LVDS", LvdsTab), ("MIPI", MipiTab), (ALL_PAIRS, AllPairsTab))
 
 
 class InterfacesTab(QWidget):

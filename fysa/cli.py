@@ -15,6 +15,9 @@
                             (:mod:`fysa.cli_i2c`)
     python FYSA.py pcie     DESIGN [--json]   PCI Express links: loss, skew, highest generation
                             (:mod:`fysa.cli_pcie`)
+    python FYSA.py usb|lvds|mipi DESIGN [--json]   those links: loss, skew, eye, highest speed
+    python FYSA.py spi|sd   DESIGN [--json]   those buses: timing, ringing, highest clock
+                            (:mod:`fysa.cli_interfaces`)
     python FYSA.py gui      [DESIGN]          the board viewer (or a .whatif file)
     python FYSA.py silab    new|check|run|ibis ...   SI Lab, no board
                             (:mod:`fysa.prelayout.cli`)
@@ -24,7 +27,7 @@ stackup overrides, extended-net rules and tags; options override it. Only
 ``tags --accept`` / ``--set`` write it.
 
 ``impedance``, ``coupling``, ``noise``, ``si``, ``channel``, ``ddr``, ``i2c``, ``pcie``,
-``gaps`` and ``path`` take ``--json``: the full result on stdout as one JSON document
+``usb``, ``lvds``, ``mipi``, ``spi``, ``sd``, ``gaps`` and ``path`` take ``--json``: the full result on stdout as one JSON document
 (:mod:`fysa.cli_json`), with progress on stderr. With ``--fail-exit`` they
 exit with status 1 when something fails or is flagged; a missing design or
 bad arguments exit with 2. ``report --json`` without an output file prints the
@@ -504,6 +507,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Include the I2C buses: margins, clock limit and pull-ups")
     sp.add_argument("--pcie", action="store_true",
                     help="Include the PCIe links: loss, skew and highest generation")
+    from fysa.cli_interfaces import COMMANDS
+    for name, text in COMMANDS.items():
+        sp.add_argument(f"--{name}", action="store_true", help=f"Include the {text}")
     sp.add_argument("--fail-exit", action="store_true",
                     help="Exit with status 1 when the report has a failure")
     sp = design_cmd("tags", "Aggressor / victim tags, and aggressor suggestions")
@@ -523,6 +529,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_i2c(design_cmd)
     from fysa.cli_pcie import add_parser as add_pcie
     add_pcie(design_cmd)
+    from fysa.cli_interfaces import add_parsers as add_interfaces
+    add_interfaces(design_cmd)
     from fysa.cli_3d import add_parser as add_3d
     add_3d(design_cmd)
     from fysa.prelayout.cli import add_parser as add_whatif
@@ -600,6 +608,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.command == "report":
         from fysa.report import ReportSettings, build_report, report_to_json, write_report
         from fysa.report.model import FAIL
+        from fysa.report.model import PAGES
         settings = ReportSettings.from_dict(project.report_settings)
         for key, value in (("z0_target", args.target), ("z0_tol_pct", args.tol),
                            ("scope", args.scope), ("detail", args.detail),
@@ -609,7 +618,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                            ("include_channels", args.channels or None),
                            ("include_ddr", args.ddr or None),
                            ("include_i2c", args.i2c or None),
-                           ("include_pcie", args.pcie or None)):
+                           ("include_pcie", args.pcie or None),
+                           *((f"include_{k}", getattr(args, k) or None) for k in PAGES)):
             if value is not None:
                 setattr(settings, key, value)
         report = build_report(board, project, settings)
@@ -632,11 +642,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Saved {where}", file=sys.stderr)
             else:
                 out += f"\nSaved {where}"
-    elif args.command in ("ddr", "i2c", "pcie"):
+    elif args.command in ("ddr", "i2c", "pcie", "usb", "lvds", "mipi", "spi", "sd"):
         from fysa.cli_ddr import cmd_ddr
         from fysa.cli_i2c import cmd_i2c
+        from fysa.cli_interfaces import cmd_interface
         from fysa.cli_pcie import cmd_pcie
-        cmd = {"ddr": cmd_ddr, "i2c": cmd_i2c, "pcie": cmd_pcie}[args.command]
+        cmd = {"ddr": cmd_ddr, "i2c": cmd_i2c, "pcie": cmd_pcie}.get(args.command, cmd_interface)
         out, changed, failed = cmd(board, project, args)
         if changed:
             where = save_beside(project, args.design)
