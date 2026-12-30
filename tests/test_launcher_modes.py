@@ -61,6 +61,27 @@ def test_mode_cards_have_art_and_act(qapp, monkeypatch):
     lw.close()
 
 
+def test_mode_cards_show_full_aligned_heroes(qapp, returning):
+    """Wrapping the longer Board description must not squeeze either image."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QLabel
+
+    lw = returning.LauncherWindow()
+    lw.show()
+    board = lw.findChild(QLabel, "heroBoard")
+    lab = lw.findChild(QLabel, "heroSILab")
+    for height in (lw.minimumHeight(), lw.minimumHeight() + 300):
+        lw.resize(lw.width(), height)
+        qapp.processEvents()
+        for hero in (board, lab):
+            assert hero.isVisible()
+            image = hero.pixmap().deviceIndependentSize().toSize()
+            assert hero.contentsRect().width() >= image.width()
+            assert hero.contentsRect().height() >= image.height()
+        assert board.height() == lab.height()
+        assert board.mapTo(lw, QPoint()).y() == lab.mapTo(lw, QPoint()).y()
+
+
 def _visible_launchers(qapp, launcher):
     return [w for w in qapp.topLevelWidgets()
             if isinstance(w, launcher.LauncherWindow) and w.isVisible()]

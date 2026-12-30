@@ -1,36 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="480" height="200" viewBox="0 0 480 200">
-  <!-- Board hero: routed copper on a board, an aggressor beside a victim,
-       driver (purple) and receiver (yellow) markers, and the noise it couples. -->
+  <rect width="480" height="200" rx="14" fill="#140f1e"/>
   <defs>
-    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#e16462" stop-opacity="0"/>
-      <stop offset="0.5" stop-color="#e16462" stop-opacity="0.55"/>
-      <stop offset="1" stop-color="#e16462" stop-opacity="0"/>
+    <linearGradient id="pcb" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#44205f"/><stop offset="1" stop-color="#251c3d"/>
+    </linearGradient>
+    <linearGradient id="bus">
+      <stop stop-color="#f47f63"/><stop offset="1" stop-color="#ffe56a"/>
     </linearGradient>
   </defs>
-  <rect width="480" height="200" rx="14" fill="#140f1e"/>
-  <rect x="22" y="20" width="436" height="160" rx="10" fill="#1d1630" stroke="#3a2d55" stroke-width="2"/>
-  <!-- ground pour hatching -->
-  <g stroke="#2a2142" stroke-width="1">
-    <path d="M40 40 H440 M40 60 H440 M40 80 H440 M40 100 H440 M40 120 H440 M40 140 H440 M40 160 H440"/>
+  <path d="M44 40 H436 L448 52 V148 L436 160 H44 L32 148 V52 Z"
+        fill="url(#pcb)" stroke="#cb86e6" stroke-width="2.6"/>
+  <g fill="#140f1e" stroke="#ffce62" stroke-width="4.5">
+    <circle cx="53" cy="61" r="9"/><circle cx="427" cy="61" r="9"/>
+    <circle cx="53" cy="139" r="9"/><circle cx="427" cy="139" r="9"/>
   </g>
-  <!-- parts -->
-  <rect x="44" y="58" width="44" height="64" rx="4" fill="#26203a" stroke="#6a5a8e" stroke-width="2"/>
-  <rect x="392" y="58" width="44" height="64" rx="4" fill="#26203a" stroke="#6a5a8e" stroke-width="2"/>
-  <g fill="#c9b8ef"><rect x="86" y="70" width="8" height="6"/><rect x="86" y="104" width="8" height="6"/>
-    <rect x="386" y="70" width="8" height="6"/><rect x="386" y="104" width="8" height="6"/></g>
-  <!-- coupling between the two traces -->
-  <rect x="150" y="76" width="200" height="30" fill="url(#glow)"/>
-  <!-- aggressor (orange) and victim (light) traces -->
-  <path d="M94 73 H140 L150 82 H350 L360 73 H386" fill="none" stroke="#fca636" stroke-width="6" stroke-linejoin="round"/>
-  <path d="M94 107 H140 L150 98 H350 L360 107 H386" fill="none" stroke="#f6e6ff" stroke-width="6" stroke-linejoin="round"/>
-  <!-- a via -->
-  <circle cx="250" cy="140" r="7" fill="#140f1e" stroke="#b12a90" stroke-width="3"/>
-  <path d="M250 133 V115" stroke="#b12a90" stroke-width="3"/>
-  <!-- driver / receiver markers -->
-  <path d="M100 150 l22 -12 v24 z" fill="#8f0da4" stroke="#d27ce0" stroke-width="1.5"/>
-  <path d="M358 150 l22 -12 v24 z" fill="#f0f921" stroke="#fffbb0" stroke-width="1.5"/>
-  <!-- the noise it couples, inset -->
-  <rect x="300" y="138" width="78" height="32" rx="4" fill="#100c18" stroke="#3a2d55"/>
-  <path d="M304 154 H318 l3 -9 l3 15 l3 -11 l3 7 l3 -4 l3 2 H372" fill="none" stroke="#e16462" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M186 88 H221 L245 64 H287 L307 84 H356 M186 100 H242 L254 88 H276 L288 100 H356
+           M186 112 H244 L268 136 H300 L320 116 H356"
+        fill="none" stroke="url(#bus)" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M128 60 V140 M144 60 V140 M160 60 V140 M176 60 V140
+           M112 76 H192 M112 88 H192 M112 100 H192 M112 112 H192 M112 124 H192" stroke="#edbc7d" stroke-width="6"/>
+  <rect x="120" y="68" width="64" height="64" rx="6" fill="#20172f" stroke="#bd7fd4" stroke-width="2.5"/>
+  <circle cx="132" cy="80" r="4" fill="#d392e6"/>
+  <path d="M78 76 H96 M78 100 H96 M78 124 H96" stroke="#edbc7d" stroke-width="9"/>
+  <path d="M83 76 H91 M83 100 H91 M83 124 H91" stroke="#80619b" stroke-width="10"/>
+  <rect x="356" y="70" width="34" height="60" rx="4" fill="#21132e" stroke="#bb77da" stroke-width="2.5"/>
+  <path d="M348 84 H360 M348 100 H360 M348 116 H360 M370 84 H388 M370 100 H388 M370 116 H388"
+        stroke="#ffd161" stroke-width="7"/>
 </svg>

@@ -40,7 +40,7 @@
   .option .row { gap: 11px; font-size: 17px; font-weight: 600; margin-bottom: 13px; }
   .number { margin-left: auto; color: var(--violet); font: 15px Consolas, monospace; }
   img { display: block; }
-  .art { width: 100%; aspect-ratio: 10/3; object-fit: cover; border-radius: 5px; }
+  .art { width: 100%; height: auto; }
   .review { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 22px; gap: 28px; }
   .review p { max-width: 42ch; margin-top: 4px; }
   .samples { gap: 26px; margin-left: auto; }
@@ -168,7 +168,7 @@
     <label>Board icon<select id="mark"></select></label>
     <label>Board hero image<select id="hero"></select></label>
   </div>
-  <div class="preview" id="preview">
+  <div class="preview full" id="preview">
     <div class="card">
       <div class="row"><img id="board-mark" width="40" height="40" alt="">Board</div>
       <img class="banner" id="board-hero" alt="">
@@ -185,7 +185,7 @@
     </div>
   </div>
   <div class="exports">
-    <label><input type="checkbox" id="full">Show full images</label>
+    <label><input type="checkbox" id="full" checked>Show full images</label>
     <a id="save-mark" download="mark_board.svg">Save icon SVG ↓</a>
     <a id="save-hero" download="hero_board.svg">Save hero SVG ↓</a>
   </div>
