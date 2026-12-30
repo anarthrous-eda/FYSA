@@ -107,8 +107,8 @@ from fysa.viewer.about import add_website_actions
 from fysa.viewer.assets import apply_window_icon
 from fysa.viewer.coupling_tab import CouplingTab
 from fysa.viewer.sim_setup_tab import SimSetupTab
-from fysa.viewer.interfaces_tab import InterfacesTab
-from fysa.viewer.sim_tabs import ChannelTab, NoiseTab, SITab
+from fysa.viewer.interfaces_tab import ALL_PAIRS, InterfacesTab
+from fysa.viewer.sim_tabs import NoiseTab, SITab
 from fysa.viewer.fypa_copies.tab_strip import GroupedTabWidget, TabGroup, TabStrip
 from fysa.viewer.fypa_copies.widgets import SidebarToggleButton
 from fysa.viewer.recent_panel import RecentDialog
@@ -702,11 +702,9 @@ class FysaWindow(TitledWindow):
         self.si_tab.netPicked.connect(self._on_impedance_pick)
         self.si_tab.maskChanged.connect(self._on_mask)
         self._tab_si = self.tabs.addTab(self.si_tab, "SI")
-        self.channel_tab = ChannelTab(self, *tab_args)
-        self.channel_tab.netPicked.connect(self._on_impedance_pick)
-        self.channel_tab.maskChanged.connect(self._on_mask)
-        self._tab_channels = self.tabs.addTab(self.channel_tab, "Channels")
         self.interfaces_tab = InterfacesTab(self, *tab_args)
+        self.channel_tab = self.interfaces_tab.pages[ALL_PAIRS]
+        self.channel_tab.maskChanged.connect(self._on_mask)
         self.interfaces_tab.netPicked.connect(self._on_impedance_pick)
         self.interfaces_tab.setupChanged.connect(self._on_interface_setup)
         self._tab_interfaces = self.tabs.addTab(self.interfaces_tab, "Interfaces")
@@ -729,8 +727,7 @@ class FysaWindow(TitledWindow):
             TabGroup([self._tab_checklist, self._tab_nets, self._tab_stackup,
                       self._tab_simsetup], caption="SETUP", key="setup", tone="accent"),
             TabGroup([self._tab_whatif, self._tab_impedance, self._tab_coupling,
-                      self._tab_noise, self._tab_si, self._tab_channels,
-                      self._tab_interfaces],
+                      self._tab_noise, self._tab_si, self._tab_interfaces],
                      caption="RESULTS", key="results", tone="dim"),
             TabGroup([self._tab_messages, self._tab_settings, self._tab_help], caption="APP", key="app",
                      tone="neutral"),
@@ -740,11 +737,10 @@ class FysaWindow(TitledWindow):
         self.whatif_tab.computed.connect(lambda: self._mark_result(self._tab_whatif))
         self.noise_tab.computed.connect(lambda: self._mark_result(self._tab_noise))
         self.si_tab.computed.connect(lambda: self._mark_result(self._tab_si))
-        self.channel_tab.computed.connect(lambda: self._mark_result(self._tab_channels))
         self.interfaces_tab.computed.connect(self._on_interfaces)
         # A fresh result repaints the board when a colour mode shows it.
         for tab in (self.imp_tab, self.coupling_tab, self.noise_tab, self.si_tab,
-                    self.channel_tab, self.interfaces_tab):
+                    self.interfaces_tab):
             tab.computed.connect(self._refresh_canvas)
         self.whatif_tab.resultsChanged.connect(self._on_scenario_shown)
         self.run_btn = RunButton()
@@ -916,7 +912,7 @@ class FysaWindow(TitledWindow):
             "Describe the selected driver as in What-if: single-ended with its low and "
             "high levels, or differential with its open-circuit swing and common mode, "
             "and its resistance, rise and fall times. Click the driver's pad, then tick "
-            "Set up this driver. It is used by Noise, SI, Channels and Create What-if Schematic, "
+            "Set up this driver. It is used by Noise, SI, All pairs and Create What-if Schematic, "
             "before an IBIS model or the simulation settings. Pattern and Frequency give any "
             "driver its own clock or data, with an IBIS model too. Every signal's driver is "
             "listed in Simulation > Drivers and receivers.",
@@ -1138,8 +1134,7 @@ class FysaWindow(TitledWindow):
         out = [(self._tab_impedance, Step("Impedance", imp.compute, lambda: imp.busy)),
                (self._tab_coupling, Step("Coupling", coup.run, lambda: coup.busy))]
         for index, name, tab in ((self._tab_noise, "Noise", self.noise_tab),
-                                 (self._tab_si, "SI", self.si_tab),
-                                 (self._tab_channels, "Channels", self.channel_tab)):
+                                 (self._tab_si, "SI", self.si_tab)):
             out.append((index, Step(name, tab.run, lambda t=tab: t.runner.busy)))
         out.append((self._tab_interfaces, Step("Interfaces", self.interfaces_tab.run,
                                                lambda: self.interfaces_tab.busy)))
@@ -1184,8 +1179,6 @@ class FysaWindow(TitledWindow):
             out.append("Noise")
         if self.si_tab.result is not None and not self.si_tab.result.nets:
             out.append("SI")
-        if self.channel_tab.result is not None and not self.channel_tab.result.channels:
-            out.append("Channels")
         return out
 
     def _refresh_run_button(self) -> None:
@@ -1197,7 +1190,7 @@ class FysaWindow(TitledWindow):
             "Open a design first." if self.board is None else
             "Running…" if running else
             "The results are up to date. Ctrl+click runs every analysis again." if fresh else
-            "Run Impedance, Coupling, Noise, SI, Channels and I2C, one after another. Results "
+            "Run Impedance, Coupling, Noise, SI and Interfaces, one after another. Results "
             "that are up to date are kept. Scenarios are run from their own tab.")
 
     # --- checklist ------------------------------------------------------------------
@@ -1221,19 +1214,19 @@ class FysaWindow(TitledWindow):
         pages = {"Board": self.board_page, "Stackup": self.stackup_tab,
                  "Simulation": self.sim_setup, "Impedance": self.imp_tab,
                  "Settings": self.tabs.widget(self._tab_settings),
-                 "Channels": self.channel_tab,
                  "Interfaces": self.interfaces_tab, "Nets": self.tabs.widget(self._tab_nets)}
+        if name in self.interfaces_tab.pages:
+            self.interfaces_tab.show_page(name)
+            name = "Interfaces"
         page = pages.get(name)
         if page is not None:
             self.tabs.setCurrentWidget(page)
 
     def _on_targets_changed(self) -> None:
         self._save_project()
-        # Channels are judged against the targets; the impedance rows are
+        # Pairs are judged against the targets; the impedance rows are
         # re-judged by their own tab without a new solve.
-        for tab in (self._tab_channels,):
-            if tab in self._results_state:
-                self._results_state[tab] = "stale"
+        self.interfaces_tab.targets_changed()
         self._refresh_tab_strip_state()
         self._queue_checklist()
         self._refresh_canvas()
@@ -1276,7 +1269,7 @@ class FysaWindow(TitledWindow):
             return
         self._refresh_run_button()
         tabs = (self._tab_whatif, self._tab_impedance, self._tab_coupling, self._tab_noise,
-                self._tab_si, self._tab_channels, self._tab_interfaces)
+                self._tab_si, self._tab_interfaces)
         has = bool(self._results_state)
         stale = any(v == "stale" for v in self._results_state.values())
         if not has:
@@ -1290,7 +1283,7 @@ class FysaWindow(TitledWindow):
         for t in tabs:
             state = self._results_state.get(t)
             page = self.tabs.widget(t)
-            if isinstance(page, (ImpedanceTab, CouplingTab, NoiseTab, SITab, ChannelTab)):
+            if isinstance(page, (ImpedanceTab, CouplingTab, NoiseTab, SITab)):
                 page.set_stale(state == "stale")
             strip.set_tab_pending(t, state is None)
             if state is None:
@@ -1802,7 +1795,7 @@ class FysaWindow(TitledWindow):
         self.imp_tab.set_board(board, project)
         self.whatif_tab.set_board(board, project.what_ifs)
         self.coupling_tab.clear()
-        for tab in (self.noise_tab, self.si_tab, self.channel_tab, self.interfaces_tab):
+        for tab in (self.noise_tab, self.si_tab, self.interfaces_tab):
             tab.clear()
         self.sim_setup.set_board(board, project)
         self.show_mask_choice()
@@ -2185,7 +2178,7 @@ class FysaWindow(TitledWindow):
         for net, n in self.imp_tab.net_status().items():
             if n.status != "UNCHECKED":
                 add(net, n.status)
-        for tab in (self.noise_tab, self.si_tab, self.channel_tab, self.interfaces_tab):
+        for tab in (self.noise_tab, self.si_tab, self.interfaces_tab):
             for name, status in tab.statuses().items():
                 add(name, status)
         lim = self.coupling_tab.limit_pct()
@@ -2217,7 +2210,7 @@ class FysaWindow(TitledWindow):
             verdicts = self.net_verdicts()
             if not verdicts:
                 return [], [(bc.GREY, "Run an analysis first (Impedance, Coupling, Noise, "
-                                      "SI or Channels)")], "Worst verdict of the analyses run"
+                                      "SI or Interfaces)")], "Worst verdict of the analyses run"
             return bc.verdict_groups(verdicts)
         if mode == bc.MODE_SCENARIO:
             shown = self.whatif_tab.shown_result()

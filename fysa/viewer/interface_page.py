@@ -15,6 +15,17 @@ class InterfacePage(_SimTab):
 
     #: An edit came in during a run: run again when it ends.
     _again = False
+    #: The nets' names say whether the board has it (All pairs: any pair does).
+    named = True
+    #: Its verdicts depend on the net classes' impedance targets.
+    uses_targets = False
+
+    def found(self) -> int:
+        """How many of this interface the open board has."""
+        w = self.main
+        if w.board is None or w.project is None or w.xnets is None:
+            return 0
+        return self.count_on(w.board, w.project, w.xnets)
 
     @staticmethod
     def count_on(board, project, xnets) -> int:

@@ -27,15 +27,18 @@ from fysa.viewer.board_colours import worst_status
 from fysa.viewer.ddr_tab import DdrTab
 from fysa.viewer.i2c_tab import I2cTab
 from fysa.viewer.interface_page import InterfacePage
+from fysa.viewer.pairs_tab import AllPairsTab
 from fysa.viewer.pcie_tab import PcieTab
 from fysa.viewer.plain_text import plain
 from fysa.viewer.run_button import RunQueue, Step
 
 log = logging.getLogger(__name__)
 
-#: ``(name, page class)`` in the order shown.
+ALL_PAIRS = "All pairs"
+#: ``(name, page class)`` in the order shown and run. All pairs is last: it
+#: shows the verdicts of the others.
 PAGES: tuple[tuple[str, Callable[..., InterfacePage]], ...] = (
-    ("I2C", I2cTab), ("DDR", DdrTab), ("PCIe", PcieTab))
+    ("I2C", I2cTab), ("DDR", DdrTab), ("PCIe", PcieTab), (ALL_PAIRS, AllPairsTab))
 
 
 class InterfacesTab(QWidget):
@@ -84,16 +87,13 @@ class InterfacesTab(QWidget):
 
     def refresh_found(self) -> None:
         """Look for each interface again: another board, or its setup changed."""
-        w = self.main
         self.found = {}
         for name, page in self.pages.items():
-            n = 0
-            if w.board is not None and w.project is not None and w.xnets is not None:
-                try:
-                    n = page.count_on(w.board, w.project, w.xnets)
-                except Exception:  # noqa: BLE001 - an odd board must still open
-                    log.exception("Could not look for %s", name)
-            self.found[name] = n
+            try:
+                self.found[name] = page.found()
+            except Exception:  # noqa: BLE001 - an odd board must still open
+                log.exception("Could not look for %s", name)
+                self.found[name] = 0
         self._show_pages()
 
     def _show_pages(self) -> None:
@@ -102,11 +102,12 @@ class InterfacesTab(QWidget):
             self.views.setTabText(i, f"{name} ({n})" if n else name)
             self.views.setTabVisible(i, bool(n) or self.show_all.isChecked()
                                      or page.result is not None)
-        absent = [name for name in self.pages if not self.found.get(name)]
+        named = [name for name, p in self.pages.items() if p.named]
+        absent = [name for name in named if not self.found.get(name)]
         if self.main.board is None:
             self.status.setText("")
-        elif len(absent) == len(self.pages):
-            self.status.setText(plain(f"No {_either(list(self.pages))} found by net name on this "
+        elif len(absent) == len(named):
+            self.status.setText(plain(f"No {_either(named)} found by net name on this "
                                       "board."))
         else:
             self.status.setText(plain(f"Not found by net name: {', '.join(absent)}."
@@ -137,8 +138,19 @@ class InterfacesTab(QWidget):
         self._nothing = not self._present()
         self.computed.emit()
 
+    def show_page(self, name: str) -> None:
+        """Bring up a page, whether or not the board has its interface."""
+        page = self.pages[name]
+        if not self.found.get(name) and page.result is None:
+            self.show_all.setChecked(True)
+        self.views.setCurrentWidget(page)
+
     def _on_page(self, page: InterfacePage) -> None:
         page.set_stale(False)
+        pairs = self.pages[ALL_PAIRS]
+        if isinstance(pairs, AllPairsTab) and page is not pairs:
+            pairs.set_own({name: p.statuses() for name, p in self.pages.items()
+                           if p is not pairs and p.result is not None})
         self._show_pages()
         self.computed.emit()
 
@@ -166,6 +178,13 @@ class InterfacesTab(QWidget):
         self._nothing = False
         # Once the change that called this is in the project.
         QTimer.singleShot(0, self, self.refresh_found)
+
+    def targets_changed(self) -> None:
+        """The impedance targets changed: only some pages are judged on them."""
+        for p in self.pages.values():
+            if p.uses_targets and p.result is not None:
+                p.set_stale(True)
+        self.computed.emit()
 
     def clear(self) -> None:
         self._queue.cancel()

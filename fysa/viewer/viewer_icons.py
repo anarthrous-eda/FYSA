@@ -72,7 +72,6 @@ TAB_ICONS = {
     "Coupling": "coupling",
     "Noise": "noise",
     "SI": "eye_diagram",
-    "Channels": "channel",
     "Interfaces": "i2c",
     "Messages": "chat",
     "Settings": "tune",

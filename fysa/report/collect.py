@@ -333,24 +333,28 @@ def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply,
         secs, f = ss.si_sections(si)
         sections += secs
         findings += f
+    if ddr is None and s.include_ddr:
+        from fysa.sim.ddr import run_ddr
+        ddr = run_ddr(board, project, xnets, progress=say)
+    if pcie is None and s.include_pcie:
+        from fysa.sim.pcie import run_pcie
+        pcie = run_pcie(board, project, xnets, progress=say)
     if channels is None and s.include_channels:
         from fysa.sim.channel import run_channels
         channels = run_channels(board, project, progress=say)
     if channels is not None:
+        from fysa.sim.channel import defer
+        # A pair in a section of its own has that section's verdict here too.
+        defer(channels.channels, {k: r.net_verdicts() for k, r in
+                                  (("DDR", ddr), ("PCIe", pcie)) if r is not None})
         sec, f = ss.channel_section(channels)
         sections.append(sec)
         findings += f
-    if ddr is None and s.include_ddr:
-        from fysa.sim.ddr import run_ddr
-        ddr = run_ddr(board, project, xnets, progress=say)
     if ddr is not None and ddr.interfaces:
         from fysa.report.ddr_section import ddr_sections
         secs, f = ddr_sections(ddr)
         sections += secs
         findings += f
-    if pcie is None and s.include_pcie:
-        from fysa.sim.pcie import run_pcie
-        pcie = run_pcie(board, project, xnets, progress=say)
     if pcie is not None and pcie.links:
         from fysa.report.pcie_section import pcie_sections
         secs, f = pcie_sections(pcie)

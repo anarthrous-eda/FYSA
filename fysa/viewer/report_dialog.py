@@ -44,7 +44,7 @@ class ReportDialog(QDialog):
         self.noise.setChecked(settings.include_noise)
         self.si = QCheckBox("Include reflections, timing and via stubs (SI tab)")
         self.si.setChecked(settings.include_si)
-        self.channels = QCheckBox("Include differential pairs and channels (Channels tab)")
+        self.channels = QCheckBox("Include every differential pair and channel (Interfaces tab)")
         self.channels.setChecked(settings.include_channels)
         self.i2c = QCheckBox("Include I2C buses: margins, clock limit and pull-ups"
                              " (Interfaces tab)")

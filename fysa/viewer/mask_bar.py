@@ -2,7 +2,7 @@
 values, and the result in words.
 
 One :class:`MaskBar` serves What-if's Eye tab and the board's Reflections and
-Channels tabs. It holds a :class:`fysa.sim.eye_mask.MaskChoice` and emits it
+Interfaces tabs. It holds a :class:`fysa.sim.eye_mask.MaskChoice` and emits it
 when the user changes something; its owner saves it with the project and
 judges the eyes already simulated again.
 """

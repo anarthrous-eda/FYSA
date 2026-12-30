@@ -36,7 +36,7 @@ CHANNELS = "channels"
 DDR = "ddr"
 ANALYSES = (IMPEDANCE, COUPLING, NOISE, SI, CHANNELS, DDR)
 ANALYSIS_LABEL = {IMPEDANCE: "Impedance", COUPLING: "Coupling", NOISE: "Noise", SI: "SI",
-                  CHANNELS: "Channels", DDR: "DDR"}
+                  CHANNELS: "All pairs", DDR: "DDR"}
 
 #: Where to fix a gap: a tab of the main window.
 TAB_BOARD = "Board"
@@ -248,9 +248,9 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
         gaps.append(Gap(
             "no-pairs", LOW, "No differential pairs found",
             "The design declares no differential pairs and no nets are named X_P / X_N or "
-            "X+ / X-. The Channels tab has nothing to run unless single-ended nets are "
-            "typed in.", (CHANNELS,), "Channels",
-            "Name single-ended nets on the Channels tab, or declare the pairs in the "
+            "X+ / X-. The Interfaces tab's All pairs page has nothing to run unless "
+            "single-ended nets are typed in.", (CHANNELS,), "All pairs",
+            "Name single-ended nets on the All pairs page, or declare the pairs in the "
             "design."))
 
     # --- drivers and receivers ---------------------------------------------------------

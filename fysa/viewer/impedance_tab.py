@@ -196,7 +196,7 @@ class ClassTargetsDialog(QDialog):
             "A net class's target impedance comes from the row here, else from its name "
             "(50Z, 90Z_Diff, DIFF100), else from an interface keyword in its name (an "
             "assumption). Type a target, or pick a profile to take the interface's "
-            "impedance and, on the Channels tab, its rate and guide limits. Blank the "
+            "impedance and, on the All pairs page, its rate and guide limits. Blank the "
             "target and set the profile to (from the name) to go back to the name.")
         info.setWordWrap(True)
         lay.addWidget(info)

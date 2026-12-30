@@ -66,6 +66,8 @@ def _num(v: float | None, digits: int = 1) -> QTableWidgetItem:
 
 
 class PcieTab(InterfacePage):
+    uses_targets = True
+
     def __init__(self, window, notify, file_stem, start_dir, parent=None) -> None:
         super().__init__(window, notify, file_stem, start_dir, "Check PCIe links", parent)
         self._filling = False
@@ -208,14 +210,7 @@ class PcieTab(InterfacePage):
             self.links.select_keys([keep if keep is not None and keep in names else names[0]])
 
     def statuses(self) -> dict[str, str]:
-        out: dict[str, str] = {}
-        for r in self.result.links if self.result is not None else ():
-            for p in r.link.pairs:
-                got = [c.status for c in r.shown.checks
-                       if c.where in (p.name, f"Lane {p.role.lane}")]
-                v = next((s for s in ("FAIL", "WARN", UNCHECKED) if s in got), "PASS")
-                out.update(dict.fromkeys((*p.p_nets, *p.n_nets), v))
-        return out
+        return self.result.net_verdicts() if self.result is not None else {}
 
     # --- the picked link --------------------------------------------------------------
 

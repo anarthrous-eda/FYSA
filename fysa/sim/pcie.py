@@ -202,6 +202,17 @@ class PcieResult:
     def flagged(self) -> bool:
         return any(r.verdict != PASS for r in self.links)
 
+    def net_verdicts(self) -> dict[str, str]:
+        """Net -> the verdict of its own pair."""
+        out: dict[str, str] = {}
+        for r in self.links:
+            for p in r.link.pairs:
+                got = [c.status for c in r.shown.checks
+                       if c.where in (p.name, f"Lane {p.role.lane}")]
+                v = next((s for s in (FAIL, WARN, UNCHECKED) if s in got), PASS)
+                out.update(dict.fromkeys((*p.p_nets, *p.n_nets), v))
+        return out
+
 
 def caps_text(p: LanePair) -> str:
     """``C1, C2: 220 nF``, or ``none``."""

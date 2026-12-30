@@ -432,6 +432,23 @@ class DdrResult:
     def flagged(self) -> bool:
         return any(r.verdict != PASS for r in self.interfaces)
 
+    def net_verdicts(self) -> dict[str, str]:
+        """Net -> the verdict of its byte lane or clock group; nets of a group
+        that was not judged are left out."""
+        out: dict[str, str] = {}
+        for r in self.interfaces:
+            lanes, clock = group_checks(r)
+            for ln in r.interface.lanes:
+                q = r.lane_quality(ln.index, WRITE)
+                v = group_verdict(lanes[ln.index], q is not None and q.margin is not None)
+                out.update(dict.fromkeys(ln.nets, v))
+            vs = [group_verdict(clock[c.memory], c.margin is not None) for c in r.clock]
+            if vs:
+                v = next((s for s in ("FAIL", "WARN", "UNCHECKED") if s in vs), PASS)
+                out.update({n: v for n in (r.interface.ck_p, r.interface.ck_n,
+                                           *r.interface.aca) if n})
+        return {n: v for n, v in out.items() if v != "UNCHECKED"}
+
 
 def _ps(v: float | None) -> float | None:
     return None if v is None else round(v * 1e12, 3)

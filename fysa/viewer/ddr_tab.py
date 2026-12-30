@@ -319,19 +319,7 @@ class DdrTab(InterfacePage):
             self.groups.select_keys([keep if keep is not None and keep in keys else keys[0]])
 
     def statuses(self) -> dict[str, str]:
-        out: dict[str, str] = {}
-        for r in self.result.interfaces if self.result is not None else ():
-            lanes, clock = group_checks(r)
-            for ln in r.interface.lanes:
-                q = r.lane_quality(ln.index, WRITE)
-                v = group_verdict(lanes[ln.index], q is not None and q.margin is not None)
-                out.update(dict.fromkeys(ln.nets, v))
-            vs = [group_verdict(clock[c.memory], c.margin is not None) for c in r.clock]
-            v = next((s for s in ("FAIL", "WARN", UNCHECKED) if s in vs), "PASS")
-            if vs:
-                out.update({n: v for n in (r.interface.ck_p, r.interface.ck_n,
-                                           *r.interface.aca) if n})
-        return {n: v for n, v in out.items() if v != UNCHECKED}
+        return self.result.net_verdicts() if self.result is not None else {}
 
     # --- the picked row ---------------------------------------------------------------
 

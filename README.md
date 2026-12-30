@@ -204,7 +204,7 @@ On Linux or macOS, or to work on the code, see
    once. Or pick net classes, single nets, differential pairs and name patterns
    on the *Simulation* tab.
 4. **Press Run**, at the right of the tabs. It runs *Impedance*, *Coupling*,
-   *Noise*, *SI*, *Channels* and *Interfaces* in turn, skipping any whose results are up to
+   *Noise*, *SI* and *Interfaces* in turn, skipping any whose results are up to
    date; each tab can also be run by itself. Each starts with tiles that
    count what passed and what was flagged, lists the worst first and says
    what it assumed.

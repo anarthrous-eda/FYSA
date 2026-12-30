@@ -308,7 +308,7 @@ def test_crosstalk_mode_and_coupling_tiles(window):
 
 
 def test_channel_tab_shows_a_verdict_and_selects_the_net(window):
-    from fysa.viewer.sim_tabs import CHANNEL_COLUMNS
+    from fysa.viewer.pairs_tab import CHANNEL_COLUMNS
     tab = window.channel_tab
     tab.singles.setText("P1V_TRACE")
     tab.run()

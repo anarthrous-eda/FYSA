@@ -50,7 +50,7 @@ with a default, most important first, each with a button to the tab that sets it
 signals): tag them on the board or in the Nets tab, or set rules by net class and
 name pattern on the <i>Simulation</i> tab.</li>
 <li>Press <b>Run</b>, at the right of the tabs: it runs <b>Impedance</b>, <b>Coupling</b>,
-<b>Noise</b>, <b>SI</b> and <b>Channels</b> in turn, skipping any that are up to date. It is
+<b>Noise</b>, <b>SI</b> and <b>Interfaces</b> in turn, skipping any that are up to date. It is
 grey when they all are; <kbd>Ctrl</kbd>+click then runs them again. Each tab also has a
 button to run it by itself, and says what it assumed.</li>
 <li>Pick from the list at the top left of the board to paint a result onto the copper.</li>
@@ -387,7 +387,7 @@ under <b>Driver setup</b>, for the pad you click.</p>
 so clocks at different speeds can be run together. Left alone, a driver follows the
 Clock frequency and Activity settings.</li>
 <li><b>Clock</b> toggles all the time, and the SI tab's eye is that clock. <b>Random data</b>
-runs at the bit rate you type, on the SI and Channels tabs too.</li>
+runs at the bit rate you type, on the SI tab and the All pairs page too.</li>
 <li><b>Noise</b> runs each aggressor at its own frequency. Aggressors on one clock switch
 together. Those at different frequencies line up only now and then, and the peak is for
 the moment they do.</li>
@@ -405,7 +405,7 @@ and separate rise and fall times. The pin becomes its signal's driver.</p>
 <li>A setup comes before the part's IBIS model, the pin's resistance and edge under
 Models, the settings, and an interface profile's swing, edge and impedance. The frequency
 and pattern are separate: the driver's own, else the settings' or the profile's.</li>
-<li><b>Channels</b> and <b>Noise</b> use the swing, resistance, both edges and the skew.
+<li><b>All pairs</b> and <b>Noise</b> use the swing, resistance, both edges and the skew.
 They work with changes in voltage, so the common mode does not alter them.</li>
 <li><b>SI</b> uses the levels, resistance and both edges, and reports the worse edge. It
 runs each net by itself, so a pair's legs separately. <b>Run Accurate</b> takes the setup
@@ -558,34 +558,9 @@ verdict. A net needs an IBIS file on its driver or a receiver (Simulation &gt; M
 Overshoot is the worse of the rising and falling edges. Point at an Accurate cell for
 what the run assumed.</p>
 """),
-    ("Channels", """
-<p>Differential pairs and channels: impedance and skew, loss, mode conversion and PRBS
-eyes with optional transmit FFE, receive CTLE and DFE, and the eye for random data at a bit error ratio (with the jitter and noise set in Settings). <i>sparams</i> (command line) exports
-a net's or pair's S-parameters.</p>
-<h3>Profiles and verdicts</h3>
-<p>A channel whose net class has an <b>interface profile</b> (set under Impedance &gt;
-Class targets, or taken from the class name) runs at that interface's data rate, edge,
-swing and impedance, and gets a verdict against its limits on loss and return loss at
-Nyquist, skew and the eye:</p>
-<ul>
-<li><b>pass</b>: every check inside its limit;</li>
-<li><b>warning</b>: within 10 % of a limit, or the impedance outside its window;</li>
-<li><b>fail</b>: a limit exceeded.</li>
-</ul>
-<p>With no profile a channel runs with the simulation settings and fails only on a
-closed eye. The line under the plots lists each check with its value and limit.</p>
-<p class='muted'>Profile limits are guide values for a first look at one board, not any
-standard's compliance limits. Where the interface's receiver equalises (USB 3, PCIe 3
-and up, HDMI 2.0) the eye is listed and not judged. Edit them in
-<kbd>fysa/data/profiles.json</kbd>, or add your own in
-<kbd>~/.fysa/profiles.json</kbd>.</p>
-<p><b>Mode conversion</b> (Scd21) is how much of the differential signal turns into
-common mode through the pair: skew and asymmetry raise it. It is plotted and listed at
-Nyquist as information, and is not judged.</p>
-"""),
     ("Interfaces", """
 <p>A page for each kind of interface FYSA checks against its own limits: <b>I2C</b>,
-<b>DDR</b> and <b>PCIe</b>. FYSA finds them from the net names and shows the pages of those on
+<b>DDR</b> and <b>PCIe</b>, and <b>All pairs</b> for every differential pair. FYSA finds them from the net names and shows the pages of those on
 the board, with how many it found.</p>
 <ul>
 <li><b>Check interfaces</b> runs every page on show. <b>Run</b> does the same.</li>
@@ -647,6 +622,34 @@ loss is not judged until you type a share in.</p>
 <p class='muted'>Crosstalk, the eye and the receiver's equaliser are not simulated. From Gen 3
 the equaliser decides much of the result.</p>
 """),
+    ("Interfaces: All pairs", """
+<p>Every differential pair of the design by itself, and any single-ended nets you type in:
+impedance and skew, loss, mode conversion and PRBS
+eyes with optional transmit FFE, receive CTLE and DFE, and the eye for random data at a bit error ratio (with the jitter and noise set in Settings). <i>sparams</i> (command line) exports
+a net's or pair's S-parameters.</p>
+<p>A pair that another page checks (a PCIe lane, say) has <b>that page's verdict</b> here, once that
+page has run. The line under the plots still lists how it does against the general guide.</p>
+<h3>Profiles and verdicts</h3>
+<p>A channel whose net class has an <b>interface profile</b> (set under Impedance &gt;
+Class targets, or taken from the class name) runs at that interface's data rate, edge,
+swing and impedance, and gets a verdict against its limits on loss and return loss at
+Nyquist, skew and the eye:</p>
+<ul>
+<li><b>pass</b>: every check inside its limit;</li>
+<li><b>warning</b>: within 10 % of a limit, or the impedance outside its window;</li>
+<li><b>fail</b>: a limit exceeded.</li>
+</ul>
+<p>With no profile a channel runs with the simulation settings and fails only on a
+closed eye. The line under the plots lists each check with its value and limit.</p>
+<p class='muted'>Profile limits are guide values for a first look at one board, not any
+standard's compliance limits. Where the interface's receiver equalises (USB 3, PCIe 3
+and up, HDMI 2.0) the eye is listed and not judged. Edit them in
+<kbd>fysa/data/profiles.json</kbd>, or add your own in
+<kbd>~/.fysa/profiles.json</kbd>.</p>
+<p><b>Mode conversion</b> (Scd21) is how much of the differential signal turns into
+common mode through the pair: skew and asymmetry raise it. It is plotted and listed at
+Nyquist as information, and is not judged.</p>
+"""),
     ("Solve in 3D", """
 <p><b>Simulate &gt; Solve in 3D</b> cuts a via, a pair's two vias, a plane crossing or a
 part's footprint out of the board and solves it with openEMS, a separate field solver that
@@ -665,7 +668,7 @@ cannot be solved yet. <kbd>docs/solver-3d.md</kbd> lists what is left out.</p>
 """),
     ("Eye masks", """
 <p>An eye mask is a shape in the middle of the eye that the signal must stay out of, with
-outer limits it must not pass. Pick one above any eye (SI, Channels, and What-if's Eye
+outer limits it must not pass. Pick one above any eye (SI, All pairs, and What-if's Eye
 tab). The choice is saved with the project, and both board tabs share it. Changing it
 judges the eyes again without a new simulation.</p>
 <ul>
@@ -683,7 +686,7 @@ is shown beside the net's verdict, which stays the one on its edges.</p>
 <p>A built-in mask applies at one test point and bit rate. On any other eye it is drawn
 dashed and <b>not judged</b>. FYSA's board eyes are at the receiver's pins; if your net ends
 at a connector, set <i>The eye is at</i>.</p>
-<p><b>USB 3 and HDMI 2.0</b> masks are judged on the Channels tab only, against the eye at a
+<p><b>USB 3 and HDMI 2.0</b> masks are judged on the All pairs page only, against the eye at a
 bit error ratio (the dotted outline). Set a receive equaliser (CTLE or DFE) and the random
 jitter in the simulation settings first. FYSA cannot check your equaliser against the
 standard's. <b>LPDDR4</b> masks, and a <b>DDR4</b> one you type in, are judged around the data
