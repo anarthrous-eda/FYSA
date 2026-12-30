@@ -547,8 +547,8 @@ def ddr_gaps(board, project, xnets) -> list:
         return []
     gaps = []
     aff = (rd.DDR,)
-    how = "Use 'FYSA.py ddr DESIGN --controller ... --save', or edit the project file's " \
-          "'ddr' section."
+    setup_tab = "On Interfaces > DDR, on its Setup tab"
+    typed_in = "On Interfaces > DDR, on its Timing parameters tab"
     models = ModelSet.from_dict(project.models)
     setup = DdrSetup.of(project)
     guessed = [f"{i.name}: {a}" for i in interfaces for a in i.assumptions]
@@ -558,8 +558,9 @@ def ddr_gaps(board, project, xnets) -> list:
             "The controller, the memories and each net's role (clock, address, byte lane "
             "data and strobe) are read from the net names and from which parts the nets "
             "join. Timing is reported between the groups as guessed.",
-            aff, rd.TAB_SIMULATION, "Check the grouping ('FYSA.py ddr DESIGN --roles'), "
-            "correct any net with --role NET=dq:1, and confirm it with --confirm --save.",
+            aff, rd.TAB_INTERFACES, "On Interfaces > DDR, check each group's nets on the Nets "
+            "tab, correct a role by double-clicking it, and tick 'I have checked the "
+            "grouping' on the Setup tab.",
             rd._few(guessed, 6)))
     no_std = [i.name for i in interfaces if i.standard not in ddr_data.standards()]
     if no_std:
@@ -567,8 +568,8 @@ def ddr_gaps(board, project, xnets) -> list:
             "ddr-standard", rd.HIGH, "Memory standard not known",
             "No name says whether this is DDR3 or DDR4 and none is set, so there is no "
             "data rate and no device timing: only delays and skews in picoseconds are "
-            "reported.", aff, rd.TAB_SIMULATION, "Set it with --standard ddr3 --speed 1600 "
-            "--save. " + how, rd._few(no_std)))
+            "reported.", aff, rd.TAB_INTERFACES, f"{setup_tab}, choose the standard and "
+            "the speed.", rd._few(no_std)))
     no_speed = [f"{i.name}: {ddr_data.standards()[i.standard].default_speed or 'none'}"
                 for i in interfaces if i.standard in ddr_data.standards() and not i.speed
                 and "data_rate_bps" not in i.setup.params]
@@ -577,7 +578,7 @@ def ddr_gaps(board, project, xnets) -> list:
             "ddr-speed", rd.MEDIUM, "Memory speed bin not set",
             "The data rate sets the unit interval every skew is compared with, and the "
             "device's setup and hold times. The speed shown is assumed.", aff,
-            rd.TAB_SIMULATION, "Set it with --speed (for example 1600). " + how,
+            rd.TAB_INTERFACES, f"{setup_tab}, choose the speed.",
             rd._few(no_speed)))
     missing = []
     for i in interfaces:
@@ -593,8 +594,8 @@ def ddr_gaps(board, project, xnets) -> list:
             "FYSA carries device timing only where it was read in a named datasheet table "
             "(DDR3). For these interfaces the receiver's window or setup and hold, and the "
             "output skew, are not built in, so no margin is computed until they are typed "
-            "from the memory's datasheet.", aff, rd.TAB_SIMULATION,
-            "Set each with --param NAME=VALUE --save. " + how, rd._few(missing, 6)))
+            "from the memory's datasheet.", aff, rd.TAB_INTERFACES,
+            f"{typed_in}, type in each one marked missing.", rd._few(missing, 6)))
     ideal = [i.name for i in interfaces
              if not any(k.startswith("ctrl_") for k in i.setup.params)]
     if ideal:
@@ -604,8 +605,8 @@ def ddr_gaps(board, project, xnets) -> list:
             "its receiver's setup and hold (ctrl_rx_setup_ps, ctrl_rx_hold_ps) and where it "
             "launches address against the clock are not set. Margins are computed for an "
             "ideal controller, which is optimistic; read margins are a window only.",
-            aff, rd.TAB_SIMULATION, "Type them from the controller's datasheet with "
-            "--param. " + how, rd._few(ideal)))
+            aff, rd.TAB_INTERFACES, f"{typed_in}, type them from the controller's "
+            "datasheet.", rd._few(ideal)))
     no_odt = [i.name for i in interfaces if not i.setup.odt_ohm]
     if no_odt:
         gaps.append(rd.Gap(
@@ -613,8 +614,8 @@ def ddr_gaps(board, project, xnets) -> list:
             "No ODT value is set, so the data and strobe receivers are simulated "
             "unterminated (their input capacitance only). A real DDR3 or DDR4 data net is "
             "terminated in the receiver, so the eyes here ring more than the board will.",
-            aff, rd.TAB_SIMULATION, "Set it with --odt memory=60 --odt controller=60 "
-            "(ohm). " + how, rd._few(no_odt)))
+            aff, rd.TAB_INTERFACES, f"{setup_tab}, type in the termination at "
+            "each end.", rd._few(no_odt)))
     plain = [d for i in interfaces for d in (i.controller, *i.memories)
              if not models.part(d).get("ibis") and models.rise_s(d) is None]
     if plain:

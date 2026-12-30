@@ -158,6 +158,7 @@ class DdrTab(InterfacePage):
         row = QHBoxLayout()
         row.addWidget(QLabel("Net"))
         self.eye_net = QComboBox()
+        self.eye_net.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.eye_net.currentIndexChanged.connect(self._draw_eyes)
         row.addWidget(self.eye_net)
         row.addStretch(1)
