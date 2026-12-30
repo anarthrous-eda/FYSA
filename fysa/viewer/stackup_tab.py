@@ -39,7 +39,7 @@ from fysa.importers.altium.extract import (
     STACK_PLY_DIELECTRIC,
     STACK_PLY_SOLDERMASK,
 )
-from fysa.materials import LIBRARY, Material, find
+from fysa.materials import Material, find
 from fysa.solver2d.board_xsec import (
     WIDTH_RANGE_MM,
     build_trace_section,
@@ -51,6 +51,7 @@ from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.fypa_copies.widgets import HelpBadge
 from fysa.viewer.live_theme import themed_style
+from fysa.viewer.material_menu import add_library
 from fysa.viewer.plain_text import plain
 from fysa.viewer.sim_worker import BackgroundRun
 from fysa.viewer.stackup_view import (
@@ -689,7 +690,6 @@ class StackupTab(QWidget):
 
     def _build_material_menu(self, row: int) -> QMenu:
         menu = QMenu(self)
-        menu.setToolTipsVisible(True)
         ply = self._plies[row]
         edited = bool({"dk", "df"} & set(ply.overridden))
         shown = find(ply.dk, ply.df) if edited else None
@@ -698,14 +698,7 @@ class StackupTab(QWidget):
         design.setChecked(not edited)
         design.setToolTip("Put the design's own Dk and Df back")
         design.triggered.connect(lambda: self.set_material(row, None))
-        menu.addSeparator()
-        menu.addAction("Library\tDk / Df at 1 GHz").setEnabled(False)
-        for m in LIBRARY:
-            act = menu.addAction(f"{m.name}\t{m.dk:.2f} / {m.df:.3f}")
-            act.setCheckable(True)
-            act.setChecked(m is shown)
-            act.setToolTip(plain(m.note))
-            act.triggered.connect(lambda _on=False, m=m: self.set_material(row, m))
+        add_library(menu, lambda m: self.set_material(row, m), shown)
         return menu
 
     def set_material(self, row: int, material: Material | None) -> None:

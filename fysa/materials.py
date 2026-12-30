@@ -7,14 +7,20 @@ stackup's Dk and Df at (:func:`fysa.sim.loss.djordjevic_sarkar`'s default
 Solve in 3D too, which takes them as they are at its own frequency. A value known only
 at another frequency must be converted to 1 GHz before it is added.
 
-The entries are generic: estimates for standard FR-4, not a maker's data. No
-maker's figures are included, as that needs the maker's permission.
+The entries are generic: estimates, not a maker's data. No maker's figures
+are included, as that needs the maker's permission.
 
 A glass style such as 1080 is a weave, not a material. Its Dk depends on the
 resin and on how much of it there is, so each entry names the resin content
 it is for. :func:`fr4_dk` gives those Dk values. Df is 0.02 throughout, the
 value FYSA already uses for a standard FR-4 that states none (commonly quoted
 range 0.018 to 0.025).
+
+The loss classes stand for the better laminates, to see what a move to one
+would bring. Each Df is a round figure inside the range commonly quoted for
+its class (at 10 GHz, where FYSA's model gives almost the same Df as at
+1 GHz); there is no standard for the ranges. Each Dk is a typical value
+chosen here, as the classes set none.
 """
 from __future__ import annotations
 
@@ -50,6 +56,12 @@ def _fr4(style: str, resin_percent: int) -> Material:
                     "by weight")
 
 
+def _loss_class(name: str, dk: float, df: float, df_range: str) -> Material:
+    return Material(f"{name}, generic", dk, df,
+                    f"Typical of the class (Df {df_range}), not of any one product. "
+                    "Use the datasheet's values once you have chosen a laminate")
+
+
 LIBRARY: tuple[Material, ...] = (
     Material("FR-4, general", 4.5, 0.02,
              "Typical standard FR-4, when the glass style is not known"),
@@ -57,6 +69,10 @@ LIBRARY: tuple[Material, ...] = (
     _fr4("1080", 62),
     _fr4("2116", 53),
     _fr4("7628", 43),
+    _loss_class("Mid loss", 3.8, 0.012, "0.010 to 0.015"),
+    _loss_class("Low loss", 3.6, 0.007, "0.005 to 0.010"),
+    _loss_class("Very low loss", 3.3, 0.003, "0.002 to 0.005"),
+    _loss_class("Ultra low loss", 3.0, 0.0015, "under 0.002"),
 )
 
 

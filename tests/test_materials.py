@@ -15,11 +15,13 @@ def test_fr4_dk_limits():
 
 
 def test_library():
-    """Dk falls as the resin content rises, and no two entries look the same
+    """The estimates as shown, and no two entries look the same
     to :func:`find`."""
     assert [(m.name, m.dk) for m in LIBRARY] == [
         ("FR-4, general", 4.5), ("FR-4 106, 72 % resin", 3.7), ("FR-4 1080, 62 % resin", 3.9),
-        ("FR-4 2116, 53 % resin", 4.1), ("FR-4 7628, 43 % resin", 4.4)]
+        ("FR-4 2116, 53 % resin", 4.1), ("FR-4 7628, 43 % resin", 4.4),
+        ("Mid loss, generic", 3.8), ("Low loss, generic", 3.6),
+        ("Very low loss, generic", 3.3), ("Ultra low loss, generic", 3.0)]
     assert all(find(m.dk, m.df) is m for m in LIBRARY)
     assert find(4.0, 0.02) is None and find(None, None) is None
 

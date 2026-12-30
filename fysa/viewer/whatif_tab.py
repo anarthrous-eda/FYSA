@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -41,10 +42,12 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.board import Board
-from fysa.importers.altium.extract import STACK_PLY_COPPER
+from fysa.importers.altium.extract import STACK_PLY_COPPER, STACK_PLY_DIELECTRIC
+from fysa.materials import Material
 from fysa.project_file import ProjectFile
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.item_colours import recolour, set_flagged
+from fysa.viewer.material_menu import add_library
 from fysa.viewer.plain_text import plain
 from fysa.viewer.sim_tabs import _Table
 from fysa.whatif import (
@@ -289,6 +292,18 @@ class WhatIfTab(QWidget):
         row = QHBoxLayout()
         row.addWidget(QLabel("Stackup"))
         row.addStretch(1)
+        self.material_btn = QPushButton("Replace dielectrics")
+        self.material_btn.setToolTip(plain(
+            "Give every dielectric layer the Dk and Df of one material. Thicknesses and "
+            "soldermask stay as they are"))
+        menu = QMenu(self.material_btn)
+        menu.addAction("Base design's values").triggered.connect(
+            lambda: self.replace_dielectrics(None))
+        add_library(menu, self.replace_dielectrics)
+        for act in menu.actions():
+            act.setCheckable(False)
+        self.material_btn.setMenu(menu)
+        row.addWidget(self.material_btn)
         self.reset_btn = self._button(row, "Reset all", self._reset_all)
         lay.addLayout(row)
         self.stack = QTableWidget(0, 5)
@@ -516,6 +531,27 @@ class WhatIfTab(QWidget):
             return
         s.stackup_overrides.clear()
         s.width_changes.clear()
+        self._save(s)
+
+    def replace_dielectrics(self, material: Material | None) -> None:
+        """Give every dielectric of the scenario the Dk and Df of *material*
+        (None: the base design's)."""
+        s = self.current()
+        if s is None or self.board is None:
+            return
+        for p in self.board.stackup.plies:
+            if p.kind != STACK_PLY_DIELECTRIC:
+                continue
+            ov = s.stackup_overrides.setdefault(p.name, {})
+            for key in ("dk", "df"):
+                value = getattr(material, key) if material is not None else None
+                # A value the base design has already is no change.
+                if value is None or value == getattr(p, key):
+                    ov.pop(key, None)
+                else:
+                    ov[key] = value
+            if not ov:
+                del s.stackup_overrides[p.name]
         self._save(s)
 
     def _ask(self, title: str, question: str) -> bool:
