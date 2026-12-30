@@ -201,7 +201,7 @@ class LauncherWindow(TitledWindow):
         t = _T()
         centre = QWidget(self)
         lay = QVBoxLayout(centre)
-        lay.setContentsMargins(40, 40, 40, 40)
+        lay.setContentsMargins(40, 16, 40, 16)
         lay.addStretch(1)
         eye = eye_pixmap(150)
         if eye is not None:
@@ -267,7 +267,7 @@ class LauncherWindow(TitledWindow):
     def _mode_card(self, title: str, mark: str, hero: str, text: str, buttons,
                    more=None) -> QFrame:
         """One mode on the Home tab, as FYPA's mode cards: its mark and name,
-        a hero image, one line on what it is for, and its actions. Clicking
+        a hero image, a short description, and its actions. Clicking
         the image does the first action. *more* (label, tip, slot) is a
         quieter action on a row of its own."""
         from fysa.viewer.assets import svg_pixmap
@@ -304,8 +304,10 @@ class LauncherWindow(TitledWindow):
             v.addWidget(hl)
         body = QLabel(plain(text))
         body.setWordWrap(True)
+        body.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         body.setStyleSheet(f"QLabel {{ color: {t['fg_dim']}; }}")
-        v.addWidget(body)
+        # Put any spare space below the shorter description to align both cards.
+        v.addWidget(body, 1)
         row = QHBoxLayout()
         for label, tip, slot in buttons:
             b = QPushButton(label)
@@ -327,6 +329,9 @@ class LauncherWindow(TitledWindow):
                             "QPushButton:hover { text-decoration: underline; }")
             b.clicked.connect(lambda _c=False, s=slot, btn=b: s(btn))
             v.addWidget(b)
+        # Qt's minimum size hint counts only one line of wrapped text. Reserve
+        # the actual height at the fixed card width so the hero stays intact.
+        card.setMinimumHeight(card.heightForWidth(card.width()))
         return card
 
     def _choose_example(self, *, whatif: bool = False) -> None:

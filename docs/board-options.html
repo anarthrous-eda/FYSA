@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FYSA · Board artwork</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --ink: #f7f4fa;
+    --muted: #b9b4c5;
+    --line: #403c4b;
+    --violet: #daa0ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: #161519;
+    margin: 0;
+    color: var(--ink);
+    font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+  }
+  main { width: min(1044px, 94%); margin: 0 auto; padding: 32px 0; }
+  header, .row, .top, .review, .samples, .exports {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  header { margin-bottom: 22px; justify-content: space-between; flex-wrap: wrap; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: clamp(26px, 4vw, 34px); letter-spacing: -1px; font-weight: 600; }
+  h1 span { color: var(--violet); font-size: .53em; letter-spacing: .09em; vertical-align: .19em; margin-right: 16px; }
+  p { color: var(--muted); }
+  h2 { font-size: 20px; font-weight: 600; }
+  button, select, a { font: inherit; cursor: pointer; color: var(--ink); }
+  button, select { border: 1px solid #514d5e; background: #26242b; padding: 8px 14px; border-radius: 7px; }
+  button:hover, select:hover { background: #302c39; border-color: var(--violet); }
+  :focus-visible { outline: 3px solid #ffce63; outline-offset: 3px; }
+  #gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .option { display: block; padding: 16px; text-align: left; border-color: var(--line); border-radius: 12px; }
+  .option .row { gap: 11px; font-size: 17px; font-weight: 600; margin-bottom: 13px; }
+  .number { margin-left: auto; color: var(--violet); font: 15px Consolas, monospace; }
+  img { display: block; }
+  .art { width: 100%; height: auto; }
+  .review { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 22px; gap: 28px; }
+  .review p { max-width: 42ch; margin-top: 4px; }
+  .samples { gap: 26px; margin-left: auto; }
+  .samples .row { gap: 10px; }
+  .caption { color: var(--muted); font-size: 14px; }
+  .samples a { display: block; text-decoration: none; }
+  .samples a:hover .caption { color: var(--violet); text-decoration: underline; }
+  dialog {
+    padding: 22px;
+    width: min(674px, 98vw);
+    border: 1px solid #514d5e;
+    border-radius: 14px;
+    background: #201e24;
+    color: var(--ink);
+  }
+  dialog::backdrop { background: rgb(6 4 13 / 78%); }
+  .top { justify-content: space-between; margin-bottom: 16px; }
+  .top button { font-size: 14px; padding: 4px 10px; }
+  .controls { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; }
+  label { font-size: 14px; color: #d9d4e2; }
+  select { display: block; margin-top: 5px; width: 100%; font-size: 15px; }
+  .preview {
+    margin: 18px -22px;
+    padding: 18px 4px;
+    background: #2b2b2b;
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 24px;
+  }
+  .card {
+    width: 290px;
+    max-width: 100%;
+    background: #333;
+    border: 1px solid #555;
+    border-radius: 8px;
+    padding: 12px 14px;
+    color: white;
+    font: 12px/16px "Segoe UI", sans-serif;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .card .row { gap: 8px; font-size: 14pt; font-weight: bold; }
+  .card img.banner { width: 100%; height: 78px; object-fit: cover; }
+  .card #si-hero { height: 94px; }
+  .preview.full .card img.banner { height: 108px; border-radius: 7px; }
+  .card p { color: #a0a0a0; min-height: 48px; }
+  .card.lab p { min-height: 32px; }
+  .preview.full .lab p { min-height: 48px; }
+  .card .actions { display: flex; gap: 8px; }
+  .card .actions span {
+    display: block;
+    padding: 3px 6px;
+    text-align: center;
+    min-width: 80px;
+    height: 24px;
+    color: #eee;
+    background: linear-gradient(#414141, #343434);
+    border: 1px solid #212121;
+    box-shadow: inset 0 0 0 1px #535353;
+    border-radius: 3px;
+  }
+  .more { color: #b9d4fd; padding: 2px 0; }
+  .exports { flex-wrap: wrap; font-size: 14px; gap: 12px 18px; }
+  .exports label { margin-right: auto; display: flex; align-items: center; gap: 7px; }
+  .exports input { accent-color: var(--violet); margin: 0; width: 16px; height: 16px; }
+  a { color: var(--violet); text-underline-offset: .25em; }
+  @media(max-width: 925px) {
+    #gallery { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .review { align-items: flex-start; flex-direction: column; gap: 12px; }
+    .review p { max-width: none; }
+    .samples { margin: 0; width: 100%; justify-content: space-around; }
+  }
+  @media(max-width: 625px) {
+    main { width: min(400px, 92%); padding: 18px 0; }
+    #gallery, .controls { grid-template-columns: minmax(0,1fr); gap: 12px; }
+    .samples { flex-wrap: wrap; gap: 12px; }
+    .samples .row { flex-direction: column-reverse; }
+    dialog { width: min(400px, 98vw); padding: 14px; }
+    .preview { margin: 14px -14px; gap: 12px; }
+    .exports label { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1><span>FYSA</span>Board artwork</h1>
+      <p>Select a design to see it beside SI Lab and try different icon and image combinations.</p>
+    </div>
+    <button id="original">View original</button>
+  </header>
+  <div id="gallery"></div>
+  <section class="review" aria-label="SI Lab icon comparison">
+    <div>
+      <h2>SI Lab icon</h2>
+      <p>The new eye has two equal halves and level rails. Both icons appear at 40 pixels and twice that size.</p>
+    </div>
+    <div class="samples">
+      <div>
+        <div class="row">
+          <img id="old" width="40" height="40" alt="Original SI Lab icon">
+          <img id="old-large" width="80" height="80" alt="">
+        </div>
+        <div class="caption">Original</div>
+      </div>
+      <a id="save-si" download="mark_whatif.svg">
+        <div class="row">
+          <img id="new" width="40" height="40" alt="Updated SI Lab icon">
+          <img id="new-large" width="80" height="80" alt="">
+        </div>
+        <div class="caption">Save updated SVG ↓</div>
+      </a>
+    </div>
+  </section>
+</main>
+<dialog id="compare" aria-labelledby="dialog-title">
+  <div class="top">
+    <h2 id="dialog-title">Launcher preview</h2>
+    <button id="close">Close</button>
+  </div>
+  <div class="controls">
+    <label>Board icon<select id="mark"></select></label>
+    <label>Board hero image<select id="hero"></select></label>
+  </div>
+  <div class="preview full" id="preview">
+    <div class="card">
+      <div class="row"><img id="board-mark" width="40" height="40" alt="">Board</div>
+      <img class="banner" id="board-hero" alt="">
+      <p>Analyse an Altium, KiCad or Allegro design: crosstalk, supply noise, reflections, timing and channels.</p>
+      <div class="actions"><span>Open Design…</span><span>Open (Clean)…</span></div>
+      <div class="more">Try an example board…</div>
+    </div>
+    <div class="card lab">
+      <div class="row"><img id="si-mark" width="40" height="40" alt="">SI Lab</div>
+      <img class="banner" id="si-hero" alt="Transmitter, transmission line, receiver and eye diagram">
+      <p>Pre-layout signal integrity: try drivers, traces and receivers before you route.</p>
+      <div class="actions"><span>New…</span><span>Open…</span></div>
+      <div class="more">Try an SI Lab example…</div>
+    </div>
+  </div>
+  <div class="exports">
+    <label><input type="checkbox" id="full" checked>Show full images</label>
+    <a id="save-mark" download="mark_board.svg">Save icon SVG ↓</a>
+    <a id="save-hero" download="hero_board.svg">Save hero SVG ↓</a>
+  </div>
+</dialog>
+<script>
+// Embedded snapshots keep this review usable offline. Each vector is a standalone Qt asset.
+const options = [
+{
+  name: "Original",
+  desc: "The original Board card with two traces and a small plot.",
+  mark: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Board mark: two traces running side by side between pads. -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#1d1630"/>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="none" stroke="#8f0da4" stroke-width="3"/>
+  <path d="M12 24 H22 L26 28 H38 L42 24 H52" fill="none" stroke="#fca636" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M12 40 H22 L26 36 H38 L42 40 H52" fill="none" stroke="#f6e6ff" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="12" cy="24" r="4" fill="#8f0da4"/><circle cx="52" cy="24" r="4" fill="#f0f921"/>
+  <circle cx="12" cy="40" r="4" fill="#8f0da4"/><circle cx="52" cy="40" r="4" fill="#f0f921"/>
+</svg>`,
+  hero: `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="200" viewBox="0 0 480 200">
+  <!-- Board hero: routed copper on a board, an aggressor beside a victim,
+       driver (purple) and receiver (yellow) markers, and the noise it couples. -->
+  <defs>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e16462" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#e16462" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#e16462" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="200" rx="14" fill="#140f1e"/>
+  <rect x="22" y="20" width="436" height="160" rx="10" fill="#1d1630" stroke="#3a2d55" stroke-width="2"/>
+  <!-- ground pour hatching -->
+  <g stroke="#2a2142" stroke-width="1">
+    <path d="M40 40 H440 M40 60 H440 M40 80 H440 M40 100 H440 M40 120 H440 M40 140 H440 M40 160 H440"/>
+  </g>
+  <!-- parts -->
+  <rect x="44" y="58" width="44" height="64" rx="4" fill="#26203a" stroke="#6a5a8e" stroke-width="2"/>
+  <rect x="392" y="58" width="44" height="64" rx="4" fill="#26203a" stroke="#6a5a8e" stroke-width="2"/>
+  <g fill="#c9b8ef"><rect x="86" y="70" width="8" height="6"/><rect x="86" y="104" width="8" height="6"/>
+    <rect x="386" y="70" width="8" height="6"/><rect x="386" y="104" width="8" height="6"/></g>
+  <!-- coupling between the two traces -->
+  <rect x="150" y="76" width="200" height="30" fill="url(#glow)"/>
+  <!-- aggressor (orange) and victim (light) traces -->
+  <path d="M94 73 H140 L150 82 H350 L360 73 H386" fill="none" stroke="#fca636" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M94 107 H140 L150 98 H350 L360 107 H386" fill="none" stroke="#f6e6ff" stroke-width="6" stroke-linejoin="round"/>
+  <!-- a via -->
+  <circle cx="250" cy="140" r="7" fill="#140f1e" stroke="#b12a90" stroke-width="3"/>
+  <path d="M250 133 V115" stroke="#b12a90" stroke-width="3"/>
+  <!-- driver / receiver markers -->
+  <path d="M100 150 l22 -12 v24 z" fill="#8f0da4" stroke="#d27ce0" stroke-width="1.5"/>
+  <path d="M358 150 l22 -12 v24 z" fill="#f0f921" stroke="#fffbb0" stroke-width="1.5"/>
+  <!-- the noise it couples, inset -->
+  <rect x="300" y="138" width="78" height="32" rx="4" fill="#100c18" stroke="#3a2d55"/>
+  <path d="M304 154 H318 l3 -9 l3 15 l3 -11 l3 7 l3 -4 l3 2 H372" fill="none" stroke="#e16462" stroke-width="2" stroke-linejoin="round"/>
+</svg>`
+},
+{
+  name: "Chip to chip",
+  desc: "Two packages joined by a pair of routed traces.",
+  mark: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#1d1630" stroke="#b85cdd" stroke-width="3"/>
+  <path d="M22 11 V53 M32 11 V53 M42 11 V53 M11 22 H53 M11 32 H53 M11 42 H53" stroke="#d38aee" stroke-width="4"/>
+  <rect x="18" y="18" width="28" height="28" rx="3" fill="#3c2258" stroke="#e1a6ff" stroke-width="4"/>
+  <circle cx="26" cy="26" r="3" fill="#ffcf57"/>
+</svg>`,
+  hero: `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="200" viewBox="0 0 480 200">
+  <rect width="480" height="200" rx="14" fill="#140f1e"/>
+  <defs>
+    <linearGradient id="case" x2="1" y2="1">
+      <stop stop-color="#472555"/><stop offset="1" stop-color="#201730"/>
+    </linearGradient>
+    <linearGradient id="pair">
+      <stop stop-color="#e77474"/><stop offset="0.62" stop-color="#ffac42"/><stop offset="1" stop-color="#ffdd70"/>
+    </linearGradient>
+    <g id="ic">
+      <path d="M-35 -56 V56 M-21 -56 V56 M-7 -56 V56 M7 -56 V56 M21 -56 V56 M35 -56 V56
+               M-56 -35 H56 M-56 -21 H56 M-56 -7 H56 M-56 7 H56 M-56 21 H56 M-56 35 H56"
+            stroke="#eaba7e" stroke-width="6"/>
+      <path d="M-44 -34 L-34 -44 H36 L44 -36 V36 L36 44 H-36 L-44 36 Z"
+            fill="url(#case)" stroke="#ba80df" stroke-width="2.6"/>
+      <circle cx="-28" cy="-28" r="4.5" fill="#db9fe8"/>
+    </g>
+  </defs>
+  <path d="M144 107 H219 L247 79 H336 M144 121 H225 L253 93 H336"
+        fill="none" stroke="url(#pair)" stroke-width="6" stroke-linejoin="round"/>
+  <use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#ic" x="92" y="100"/>
+  <use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#ic" x="388" y="100"/>
+</svg>`
+},
+{
+  name: "BGA fanout",
+  desc: "Three routes fan out from a grid of solder pads to plated vias.",
+  mark: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#1d1630" stroke="#b85cdd" stroke-width="3"/>
+  <path d="M14 18 H38 L45 11 H52 M14 32 H52 M14 46 H38 L45 53 H52" fill="none" stroke="#ffc552" stroke-width="4" stroke-linejoin="round"/>
+  <g fill="#cf8aef">
+    <circle cx="14" cy="18" r="5"/><circle cx="14" cy="32" r="5"/><circle cx="14" cy="46" r="5"/>
+  </g>
+</svg>`,
+  hero: `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="200" viewBox="0 0 480 200">
+  <rect width="480" height="200" rx="14" fill="#140f1e"/>
+  <defs>
+    <linearGradient id="routes" gradientUnits="userSpaceOnUse" x1="170" y1="100" x2="434" y2="100">
+      <stop stop-color="#dd6b9d"/><stop offset="0.58" stop-color="#ff9f39"/><stop offset="1" stop-color="#ffdc62"/>
+    </linearGradient>
+  </defs>
+  <path d="M170 70 H264 L284 50 H434 M170 100 H434 M170 130 H264 L284 150 H434"
+        stroke="url(#routes)" stroke-width="6" stroke-linejoin="round" fill="none"/>
+  <g fill="#653684" stroke="#c78be9" stroke-width="2">
+    <circle cx="42" cy="70" r="9"/><circle cx="74" cy="70" r="9"/><circle cx="106" cy="70" r="9"/><circle cx="138" cy="70" r="9"/>
+    <circle cx="42" cy="100" r="9"/><circle cx="74" cy="100" r="9"/><circle cx="106" cy="100" r="9"/><circle cx="138" cy="100" r="9"/>
+    <circle cx="42" cy="130" r="9"/><circle cx="74" cy="130" r="9"/><circle cx="106" cy="130" r="9"/><circle cx="138" cy="130" r="9"/>
+  </g>
+  <g fill="#b64d99" stroke="#ffbc69" stroke-width="3">
+    <circle cx="170" cy="70" r="10"/><circle cx="170" cy="100" r="10"/><circle cx="170" cy="130" r="10"/>
+  </g>
+  <g fill="#281934" stroke="#ffd260" stroke-width="5">
+    <circle cx="434" cy="50" r="10"/><circle cx="434" cy="100" r="10"/><circle cx="434" cy="150" r="10"/>
+  </g>
+</svg>`
+},
+{
+  name: "Layer stack",
+  desc: "A via carries a route through three separated PCB layers.",
+  mark: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#1d1630" stroke="#b85cdd" stroke-width="3"/>
+  <g stroke="#d993f6" stroke-width="3.3" stroke-linejoin="round">
+    <path d="M11 42 L32 32 L53 42 L32 52 Z" fill="#442763"/>
+    <path d="M11 32 L32 22 L53 32 L32 42 Z" fill="#663a88"/>
+    <path d="M11 22 L32 12 L53 22 L32 32 Z" fill="#8a49ae"/>
+  </g>
+  <ellipse cx="32" cy="22" rx="5" ry="3" fill="#ffda60"/>
+</svg>`,
+  hero: `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="200" viewBox="0 0 480 200">
+  <rect width="480" height="200" rx="14" fill="#140f1e"/>
+  <defs>
+    <linearGradient id="plane" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#582474"/><stop offset="1" stop-color="#2e1d49"/>
+    </linearGradient>
+    <linearGradient id="barrel">
+      <stop stop-color="#a35430"/><stop offset="0.4" stop-color="#ffda73"/><stop offset="1" stop-color="#c57729"/>
+    </linearGradient>
+  </defs>
+  <g stroke-linejoin="round" stroke-width="2.3">
+    <path d="M51 155 L143 117 H429 L337 155 Z" fill="#2f1e46" stroke="#a56cc3"/>
+    <path d="M51 115 L143 77 H429 L337 115 Z" fill="#402259" stroke="#ba7dd7"/>
+    <path d="M51 75 L143 37 H429 L337 75 Z" fill="url(#plane)" stroke="#d293ed"/>
+    <path d="M51 80 H337 L429 42 M51 120 H337 L429 82 M51 160 H337 L429 122" stroke="#704490" fill="none"/>
+  </g>
+  <path d="M240 136 H355" stroke="#fb9744" stroke-width="6"/>
+  <ellipse cx="355" cy="136" rx="10" ry="5" stroke="#ffd268" stroke-width="4" fill="#1a1125"/>
+  <ellipse cx="240" cy="136" rx="16" ry="7" fill="#ffc04f"/>
+  <rect x="231" y="96" width="18" height="40" rx="3" fill="url(#barrel)"/>
+  <ellipse cx="240" cy="96" rx="16" ry="7" fill="#ffc04f"/>
+  <rect x="231" y="56" width="18" height="40" rx="3" fill="url(#barrel)"/>
+  <path d="M125 56 H240" stroke="#ff9b47" stroke-width="6"/>
+  <ellipse cx="125" cy="56" rx="10" ry="5" fill="#1a1125" stroke="#ffd268" stroke-width="4"/>
+  <ellipse cx="240" cy="56" rx="14" ry="6" fill="#251735" stroke="#ffdb75" stroke-width="5"/>
+</svg>`
+},
+{
+  name: "Edge connector",
+  desc: "Four plated vias lead to the gold fingers on a board edge.",
+  mark: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#1d1630" stroke="#b85cdd" stroke-width="3"/>
+  <path d="M11 15 H34 V49 H11 Z" fill="#522875" stroke="#d48af1" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M35 17 H53 M35 27 H53 M35 37 H53 M35 47 H53" stroke="#ffcd59" stroke-width="6"/>
+</svg>`,
+  hero: `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="200" viewBox="0 0 480 200">
+  <rect width="480" height="200" rx="14" fill="#140f1e"/>
+  <defs>
+    <linearGradient id="mask">
+      <stop stop-color="#140f1e"/><stop offset="1" stop-color="#351c4a"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#140f1e"/><stop offset="0.55" stop-color="#51336f"/><stop offset="1" stop-color="#bf7edb"/>
+    </linearGradient>
+    <linearGradient id="fingers" x2="0" y2="1">
+      <stop stop-color="#ffe38b"/><stop offset="1" stop-color="#ee9e33"/>
+    </linearGradient>
+    <linearGradient id="breakout">
+      <stop stop-color="#b450e0"/><stop offset="0.5" stop-color="#ee7d7e"/><stop offset="1" stop-color="#ffcd56"/>
+    </linearGradient>
+  </defs>
+  <path d="M20 36 H338 C350 36 346 46 358 46 H426 L436 56 V144 L426 154 H358 C346 154 350 164 338 164 H20"
+        fill="url(#mask)" stroke="url(#edge)" stroke-width="2.5"/>
+  <path d="M52 49 H172 L184 61 H378 M52 79 H159 L167 87 H378
+           M52 121 H159 L167 113 H378 M52 151 H172 L184 139 H378"
+        fill="none" stroke="url(#breakout)" stroke-width="6" stroke-linejoin="round"/>
+  <g fill="#140f1e" stroke="#d693f4" stroke-width="5">
+    <circle cx="52" cy="49" r="9"/><circle cx="52" cy="79" r="9"/>
+    <circle cx="52" cy="121" r="9"/><circle cx="52" cy="151" r="9"/>
+  </g>
+  <g fill="url(#fingers)">
+    <rect x="370" y="53" width="60" height="16" rx="3"/><rect x="370" y="79" width="60" height="16" rx="3"/>
+    <rect x="370" y="105" width="60" height="16" rx="3"/><rect x="370" y="131" width="60" height="16" rx="3"/>
+  </g>
+</svg>`
+},
+{
+  name: "Length tuning",
+  desc: "A meander adds length to the upper trace beside a straight reference trace.",
+  mark: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#1d1630" stroke="#b85cdd" stroke-width="3"/>
+  <path d="M10 42 H13 Q16 42 16 39 V27 Q16 21 22 21 Q28 21 28 27 V37 Q28 43 33 43 Q38 43 38 37 V27 Q38 21 43 21 Q48 21 48 27 V39 Q48 42 51 42 H54" fill="none" stroke="#ffc153" stroke-width="4.6" stroke-linecap="round"/>
+</svg>`,
+  hero: `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="200" viewBox="0 0 480 200">
+  <rect width="480" height="200" rx="14" fill="#140f1e"/>
+  <defs>
+    <linearGradient id="copper">
+      <stop stop-color="#f2875c"/><stop offset="0.65" stop-color="#ffa237"/><stop offset="1" stop-color="#ffce5c"/>
+    </linearGradient>
+  </defs>
+  <path d="M54 102 H128 Q140 102 140 90 V66 Q140 54 152 54 H168 Q180 54 180 66
+           V98 Q180 110 192 110 H208 Q220 110 220 98 V66 Q220 54 232 54 H248 Q260 54 260 66
+           V98 Q260 110 272 110 H288 Q300 110 300 98 V66 Q300 54 312 54 H328 Q340 54 340 66
+           V90 Q340 102 352 102 H426" fill="none" stroke="url(#copper)" stroke-width="8"/>
+  <path d="M54 145 H426" stroke="#c787e8" stroke-width="6"/>
+  <g fill="#291936" stroke="#ffce5c" stroke-width="5">
+    <circle cx="54" cy="102" r="10"/><circle cx="426" cy="102" r="10"/>
+    <circle cx="54" cy="145" r="10"/><circle cx="426" cy="145" r="10"/>
+  </g>
+</svg>`
+},
+{
+  name: "Whole board",
+  desc: "A complete PCB with mounting holes, an IC and traces to a connector.",
+  mark: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#1d1630" stroke="#b85cdd" stroke-width="3"/>
+  <rect x="10" y="15" width="44" height="34" rx="5" fill="#3a2050" stroke="#d88cf0" stroke-width="3.5"/>
+  <path d="M23 36 H30 L38 28 H44" fill="none" stroke="#ffba55" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="18" cy="23" r="3.3" fill="#ffdb73"/><circle cx="46" cy="41" r="3.3" fill="#ffdb73"/>
+</svg>`,
+  hero: `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="200" viewBox="0 0 480 200">
+  <rect width="480" height="200" rx="14" fill="#140f1e"/>
+  <defs>
+    <linearGradient id="pcb" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#44205f"/><stop offset="1" stop-color="#251c3d"/>
+    </linearGradient>
+    <linearGradient id="bus">
+      <stop stop-color="#f47f63"/><stop offset="1" stop-color="#ffe56a"/>
+    </linearGradient>
+  </defs>
+  <path d="M44 40 H436 L448 52 V148 L436 160 H44 L32 148 V52 Z"
+        fill="url(#pcb)" stroke="#cb86e6" stroke-width="2.6"/>
+  <g fill="#140f1e" stroke="#ffce62" stroke-width="4.5">
+    <circle cx="53" cy="61" r="9"/><circle cx="427" cy="61" r="9"/>
+    <circle cx="53" cy="139" r="9"/><circle cx="427" cy="139" r="9"/>
+  </g>
+  <path d="M186 88 H221 L245 64 H287 L307 84 H356 M186 100 H242 L254 88 H276 L288 100 H356
+           M186 112 H244 L268 136 H300 L320 116 H356"
+        fill="none" stroke="url(#bus)" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M128 60 V140 M144 60 V140 M160 60 V140 M176 60 V140
+           M112 76 H192 M112 88 H192 M112 100 H192 M112 112 H192 M112 124 H192" stroke="#edbc7d" stroke-width="6"/>
+  <rect x="120" y="68" width="64" height="64" rx="6" fill="#20172f" stroke="#bd7fd4" stroke-width="2.5"/>
+  <circle cx="132" cy="80" r="4" fill="#d392e6"/>
+  <path d="M78 76 H96 M78 100 H96 M78 124 H96" stroke="#edbc7d" stroke-width="9"/>
+  <path d="M83 76 H91 M83 100 H91 M83 124 H91" stroke="#80619b" stroke-width="10"/>
+  <rect x="356" y="70" width="34" height="60" rx="4" fill="#21132e" stroke="#bb77da" stroke-width="2.5"/>
+  <path d="M348 84 H360 M348 100 H360 M348 116 H360 M370 84 H388 M370 100 H388 M370 116 H388"
+        stroke="#ffd161" stroke-width="7"/>
+</svg>`
+}
+]
+const si = {
+  name: "SI Lab",
+  mark: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- SI Lab mark: a transmitter driving into an open eye. -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#1d1630"/>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="none" stroke="#f0f921" stroke-width="3"/>
+  <path d="M8 21 L20 32 L8 43 Z" fill="#8f0da4" stroke="#d27ce0" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Two equal bit periods. Both transitions cross at (32,32) and (48,32). -->
+  <g fill="none" stroke-width="2.8" stroke-linecap="round">
+    <path d="M24 23 C31 23 33 41 40 41 S49 23 56 23" stroke="#fca636"/>
+    <path d="M24 41 C31 41 33 23 40 23 S49 41 56 41" stroke="#e16462"/>
+    <path d="M24 22.4 H56 M24 41.6 H56" stroke="#f0f921" stroke-width="1.6"/>
+  </g>
+</svg>`,
+  hero: `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="200" viewBox="0 0 480 200">
+  <!-- SI Lab hero: a link on a schematic - transmitter (purple), line,
+       receiver (yellow) - and the eye it gives. -->
+  <rect width="480" height="200" rx="14" fill="#140f1e"/>
+  <g fill="#2e2545">
+    <circle cx="40" cy="40" r="1.6"/><circle cx="80" cy="40" r="1.6"/><circle cx="120" cy="40" r="1.6"/>
+    <circle cx="160" cy="40" r="1.6"/><circle cx="200" cy="40" r="1.6"/><circle cx="240" cy="40" r="1.6"/>
+    <circle cx="40" cy="160" r="1.6"/><circle cx="80" cy="160" r="1.6"/><circle cx="120" cy="160" r="1.6"/>
+    <circle cx="160" cy="160" r="1.6"/><circle cx="200" cy="160" r="1.6"/><circle cx="240" cy="160" r="1.6"/>
+  </g>
+  <!-- transmitter -->
+  <path d="M30 70 L72 98 L30 126 Z" fill="#8f0da4" fill-opacity="0.25" stroke="#8f0da4" stroke-width="4" stroke-linejoin="round"/>
+  <text x="38" y="102" font-family="Segoe UI, Arial, sans-serif" font-size="10" font-weight="700" fill="#d27ce0">TX</text>
+  <!-- the pair to the line -->
+  <path d="M72 98 H100" stroke="#e16462" stroke-width="6"/>
+  <path d="M72 98 H100" stroke="#140f1e" stroke-width="2"/>
+  <!-- the line: a tube with elliptical ends -->
+  <path d="M108 84 H196 A8 14 0 0 1 196 112 H108 A8 14 0 0 1 108 84 Z" fill="#251d38" stroke="#e8dcff" stroke-width="2.5"/>
+  <ellipse cx="196" cy="98" rx="8" ry="14" fill="none" stroke="#e8dcff" stroke-width="2.5"/>
+  <path d="M112 93 H190 M112 103 H190" stroke="#e16462" stroke-width="1.5"/>
+  <path d="M204 98 H226" stroke="#e16462" stroke-width="6"/>
+  <path d="M204 98 H226" stroke="#140f1e" stroke-width="2"/>
+  <!-- receiver -->
+  <path d="M226 70 L268 98 L226 126 Z" fill="#f0f921" fill-opacity="0.18" stroke="#f0f921" stroke-width="4" stroke-linejoin="round"/>
+  <text x="233" y="102" font-family="Segoe UI, Arial, sans-serif" font-size="10" font-weight="700" fill="#f0f921">RX</text>
+  <!-- the eye -->
+  <rect x="290" y="30" width="166" height="140" rx="8" fill="#0c0914" stroke="#3a2d55" stroke-width="2"/>
+  <g fill="none" stroke-width="2" stroke-linecap="round">
+    <path d="M300 60 C330 60 340 140 372 140 C404 140 414 60 446 60" stroke="#fca636" stroke-opacity="0.9"/>
+    <path d="M300 140 C330 140 340 60 372 60 C404 60 414 140 446 140" stroke="#fca636" stroke-opacity="0.9"/>
+    <path d="M300 64 C332 64 342 136 372 136 C402 136 412 64 446 64" stroke="#e16462" stroke-opacity="0.7"/>
+    <path d="M300 136 C332 136 342 64 372 64 C402 64 412 136 446 136" stroke="#e16462" stroke-opacity="0.7"/>
+    <path d="M300 60 H446" stroke="#f0f921" stroke-opacity="0.85"/>
+    <path d="M300 140 H446" stroke="#f0f921" stroke-opacity="0.85"/>
+    <path d="M300 68 C334 68 344 132 372 132 C400 132 410 68 446 68" stroke="#b12a90" stroke-opacity="0.6"/>
+    <path d="M300 132 C334 132 344 68 372 68 C400 68 410 132 446 132" stroke="#b12a90" stroke-opacity="0.6"/>
+  </g>
+  <path d="M300 100 H446" stroke="#f6e6ff" stroke-width="1" stroke-dasharray="4 4" opacity="0.5"/>
+</svg>`,
+  old: `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- SI Lab mark: a transmitter driving into an open eye. -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#1d1630"/>
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="none" stroke="#f0f921" stroke-width="3"/>
+  <path d="M10 20 L26 32 L10 44 Z" fill="#8f0da4" stroke="#d27ce0" stroke-width="2" stroke-linejoin="round"/>
+  <g fill="none" stroke-width="2.5" stroke-linecap="round">
+    <path d="M30 22 C38 22 40 42 46 42 C52 42 54 22 56 22" stroke="#fca636"/>
+    <path d="M30 42 C38 42 40 22 46 22 C52 22 54 42 56 42" stroke="#e16462"/>
+  </g>
+</svg>`
+}
+
+const byId = id => document.getElementById(id)
+const uri = svg => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+const number = i => String(i).padStart(2, '0')
+const dialog = byId('compare')
+
+function updatePreview() {
+  for (const kind of ['mark', 'hero']) {
+    const choice = options[byId(kind).value]
+    const image = byId('board-' + kind)
+    image.src = uri(choice[kind])
+    image.alt = kind === 'mark' ? choice.name + ' icon' : choice.desc
+    byId('save-' + kind).href = image.src
+  }
+}
+
+function compare(index) {
+  byId('mark').value = byId('hero').value = index
+  updatePreview()
+  dialog.showModal()
+}
+
+options.forEach((choice, i) => {
+  const text = i ? number(i) + ' · ' + choice.name : choice.name
+  for (const kind of ['mark', 'hero']) byId(kind).add(new Option(text, i))
+  if (!i) return
+  const button = document.createElement('button')
+  button.className = 'option'
+  button.setAttribute('aria-haspopup', 'dialog')
+  button.innerHTML = `
+    <span class="row">
+      <img width="40" height="40" src="${uri(choice.mark)}" alt="">
+      ${choice.name} <span class="number">${number(i)}</span>
+    </span>
+    <img class="art" src="${uri(choice.hero)}" alt="${choice.desc}">
+  `
+  button.onclick = () => compare(i)
+  byId('gallery').append(button)
+})
+
+byId('old').src = byId('old-large').src = uri(si.old)
+byId('new').src = byId('new-large').src = byId('si-mark').src = byId('save-si').href = uri(si.mark)
+byId('si-hero').src = uri(si.hero)
+byId('original').onclick = () => compare(0)
+byId('mark').onchange = byId('hero').onchange = updatePreview
+byId('full').onchange = event => byId('preview').classList.toggle('full', event.target.checked)
+byId('close').onclick = () => dialog.close()
+</script>
+</body>
+</html>
