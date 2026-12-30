@@ -350,8 +350,9 @@ class Inspector(QWidget):
         btn = QPushButton("Create supply rails")
         available = sum(pt.available for pt in ports)
         btn.setEnabled(available > 0)
-        btn.setToolTip(f"Add rails for {available} open ports. Keep existing assignments and "
-                       "terminations. Undo removes the new rails together.")
+        btn.setToolTip(plain(
+            f"Add rails for {available} open ports. Keep existing assignments and "
+            "terminations. Undo removes the new rails together."))
         btn.clicked.connect(lambda _c=False: self.create_rails.emit(b.id))
         self._edits["__create_rails__"] = btn
         form.addRow(btn)

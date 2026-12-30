@@ -348,12 +348,12 @@ class PdnPanel(QWidget):
         tips = [_description(p, i) for i in range(len(p.ports))]
         for combo in (self.source, self.observe, self.view):
             combo.setToolTip(plain(combo.currentText()))
-        self.export.setToolTip({
+        self.export.setToolTip(plain({
             "matrix": "Save all complex transfer impedances on the model grid.",
             "contributions": "Save each source and the phasor sum across the recorded spectrum.",
             "voltage": "Save all local VDD minus VSS waveforms.",
             "current": "Save all port current waveforms.",
-        }[view])
+        }[view]))
         k = self.slider.value()
         if self._hz.size:
             self._samples[view] = self._hz[k]
