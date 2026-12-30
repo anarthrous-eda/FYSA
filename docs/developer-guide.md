@@ -60,9 +60,9 @@ is automated - pushing a version tag runs
 type-checks, tests, stamps the tag into
 `__version__` (`fysa/__init__.py`), builds the PyInstaller bundle, packs it
 with [Velopack](https://velopack.io), and uploads the installer, the update
-packages and `FYSA_v<version>.zip` with auto-generated release notes. The
-second of its two jobs, which publishes, is the only one that may write to the
-repository, and runs none of its code:
+packages and `FYSA_v<version>.zip` with [release notes](#release-notes).
+The build and notes jobs have read access. Only the publishing job can write
+to the repository. It runs no code from the checkout.
 
 ```
 git tag -a v0.1.0 -m "FYSA v0.1.0"
@@ -109,8 +109,7 @@ before the first release are numbered from 0.0.1.
 
 Both workflows start the release page with a download table (*Write the release
 page*), so people can tell the installer and the zip from the updater's files.
-Don't delete or rename those files: installed copies read them. The update
-prompt shows only the notes below the table.
+The update prompt omits that table.
 
 Users follow the [Download](../README.md#download) instructions in the
 README.
@@ -131,6 +130,62 @@ read when the design has no `.fysa` of its own and is never written to.
 `tools/make_example_board.py` writes the demo board, its setup and its part
 models; run it after changing it, and commit what it writes.
 `tools/make_i2c_board.py` does the same for the I2C board, which has no setup.
+
+### Release notes
+
+Pushing a version tag generates two previews while FYSA builds. GitHub gets
+the detailed Markdown with a full comparison link. The installer carries a
+plain-text version for the update dialog. The separate `latest-commit`
+workflow keeps its short build notice.
+
+**Preview without publishing.** On GitHub, open **Actions → Release →
+Run workflow**. Enter an existing target tag such as `v1.5.0`. Optionally
+enter a starting tag such as `v1.4.0`. Open the run summary to read both
+versions or download the `release-notes` artifact within three days.
+A manual run skips the build and publication jobs.
+
+The default starting point is the highest earlier stable version in the
+target's history, including when the target is a pre-release. An explicit
+starting tag must be in that history and can be a pre-release. Without an
+earlier stable version, the comparison covers the first release's full tree.
+The generator reads tagged files, so later commits and uncommitted work do
+not appear in an old release's preview.
+
+**Enable AI summaries.** In the FYSA repository, open **Settings → Secrets
+and variables → Actions → New repository secret**. Add
+`RELEASE_NOTES_OPENAI_API_KEY` with an OpenAI API key. A preview or release
+with this secret makes a billable Responses API request. The default model is
+`gpt-5-mini`. To change it, set an Actions variable named
+`RELEASE_NOTES_MODEL` to a model supporting structured outputs.
+Remove the secret to return to local highlights.
+
+The request includes up to 60,000 characters of evidence from commit messages,
+changed file names and added Markdown in the README, docs and example designs.
+The generator prioritises upgrade instructions and excludes binary designs
+and source file contents. It sets `store` to `false`. The model receives no
+tools. Each item must cite evidence numbers in the supplied range. This
+checks structure and references, but a summary can still misinterpret a
+change. Check the preview for important upgrade instructions.
+
+Without a key, or if generation times out or fails validation, both previews
+show up to five selected commit subjects. Only the publishing job has access
+to GitHub's standard release notes. It adds those in a collapsible section
+on fallback. If the entire summary job fails, the publisher uses GitHub's
+notes and directs the updater to the release page. A missing summary cannot
+bypass a failed build.
+
+For a local preview, run the following from a full checkout with tags.
+The outputs are `build/release-notes/github.md` and
+`build/release-notes/updater.txt`. The scripts use only Python and Git.
+
+```sh
+python packaging/release_notes.py v1.5.0 --previous v1.4.0 --offline
+```
+
+Omit `--offline` to use the key from the environment. The generator can also
+run in FYPA or FYTA alongside their `packaging/release_version.py` helper.
+It takes the product name and links from `GITHUB_REPOSITORY` in Actions or
+`--repository owner/project` locally.
 
 ### Updates
 
