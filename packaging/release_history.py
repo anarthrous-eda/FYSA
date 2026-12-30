@@ -99,7 +99,10 @@ def collect(target: str, previous: str | None = None, *, repo: Path = REPO,
     history: History = {"target": target, "previous": previous, "count": len(commits),
                         "subjects": [], "evidence": []}
     diff = ("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames")
-    files = _git(repo, *diff, "--name-status", start, end, "--").strip()
+    # Backfilled notes describe older versions. They must never be evidence
+    # that an old feature is new again in the next tagged release.
+    archived = ":(exclude,glob,icase)docs/release-notes/**"
+    files = _git(repo, *diff, "--name-status", start, end, "--", archived).strip()
     if not files:
         return history  # e.g. a change and its revert
 
@@ -136,7 +139,7 @@ def collect(target: str, previous: str | None = None, *, repo: Path = REPO,
         used += len(evidence[-1])
 
     patch = _git(repo, *diff, "--no-prefix", "--unified=0", start, end, "--", "README.md",
-                 ":(glob,icase)docs/**/*.md", ":(glob,icase)ExampleDesigns/**/*.md")
+                 ":(glob,icase)docs/**/*.md", ":(glob,icase)ExampleDesigns/**/*.md", archived)
     for excerpt in _paragraphs(patch):
         if used + len(excerpt) > _LIMIT:
             break

@@ -187,6 +187,51 @@ run in FYPA or FYTA alongside their `packaging/release_version.py` helper.
 It takes the product name and links from `GITHUB_REPOSITORY` in Actions or
 `--repository owner/project` locally.
 
+#### Maintain published release notes
+
+On the default branch, open **Actions → Regenerate release notes → Run
+workflow**. This [manual workflow](../.github/workflows/regenerate-release-notes.yml)
+edits GitHub descriptions only. It leaves the tags, files, release labels and
+the notes embedded in existing installers alone.
+
+| Operation | Result |
+|---|---|
+| `preview` (default) | Back up the originals and prepare complete replacement pages for review. |
+| `backup` | Download the current descriptions without generating or publishing anything. |
+| `apply` | Publish the exact pages saved by a successful preview. |
+| `restore` | Revert the changes using the same preview's originals. |
+
+1. For a preview or backup, choose `single` and enter the tag in **first**,
+   or choose `range` and enter **first** and **last**, both inclusive. For
+   `all`, leave both blank. Only published stable versions count. Drafts,
+   pre-releases and `latest-commit` are excluded.
+2. For a preview, choose `reviewed` to use [checked-in Markdown](release-notes/)
+   for each selected tag. The six files from v1.0.0 through v1.5.0 work
+   without an API key. For new versions add the corresponding file or choose
+   `ai` to generate fresh text with the release notes secret. Each AI summary
+   uses the tag's own history and incurs a separate API request. A missing
+   file or failed AI summary stops the preview.
+3. Open the run summary and download **release-note-plan**. It contains
+   `backup/`, the original descriptions, and for previews, `preview/`, the
+   complete new pages. Keep the download if you need it beyond 30 days.
+4. To publish, run `apply` with the numeric **preview_run** ID shown in
+   the preview summary. To undo that batch, run `restore` with the **same
+   preview ID**. Both operations use only the saved selection and text.
+   A backup-only run has no edits to apply or restore. After the artifact
+   expires, the individual Markdown backups can still be pasted into
+   GitHub's release description editor.
+
+The workflow checks the whole selection before writing. It checks again
+before each edit and verifies each saved description. If a page has changed
+independently, review it and create a new preview. If a network failure
+interrupts a batch, retry with the same preview ID. Pages already matching
+the requested state are skipped.
+
+Keep installation instructions and other permanent text outside the
+`<!-- FYSA release notes -->` and `<!-- /FYSA release notes -->` comments.
+On older FYSA pages the tool recognises the single GitHub **Full Changelog**
+line. If the boundary is unclear it stops without publishing.
+
 ### Updates
 
 An installed copy updates itself through Velopack:

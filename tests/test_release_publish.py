@@ -57,6 +57,9 @@ def test_release_page_and_updater(tmp_path, mode, downloaded, api_status):
     page = (tmp_path / "page.md").read_text(encoding="utf-8")
     prompt = (tmp_path / "notes.md").read_text(encoding="utf-8").strip()
     assert "## Download" in page and "FYSA_v1.5.0.zip" in page and updater_text not in page
+    start, end = "<!-- FYSA release notes -->", "<!-- /FYSA release notes -->"
+    assert page.index("## Download") < page.index(start) < page.index(end)
+    assert start not in prompt and end not in prompt
     assert (page_text in page) == downloaded
     assert prompt == (updater_text if downloaded else
                       "See the release notes at https://example.org/owner/FYSA/releases/tag/v1.5.0")

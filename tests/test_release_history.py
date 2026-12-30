@@ -37,6 +37,9 @@ def test_collects_merged_work_and_final_docs_only(history, git, tmp_path):
     (tmp_path / "engine.py").write_text("do_not_copy_source()\n", encoding="utf-8")
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "guide.md").write_text("Read the phase plot.\n", encoding="utf-8")
+    archive = tmp_path / "docs" / "release-notes"
+    archive.mkdir()
+    (archive / "v1.0.0.md").write_text("Previously shipped feature.\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-m", "Plot transfer", "-m", "Compare the phase\nat both ports.",
         "-m", "Co-authored-by: Person <person@example.org>")
@@ -64,7 +67,7 @@ def test_collects_merged_work_and_final_docs_only(history, git, tmp_path):
     assert "docs/guide.md: Read the phase plot." in text
     assert "ExampleDesigns/Shared/README.md: Follow the shared supply tutorial." in text
     for excluded in ("do_not_copy", "Old instructions", "Merge message", "Later change",
-                     "person@example.org", "Draft"):
+                     "person@example.org", "Draft", "Previously shipped feature", "docs/release-notes"):
         assert excluded not in text
 
 

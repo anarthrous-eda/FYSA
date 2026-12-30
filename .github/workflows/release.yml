@@ -279,7 +279,8 @@ jobs:
             "You don't need the other files under *Assets*. FYSA's updater uses them."
             ""
           )
-          $page + (Get-Content github.md -Encoding utf8) | Set-Content page.md -Encoding utf8
+          # The maintenance workflow replaces only the text inside these markers.
+          $page + '<!-- FYSA release notes -->' + '' + (Get-Content github.md -Encoding utf8) + @('', '<!-- /FYSA release notes -->') | Set-Content page.md -Encoding utf8
 
       - name: Publish GitHub release
         # A draft until every file is in place, so nobody is offered half a
