@@ -578,6 +578,24 @@ and up, HDMI 2.0) the eye is listed and not judged. Edit them in
 common mode through the pair: skew and asymmetry raise it. It is plotted and listed at
 Nyquist as information, and is not judged.</p>
 """),
+    ("I2C", """
+<p>Checks every I2C, SMBus and PMBus bus it finds by net name (SCL and SDA, and the like)
+against the I2C specification at <b>100 kHz, 400 kHz and 1 MHz</b>. The upper table has a
+row for each bus and speed: the verdict, the rise time and its limit, the pull-up fitted,
+the <b>range of pull-up</b> that works at that speed, what to change it to, and the highest
+clock to expect.</p>
+<ul>
+<li><b>Waveform</b>: SCL and SDA at that speed, with 0.3 and 0.7 of the supply dashed.</li>
+<li><b>Checks</b>: every limit, with the room left as a share of it.</li>
+<li><b>Devices</b>: the leakage and capacitance of each device and where the figure is from.
+<i>assumed</i> means the I2C limit (10 µA, 10 pF) stands in for a figure FYSA does not have:
+double-click it and type in the datasheet's.</li>
+<li><b>Notes</b>: what was left out or could not be read.</li>
+</ul>
+<p>The boxes above them set the bus's supply, pull-up and off-board capacitance (a cable, or
+devices on another board). A bus with no pull-up on this board is not judged until you type
+one in; its range is still given.</p>
+"""),
     ("Solve in 3D", """
 <p><b>Simulate &gt; Solve in 3D</b> cuts a via, a pair's two vias, a plane crossing or a
 part's footprint out of the board and solves it with openEMS, a separate field solver that

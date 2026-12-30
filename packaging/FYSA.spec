@@ -48,6 +48,8 @@ _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
     (os.path.join(_REPO_ROOT, 'fysa', 'data', 'eye_masks.json'), os.path.join('fysa', 'data')),
     # DDR timing parameters and layout rules (fysa/ddr_data.py).
     (os.path.join(_REPO_ROOT, 'fysa', 'data', 'ddr_timing.json'), os.path.join('fysa', 'data')),
+    # I2C pin figures from datasheets (fysa/i2c_bus.py).
+    (os.path.join(_REPO_ROOT, 'fysa', 'data', 'i2c_devices.json'), os.path.join('fysa', 'data')),
 ] + [
     # The example designs the launcher opens (fysa/examples.py): the shipped
     # source files only, never a project file or cache left beside them.

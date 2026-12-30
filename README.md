@@ -96,6 +96,12 @@ and whether your fast signals arrive cleanly and on time.
   centred, and per bit. DDR3 device timing is quoted from a datasheet table;
   DDR4's is typed in. Guidance, not compliance
   ([what it rests on](docs/validation.md#ddr-memory-interface-timing-fysasimddrpy-fysaddr_rolespy)).
+- **I2C buses** (also SMBus and PMBus nets): each device's leakage and
+  capacitance (from its datasheet, typed in, or the I2C limit), the trace
+  capacitance and the pull-ups, simulated at 100 kHz, 400 kHz and 1 MHz; the
+  margins against the I2C specification, the highest clock to expect, and for
+  each speed the range of pull-up that works and what to change it to
+  ([what it rests on](docs/validation.md#i2c-buses-fysasimi2cpy-fysai2c_buspy)).
 - A design report (HTML or PDF), usable in CI.
 
 **Finding your way**
@@ -192,7 +198,7 @@ On Linux or macOS, or to work on the code, see
    once. Or pick net classes, single nets, differential pairs and name patterns
    on the *Simulation* tab.
 4. **Press Run**, at the right of the tabs. It runs *Impedance*, *Coupling*,
-   *Noise*, *SI* and *Channels* in turn, skipping any whose results are up to
+   *Noise*, *SI*, *Channels* and *I2C* in turn, skipping any whose results are up to
    date; each tab can also be run by itself. Each starts with tiles that
    count what passed and what was flagged, lists the worst first and says
    what it assumed.
@@ -631,11 +637,12 @@ python FYSA.py channel   YourBoard.PrjPcb            # differential pairs and ch
 python FYSA.py channel   YourBoard.PrjPcb --set eye_mask=usb2_hs_rx --set mask_point=rx_connector
 python FYSA.py whatif    run LINK.whatif --mask custom --mask-set mask_inner_v=0.1   # an eye mask
 python FYSA.py ddr       YourBoard.PrjPcb            # DDR interface timing: skews, eyes, strobe position, margins
+python FYSA.py i2c       YourBoard.PrjPcb            # I2C margins at three speeds, highest clock, pull-up range
 python FYSA.py sparams   YourBoard.PrjPcb out.s2p --net N --port U1.1 --port U2.1
-python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels --ddr
+python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels --ddr --i2c
 ```
 
-`impedance`, `coupling`, `noise`, `si`, `channel`, `ddr`, `gaps` and `path` take
+`impedance`, `coupling`, `noise`, `si`, `channel`, `ddr`, `i2c`, `gaps` and `path` take
 `--json`: the whole result as one JSON document on standard output, with the
 settings and assumptions it rests on (progress goes to standard error). With
 `--fail-exit` they exit with status 1 when something fails or is flagged, as
@@ -663,6 +670,15 @@ source): type the memory datasheet's values with `--param TdIVW_ui=...`, as
 the Checklist asks. `--training write_levelling=yes` and its siblings say what
 your controller's training does; FYSA simulates none of it and reports each
 margin as routed, with the strobe centred, and per bit.
+
+`i2c` finds the buses from their net names. What the board does not say is
+typed in:
+
+```sh
+python FYSA.py i2c YourBoard.PrjPcb --only I2C1                      # one bus, every check
+python FYSA.py i2c YourBoard.PrjPcb --pullup I2C1=2.2k --extra-pf I2C1=100   # try a pull-up and a cable
+python FYSA.py i2c YourBoard.PrjPcb --device U3:leak_ua=1,c_pf=8 --save      # a datasheet's figures
+```
 
 `--set name=value` changes a simulation setting for one run (for example
 `--set clock_hz=25e6`); `--save` keeps it in the project. A lone Altium

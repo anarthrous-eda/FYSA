@@ -29,6 +29,7 @@ class ReportSettings:
     include_si: bool = False
     include_channels: bool = False
     include_ddr: bool = False
+    include_i2c: bool = False
     xtalk_limit_pct: float = 5.0           # pair estimate above this: a warning
     author: str = ""
     revision: str = ""
