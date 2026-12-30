@@ -41,7 +41,7 @@ from fysa.transient_run import (
     run_experiment,
 )
 from fysa.viewer.sim_worker import BackgroundRun
-from fysa.viewer.transient_field import COMBINED, FieldView, FIELD_UNITS
+from fysa.viewer.transient_field import ARROW_LENGTHS, COMBINED, FieldView, FIELD_UNITS
 from fysa.viewer.transient_plot import TransientPlot
 from fysa.viewer.transient_setup import Setup, _coords, choice, hint, row
 
@@ -194,6 +194,11 @@ class TransientDialog(QDialog):
         self.section = choice(
             ["XY + XZ", "XY", "XZ", "YZ", "L2 outer", "L2 inner", "L3 inner", "L3 outer"]
         )
+        self.arrows = choice(ARROW_LENGTHS)
+        self.arrows.setToolTip(
+            "The length of the arrows. Uniform shows direction alone, Proportional follows "
+            "the magnitude and Square root brings out the weaker arrows. Gain lengthens them."
+        )
         self.cut = _slider(50)
         self.gain = _slider(0, -30, 40)
         self.explode = _slider(10, 2, 35)
@@ -206,7 +211,14 @@ class TransientDialog(QDialog):
         self.home = QPushButton("Reset view")
         self.home.clicked.connect(self.view.home)
         self.field_bar = row(
-            self.channel, self.section, QLabel("Slice"), self.cut, QLabel("Gain"), self.gain
+            self.channel,
+            self.section,
+            QLabel("Arrows"),
+            self.arrows,
+            QLabel("Slice"),
+            self.cut,
+            QLabel("Gain"),
+            self.gain,
         )
         field_box.addWidget(self.field_bar)
         field_box.addWidget(row(self.reference, self.view), 1)
@@ -304,6 +316,7 @@ class TransientDialog(QDialog):
         self.overlay.toggled.connect(self._display)
         self.channel.currentIndexChanged.connect(self._display)
         self.section.currentIndexChanged.connect(self._display)
+        self.arrows.currentIndexChanged.connect(self._display)
         for btn in self.findChildren(QPushButton):
             if btn != self.run_button:
                 btn.setAutoDefault(False)
@@ -797,6 +810,8 @@ class TransientDialog(QDialog):
             v.plane = self.section.currentText()
             self.section.setEnabled(self.output.movie is not None)
             self.cut.setEnabled(self.output.movie is not None and self.section.currentIndex() < 4)
+            self.arrows.setEnabled(self.output.movie is not None and v.has_arrows())
+        v.arrows = self.arrows.currentText()
         v.level = self.cut.value() / 100
         v.explode = self.explode.value() / 10
         v.gain = 10.0 ** (self.gain.value() / 10) * (4 if v.field == COMBINED else 1)
@@ -806,6 +821,7 @@ class TransientDialog(QDialog):
             for attr in (
                 "field",
                 "plane",
+                "arrows",
                 "level",
                 "explode",
                 "gain",

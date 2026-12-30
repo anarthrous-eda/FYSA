@@ -38,6 +38,8 @@ FIELD_UNITS = {
     "Power flow": "W/m²",
     "Plane voltage": "mV",
 }
+#: How long the arrows are. The names and meanings of the first three are FYTA's.
+ARROW_LENGTHS = ("Uniform", "Proportional", "Square root", "Hidden")
 _MAG = ["#081b37", "#154576", "#008fbc", "#28dec4", "#ebed62", "#ff9549", "#fff3e3"]
 _SIGN = ["#3ce9ee", "#1371c6", "#0a1d39", "#db4e57", "#ffe478"]
 
@@ -80,6 +82,7 @@ class FieldView(QWidget):
         self.t = Transition()
         self.field = "Electric field"
         self.plane = "XY + XZ"
+        self.arrows = "Uniform"
         self.level = 0.5
         self.gain = 1.0
         self.explode = 1.0
@@ -284,25 +287,51 @@ class FieldView(QWidget):
         p.drawImage(QRectF(0, 0, u[-1] - u[0], v[-1] - v[0]), img)
         p.restore()
         if vectors is not None and self.field in ("Surface current", "Power flow"):
-            self._arrows(p, vectors, data, scale, u, v, origin, du, dv, indices)
+            self._draw_arrows(p, vectors, data, scale, u, v, origin, du, dv, indices)
         return scale
 
-    @staticmethod
-    def _arrows(p, vectors, data, scale, u, v, origin, du, dv, indices):
+    def _draw_arrows(self, p, vectors, data, scale, u, v, origin, du, dv, indices):
+        if self.arrows == "Hidden":
+            return
         p.setPen(QPen(QColor("#e7ffff"), 1.2))
-        for j in range(0, len(v), max(1, len(v) // 12)):
-            for i in range(0, len(u), max(1, len(u) // 25)):
-                if data[j, i] < 0.08 * scale:
+        uniform = self.arrows == "Uniform"
+        rows, cols = max(1, len(v) // 12), max(1, len(u) // 25)
+        # The longest arrow, in spaces of the grid. By the root most are near it.
+        reach = 1.25 if self.arrows == "Square root" else 2.0
+        space = self._k * float(u[-1] - u[0]) * cols / (len(u) - 1)
+        longest = max(14.0, min(60.0, reach * space))
+        for j in range(0, len(v), rows):
+            for i in range(0, len(u), cols):
+                if data[j, i] < (0.08 if uniform else 0.005) * scale:
                     continue
                 a = origin + du * (u[i] - u[0]) + dv * (v[j] - v[0])
                 d = du * float(vectors[j, i, indices[0]]) + dv * float(vectors[j, i, indices[1]])
                 if d.manhattanLength() < 1e-12:
                     continue
-                d *= 12.0 / d.manhattanLength()
+                if uniform:
+                    d *= 12.0 / d.manhattanLength()
+                else:
+                    size = min(1.0, float(data[j, i]) / scale)
+                    if self.arrows == "Square root":
+                        size = math.sqrt(size)
+                    # As long on screen as its tilt leaves it.
+                    drawn = math.hypot(d.x(), d.y())
+                    length = longest * size * min(1.0, drawn / (float(data[j, i]) * self._k))
+                    if length < 1.5:
+                        continue
+                    d *= length / drawn
                 tip = a + d
                 p.drawLine(a, tip)
+                # The head of a long arrow stays small.
+                d *= min(1.0, 14.0 / math.hypot(d.x(), d.y()))
                 for sign in (-1, 1):
                     p.drawLine(tip, tip - d * 0.32 + QPointF(-d.y(), d.x()) * (0.23 * sign))
+
+    def has_arrows(self):
+        """Whether the chosen field and section are drawn with arrows."""
+        on_face = self.plane.startswith("L")
+        return self.field == "Power flow" or (
+            on_face and self.field in (COMBINED, "Surface current"))
 
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)
@@ -402,7 +431,7 @@ class FieldView(QWidget):
             limit = self._scale[key]
             if self.lock_scale:
                 limit = self.locked.setdefault(key[:2], limit)
-            self._arrows(
+            self._draw_arrows(
                 p,
                 current,
                 magnitude,

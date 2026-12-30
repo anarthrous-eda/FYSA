@@ -117,6 +117,11 @@ and spreading radius. Otherwise it sums independently solved via currents.
 
 ## Interpreting 3D fields
 
+**Arrows** sets how long the current and power flow arrows are. **Uniform**
+shows direction alone. **Proportional** follows the magnitude, relative to its
+peak over the run. **Square root** brings out the weaker arrows. **Gain**
+lengthens both. Arrows near the peak are drawn at one longest size.
+
 The built-in solver uses perfect conductors, a uniform dielectric with loss
 approximated at 5 GHz and a graded absorbing region outside the board. Its
 internal time step follows the mesh. The input sampling interval controls

@@ -456,3 +456,33 @@ def test_step_buttons_draw_their_arrows(app, dialog):
     dialog.timeline.setEnabled(True)
     left, right = dialog.prev.grab().toImage(), dialog.next.grab().toImage()
     assert left != right and left.height() == dialog.play.grab().toImage().height()
+
+
+@pytest.mark.parametrize("style", ["Uniform", "Proportional", "Square root", "Hidden"])
+def test_arrow_lengths(app, style):
+    from PySide6.QtCore import QPointF
+
+    from fysa.viewer.transient_field import FieldView
+
+    class Lines:
+        def __init__(self):
+            self.drawn = []
+
+        def setPen(self, pen):  # noqa: N802
+            pass
+
+        def drawLine(self, a, b):  # noqa: N802
+            self.drawn.append(float(np.hypot(b.x() - a.x(), b.y() - a.y())))
+
+    view, p = FieldView(), Lines()
+    view.arrows, view._k = style, 10.0
+    u = v = np.array([0.0, 1.0])
+    # Along x, at 1, 1/4, 1/25 and 1/1000 of the scale.
+    data = np.array([[1.0, 0.25], [0.04, 0.001]])
+    vectors = np.stack((data, np.zeros_like(data), np.zeros_like(data)), -1)
+    view._draw_arrows(p, vectors, data, 1.0, u, v, QPointF(), QPointF(10, 0), QPointF(0, 10),
+                      (0, 1))
+    shafts = p.drawn[::3]
+    assert shafts == pytest.approx({
+        "Uniform": [12, 12], "Proportional": [20, 5], "Square root": [14, 7, 2.8], "Hidden": [],
+    }[style])
