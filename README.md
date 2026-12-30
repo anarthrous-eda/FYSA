@@ -57,6 +57,11 @@ and whether your fast signals arrive cleanly and on time.
   eyes, TDR and exported S-parameters, and the return-path issue names the
   value. Above a slot's resonance, and for a split, it is an estimate: see
   [what it leaves out](docs/validation.md#plane-gaps-fysasimplanegappy).
+- **[Transient Simulator](docs/transient-simulator.md)** in Board and What-if
+  (`Ctrl+Shift+T`). Drive the circuit with a pulse or recorded waveform,
+  measure voltages and currents, and compare a via with and without local
+  returns. The built-in 3D solver animates the fields on a finite four-layer
+  coupon. Open **Via transition** in the examples to try it.
 - **Solve in 3D**: a via, a pair's vias, a plane crossing or a footprint cut
   out of the board and solved with openEMS (a separate program, downloaded on
   request). Via and plane-crossing results replace the fast models in every
@@ -231,6 +236,7 @@ bus to check on the *I2C* tab. The **Help** tab (`F1`) has every shortcut and wh
 | [Validation](docs/validation.md) | Every solver against exact results and published formulas, and a [measured microstrip](docs/validation.md#measured-microstrip-01---14-ghz-exampledesignsvalidation_fr4_microstrip); what each model leaves out |
 | [Similarity score](docs/validation.md#s-parameter-comparisons-fysavalidationsimilaritypy) | One number for how alike two sets of S-parameters are: `python -m fysa.validation.similarity a.s2p b.s2p` |
 | [Cross-check](docs/validation-crosscheck.md) | FYSA against independent free solvers: two 2D field solvers and openEMS in 3D, with every gap found |
+| [Transient Simulator](docs/transient-simulator.md) | Compare return paths, play 3D fields and probe transients in Board and What-if |
 | [Solve in 3D](docs/solver-3d.md) | Vias, plane crossings and footprints with a 3D field solver: use, accuracy, run times and what it leaves out |
 | [openEMS trial](docs/3d-solver-trial.md) | What a 3D solver took to install, set up and run: effort, run times, licences |
 | [Open measured data](docs/open-measured-data.md) | The public measurements FYSA is compared with, the ones that were not usable, and what no open data covers |

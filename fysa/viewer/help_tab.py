@@ -601,6 +601,23 @@ double-click it and type in the datasheet's.</li>
 devices on another board). A bus with no pull-up on this board is not judged until you type
 one in; its range is still given.</p>
 """),
+    ("Transient Simulator", """
+<p><b>Simulate &gt; Transient Simulator</b> (<kbd>Ctrl+Shift+T</kbd>) opens a copy of the
+selected Board signals or the current What-if schematic. Use <b>Circuit</b> to measure
+voltages and currents. Select a single-ended via with two reference planes for a plane
+voltage map, a return-path comparison or animated 3D fields.</p>
+<ol>
+<li>Choose <b>Demo • four-layer via</b>, <b>3D fields • built-in</b> and <b>Run transient</b>.</li>
+<li>Watch the pulse with <b>E + surface current</b>. Drag to orbit or drag the waveform
+cursor to inspect a frame. Double-click in the horizontal view to add a probe and rerun.</li>
+<li>Check <b>Pin A</b>, change <b>Via &gt; Stitching</b> to <b>4 vias</b> and run again.
+Both views share a scale and a cursor. Keep the same solver and time grid.</li>
+</ol>
+<p>The built-in model uses a finite rectangular four-layer coupon and straight feeds.
+Check the finer mesh before relying on amplitudes. The optional openEMS board cutout
+uses the original local copper. <b>Apply via to What-if</b> saves geometry in the
+schematic only. See <kbd>docs/transient-simulator.md</kbd> for assumptions.</p>
+"""),
     ("Solve in 3D", """
 <p><b>Simulate &gt; Solve in 3D</b> cuts a via, a pair's two vias, a plane crossing or a
 part's footprint out of the board and solves it with openEMS, a separate field solver that

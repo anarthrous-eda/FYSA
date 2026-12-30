@@ -197,6 +197,9 @@ class Netlist:
     crosstalk: bool = False
     #: supply rail blocks that feed at least one IBIS driver
     rails: list[Rail] = field(default_factory=list)
+    # Branches stamped by each component. Retain their exact admittances
+    # for transient current probes, including package models and ESL/ESR.
+    branch_ranges: dict[str, range] = field(default_factory=dict)
 
 
 class _Nodes:
@@ -295,7 +298,9 @@ def build(topo: Topology, corner: str = "typ", *, ideal_rails: bool = False) -> 
 
     for b in topo.blocks:
         try:
+            start = len(c.branches)
             _stamp(topo, b, corner, c, net, pin_nodes, probe, edges)
+            net.branch_ranges[b.id] = range(start, len(c.branches))
         except (OSError, KeyError) as e:
             raise ValueError(f"{b.id}: {e}") from e
     # Every node must be reachable from ground through something: a node

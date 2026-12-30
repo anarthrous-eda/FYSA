@@ -770,6 +770,8 @@ class PrelayoutWindow(TitledWindow):
         s.addSeparator()
         self._act(s, "S&timulus and Settings…", self.edit_stimulus)
         self._act(s, "S&weeps…", lambda: self.edit_sweeps(None))
+        self.transient_act = self._act(s, "&Transient Simulator…", self.open_transient,
+                                       QKeySequence("Ctrl+Shift+T"))
         self.board_action = self._act(s, "Compare with Original &Board", self.compare_board,
                                       tip="Use the saved board extraction as A and this circuit as B")
         self.board_action.setVisible(False)
@@ -1213,6 +1215,12 @@ class PrelayoutWindow(TitledWindow):
                 and self._baseline_topo is not None and self.topo.board_reference is not None
                 and any(self._baseline_topo.setting(k) != self.topo.setting(k)
                         for k in ("engine", "corner")))
+
+    def open_transient(self):
+        from fysa.viewer.transient_dialog import TransientDialog
+        dialog = TransientDialog(self, board_mode=False)
+        dialog.open()
+        return dialog
 
     def compare_board(self) -> None:
         """Recompute A from the saved circuit, even after editing or reopening B."""
