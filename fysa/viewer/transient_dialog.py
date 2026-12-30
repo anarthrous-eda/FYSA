@@ -40,6 +40,7 @@ from fysa.transient_run import (
     Result,
     run_experiment,
 )
+from fysa.viewer.plain_text import plain
 from fysa.viewer.sim_worker import BackgroundRun
 from fysa.viewer.transient_field import ARROW_LENGTHS, COMBINED, FieldView, FIELD_UNITS
 from fysa.viewer.transient_plot import TransientPlot
@@ -67,7 +68,7 @@ class StepButton(QPushButton):
     def __init__(self, name, direction):
         super().__init__()
         self.direction = direction
-        self.setToolTip(name)
+        self.setToolTip(plain(name))
         self.setAccessibleName(name)
         self.setFixedWidth(44)
 
