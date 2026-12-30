@@ -353,7 +353,7 @@ none. Tested on ODB++ version 8.1 jobs only. Not affiliated with or endorsed by 
 ODB++ is a trademark of Siemens.</p>
 """),
     ("Simulation", """
-<p>The setup every simulation uses, on three pages:</p>
+<p>The setup every simulation uses, on four pages:</p>
 <ul>
 <li><b>Signals</b>: the aggressors and the victims. The list at the top of each side picks
 from the design's net classes, its single nets or its differential pairs; <i>Chosen</i>
@@ -362,6 +362,8 @@ ranges (<kbd>SCLK*</kbd>, <kbd>AIN_[0-7]</kbd>) or <kbd>re:</kbd> regular expres
 A single net or a pair picked here is the same tag the Board tab's buttons set, and it
 comes before a net class or a pattern: to take one net out of an aggressor class, make
 it a victim.</li>
+<li><b>Drivers and receivers</b>: every signal with the pin that drives it, how that is
+modelled, its frequency and pattern, and its receivers. See below.</li>
 <li><b>Settings</b>: clock, edge rate, activity, losses, supply path, timing and
 channel settings, each with its unit and help. Pick a group in the list on the left; the
 word beside it says whether the group is at its defaults or how many settings are
@@ -372,16 +374,35 @@ exported from FYPA, one per rail.</li>
 </ul>
 <p>An aggressor switches with its own driver's edges: set on the pin, else the part,
 else its IBIS ramp, else the global edge rate.</p>
+<h3>Drivers and receivers</h3>
+<p>Pick a signal in the list. On the right, choose its driving pin (<i>Automatic</i> shows the
+pin the simulations would assume), give the driver's part an IBIS file, and set what the
+driver sends. The table below has the receiving pins: an IBIS file, the IBIS model, or a
+resistance and capacitance of your own. The same driver settings are on the <b>Board</b> tab
+under <b>Driver setup</b>, for the pad you click.</p>
+<ul>
+<li><b>Pattern</b> and <b>Frequency</b> are this driver's own, with an IBIS model or without,
+so clocks at different speeds can be run together. Left alone, a driver follows the
+Clock frequency and Activity settings.</li>
+<li><b>Clock</b> toggles all the time, and the SI tab's eye is that clock. <b>Random data</b>
+runs at the bit rate you type, on the SI and Channels tabs too.</li>
+<li><b>Noise</b> runs each aggressor at its own frequency. Aggressors on one clock switch
+together. Those at different frequencies line up only now and then, and the peak is for
+the moment they do.</li>
+<li><b>IBIS model</b> is there when the file offers the pin several, such as drive
+strengths. The first is the file's default.</li>
+<li>A What-if schematic has one stimulus, so it takes the main signal's.</li>
+</ul>
 <h3>Driver setup</h3>
-<p>To describe one driver as in What-if, click its pad on the <b>Board</b> tab and tick
-<b>Set up this driver</b> under <b>Driver setup</b>. A single-ended driver has a low and a
+<p>To describe one driver as in What-if, click its pad on the <b>Board</b> tab, or pick its signal
+under <b>Drivers and receivers</b>, and tick <b>Set up this driver</b>. A single-ended driver has a low and a
 high level; tick <b>Differential</b> on a leg of a pair for one driver on both legs, with
 its open-circuit swing, common mode and the N leg's skew. Both have an output resistance
 and separate rise and fall times. The pin becomes its signal's driver.</p>
 <ul>
 <li>A setup comes before the part's IBIS model, the pin's resistance and edge under
-Models, the settings, and an interface profile's swing, edge and impedance. The clock,
-data rate and pattern still come from the settings or the profile.</li>
+Models, the settings, and an interface profile's swing, edge and impedance. The frequency
+and pattern are separate: the driver's own, else the settings' or the profile's.</li>
 <li><b>Channels</b> and <b>Noise</b> use the swing, resistance, both edges and the skew.
 They work with changes in voltage, so the common mode does not alter them.</li>
 <li><b>SI</b> uses the levels, resistance and both edges, and reports the worse edge. It

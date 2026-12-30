@@ -61,6 +61,7 @@ from fysa.sim.models import DRIVER, RECEIVER, ModelSet
 from fysa.sim.netcircuit import active_pins, build_net_circuit
 from fysa.sim.netparams import single_to_mixed, z_to_s
 from fysa.sim.settings import SimSettings
+from fysa.sim.stimulus import DATA
 from fysa.sim.stateye import StatEye, ber_contour
 from fysa.sim.touchstone import Network, write_touchstone
 from fysa.solver2d.batch import Count, run_all
@@ -260,6 +261,10 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
     tx, rx = _ends(board, project, nets, mset)
     if not tx:
         return None
+    # A bit rate set on the driver comes before the settings' and the profile's.
+    act = mset.activity(*tx[0], s)
+    if act.own and act.kind == DATA:
+        s = replace(s, data_rate_bps=act.hz)
     is_pair = len(nets) == 2
     stretches = pair_stretches(board, nets[0], nets[1]) if is_pair else []
     roles = {**dict.fromkeys(tx, DRIVER), **dict.fromkeys(rx, RECEIVER)}
@@ -401,6 +406,9 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
         if slow / 0.8 > ui:
             res.notes.append(f"The driver setup's {slow * 1e12:g} ps edge is longer than a bit "
                              f"({ui * 1e12:.4g} ps): the driver never reaches its levels.")
+    if act.clock_eye:
+        res.notes.append(f"The driver is set to a {act.describe()}. A channel is run with random "
+                         "data, so this is not that clock; the SI tab runs it.")
     if is_pair and any(drives) and not all(drives):
         res.notes.append("Only one leg has a driver setup; the other uses the channel settings.")
     if is_pair and scd21.size:

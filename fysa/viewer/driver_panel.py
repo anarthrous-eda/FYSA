@@ -1,16 +1,22 @@
-"""The Board tab's Driver setup section: the selected pin, or the pair it is a
-leg of, described as a What-if ideal driver (:mod:`fysa.sim.driver_setup`).
+"""One pin's driver settings, on the Board tab (Driver setup) and in
+Simulation > Drivers and receivers: what it sends, a clock or data at its own
+frequency (:mod:`fysa.sim.stimulus`), the IBIS model it uses where its file
+offers several, and, in place of an IBIS model, the pin or the pair it is a leg
+of described as a What-if ideal driver (:mod:`fysa.sim.driver_setup`).
 
-It shows the pin clicked on the board, else the driver of the signal picked in
-a list. Setups are kept in the project's models and used by the Noise, SI and
-Channels tabs and by Send to What-if."""
+On the Board tab it shows the pin clicked on the board, else the driver of the
+signal picked in a list. All of it is kept in the project's models and used by
+the Noise, SI and Channels tabs and by Send to What-if."""
 from __future__ import annotations
 
 import logging
+import math
+from collections.abc import Callable
 from dataclasses import replace
 
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFormLayout,
     QLabel,
     QLineEdit,
@@ -22,6 +28,7 @@ from fysa.project_file import PIN_DRIVER
 from fysa.sim.driver_setup import DriverSetup
 from fysa.sim.models import DRIVER, ModelSet, part_kind
 from fysa.sim.settings import SimSettings
+from fysa.sim.stimulus import CLOCK, DATA, MIN_RATE_HZ, DriverStimulus
 from fysa.viewer.plain_text import plain
 
 log = logging.getLogger(__name__)
@@ -42,13 +49,27 @@ FIELDS: tuple[tuple[str, str, bool | None, str], ...] = (
     ("skew_ps", "N after P (ps)", True, "The N leg switches this much later than the P leg."),
 )
 
+PATTERN_NAMES = (("", "As in the settings"), (CLOCK, "Clock"), (DATA, "Random data"))
+PATTERN_TIP = (
+    "As in the settings: Noise uses the Activity setting and the SI eye is random data at one "
+    "bit per clock cycle. Clock: this driver toggles all the time, and the SI eye is that "
+    "clock. Random data: at the bit rate typed below.")
+RATE_TIP = ("This driver's own frequency. Blank: the Clock frequency setting (Simulation > "
+            "Settings > Aggressor drive). For random data it is the bit rate.")
+IBIS_TIP = ("The part's IBIS file offers this pin these models, such as drive strengths. The "
+            "first is the file's default.")
+
 NO_PIN = "Click a driver's pad on the board, or pick a signal that has a driver."
 
 
 class DriverPanel(QWidget):
-    def __init__(self, window, parent=None) -> None:
+    #: Shows the pin *choose* gives, ``((part, pin), net)`` or None; without
+    #: it the one picked on the board.
+    def __init__(self, window, parent=None, *, choose: Callable[[], tuple[tuple[str, str], str]
+                                                                | None] | None = None) -> None:
         super().__init__(parent)
         self.main = window
+        self._choose = choose
         self._loading = False
         #: The pin shown and its net.
         self.pin: tuple[str, str] | None = None
@@ -59,6 +80,27 @@ class DriverPanel(QWidget):
         self.head = QLabel(NO_PIN)
         self.head.setWordWrap(True)
         lay.addWidget(self.head)
+        self.sends = QWidget()
+        self.sends_form = QFormLayout(self.sends)
+        self.sends_form.setContentsMargins(0, 0, 0, 0)
+        self.pattern = QComboBox()
+        for key, name in PATTERN_NAMES:
+            self.pattern.addItem(name, key)
+        self.rate = QLineEdit()
+        self.rate_label = QLabel()
+        self.ibis = QComboBox()
+        self.ibis.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        for lab, w, tip in ((QLabel("Pattern"), self.pattern, PATTERN_TIP),
+                            (self.rate_label, self.rate, RATE_TIP),
+                            (QLabel("IBIS model"), self.ibis, IBIS_TIP)):
+            lab.setToolTip(plain(tip))
+            w.setToolTip(plain(tip))
+            self.sends_form.addRow(lab, w)
+        self.pattern.currentIndexChanged.connect(self._on_sends)
+        self.rate.editingFinished.connect(self._on_sends)
+        self.ibis.currentIndexChanged.connect(self._on_ibis)
+        lay.addWidget(self.sends)
         self.use = QCheckBox("Set up this driver")
         self.use.setToolTip("Describe this driver here instead of with its IBIS model or the "
                             "simulation settings. It is marked as the signal's driver.")
@@ -95,6 +137,8 @@ class DriverPanel(QWidget):
 
     def _pick(self) -> tuple[tuple[str, str], str] | None:
         """The pin to show and its net."""
+        if self._choose is not None:
+            return self._choose()
         w = self.main
         if w.board is None or w.project is None or len(w.selected_many) > 1:
             return None
@@ -108,7 +152,8 @@ class DriverPanel(QWidget):
         pins = [(dp, n) for n in x.nets for dp in active_pins(w.board, n)]
         ms = self._models()
         return next((q for q in pins if w.project.pin_role(*q[0]) == PIN_DRIVER), None) or next(
-            (q for q in pins if ms.driver_setup(*q[0]) is not None), None)
+            (q for q in pins if ms.driver_setup(*q[0]) is not None
+             or ms.stimulus(*q[0]) is not None), None)
 
     def _mate(self) -> tuple[str, str] | None:
         """``(positive pin, negative pin)`` of the pair the pin is a leg of,
@@ -157,10 +202,12 @@ class DriverPanel(QWidget):
                                  "This pin's net is not a leg of a differential pair with "
                                  "both legs on this part")
             self.body.setVisible(found is not None)
-            self.problem.setText("")
-            self.problem.setVisible(False)
+            self._say("")
             if found is not None:
                 self._show(found[1])
+            self.sends.setVisible(ok)
+            if ok:
+                self._show_sends(found is not None)
         finally:
             self._loading = False
 
@@ -175,7 +222,91 @@ class DriverPanel(QWidget):
             self.form.setRowVisible(self.edits[key], for_diff is None or for_diff == s.diff)
             self.edits[key].setText(f"{getattr(s, key):.6g}")
 
+    def _show_sends(self, set_up: bool) -> None:
+        assert self.pin is not None
+        ms = self._models()
+        s = SimSettings.from_dict(self.main.project.sim_settings)
+        st = ms.stimulus(*self.pin) or DriverStimulus()
+        act = ms.activity(*self.pin, s)
+        self.pattern.setCurrentIndex(self.pattern.findData(st.pattern))
+        self.rate_label.setText("Data rate (Mb/s)" if st.pattern == DATA else "Frequency (MHz)")
+        self.rate.setText(f"{st.rate_hz / 1e6:.9g}" if st.rate_hz else "")
+        self.rate.setPlaceholderText(f"{s.clock_hz / 1e6:g} (from the settings)")
+        choices = ms.ibis_choices(*self.pin)
+        self.ibis.clear()
+        for i, (name, text) in enumerate(choices):
+            self.ibis.addItem(name + (f" ({text})" if text else ""), name if i else "")
+        self.ibis.setCurrentIndex(max(self.ibis.findData(ms.ibis_choice(*self.pin)), 0))
+        self.ibis.setEnabled(len(choices) > 1 and not set_up)
+        self.sends_form.setRowVisible(self.ibis, bool(choices))
+        m = ms.pin_model(*self.pin, DRIVER, s)
+        rise = m.rise_s or s.rise_s
+        if act.own and act.too_slow(rise, m.drive.fall_s if m.drive else rise):
+            self._say(f"The edges are too slow for a {act.describe()}: the driver never reaches "
+                      "its levels.")
+
+    def _say(self, text: str) -> None:
+        self.problem.setText(plain(text))
+        self.problem.setVisible(bool(text))
+
     # --- changes ----------------------------------------------------------------
+
+    def _legs(self) -> list[str]:
+        """The pins one driver here covers: both legs of a pair."""
+        assert self.pin is not None
+        found = self._found()
+        if found is not None:
+            return [k for k in (found[0], found[1].n_pin) if k]
+        return list(self._mate() or (".".join(self.pin),))
+
+    def _on_sends(self, *_a) -> None:
+        """The pattern or the frequency was changed."""
+        if self._loading or self.pin is None:
+            return
+        text = self.rate.text().strip()
+        try:
+            rate = float(text) * 1e6 if text else 0.0
+        except ValueError:
+            rate = math.nan
+        if text and not (math.isfinite(rate) and rate >= MIN_RATE_HZ):
+            self._say(f"Not saved. {self.rate_label.text()}: type a number above 0.")
+            return
+        old = self._models().stimulus(*self.pin) or DriverStimulus()
+        if abs(rate - old.rate_hz) <= 1e-8 * rate:
+            rate = old.rate_hz                  # unchanged (the display rounds)
+        new = DriverStimulus(rate, self.pattern.currentData())
+        if new == old:
+            self._say("")
+            return
+        w, legs = self.main, self._legs()
+        stimuli = {k: d for k, d in (w.project.models.get("stimuli") or {}).items()
+                   if k not in legs}
+        if new != DriverStimulus():
+            for p in legs:
+                stimuli[p] = new.to_dict()
+                self._make_driver(*p.split(".", 1))
+        self._keep("stimuli", stimuli)
+
+    def _on_ibis(self, *_a) -> None:
+        if self._loading or self.pin is None:
+            return
+        name = self.ibis.currentData() or ""
+        ms = self._models()
+        chosen = dict(self.main.project.models.get("pin_ibis") or {})
+        for p in self._legs():
+            chosen.pop(p, None)
+            if name and name in dict(ms.ibis_choices(*p.split(".", 1))):
+                chosen[p] = name
+        self._keep("pin_ibis", chosen)
+
+    def _keep(self, key: str, values: dict) -> None:
+        """Put *values* in the project's models as *key* (none: without it)."""
+        w = self.main
+        models = {k: v for k, v in w.project.models.items() if k != key}
+        if values:
+            models[key] = values
+        w.project.models = models
+        w.driver_setup_changed()
 
     def _seed(self, pair: tuple[str, str] | None) -> DriverSetup:
         """A setup that says what the pin is simulated with now."""
@@ -248,8 +379,7 @@ class DriverPanel(QWidget):
             if not problem and new != s:
                 self._store(key, new)
                 return
-        self.problem.setText(plain(f"Not saved. {problem}" if problem else ""))
-        self.problem.setVisible(bool(problem))
+        self._say(f"Not saved. {problem}" if problem else "")
 
     def _store(self, key: str | None, setup: DriverSetup | None) -> None:
         """Keep *setup* under *key* in place of any that covers its pins, or
@@ -269,24 +399,23 @@ class DriverPanel(QWidget):
             drivers[key] = setup.to_dict()
             for p in filter(None, (key, setup.n_pin)):
                 self._make_driver(*p.split(".", 1))
-        models = {k: v for k, v in w.project.models.items() if k != "drivers"}
-        if drivers:
-            models["drivers"] = drivers
-        w.project.models = models
-        w.driver_setup_changed()
+        self._keep("drivers", drivers)
 
     def _make_driver(self, designator: str, pin: str) -> None:
-        """Mark the pin as its signal's one driver."""
-        w = self.main
-        from fysa.sim.netcircuit import active_pins
-        comp = next((c for c in w.board.components if c.designator == designator), None)
-        net = next((p.net for p in comp.pins if p.designator == pin), None) if comp else None
-        try:
-            nets = w.xnets.of(net).nets if net else ()
-        except KeyError:
-            nets = (net,) if net else ()
-        for n in nets:
-            for d, q in active_pins(w.board, n):
-                if (d, q) != (designator, pin) and w.project.pin_role(d, q) == PIN_DRIVER:
-                    w.project.set_pin_role(d, q, None)
-        w.project.set_pin_role(designator, pin, PIN_DRIVER)
+        make_driver(self.main, designator, pin)
+
+
+def make_driver(w, designator: str, pin: str) -> None:
+    """Mark the pin as its signal's one driver."""
+    from fysa.sim.netcircuit import active_pins
+    comp = next((c for c in w.board.components if c.designator == designator), None)
+    net = next((p.net for p in comp.pins if p.designator == pin), None) if comp else None
+    try:
+        nets = w.xnets.of(net).nets if net else ()
+    except KeyError:
+        nets = (net,) if net else ()
+    for n in nets:
+        for d, q in active_pins(w.board, n):
+            if (d, q) != (designator, pin) and w.project.pin_role(d, q) == PIN_DRIVER:
+                w.project.set_pin_role(d, q, None)
+    w.project.set_pin_role(designator, pin, PIN_DRIVER)

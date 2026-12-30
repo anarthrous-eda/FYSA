@@ -123,6 +123,7 @@ def noise_doc(board, p1, noise, supply) -> dict:
             "supply_peak_v": paths.get("supply", 0.0), "total_peak_v": total,
             "inband_rms_v": b.inband_rms_v if b else v.inband_rms_v,
             "rectified_v": v.rectified_v,
+            "driver_stimuli": {a.aggressor: a.stimulus for a in v.aggressors if a.stimulus},
             "worst_aggressor": v.aggressors[0].aggressor if v.aggressors else None,
             "status": WARN if total > s.noise_limit_v or v.flagged else PASS,
             "budget": [{"path": ln.path, "source": ln.source, "peak_v": ln.peak_v,
@@ -150,6 +151,7 @@ def si_doc(board, res) -> dict:
         "Receiver clamps are an estimate; their damping of later ringing is not modelled."]
     out["nets"] = [{
         "net": r.net, "nets": list(r.nets), "driver": r.driver, "driver_model": r.driver_model,
+        "driver_stimulus": r.activity.describe() if r.activity and r.activity.own else None,
         "z0_ohm": r.z0, "length_mm": r.length_mm, "delay_s": r.delay_s,
         "worst_overshoot": r.worst_overshoot,
         "monotonic": all(q.monotonic for q in r.receivers),

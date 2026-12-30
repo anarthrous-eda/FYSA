@@ -196,6 +196,7 @@ def cmd_noise(board, project: ProjectFile, args) -> tuple[str, bool]:
     lines = [f"Victims simulated: {len(noise.victims)} (aggressors {p1.coupling.aggressors_from}"
              f", victims {p1.coupling.victims_from}); {s.clock_hz / 1e6:g} MHz, "
              f"{s.rise_s * 1e9:g} ns edges, {s.pattern} activity"
+             + (f", except {own}" if (own := noise.own_stimuli()) else "")
              + (f"; scenario: {w}" if w else "")]
     budgets = {}
     sup = None

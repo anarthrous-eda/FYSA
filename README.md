@@ -452,6 +452,11 @@ losses, the supply path, timing and channel settings. Where your design
 doesn't say, sensible defaults apply (a 40 Ω driver with 1 ns edges, 5 pF
 receivers, an unmodelled pin as 1 kΩ to ground).
 
+*Simulation > Drivers and receivers* lists every signal with the pin that
+drives it. Each driver can have its own frequency and pattern (a clock, or
+random data at a bit rate), with an IBIS model or with levels, resistance and
+edges you type, so clocks at different speeds run in one simulation.
+
 *Simulation > Models* makes them yours, per part or pin:
 
 - an **IBIS** file (drivers linearised, receiver clamps from its curves; the SI

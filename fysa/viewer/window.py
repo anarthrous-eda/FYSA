@@ -910,7 +910,9 @@ class FysaWindow(TitledWindow):
             "high levels, or differential with its open-circuit swing and common mode, "
             "and its resistance, rise and fall times. Click the driver's pad, then tick "
             "Set up this driver. It is used by Noise, SI, Channels and Create What-if Schematic, "
-            "before an IBIS model or the simulation settings.",
+            "before an IBIS model or the simulation settings. Pattern and Frequency give any "
+            "driver its own clock or data, with an IBIS model too. Every signal's driver is "
+            "listed in Simulation > Drivers and receivers.",
             self.driver_panel)
 
         side.addSpacing(8)
@@ -1989,6 +1991,7 @@ class FysaWindow(TitledWindow):
         self.project.set_pin_role(self.selected_pin.designator, self.selected_pin.pin, role)
         self._save_project()
         self._refresh_selection()
+        self.sim_setup.drivers.refresh()
         self._refresh_canvas()
 
     def driver_setup_changed(self) -> None:
@@ -1997,6 +2000,7 @@ class FysaWindow(TitledWindow):
         self._mark_results_stale()
         self._refresh_selection()
         self._refresh_canvas()
+        self.sim_setup.drivers.refresh()
 
     def select(self, xnet: str | None, net: str | None = None) -> None:
         self.selected = xnet

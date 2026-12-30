@@ -13,7 +13,9 @@ I = C dV/dt from its supply on each rising edge (falling edges discharge
 to ground). C is the routed line's capacitance (field solver) plus the
 receivers' input capacitance. Drivers sharing a rail add up, edges
 aligned. The current's line spectrum comes from the activity pattern
-(clock, or a burst of N cycles every frame).
+(clock, or a burst of N cycles every frame), or from a driver's own
+frequency and pattern (:mod:`fysa.sim.stimulus`); drivers at different
+frequencies slide past each other, so their ripples' extremes add.
 
 **Rail impedance.** From FYPA when its PDN Touchstone file is given
 (``models.pdn``: the file and a map from its ports to ``U5.12`` pins or
@@ -63,6 +65,7 @@ import numpy as np
 from fysa.sim import waveform as wf
 from fysa.sim.models import ModelSet, part_kind
 from fysa.sim.settings import SimSettings
+from fysa.sim.stimulus import Activity, Lines, worst_peak
 
 log = logging.getLogger(__name__)
 
@@ -363,17 +366,18 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
     # Switching current per rail.
     say("Supply path: aggressor switching currents…")
     bus = _bus_parts(board, xnets, scan.aggressors)
-    clk = wf.clock(s.clock_hz, s.rise_s, v_high=s.v_io)
-    frame = wf.burst(s.clock_hz, s.rise_s, s.burst_cycles, s.frame_s, v_high=s.v_io)
     rail_load: dict[str, float] = {}
-    #: Load capacitance per rail, split by the drivers' edge rates and swings.
-    rail_edges: dict[str, dict[tuple[float, float], float]] = {}
+    #: Load capacitance per rail, split by what the drivers send, their edge
+    #: rates and their swings.
+    rail_edges: dict[str, dict[tuple[Activity, float, float], float]] = {}
     rail_drivers: dict[str, list[str]] = {}
     rail_driver_parts: dict[str, list[str]] = {}
     agg_edge: dict[str, tuple[float, float]] = {}
+    agg_act: dict[str, Activity] = {}
     for a in scan.aggressors:
         ax = _xnet(xnets, a)
         drv = choose_driver(board, ax, project, mset, bus)
+        act = agg_act[a] = mset.activity(*drv, s) if drv else Activity.of(None, s)
         if drv is None:
             continue
         pp = power_pins(board, drv[0])
@@ -393,33 +397,35 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
         for _pin, net in pp:
             rail_load[net] = rail_load.get(net, 0.0) + c_load / len(pp)
             by_edge = rail_edges.setdefault(net, {})
-            by_edge[edge_a] = by_edge.get(edge_a, 0.0) + c_load / len(pp)
+            drive = (act, *edge_a)
+            by_edge[drive] = by_edge.get(drive, 0.0) + c_load / len(pp)
             drv_list = rail_drivers.setdefault(net, [])
             if a not in drv_list:
                 drv_list.append(a)
             parts_list = rail_driver_parts.setdefault(net, [])
             if drv[0] not in parts_list:
                 parts_list.append(drv[0])
-    rail_current = {r: sum(c * v / rise for (rise, v), c in rail_edges[r].items())
+    rail_current = {r: sum(c * v / rise for (_act, rise, v), c in rail_edges[r].items())
                     for r in rail_load}
-    fastest = min((rise for e in rail_edges.values() for rise, _v in e), default=s.rise_s)
-    n_h = max(1, int(s.fmax(fastest) / s.clock_hz))
-    f_clk = clk.freqs(n_h)
+    fastest = min((rise for e in rail_edges.values() for _act, rise, _v in e), default=s.rise_s)
+    used = list(dict.fromkeys(agg_act.values())) or [Activity.of(None, s)]
+    waves = {act.wave_key: act.wave_freqs(s.fmax(fastest)) for act in used}
 
-    def current_coeffs(rail_name: str, stim_of, n: int) -> np.ndarray:
-        """The rail's switching-current harmonics, each driver group with
-        its own edges."""
-        out = np.zeros(n + 1, complex)
-        for (rise, v), c in rail_edges[rail_name].items():
-            out = out + supply_current_coeffs(stim_of(rise, v), c, n)
+    def wave_currents(rail_name: str) -> dict[Any, tuple[float, np.ndarray]]:
+        """``wave key -> (period, coefficients)`` of the rail's switching
+        current, each driver group with its own edges."""
+        out: dict[Any, tuple[float, np.ndarray]] = {}
+        for (act, rise, v), c in rail_edges[rail_name].items():
+            key = act.wave_key
+            _p, had = out.get(key, (0.0, 0.0))
+            out[key] = act.wave_period, had + act.wave_current(len(waves[key]) - 1, rise, v, c)
         return out
 
-    def clk_of(rise: float, v: float):
-        return wf.clock(s.clock_hz, rise, v_high=v)
-
-    def band_of(rise: float, v: float):
-        return (wf.burst(s.clock_hz, rise, s.burst_cycles, s.frame_s, v_high=v)
-                if s.pattern == "burst" else clk_of(rise, v))
+    def band_currents(rail_name: str, lines_: Lines) -> dict[Activity, np.ndarray]:
+        out: dict[Activity, np.ndarray] = {}
+        for (act, rise, v), c in rail_edges[rail_name].items():
+            out[act] = out.get(act, 0.0) + act.band_current(lines_.freqs(act), rise, v, c)
+        return out
 
     # Return-path cavities: one network per aggressor layer change, observed
     # at every victim's source and receiver.
@@ -463,10 +469,8 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
         vx = _xnet(xnets, v.victim)
         nc = build_net_circuit(board, vx.nets, settings=s, models=mset)
         h_v = None
-        stim_band = frame if s.pattern == "burst" else clk
-        n_b = max(1, int(v.band_hz * stim_band.period))
-        f_b = stim_band.freqs(n_b)
-        f_all = np.concatenate([f_clk, f_b])
+        lines_ = Lines({**waves, **{act: act.band_freqs(v.band_hz) for act in used}})
+        f_all = lines_.grid
         if src and rx and src in nc.pin_nodes and rx in nc.pin_nodes:
             nc.circuit.add_isource("inj", nc.pin_nodes[src])
             sol = nc.circuit.solve(f_all)
@@ -491,8 +495,7 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
                     chain = rail_chain(hops, arail, vrail)
                     if chain is None:
                         continue
-                    coeff_clk = current_coeffs(arail, clk_of, n_h)
-                    coeff_b = current_coeffs(arail, band_of, n_b)
+                    by_band = band_currents(arail, lines_)
                     z_a, z_src = _rail_impedance(pdn, with_plane(arail), arail,
                                                  rail_driver_parts.get(arail, []), key,
                                                  chain[0].part if chain else None, f_all, s)
@@ -504,14 +507,17 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
                     tf = z_a * t_chain * dev
                     if h is not None:
                         tf = tf * h
-                    nk = len(f_clk)
+                    in_band = {act: c * lines_.of(act, tf) for act, c in by_band.items()}
                     if role == "receiver":
                         # A converter's PSRR is in its signal band; only that counts.
-                        _t, wave = wf.synthesize(coeff_b * tf[nk:], stim_band.period, 4096)
+                        ripple = [wf.synthesize(c, act.band_period(v.band_hz), 4096)[1]
+                                  for act, c in in_band.items()]
                     else:
-                        _t, wave = wf.synthesize(coeff_clk * tf[:nk], clk.period, 2048)
-                    peak = float(np.max(np.abs(wave - wave.mean())))
-                    ib = wf.band_rms(f_b, coeff_b * tf[nk:], 1.0, v.band_hz)
+                        ripple = [wf.synthesize(c * lines_.of(key_, tf), period, 2048)[1]
+                                  for key_, (period, c) in wave_currents(arail).items()]
+                    peak = worst_peak([w - w.mean() for w in ripple])
+                    ib = math.sqrt(sum(wf.band_rms(lines_.freqs(act), c, 1.0, v.band_hz) ** 2
+                                       for act, c in in_band.items()))
                     route = " → ".join([arail, *[f"{hp.part} → {hp.to_rail}" for hp in chain]])
                     line = BudgetLine(
                         "supply", route,
@@ -528,9 +534,10 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
         filt = 1.0
         if h_v is not None:
             knee = 0.35 / fastest
-            k = int(np.argmin(np.abs(f_all[: len(f_clk)] - knee)))
+            near = f_all[: sum(map(len, waves.values()))] if f_all is lines_.f else f_all
+            k = int(np.argmin(np.abs(near - knee)))
             filt = float(min(abs(h_v[k]), 1.0))
-        ctx = _ReturnCtx(s, f_clk, f_b, f_all, h_v, n_h, n_b, stim_band, v.band_hz, agg_edge)
+        ctx = _ReturnCtx(s, lines_, h_v, v.band_hz, agg_edge, agg_act)
         lines += _return_lines(board, v, agg_returns, s, filt, cavity_of=cavity_of, ctx=ctx)
         budgets.append(VictimBudget(v.victim, v.receiver_pin, lines, vnotes))
     if not rail_current:
@@ -577,16 +584,13 @@ def _build_plane(board, r: RailModel, copper, hops: Sequence[Hop], s: SimSetting
 @dataclass
 class _ReturnCtx:
     s: SimSettings
-    f_clk: np.ndarray
-    f_b: np.ndarray
-    f_all: np.ndarray
+    lines: Lines
     h_v: np.ndarray | None
-    n_h: int
-    n_b: int
-    stim_band: Any
     band_hz: float
     #: Each aggressor's edge (s) and swing (V).
     agg_edge: dict[str, tuple[float, float]]
+    #: What each aggressor's driver sends.
+    agg_act: dict[str, Activity]
 
 
 def _pin_xy(board, key: tuple[str, str] | None) -> tuple[float, float] | None:
@@ -605,20 +609,18 @@ def _cavity_line(iss, cav, v, ctx: _ReturnCtx) -> BudgetLine | None:
     receiver (through its filter), from the aggressor's return current."""
     s = ctx.s
     a, b = f"{v.victim}|src", f"{v.victim}|rx"
-    t = cav.transfer(a, b, ctx.f_all)
+    t = cav.transfer(a, b, ctx.lines.grid)
     if t is None:
         return None
     rise, swing = ctx.agg_edge.get(iss.xnet, (s.rise_s, s.v_io))
-    clk = wf.clock(s.clock_hz, rise, v_high=swing)
-    band = (wf.burst(s.clock_hz, rise, s.burst_cycles, s.frame_s, v_high=swing)
-            if s.pattern == "burst" else clk)
-    h = ctx.h_v if ctx.h_v is not None else np.ones(len(ctx.f_all))
-    nk = len(ctx.f_clk)
-    i_clk = clk.harmonics(ctx.n_h) / 50.0
-    i_b = band.harmonics(ctx.n_b) / 50.0
-    _t, wave = wf.synthesize(i_clk * t[:nk] * h[:nk], clk.period, 2048)
+    act = ctx.agg_act[iss.xnet]
+    th = t * ctx.h_v if ctx.h_v is not None else t
+    f_w, f_b = ctx.lines.freqs(act.wave_key), ctx.lines.freqs(act)
+    i_w = act.wave(len(f_w) - 1, rise, rise, swing) / 50.0
+    i_b = act.band(f_b, rise, rise, swing) / 50.0
+    _t, wave = wf.synthesize(i_w * ctx.lines.of(act.wave_key, th), act.wave_period, 2048)
     peak = float(np.max(np.abs(wave - wave.mean())))
-    ib = wf.band_rms(ctx.f_b, i_b * t[nk:] * h[nk:], 1.0, ctx.band_hz)
+    ib = wf.band_rms(f_b, i_b * ctx.lines.of(act, th), 1.0, ctx.band_hz)
     return BudgetLine(
         "return path", iss.xnet,
         f"{iss.kind} at ({iss.x:.1f}, {iss.y:.1f}): its return crosses the cavity "

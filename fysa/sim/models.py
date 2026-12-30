@@ -11,7 +11,9 @@ active pin needs a model, chosen in this order:
    resistance and/or capacitance to AC ground, optionally a role);
 2. an **IBIS model** assigned to the part (``models.parts["U3"]``: file,
    component), linearised by :mod:`fysa.sim.ibis` (a driver's output
-   resistance and edge, a receiver's input capacitance);
+   resistance and edge, a receiver's input capacitance). Where the file offers
+   the pin several ([Model Selector]), ``models.pin_ibis["U3.7"]`` names the
+   one to use, else it is the file's default;
 3. the **defaults** in :class:`fysa.sim.settings.SimSettings`: an aggressor
    driver is ``driver_r_ohm`` with ``rise_s`` edges, an aggressor receiver
    ``receiver_c_f``, and any other active pin ``unknown_pin_ohm`` to AC
@@ -19,6 +21,9 @@ active pin needs a model, chosen in this order:
 
 Every model records where it came from, so results can say which numbers
 were read from the design and which were assumed.
+
+What a driver sends is separate from its model: ``models.stimuli["U3.7"]``
+gives it its own frequency and pattern (:mod:`fysa.sim.stimulus`).
 
 The same file holds supply-path data: per-part PSRR and EMIRR, and the PDN
 Touchstone file (from FYPA) with its port map (:mod:`fysa.sim.supply`).
@@ -32,6 +37,7 @@ from typing import Any
 from fysa.netclass import designator_prefix
 from fysa.sim.driver_setup import DriverSetup, LegDrive
 from fysa.sim.settings import SimSettings
+from fysa.sim.stimulus import Activity, DriverStimulus
 
 log = logging.getLogger(__name__)
 
@@ -97,12 +103,17 @@ class ModelSet:
     pdn: dict[str, Any] = field(default_factory=dict)
     #: Driver setups by driving pin (a pair: its positive pin).
     drivers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: A driver's own frequency and pattern, by pin (a pair: on both legs).
+    stimuli: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: The IBIS model chosen for a pin whose file offers several.
+    pin_ibis: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> ModelSet:
         d = d or {}
         return cls(dict(d.get("pins") or {}), dict(d.get("parts") or {}),
-                   dict(d.get("pdn") or {}), dict(d.get("drivers") or {}))
+                   dict(d.get("pdn") or {}), dict(d.get("drivers") or {}),
+                   dict(d.get("stimuli") or {}), dict(d.get("pin_ibis") or {}))
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -114,7 +125,21 @@ class ModelSet:
             out["pdn"] = self.pdn
         if self.drivers:
             out["drivers"] = self.drivers
+        if self.stimuli:
+            out["stimuli"] = self.stimuli
+        if self.pin_ibis:
+            out["pin_ibis"] = self.pin_ibis
         return out
+
+    # --- what a driver sends -------------------------------------------------
+
+    def stimulus(self, designator: str, pin: str) -> DriverStimulus | None:
+        """The pin's own frequency and pattern, if it has one."""
+        return DriverStimulus.from_dict(self.stimuli.get(f"{designator}.{pin}"))
+
+    def activity(self, designator: str, pin: str, s: SimSettings) -> Activity:
+        """What the pin sends: its own stimulus over the settings'."""
+        return Activity.of(self.stimulus(designator, pin), s)
 
     # --- driver setups -------------------------------------------------------
 
@@ -155,6 +180,27 @@ class ModelSet:
         v = self.part(designator).get("rise_s")
         return float(v) if isinstance(v, (int, float)) and v > 0 else None
 
+    def ibis_choices(self, designator: str, pin: str) -> list[tuple[str, str]]:
+        """``(model, description)`` of the IBIS models the part's file offers
+        for a pin, the file's default first."""
+        spec = self.part(designator)
+        path, comp = spec.get("ibis"), spec.get("component")
+        if not path:
+            return []
+        try:
+            from fysa.sim.ibis import load_ibis, model_choices
+            ib = load_ibis(path)
+            if not comp and len(ib.components) == 1:
+                comp = next(iter(ib.components))
+            return model_choices(ib, comp, pin) if comp else []
+        except Exception as e:  # noqa: BLE001 - as _ibis_model: a bad file offers nothing
+            log.debug("No IBIS models for %s.%s: %s", designator, pin, e)
+            return []
+
+    def ibis_choice(self, designator: str, pin: str) -> str:
+        """The IBIS model chosen for the pin ("": the file's default)."""
+        return str(self.pin_ibis.get(f"{designator}.{pin}") or "")
+
     def _ibis_model(self, designator: str, pin: str):
         spec = self.part(designator)
         path, comp = spec.get("ibis"), spec.get("component")
@@ -167,7 +213,7 @@ class ModelSet:
                 if len(ib.components) != 1:
                     return None, ""
                 comp = next(iter(ib.components))
-            model = find_model_for_pin(ib, comp, pin)
+            model = find_model_for_pin(ib, comp, pin, self.ibis_choice(designator, pin))
             pkg = None
             if model is not None:
                 from fysa.sim.ibis import pin_parasitics
