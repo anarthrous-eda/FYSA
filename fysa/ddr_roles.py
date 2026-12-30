@@ -625,7 +625,7 @@ def ddr_gaps(board, project, xnets) -> list:
             "with the default output resistance and FYSA's guide edge for the standard "
             "(120 ps for DDR3, 80 ps for DDR4). The eye and the strobe's position depend "
             "on the real edge and drive strength.", aff, rd.TAB_SIMULATION,
-            "Give each part its IBIS file on Simulation > Models.", rd._few(plain)))
+            "Give each part its IBIS file on Simulation > Parts and power.", rd._few(plain)))
     no_pkg = [d for i in interfaces for d in (i.controller, *i.memories)
               if not any(k.startswith(d + ".") for k in setup.pin_delays)
               and not models.part(d).get("ibis")]

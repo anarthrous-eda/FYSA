@@ -8,7 +8,7 @@ import pytest
 from fysa.coupling import run_scan
 from fysa.prelayout.from_board import topology_from_net, topology_from_pair
 from fysa.prelayout.run import simulate
-from fysa.project_file import PIN_DRIVER, ProjectFile
+from fysa.project_file import ProjectFile
 from fysa.sim import waveform as wf
 from fysa.sim.channel import simulate_channel
 from fysa.sim.crosstalk import run_noise
@@ -20,7 +20,6 @@ from fysa.xnets import build_extended_nets
 from .test_coupling import tagged
 from .test_sim_channel import pair_board
 from .test_sim_noise import noisy_board
-from .test_viewer import qapp  # noqa: F401  (a fixture)
 
 PAIR = ["LNK_P", "LNK_N"]
 S = SimSettings(data_rate_bps=655e6, tx_rise_s=260e-12, tx_swing_v=0.35)
@@ -211,68 +210,6 @@ def test_a_pairs_legs_couple_against_each_other():
         pytest.fail(f"expected both legs as aggressors: {pair.aggressors}")
 
 
-# --- the Board tab --------------------------------------------------------------------
-
-def test_driver_section(qapp,  # noqa: F811
-                        tmp_path, board):
-    from fysa.viewer.copper import build_copper
-    from fysa.viewer.model import PinHit
-    from fysa.viewer.window import FysaWindow
-    w = FysaWindow()
-    w.show()
-    w.show_loaded(tmp_path / "pair.PrjPcb", board, ProjectFile(), build_copper(board))
-    d = w.driver_panel
-    assert not d.use.isEnabled() and d.body.isHidden()
-
-    def click(part: str, pin: str) -> None:
-        comp = next(c for c in board.components if c.designator == part)
-        p = next(q for q in comp.pins if q.designator == pin)
-        w.selected_pin = PinHit(**{f: v for f, v in {
-            "designator": part, "pin": pin, "net": p.net, "x": p.center.x,
-            "y": p.center.y}.items() if f in PinHit.__dataclass_fields__})
-        w.select(p.net, p.net)
-    # The N leg's pad opens the pair's setup, from what it was simulated with.
-    click("U1", "2")
-    d.use.setChecked(True)
-    assert w.project.models["drivers"] == {"U1.1": DriverSetup(
-        diff=True, vod_v=1.6, vcm_v=1.2, r_out_ohm=50.0, rise_ps=50.0, fall_ps=50.0,
-        n_pin="U1.2").to_dict()}
-    assert w.project.pin_role("U1", "1") == w.project.pin_role("U1", "2") == PIN_DRIVER
-    assert d.head.text() == "U1.1 / U1.2 (P / N)"
-    assert not d.edits["vcm_v"].isHidden() and d.edits["v_low_v"].isHidden()
-    d.edits["vcm_v"].setText("0.9")
-    d._on_edit()
-    assert w.project.models["drivers"]["U1.1"]["vcm_v"] == 0.9
-    # A value that can't be used is not saved, and says so.
-    d.edits["rise_ps"].setText("fast")
-    d._on_edit()
-    assert "Rise time" in d.problem.text() and not d.problem.isHidden()
-    assert w.project.models["drivers"]["U1.1"]["rise_ps"] == 50.0
-    # The other pages keep it.
-    w.sim_setup.part_edit.setText("U1")
-    w.sim_setup._add_part()
-    assert "U1.1" in w.project.models["drivers"]
-    # Single-ended: this pin alone, at the levels its leg had.
-    click("U1", "2")
-    d.diff.setChecked(False)
-    assert w.project.models["drivers"] == {"U1.2": DriverSetup(
-        v_low_v=0.1, v_high_v=1.7, r_out_ohm=50.0, rise_ps=50.0, fall_ps=50.0).to_dict()}
-    d.diff.setChecked(True)
-    assert list(w.project.models["drivers"]) == ["U1.1"]
-    # The signal picked in a list shows its driver; setting up the other end moves it.
-    w.selected_pin = None
-    w.select("LNK_P")
-    assert d.use.isChecked() and d.pin == ("U1", "1")
-    click("U2", "1")
-    assert not d.use.isChecked()
-    d.use.setChecked(True)
-    assert w.project.pin_role("U1", "1") is None
-    assert w.project.pin_role("U2", "1") == PIN_DRIVER
-    d.use.setChecked(False)
-    assert "U2.1" not in w.project.models["drivers"]
-    w.close()
-
-
 # --- SI -------------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
@@ -379,16 +316,3 @@ def _ibis_line():
     b.part("U2", "RX", {"2": "DATA"}, at=(100, 0))
     b.track("DATA", (0, 0), (100, 0), width=0.15)
     return b.board()
-
-
-def test_pin_override_resistance_header(qapp):  # noqa: F811
-    """The resistance column covers a driver's series output resistance as well
-    as a receiver's load, so its header does not say "to ground"."""
-    from fysa.viewer.window import FysaWindow
-    w = FysaWindow()
-    hdr = w.sim_setup.pins.horizontalHeaderItem(1)
-    assert hdr is not None and hdr.text() == "Resistance (Ω)"
-    tip = hdr.toolTip()
-    assert "Driver: its output resistance, in series with the output" in tip
-    assert "Receiver: its load resistance to ground" in tip
-    w.close()

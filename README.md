@@ -506,18 +506,27 @@ doesn't say, sensible defaults apply (a 40 Ω driver with 1 ns edges, 5 pF
 receivers, an unmodelled pin as 1 kΩ to ground).
 
 *Simulation > Drivers and receivers* lists every signal with the pin that
-drives it. Each driver can have its own frequency and pattern (a clock, or
-random data at a bit rate), with an IBIS model or with levels, resistance and
-edges you type, so clocks at different speeds run in one simulation.
+drives it. It is the one place a driver is set up. Each can have its own
+frequency and pattern (a clock, or random data at a bit rate), so clocks at
+different speeds run in one simulation. Its *Driver model* is one of:
 
-*Simulation > Models* makes them yours, per part or pin:
+- **Default**: the settings, with this pin's own resistance (a driver's output
+  resistance), capacitance and edge where you type them,
+- **IBIS file**: the file of its part, and which of the file's models,
+- **My own values**: levels, resistance and edges, single-ended or
+  differential, as for an ideal driver in SI Lab.
+
+The receivers are below it, with an IBIS file or a resistance and capacitance
+to ground. On the *Board* tab, click a pad and press *Driver* or *Receiver* to
+mark the pin and open it here; *Show on board* goes back.
+
+*Simulation > Parts and power* holds what belongs to a whole part or a rail:
 
 - an **IBIS** file (drivers linearised, receiver clamps from its curves; the
   *Signal Integrity* tab's *Run Accurate* uses the full tables on the nets you pick),
 - **PSRR** and **EMIRR**, and whether a part is a **regulator**,
-- an **edge rate** for a part's or a pin's outputs,
-- a pin's resistance (a driver's output resistance, or a receiver's load to
-  ground) and its capacitance to ground.
+- an **edge rate** for a part's outputs,
+- the **PDN files** exported from FYPA, one per rail.
 
 Each choice that trades accuracy for speed is a setting: coupling between
 aggressors, the plane-pair and return-path cavity models, counting
@@ -528,7 +537,7 @@ return-path noise in the totals, and the receiver clamp estimate.
 FYSA estimates each rail's impedance itself. For a full plane solve, export
 the rail from [FYPA](https://github.com/anarthrous-eda/FYPA) (its Impedance
 tab's *Export > Touchstone*, or `FYPA.py export-z YourBoard.PrjPcb --rail +1V8`)
-and add the `.sNp` on *Simulation > Models*. The `.ports.json` FYPA writes
+and add the `.sNp` on *Simulation > Parts and power*. The `.ports.json` FYPA writes
 beside it maps each port to its part, so there is nothing to set up. Each
 supply line in a noise budget says whether it used FYPA's PDN or FYSA's
 estimate, and why.

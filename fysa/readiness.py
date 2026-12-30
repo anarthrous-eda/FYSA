@@ -276,23 +276,23 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
             "No pin of these aggressors has a role, an IBIS model or an override. Each is "
             "driven from a guessed pin by the default driver (40 Ω, 1 ns edges, 3.3 V); a "
             "faster real edge couples more.",
-            (NOISE, SI), TAB_SIMULATION, "On Simulation > Models give the driving part an "
-            "IBIS file or an edge rate, or click the driving pad on the board and mark it "
-            "Driver.", _few(plain_aggs)))
+            (NOISE, SI), TAB_SIMULATION, "On Simulation > Drivers and receivers pick each "
+            "signal, its driving pin and a driver model. Or click the driving pad on the "
+            "board and press Driver, which opens that page.", _few(plain_aggs)))
     if plain_vics:
         gaps.append(Gap(
             "victim-pins", MEDIUM, "Victims with unmodelled pins",
             "No pin of these victims has a role, a model or an override; each active pin "
             "is taken as 1 kΩ to AC ground, and the source and receiver are guessed.",
             (NOISE,), TAB_SIMULATION, "Click the victim's source and receiver pads on the "
-            "board and mark them, or set the pins on Simulation > Models.",
+            "board and mark them, or set the pins on Simulation > Drivers and receivers.",
             _few(plain_vics)))
     if (aggs or vics) and not (models.pdn or {}):
         gaps.append(Gap(
             "pdn-estimate", LOW, "Supply impedance is estimated",
             "No PDN file from FYPA is attached; each rail's impedance is FYSA's own "
             "plane-pair estimate.", (NOISE,), TAB_SIMULATION,
-            "Attach a PDN Touchstone file on Simulation > Models if you have one from "
+            "Attach a PDN Touchstone file on Simulation > Parts and power if you have one from "
             "FYPA."))
 
     # --- memory interfaces (none on a board without strobes) -------------------------

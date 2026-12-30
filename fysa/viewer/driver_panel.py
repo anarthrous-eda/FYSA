@@ -1,32 +1,48 @@
-"""One pin's driver settings, on the Board tab (Driver setup) and in
-Simulation > Drivers and receivers: what it sends, a clock or data at its own
-frequency (:mod:`fysa.sim.stimulus`), the IBIS model it uses where its file
-offers several, and, in place of an IBIS model, the pin or the pair it is a leg
-of described as an SI Lab ideal driver (:mod:`fysa.sim.driver_setup`).
+"""One signal's driver, in Simulation > Drivers and receivers: what it sends, a
+clock or data at its own frequency (:mod:`fysa.sim.stimulus`), and how it is
+modelled, which is one of:
 
-On the Board tab it shows the pin clicked on the board, else the driver of the
-signal picked in a list. All of it is kept in the project's models and used by
-the Noise and Signal Integrity tabs, the All pairs page and SI Lab."""
+* **Default**: the simulation settings;
+* **IBIS file**: the file of its part, and which of the file's models where it
+  offers the pin several;
+* **My own values**: the pin, or the pair it is a leg of, described as an SI
+  Lab ideal driver (:mod:`fysa.sim.driver_setup`);
+* **Default, with own R or C**: the settings with the pin's own resistance or
+  capacitance (``models.pins``). It is offered only where the pin has such
+  values, which come before an IBIS file.
+
+The choice is not stored by itself: it is what the project's models make of
+the pin (:meth:`DriverPanel.mode`), so an older project shows what it is
+simulated with. Choosing another one keeps the values of the last in
+``models.unused``, and choosing it again brings them back.
+
+All of it is used by the Noise and Signal Integrity tabs, the All pairs page
+and SI Lab."""
 from __future__ import annotations
 
 import logging
 import math
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import replace
+from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from fysa.project_file import PIN_DRIVER
 from fysa.sim.driver_setup import DriverSetup
-from fysa.sim.models import DRIVER, ModelSet, part_kind
+from fysa.sim.models import DRIVER, NO_IBIS, ModelSet, PinModel
 from fysa.sim.settings import SimSettings
 from fysa.sim.stimulus import CLOCK, DATA, MIN_RATE_HZ, DriverStimulus
 from fysa.viewer.plain_text import plain
@@ -59,53 +75,87 @@ RATE_TIP = ("This driver's own frequency. Blank: the Clock frequency setting (Si
 IBIS_TIP = ("The part's IBIS file offers this pin these models, such as drive strengths. The "
             "first is the file's default.")
 
-NO_PIN = "Click a driver's pad on the board, or pick a signal that has a driver."
+#: How a driver is modelled (see the module's docstring).
+DEFAULT, IBIS, OWN, OWN_RC = "default", "ibis", "own", "own_rc"
+MODEL_NAMES = ((DEFAULT, "Default"), (IBIS, "IBIS file"), (OWN, "My own values"))
+OWN_RC_NAME = "Default, with own R or C"
+MODEL_TIP = (
+    "Default: the simulation settings (Simulation > Settings > Aggressor drive). IBIS file: the "
+    "file of the driver's part. My own values: levels, resistance and edges typed here, as for "
+    "an ideal driver in SI Lab. What you typed is kept when you choose another.")
+
+#: key in ``models.pins``, label, units of the box per stored unit, tooltip.
+PIN_FIELDS: tuple[tuple[str, str, float, str], ...] = (
+    ("r", "Resistance (Ω)", 1.0,
+     "This pin's output resistance, in series with the output. Blank: the settings."),
+    ("c", "C to ground (pF)", 1e12, "This pin's capacitance to ground. Blank: none is added."),
+    ("rise_s", "Edge (ns)", 1e9,
+     "10-90 % edge of this pin. Blank: the edge of its part (Simulation > Parts and power), "
+     "else the IBIS file's, else the settings'."),
+)
 
 
 class DriverPanel(QWidget):
-    #: Shows the pin *choose* gives, ``((part, pin), net)`` or None; without
-    #: it the one picked on the board.
-    def __init__(self, window, parent=None, *, choose: Callable[[], tuple[tuple[str, str], str]
-                                                                | None] | None = None) -> None:
+    #: Shows the pin *choose* gives, ``((part, pin), net)`` or None. *browse*
+    #: asks for the IBIS file and component of a part; None: none was picked.
+    def __init__(self, window, parent=None, *,
+                 choose: Callable[[], tuple[tuple[str, str], str] | None],
+                 browse: Callable[[str], tuple[str, str] | None]) -> None:
         super().__init__(parent)
         self.main = window
         self._choose = choose
+        self._browse = browse
         self._loading = False
+        self._labels: list[QLabel] = []
         #: The pin shown and its net.
         self.pin: tuple[str, str] | None = None
         self.net: str | None = None
         self._pairs_of: tuple[object, dict[str, tuple[str, str]]] | None = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        self.head = QLabel(NO_PIN)
+        self.head = QLabel("")
         self.head.setWordWrap(True)
         lay.addWidget(self.head)
-        self.sends = QWidget()
-        self.sends_form = QFormLayout(self.sends)
-        self.sends_form.setContentsMargins(0, 0, 0, 0)
+
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
         self.pattern = QComboBox()
         for key, name in PATTERN_NAMES:
             self.pattern.addItem(name, key)
         self.rate = QLineEdit()
         self.rate_label = QLabel()
+        self.model = QComboBox()
+        for key, name in MODEL_NAMES:
+            self.model.addItem(name, key)
+        self._row(form, QLabel("Pattern"), self.pattern, PATTERN_TIP)
+        self._row(form, self.rate_label, self.rate, RATE_TIP)
+        self._row(form, QLabel("Driver model"), self.model, MODEL_TIP)
+        self.pattern.currentIndexChanged.connect(self._on_sends)
+        self.rate.editingFinished.connect(self._on_sends)
+        self.model.currentIndexChanged.connect(self._on_model)
+        lay.addLayout(form)
+
+        self.file_body = QWidget()
+        self.file_form = QFormLayout(self.file_body)
+        self.file_form.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        self.file = QLabel()
+        self.file.setWordWrap(True)
+        self.file_change = QPushButton("Change…")
+        self.file_change.setToolTip("Another IBIS file for this part. To take the file away from "
+                                    "the part, use Simulation > Parts and power.")
+        self.file_change.clicked.connect(self._on_browse)
+        row.addWidget(self.file, 1)
+        row.addWidget(self.file_change)
+        self._labels.append(QLabel("File"))
+        self.file_form.addRow(self._labels[-1], row)
         self.ibis = QComboBox()
         self.ibis.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        for lab, w, tip in ((QLabel("Pattern"), self.pattern, PATTERN_TIP),
-                            (self.rate_label, self.rate, RATE_TIP),
-                            (QLabel("IBIS model"), self.ibis, IBIS_TIP)):
-            lab.setToolTip(plain(tip))
-            w.setToolTip(plain(tip))
-            self.sends_form.addRow(lab, w)
-        self.pattern.currentIndexChanged.connect(self._on_sends)
-        self.rate.editingFinished.connect(self._on_sends)
         self.ibis.currentIndexChanged.connect(self._on_ibis)
-        lay.addWidget(self.sends)
-        self.use = QCheckBox("Set up this driver")
-        self.use.setToolTip("Describe this driver here instead of with its IBIS model or the "
-                            "simulation settings. It is marked as the signal's driver.")
-        self.use.toggled.connect(self._on_use)
-        lay.addWidget(self.use)
+        self._row(self.file_form, QLabel("IBIS model"), self.ibis, IBIS_TIP)
+        lay.addWidget(self.file_body)
+
         self.diff = QCheckBox("Differential")
         self.diff.toggled.connect(self._on_diff)
         lay.addWidget(self.diff)
@@ -114,18 +164,38 @@ class DriverPanel(QWidget):
         self.form.setContentsMargins(0, 0, 0, 0)
         self.edits: dict[str, QLineEdit] = {}
         for key, label, _for, tip in FIELDS:
-            e = QLineEdit()
-            e.setToolTip(plain(tip))
+            e = self.edits[key] = QLineEdit()
             e.editingFinished.connect(self._on_edit)
-            lab = QLabel(label)
-            lab.setToolTip(plain(tip))
-            self.form.addRow(lab, e)
-            self.edits[key] = e
+            self._row(self.form, QLabel(label), e, tip)
         lay.addWidget(self.body)
+
+        self.pin_body = QWidget()
+        self.pin_form = QFormLayout(self.pin_body)
+        self.pin_form.setContentsMargins(0, 0, 0, 0)
+        self.pin_edits: dict[str, QLineEdit] = {}
+        for key, label, _scale, tip in PIN_FIELDS:
+            e = self.pin_edits[key] = QLineEdit()
+            e.editingFinished.connect(self._on_pin_edit)
+            self._row(self.pin_form, QLabel(label), e, tip)
+        lay.addWidget(self.pin_body)
+
+        self.used = QLabel("")
+        self.used.setWordWrap(True)
+        lay.addWidget(self.used)
         self.problem = QLabel("")
         self.problem.setWordWrap(True)
         lay.addWidget(self.problem)
+        # The forms change with the driver model: one width keeps the boxes in line.
+        wide = max(lab.sizeHint().width() for lab in self._labels)
+        for lab in self._labels:
+            lab.setMinimumWidth(wide)
         self.refresh()
+
+    def _row(self, form: QFormLayout, label: QLabel, w: QWidget, tip: str) -> None:
+        self._labels.append(label)
+        label.setToolTip(plain(tip))
+        w.setToolTip(plain(tip))
+        form.addRow(label, w)
 
     # --- what is shown ----------------------------------------------------------
 
@@ -135,25 +205,16 @@ class DriverPanel(QWidget):
     def _found(self) -> tuple[str, DriverSetup, bool] | None:
         return self._models().driver_setup(*self.pin) if self.pin else None
 
-    def _pick(self) -> tuple[tuple[str, str], str] | None:
-        """The pin to show and its net."""
-        if self._choose is not None:
-            return self._choose()
-        w = self.main
-        if w.board is None or w.project is None or len(w.selected_many) > 1:
-            return None
-        hit = w.selected_pin
-        if hit is not None:
-            return ((hit.designator, hit.pin), hit.net) if hit.net else None
-        x = w._xnet(w.selected)
-        if x is None:
-            return None
-        from fysa.sim.netcircuit import active_pins
-        pins = [(dp, n) for n in x.nets for dp in active_pins(w.board, n)]
+    def mode(self) -> str:
+        """How the pin is modelled, from what the project holds for it."""
+        assert self.pin is not None
         ms = self._models()
-        return next((q for q in pins if w.project.pin_role(*q[0]) == PIN_DRIVER), None) or next(
-            (q for q in pins if ms.driver_setup(*q[0]) is not None
-             or ms.stimulus(*q[0]) is not None), None)
+        ov = ms.pins.get(".".join(self.pin)) or {}
+        if ms.driver_setup(*self.pin) is not None:
+            return OWN
+        if ov.get("r") is not None or ov.get("c") is not None:
+            return OWN_RC
+        return IBIS if ms.part(self.pin[0]).get("ibis") and not ms.ibis_off(*self.pin) else DEFAULT
 
     def _mate(self) -> tuple[str, str] | None:
         """``(positive pin, negative pin)`` of the pair the pin is a leg of,
@@ -179,22 +240,19 @@ class DriverPanel(QWidget):
         return (mine, its) if self.net == nets[0] else (its, mine)
 
     def refresh(self) -> None:
-        got = self._pick()
+        got = self._choose()
         self.pin, self.net = got if got is not None else (None, None)
+        if self.pin is None:
+            return
         self._loading = True
         try:
-            ok = self.pin is not None and part_kind(self.pin[0]) in ("active", "connector")
-            found = self._found() if ok else None
-            if self.pin is None:
-                self.head.setText(NO_PIN)
-            elif not ok:
-                self.head.setText(plain(f"{self.pin[0]} is not a part that can drive a signal."))
-            else:
-                self.head.setText(plain(self._title(found)))
-            mate = self._mate() if ok else None
+            ms, mode, found = self._models(), self.mode(), self._found()
+            mate = self._mate()
+            self.head.setText(plain(self._title(found, mate)))
+            self._say("")
+            self._show_sends(ms)
+            self._show_mode(ms, mode)
             is_diff = found[1].diff if found else mate is not None
-            self.use.setEnabled(ok)
-            self.use.setChecked(found is not None)
             self.diff.setVisible(found is not None)
             self.diff.setEnabled(mate is not None or is_diff)
             self.diff.setChecked(is_diff)
@@ -202,19 +260,17 @@ class DriverPanel(QWidget):
                                  "This pin's net is not a leg of a differential pair with "
                                  "both legs on this part")
             self.body.setVisible(found is not None)
-            self._say("")
             if found is not None:
                 self._show(found[1])
-            self.sends.setVisible(ok)
-            if ok:
-                self._show_sends(found is not None)
         finally:
             self._loading = False
 
-    def _title(self, found) -> str:
+    def _title(self, found, mate) -> str:
         assert self.pin is not None
         if found is not None and found[1].diff:
             return f"{found[0]} / {found[1].n_pin} (P / N)"
+        if found is None and mate is not None:
+            return f"{mate[0]} / {mate[1]} (P / N): what you set here goes to both"
         return f"{self.pin[0]}.{self.pin[1]} on {self.net}"
 
     def _show(self, s: DriverSetup) -> None:
@@ -222,9 +278,8 @@ class DriverPanel(QWidget):
             self.form.setRowVisible(self.edits[key], for_diff is None or for_diff == s.diff)
             self.edits[key].setText(f"{getattr(s, key):.6g}")
 
-    def _show_sends(self, set_up: bool) -> None:
+    def _show_sends(self, ms: ModelSet) -> None:
         assert self.pin is not None
-        ms = self._models()
         s = SimSettings.from_dict(self.main.project.sim_settings)
         st = ms.stimulus(*self.pin) or DriverStimulus()
         act = ms.activity(*self.pin, s)
@@ -232,18 +287,65 @@ class DriverPanel(QWidget):
         self.rate_label.setText("Data rate (Mb/s)" if st.pattern == DATA else "Frequency (MHz)")
         self.rate.setText(f"{st.rate_hz / 1e6:.9g}" if st.rate_hz else "")
         self.rate.setPlaceholderText(f"{s.clock_hz / 1e6:g} (from the settings)")
-        choices = ms.ibis_choices(*self.pin)
-        self.ibis.clear()
-        for i, (name, text) in enumerate(choices):
-            self.ibis.addItem(name + (f" ({text})" if text else ""), name if i else "")
-        self.ibis.setCurrentIndex(max(self.ibis.findData(ms.ibis_choice(*self.pin)), 0))
-        self.ibis.setEnabled(len(choices) > 1 and not set_up)
-        self.sends_form.setRowVisible(self.ibis, bool(choices))
         m = ms.pin_model(*self.pin, DRIVER, s)
         rise = m.rise_s or s.rise_s
         if act.own and act.too_slow(rise, m.drive.fall_s if m.drive else rise):
             self._say(f"The edges are too slow for a {act.describe()}: the driver never reaches "
                       "its levels.")
+
+    def _show_mode(self, ms: ModelSet, mode: str) -> None:
+        """The driver model and the fields it has."""
+        assert self.pin is not None
+        s = SimSettings.from_dict(self.main.project.sim_settings)
+        key = ".".join(self.pin)
+        parked = ms.unused.get(key) or {}
+        offered = mode == OWN_RC or "r" in parked or "c" in parked
+        at = self.model.findData(OWN_RC)
+        if offered and at < 0:
+            self.model.addItem(OWN_RC_NAME, OWN_RC)
+        elif not offered and at >= 0:
+            self.model.removeItem(at)
+        self.model.setCurrentIndex(self.model.findData(mode))
+
+        self.file_body.setVisible(mode == IBIS)
+        spec = ms.part(self.pin[0])
+        path, comp = str(spec.get("ibis") or ""), str(spec.get("component") or "")
+        self.file.setText(plain(Path(path).name + (f", {comp}" if comp else "")))
+        self.file.setToolTip(plain(f"{path}\nUsed for the other pins of {self.pin[0]} too."))
+        choices = ms.ibis_choices(*self.pin) if mode == IBIS else []
+        self.ibis.clear()
+        for i, (name, text) in enumerate(choices):
+            self.ibis.addItem(name + (f" ({text})" if text else ""), name if i else "")
+        self.ibis.setCurrentIndex(max(self.ibis.findData(ms.ibis_choice(*self.pin)), 0))
+        self.ibis.setEnabled(len(choices) > 1)
+        self.file_form.setRowVisible(self.ibis, bool(choices))
+
+        ov = ms.pins.get(key) or {}
+        for k, _label, scale, _tip in PIN_FIELDS:
+            e = self.pin_edits[k]
+            e.setText(pin_text(ov.get(k), scale))
+            # An R or C would switch the IBIS file off, and a setup has an R
+            # and edges of its own.
+            self.pin_form.setRowVisible(e, {"r": mode in (DEFAULT, OWN_RC), "c": mode != IBIS,
+                                            "rise_s": mode != OWN}[k])
+        blank = replace(ms, pins={**ms.pins, key: {k: v for k, v in ov.items() if k != "rise_s"}})
+        edge = blank.pin_model(*self.pin, DRIVER, s)
+        origin = (f"from {self.pin[0]}" if blank.rise_s(*self.pin) else
+                  "from the IBIS file" if edge.source.startswith("IBIS") and edge.rise_s else
+                  "from the settings")
+        self.pin_edits["r"].setPlaceholderText(f"{s.driver_r_ohm:g} (from the settings)")
+        self.pin_edits["c"].setPlaceholderText("none")
+        self.pin_edits["rise_s"].setPlaceholderText(
+            f"{(edge.rise_s or s.rise_s) * 1e9:.4g} ({origin})")
+
+        m = ms.pin_model(*self.pin, DRIVER, s)
+        self.used.setVisible(mode != OWN)
+        self.used.setText(plain(
+            f"Simulated as {describe(m)}, {(m.rise_s or s.rise_s) * 1e9:.4g} ns edges"))
+        if mode == IBIS and not (m.kind == DRIVER and m.source.startswith("IBIS")):
+            self._say("The file has no output model for this pin, so it can't drive the signal "
+                      "with it." if m.source.startswith("IBIS") else
+                      "The file could not be used for this pin: the settings are used.")
 
     def _say(self, text: str) -> None:
         self.problem.setText(plain(text))
@@ -258,6 +360,121 @@ class DriverPanel(QWidget):
         if found is not None:
             return [k for k in (found[0], found[1].n_pin) if k]
         return list(self._mate() or (".".join(self.pin),))
+
+    def _on_browse(self) -> None:
+        """Another file for the driver's part."""
+        got = self._browse(self.pin[0]) if self.pin is not None else None
+        if got is None or self.pin is None:
+            return
+        for p in self._legs():                  # else the new file can move the assumed driver
+            self._make_driver(*p.split(".", 1))
+        self._keep("parts", with_ibis(self.main.project.models.get("parts"), self.pin[0], *got))
+
+    def _on_model(self, *_a) -> None:
+        """Another driver model was chosen. Qt is let finish with the list
+        first: :meth:`set_mode` fills it again."""
+        if not self._loading and self.pin is not None:
+            pin, mode = self.pin, self.model.currentData()
+            QTimer.singleShot(0, self, lambda: self.set_mode(mode) if self.pin == pin else None)
+
+    def set_mode(self, mode: str) -> None:
+        """Model the driver as *mode*. What the last one had is kept in
+        ``models.unused``; what this one had before comes back."""
+        if self.pin is None or mode == self.mode():
+            return
+        file = None
+        if mode == IBIS and not self._models().part(self.pin[0]).get("ibis"):
+            file = self._browse(self.pin[0])
+            if file is None:
+                self.refresh()                  # no file: as it was
+                return
+        if mode == OWN:
+            pair = self._mate()
+            key, setup = self._parked_setup() or (
+                pair[0] if pair else ".".join(self.pin), self._seed(pair))
+            self._store(key, setup)
+            return
+        legs, found = self._legs(), self._found()
+        models = deepcopy(self.main.project.models)
+        if file is not None:
+            models["parts"] = with_ibis(models.get("parts"), self.pin[0], *file)
+        drivers, pins, chosen, unused = (models.setdefault(k, {}) for k in (
+            "drivers", "pins", "pin_ibis", "unused"))
+        if found is not None:
+            drivers.pop(found[0], None)
+            unused.setdefault(found[0], {})["setup"] = found[1].to_dict()
+        for p in legs:
+            spec, kept = pins.setdefault(p, {}), unused.setdefault(p, {})
+            if mode == OWN_RC:
+                spec.update({k: kept.pop(k) for k in ("r", "c") if k in kept})
+            else:
+                rc = {k: v for k in ("r", "c") if (v := spec.pop(k, None)) is not None}
+                if rc:
+                    for k in ("r", "c"):
+                        kept.pop(k, None)
+                    kept.update(rc)
+            has_file = bool(self._models().part(p.split(".", 1)[0]).get("ibis"))
+            if mode == DEFAULT and has_file and chosen.get(p) != NO_IBIS:
+                if chosen.get(p):
+                    kept["ibis"] = chosen[p]
+                chosen[p] = NO_IBIS
+            elif mode == IBIS and chosen.get(p) == NO_IBIS:
+                del chosen[p]
+                if name := kept.pop("ibis", None):
+                    chosen[p] = name
+            for d in (pins, unused):
+                if not d[p]:
+                    del d[p]
+            self._make_driver(*p.split(".", 1))
+        self._save({k: v for k, v in models.items() if v or k not in (
+            "drivers", "pins", "pin_ibis", "unused")})
+
+    def _parked_setup(self) -> tuple[str, DriverSetup] | None:
+        """The pin's own values from before another model was chosen."""
+        assert self.pin is not None
+        pin = ".".join(self.pin)
+        for key, d in self._models().unused.items():
+            s = DriverSetup.from_dict(d.get("setup")) if isinstance(d, dict) else None
+            if s is not None and pin in (key, s.n_pin):
+                return key, s
+        return None
+
+    def _on_pin_edit(self) -> None:
+        """A resistance, capacitance or edge of the pin's own was typed."""
+        if self._loading or self.pin is None:
+            return
+        old = self._models().pins.get(".".join(self.pin)) or {}
+        change: dict[str, float | None] = {}
+        for k, label, scale, _tip in PIN_FIELDS:
+            text = self.pin_edits[k].text().strip()
+            if text == pin_text(old.get(k), scale):
+                continue
+            v = pin_value(k, text, scale)
+            if v is None and text:
+                self._say(f"Not saved. {label}: type a number"
+                          f"{' of 0 or more' if k == 'c' else ' above 0'}.")
+                return
+            change[k] = v
+        if not change:
+            return
+        models = deepcopy(self.main.project.models)
+        pins, unused = models.setdefault("pins", {}), models.get("unused") or {}
+        for p in self._legs():
+            spec = pins.setdefault(p, {})
+            for k, v in change.items():
+                spec.pop(k, None)
+                if v is not None:
+                    spec[k] = v
+                    if k in ("r", "c") and p in unused:
+                        # In place of the ones switched off.
+                        unused[p] = {i: x for i, x in unused[p].items() if i not in ("r", "c")}
+                        if not unused[p]:
+                            del unused[p]
+            if not spec:
+                del pins[p]
+            if any(v is not None for v in change.values()):
+                self._make_driver(*p.split(".", 1))
+        self._save({k: v for k, v in models.items() if v or k not in ("pins", "unused")})
 
     def _on_sends(self, *_a) -> None:
         """The pattern or the frequency was changed."""
@@ -301,11 +518,17 @@ class DriverPanel(QWidget):
 
     def _keep(self, key: str, values: dict) -> None:
         """Put *values* in the project's models as *key* (none: without it)."""
-        w = self.main
-        models = {k: v for k, v in w.project.models.items() if k != key}
+        models = {k: v for k, v in self.main.project.models.items() if k != key}
         if values:
             models[key] = values
+        self._save(models)
+
+    def _save(self, models: dict) -> None:
+        w = self.main
+        parts = models.get("parts") != w.project.models.get("parts")
         w.project.models = models
+        if parts:
+            w.sim_setup.show_models()
         w.driver_setup_changed()
 
     def _seed(self, pair: tuple[str, str] | None) -> DriverSetup:
@@ -333,15 +556,6 @@ class DriverPanel(QWidget):
                            r_out_ohm=round(m.r_ohm or s.driver_r_ohm, 4) or 40.0,
                            rise_ps=ps, fall_ps=ps)
 
-    def _on_use(self, on: bool) -> None:
-        if self._loading or self.pin is None:
-            return
-        if not on:
-            self._store(None, None)
-            return
-        pair = self._mate()
-        self._store(pair[0] if pair else ".".join(self.pin), self._seed(pair))
-
     def _on_diff(self, on: bool) -> None:
         found = self._found()
         if self._loading or found is None or self.pin is None:
@@ -368,8 +582,11 @@ class DriverPanel(QWidget):
         for name, label, for_diff, _tip in FIELDS:
             if for_diff is not None and for_diff != s.diff:
                 continue
+            text = self.edits[name].text().strip()
+            if text == f"{getattr(s, name):.6g}":
+                continue                        # unchanged (the display rounds)
             try:
-                values[name] = float(self.edits[name].text().strip())
+                values[name] = float(text)
             except ValueError:
                 problem = f"{label}: type a number."
                 break
@@ -381,28 +598,66 @@ class DriverPanel(QWidget):
                 return
         self._say(f"Not saved. {problem}" if problem else "")
 
-    def _store(self, key: str | None, setup: DriverSetup | None) -> None:
-        """Keep *setup* under *key* in place of any that covers its pins, or
-        with None take away the one shown."""
+    def _store(self, key: str, setup: DriverSetup) -> None:
+        """Keep *setup* under *key* in place of any that covers its pins."""
         w = self.main
         assert w.project is not None and self.pin is not None
-        pins = {".".join(self.pin)}
+        pins = {".".join(self.pin), key, setup.n_pin}
         old = self._found()
         if old is not None:
             pins |= {old[0], old[1].n_pin}
-        if setup is not None and key is not None:
-            pins |= {key, setup.n_pin}
         pins.discard("")
-        drivers = {k: d for k, d in (w.project.models.get("drivers") or {}).items()
-                   if k not in pins and not (d.get("diff") and d.get("n_pin") in pins)}
-        if setup is not None and key is not None:
-            drivers[key] = setup.to_dict()
-            for p in filter(None, (key, setup.n_pin)):
-                self._make_driver(*p.split(".", 1))
-        self._keep("drivers", drivers)
+
+        def others(setups: dict) -> dict:
+            return {k: d for k, d in setups.items()
+                    if k not in pins and not (d.get("diff") and d.get("n_pin") in pins)}
+        for p in filter(None, (key, setup.n_pin)):
+            self._make_driver(*p.split(".", 1))
+        models = {k: v for k, v in w.project.models.items() if k not in ("drivers", "unused")}
+        models["drivers"] = {**others(w.project.models.get("drivers") or {}),
+                             key: setup.to_dict()}
+        # The setups switched off for these pins are now this one.
+        unused = {k: dict(d) for k, d in (w.project.models.get("unused") or {}).items()}
+        off = {k: d["setup"] for k, d in unused.items() if isinstance(d.get("setup"), dict)}
+        for k in off.keys() - others(off).keys():
+            del unused[k]["setup"]
+        if unused := {k: d for k, d in unused.items() if d}:
+            models["unused"] = unused
+        self._save(models)
 
     def _make_driver(self, designator: str, pin: str) -> None:
         make_driver(self.main, designator, pin)
+
+
+def describe(m: PinModel) -> str:
+    """A pin's model in the words of this page (results say "override")."""
+    return m.describe().replace("(override)", "(own R or C)")
+
+
+def pin_text(v: float | None, scale: float) -> str:
+    """A value of ``models.pins`` as its box shows it."""
+    return "" if v is None else f"{v * scale:.6g}"
+
+
+def pin_value(key: str, text: str, scale: float) -> float | None:
+    """What was typed for *key* of ``models.pins``; None if it can't be used."""
+    try:
+        v = float(text) / scale
+    except ValueError:
+        return None
+    return v if 0 <= v < math.inf and (v > 0 or key == "c") else None
+
+
+def with_ibis(parts: dict | None, part: str, path: str | None, component: str = "") -> dict:
+    """*parts* of the project's models with an IBIS file for *part*, or with
+    None without the one it has."""
+    out = {k: dict(v) for k, v in (parts or {}).items()}
+    spec = {k: v for k, v in out.pop(part, {}).items() if k not in ("ibis", "component")}
+    if path:
+        spec.update(ibis=path, **({"component": component} if component else {}))
+    if spec:
+        out[part] = spec
+    return out
 
 
 def make_driver(w, designator: str, pin: str) -> None:

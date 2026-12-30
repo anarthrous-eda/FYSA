@@ -279,7 +279,7 @@ The other modules are checked the same way:
 ### What the simulation leaves out
 
 - Each aggressor switches with its own driver's edge rate: set on the pin or
-  the part (Simulation > Models), else the IBIS ramp, else the global edge
+  the part (Simulation > Parts and power), else the IBIS ramp, else the global edge
   rate; a scenario's edge, when set, replaces them all.
 - Drivers are **linear** (an output resistance and an edge rate, from IBIS
   where given); the nonlinear I-V curve is not simulated, except by the
@@ -297,7 +297,8 @@ The other modules are checked the same way:
   above the swing.
 - An active pin with no model is a resistance to AC ground (1 kΩ unless
   set). Amplifier outputs are not given their closed-loop output
-  impedance; set it per pin (Simulation > Models) where it matters.
+  impedance; set it per pin (Simulation > Drivers and
+  receivers) where it matters.
 - Each victim is simulated with its strongest aggressors. Where several
   run beside it together they are **one coupled bundle** (Simulation >
   Settings, *Coupling between aggressors*, on by default): N lines with each
