@@ -60,10 +60,14 @@ log = logging.getLogger(__name__)
 
 PART_COLUMNS = ["Part", "IBIS file", "IBIS component", "PSRR (dB)", "EMIRR (dB)", "Regulator",
                 "Edge (ns)"]
-PIN_COLUMNS = ["Pin (PART.PIN)", "R to ground (Ω)", "C to ground (pF)", "Role", "Edge (ns)"]
+PIN_COLUMNS = ["Pin (PART.PIN)", "Resistance (Ω)", "C to ground (pF)", "Role", "Edge (ns)"]
 #: Tooltip of the edge-rate columns.
 EDGE_TIP = ("10-90 % edge of this part's (or pin's) outputs when they drive an aggressor. "
             "Blank: the IBIS ramp if a model is set, else the global edge rate.")
+#: Tooltip of the pin table's resistance column.
+PIN_R_TIP = ("Driver: its output resistance, in series with the output. "
+             "Receiver: its load resistance to ground. "
+             "Blank role: a pin that drives the net is a driver, any other pin is a load.")
 PIN_ROLES = ("", "driver", "receiver", "source")
 
 
@@ -311,6 +315,8 @@ class SimSetupTab(QWidget):
         gl = QVBoxLayout(g)
         self.pins = QTableWidget(0, len(PIN_COLUMNS))
         self.pins.setHorizontalHeaderLabels(PIN_COLUMNS)
+        if (hdr := self.pins.horizontalHeaderItem(1)) is not None:
+            hdr.setToolTip(plain(PIN_R_TIP))
         if (hdr := self.pins.horizontalHeaderItem(4)) is not None:
             hdr.setToolTip(plain(EDGE_TIP))
         self.pins.verticalHeader().setVisible(False)

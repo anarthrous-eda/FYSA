@@ -379,3 +379,16 @@ def _ibis_line():
     b.part("U2", "RX", {"2": "DATA"}, at=(100, 0))
     b.track("DATA", (0, 0), (100, 0), width=0.15)
     return b.board()
+
+
+def test_pin_override_resistance_header(qapp):  # noqa: F811
+    """The resistance column covers a driver's series output resistance as well
+    as a receiver's load, so its header does not say "to ground"."""
+    from fysa.viewer.window import FysaWindow
+    w = FysaWindow()
+    hdr = w.sim_setup.pins.horizontalHeaderItem(1)
+    assert hdr is not None and hdr.text() == "Resistance (Ω)"
+    tip = hdr.toolTip()
+    assert "Driver: its output resistance, in series with the output" in tip
+    assert "Receiver: its load resistance to ground" in tip
+    w.close()

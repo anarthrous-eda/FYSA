@@ -516,7 +516,8 @@ edges you type, so clocks at different speeds run in one simulation.
   *Signal Integrity* tab's *Run Accurate* uses the full tables on the nets you pick),
 - **PSRR** and **EMIRR**, and whether a part is a **regulator**,
 - an **edge rate** for a part's or a pin's outputs,
-- a resistance / capacitance to ground for a pin.
+- a pin's resistance (a driver's output resistance, or a receiver's load to
+  ground) and its capacitance to ground.
 
 Each choice that trades accuracy for speed is a setting: coupling between
 aggressors, the plane-pair and return-path cavity models, counting
