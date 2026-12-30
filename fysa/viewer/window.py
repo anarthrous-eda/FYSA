@@ -2066,8 +2066,8 @@ class FysaWindow(TitledWindow):
         self.canvas.link_points.clear()
         self.canvas.link_tris.clear()
         self.canvas.find_point = (p.center.x, p.center.y)
-        self.selected_pin = model.PinHit(designator, pin, p.net, p.center.x, p.center.y)
-        self.select(x.name, p.net)
+        self.select(x.name, p.net,
+                    model.PinHit(designator, pin, p.net, p.center.x, p.center.y))
         if not self.view3d_act.isChecked():
             sx, sy = self.canvas.world_to_screen(p.center.x, p.center.y)
             bounds = model.xnet_bounds(self.copper, x)
@@ -2082,10 +2082,20 @@ class FysaWindow(TitledWindow):
         self._refresh_canvas()
         self.sim_setup.drivers.refresh()
 
-    def select(self, xnet: str | None, net: str | None = None) -> None:
+    def select(self, xnet: str | None, net: str | None = None,
+               pin: model.PinHit | None = None) -> None:
+        """Select the signal *xnet*, shown by its *net*, or a net on no
+        signal, and *pin*. Without one, the pin selected before stays only if
+        it is on what is selected now."""
         self.selected = xnet
         self.selected_net = net
         self.selected_many = []
+        if pin is not None:
+            self.selected_pin = pin
+        elif (old := self.selected_pin) is not None:
+            x = self._xnet(xnet)
+            if old.net != net and (x is None or old.net not in x.nets):
+                self.selected_pin = None
         self._refresh_selection()
         self._refresh_canvas()
         self._sync_lists_to_selection()
@@ -2546,7 +2556,6 @@ class FysaWindow(TitledWindow):
 
     def _on_signal_list_pick(self, cur: QListWidgetItem | None, _prev=None) -> None:
         if cur is not None and len(self.signal_list.selectedItems()) <= 1:
-            self.selected_pin = None
             self.select(cur.data(Qt.ItemDataRole.UserRole))
 
     def _on_signal_list_multi(self) -> None:
@@ -2633,7 +2642,6 @@ class FysaWindow(TitledWindow):
             return
         name = names[0] if names else None
         if name is not None and (name != self.selected or self.selected_many):
-            self.selected_pin = None
             self.select(name)
 
     def _on_nets_table_double(self, _row: int, _col: int) -> None:
@@ -2861,8 +2869,8 @@ class FysaWindow(TitledWindow):
             if self.canvas.click_ctrl and xn is not None:
                 self.toggle_in_selection(xn)
                 return
-            self.selected_pin = pin
-            self.select(xn, net)
+            self.selected_pin = None             # a click beside a pad lets go of it
+            self.select(xn, net, pin)
             if ref is not None and self.board.net_role(net) != NET_SIGNAL:
                 self._pick_segment(ref, xn, x)
             elif ref is not None or (net and net_segments(self.board, net)):
