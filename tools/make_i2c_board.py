@@ -1,5 +1,5 @@
 """Write the I2C board (ExampleDesigns/I2C_Board): a small KiCad board with one
-I2C bus, for the I2C tab and its tutorial on the website.
+I2C bus, for the Interfaces tab and its tutorial on the website.
 
 The board is made up. It has not been built or measured. It passes at 100 kHz
 and fails at 400 kHz until its pull-ups are changed. U1 to U3 are parts whose

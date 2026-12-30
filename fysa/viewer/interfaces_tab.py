@@ -27,13 +27,15 @@ from fysa.viewer.board_colours import worst_status
 from fysa.viewer.ddr_tab import DdrTab
 from fysa.viewer.i2c_tab import I2cTab
 from fysa.viewer.interface_page import InterfacePage
+from fysa.viewer.pcie_tab import PcieTab
 from fysa.viewer.plain_text import plain
 from fysa.viewer.run_button import RunQueue, Step
 
 log = logging.getLogger(__name__)
 
 #: ``(name, page class)`` in the order shown.
-PAGES: tuple[tuple[str, Callable[..., InterfacePage]], ...] = (("I2C", I2cTab), ("DDR", DdrTab))
+PAGES: tuple[tuple[str, Callable[..., InterfacePage]], ...] = (
+    ("I2C", I2cTab), ("DDR", DdrTab), ("PCIe", PcieTab))
 
 
 class InterfacesTab(QWidget):

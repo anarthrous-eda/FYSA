@@ -1423,8 +1423,8 @@ judged.
   table's is added to both).
 - **The mask team's eye masks** are not here: `StrobePosition` is what this
   module gives them.
-- **No results tab in the viewer**: the command line and the report
-  (`report --ddr`) only.
+- **On screen** it is the DDR page of the *Interfaces* tab: the same results as
+  the command, with the setup and the timing parameters to type in.
 
 ## Impedance along the path and TDR (`fysa/sim/tdr.py`)
 
@@ -1486,7 +1486,7 @@ line of that width. The two have the pad's area.
 
 ## I2C buses (`fysa/sim/i2c.py`, `fysa/i2c_bus.py`)
 
-The *I2C* tab and `FYSA.py i2c` hold each I2C bus to NXP's UM10204 Rev. 7.0
+The *Interfaces* tab's I2C page and `FYSA.py i2c` hold each I2C bus to NXP's UM10204 Rev. 7.0
 (Tables 10 and 11) at 100 kHz, 400 kHz and 1 MHz. It is **guidance, not
 compliance**.
 
@@ -1526,6 +1526,51 @@ falling edge is no faster than the device's own; tolerance of the pull-up and
 the supply; clock stretching; and whatever is past a connector, unless you
 type its capacitance in. A bus switch's channels are separate buses: a note
 says what joining them adds.
+
+## PCI Express links (`fysa/sim/pcie.py`, `fysa/pcie_links.py`)
+
+The *Interfaces* tab's PCIe page and `FYSA.py pcie` judge each link at 2.5, 5, 8,
+16 and 32 GT/s. It is **guidance, not compliance**.
+
+**What is a lane.** A differential pair whose net or net class name says PCIe and
+whose net name has a direction, or a connector's lane name (`PETp0`). It is
+followed through its AC coupling capacitors, so both sides are one pair. A pair
+that reaches only one part is left out and listed. Any of it can be corrected.
+
+**How it is solved.** Each pair once, from the pads of one end to those of the
+other, 50 MHz to 20 GHz, with 100 Ω differential ports: coupled traces with loss,
+vias, planes crossed and the capacitors. The pins' own capacitance is left out.
+Loss (Sdd21) and return loss (Sdd11 or Sdd22, the worse) are read at each
+generation's Nyquist frequency.
+
+| Check | Limit | From |
+|---|---|---|
+| Loss, both ends on the board | 13.2 / 13.2 / 22 / 28 / 36 dB, less 3.5 / 5 / 9 dB from Gen 3 for the root's package | The profiles above; package: TI SNLA426 (June 2023), table 2-1 |
+| Loss, system board | 13 / 13.5 / 16 dB, Gen 3 to 5 | SNLA426 for Gen 3 and 5 (it gives 14 dB for Gen 4); Astera Labs, "PCI Express 5.0 Architecture Channel Insertion Loss Budget", for Gen 4 |
+| Loss, add-in card | 6.5 / 8 / 9.5 dB, Gen 3 to 5 | The same (SNLA426 gives 8.5 dB for Gen 4) |
+| Return loss | 8 dB | FYSA's own guide |
+| Skew in the pair | 25 / 15 / 10 / 5 / 3 ps | FYSA's own guide |
+| Impedance | 85 or 100 Ω ±15 % to Gen 2, then 85 Ω ±15 %; your own class target first | The profiles above. Outside is a warning |
+| AC coupling | 75 to 265 nF for Gen 1 and 2; 176 to 265 nF from Gen 3 | Second-hand: answers on the TI E2E and NXP community forums. No source was found for Gen 4 and 5, which use Gen 3's range. Outside is a warning |
+
+SNLA426 also gives 23.5 dB for the whole Gen 3 channel, against the 22 dB used.
+No split of the budget was found for Gen 1 and 2, so a link that ends at a
+connector has its loss *unchecked* there until you type in this board's share.
+
+**Capacitors.** With both ends on the board, a pair without one in each leg fails.
+With a connector at one end, one direction of each lane should have them here:
+none or both is a warning, since a module can carry its own.
+
+**Highest generation**: the last one, from Gen 1 up, at which nothing fails.
+
+**Checked by** `tests/test_pcie.py`: names that are and are not lanes; a link of
+known length; loss that doubles with length; the skew of 2 mm of added trace;
+capacitors missing, of the wrong value and in one direction only.
+
+**Left out**: crosstalk between lanes, the eye, jitter, transmitter and receiver
+equalisation, the far board and its connector, and the device's package beyond
+the root's allowance. From Gen 3 equalisation decides much of the result.
+Skew between lanes and the reference clock are listed, not judged.
 
 ## Vias from their fields (`fysa/sim/viafields.py`)
 

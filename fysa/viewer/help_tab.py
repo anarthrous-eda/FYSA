@@ -583,7 +583,19 @@ and up, HDMI 2.0) the eye is listed and not judged. Edit them in
 common mode through the pair: skew and asymmetry raise it. It is plotted and listed at
 Nyquist as information, and is not judged.</p>
 """),
-    ("I2C", """
+    ("Interfaces", """
+<p>A page for each kind of interface FYSA checks against its own limits: <b>I2C</b>,
+<b>DDR</b> and <b>PCIe</b>. FYSA finds them from the net names and shows the pages of those on
+the board, with how many it found.</p>
+<ul>
+<li><b>Check interfaces</b> runs every page on show. <b>Run</b> does the same.</li>
+<li><b>Show interfaces not found</b> brings up the other pages, to set one up by hand when its
+nets have unusual names.</li>
+</ul>
+<p class='muted'>The results are guidance, not a compliance test. Each page has a Notes tab that
+says what was left out.</p>
+"""),
+    ("Interfaces: I2C", """
 <p>Checks every I2C, SMBus and PMBus bus it finds by net name (SCL and SDA, and the like)
 against the I2C specification at <b>100 kHz, 400 kHz and 1 MHz</b>. The upper table has a
 row for each bus and speed: the verdict, the rise time and its limit, the pull-up fitted,
@@ -600,6 +612,40 @@ double-click it and type in the datasheet's.</li>
 <p>The boxes above them set the bus's supply, pull-up and off-board capacitance (a cable, or
 devices on another board). A bus with no pull-up on this board is not judged until you type
 one in; its range is still given.</p>
+"""),
+    ("Interfaces: DDR", """
+<p>Checks the timing of each memory interface. The upper table has a row for each byte lane,
+and one for the clock and address nets at each memory, with the skew and the margin left.</p>
+<ol>
+<li>On <b>Nets</b>, check that each net has the right role. Double-click a role to correct it:
+<kbd>dq:1</kbd> is data in byte lane 1.</li>
+<li>On <b>Setup</b>, choose the standard and speed, type in the termination at each end, and
+tick <b>I have checked the grouping</b>.</li>
+<li>On <b>Timing parameters</b>, type in the figures FYSA does not have. Those of DDR3 are
+built in; DDR4's are in the memory's datasheet, and the controller's in its own.</li>
+</ol>
+<p><b>Eyes</b> shows the write and read eye of the worst net or the one you choose.
+<b>Checks</b> lists every limit and where it is from. A group is <i>unchecked</i> until the
+device's timing is known.</p>
+"""),
+    ("Interfaces: PCIe", """
+<p>Checks each PCI Express link at every generation from 2.5 to 32 GT/s. The upper table shows
+the <b>highest generation</b> the routing supports and <b>what stops the next one</b>.</p>
+<ul>
+<li><b>Lanes</b>: each pair's loss, return loss, skew, impedance and AC coupling capacitors, at
+the generation chosen above the tabs. Double-click a role to correct it: <kbd>tx:1</kbd> is the
+transmit pair of lane 1.</li>
+<li><b>Loss</b>: each pair against frequency, with what is allowed.</li>
+<li><b>Generations</b> and <b>Checks</b>: the verdict at each generation and every limit behind
+it.</li>
+<li><b>Setup</b>: whether this board is the whole link, the system board or the add-in card,
+its share of the loss, and the generation it has to run at.</li>
+</ul>
+<p>A link that ends at a connector is taken as the system board's part, and only one direction
+of each lane needs capacitors here. No published share was found for Gen 1 and Gen 2, so their
+loss is not judged until you type a share in.</p>
+<p class='muted'>Crosstalk, the eye and the receiver's equaliser are not simulated. From Gen 3
+the equaliser decides much of the result.</p>
 """),
     ("Solve in 3D", """
 <p><b>Simulate &gt; Solve in 3D</b> cuts a via, a pair's two vias, a plane crossing or a
@@ -641,7 +687,7 @@ at a connector, set <i>The eye is at</i>.</p>
 bit error ratio (the dotted outline). Set a receive equaliser (CTLE or DFE) and the random
 jitter in the simulation settings first. FYSA cannot check your equaliser against the
 standard's. <b>LPDDR4</b> masks, and a <b>DDR4</b> one you type in, are judged around the data
-strobe by the <kbd>ddr</kbd> command and the report's DDR section.</p>
+strobe on the Interfaces tab's DDR page, by the <kbd>ddr</kbd> command and in the report.</p>
 <p class='muted'>The eyes have no random jitter or noise, so clearing a mask is not a
 compliance result. <i>Transmitter jitter</i> widens the mask by half of the figure on each
 side. <i>Best position</i> moves it in time to where it fits best, and says by how much.</p>

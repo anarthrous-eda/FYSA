@@ -102,6 +102,12 @@ and whether your fast signals arrive cleanly and on time.
   margins against the I2C specification, the highest clock to expect, and for
   each speed the range of pull-up that works and what to change it to
   ([what it rests on](docs/validation.md#i2c-buses-fysasimi2cpy-fysai2c_buspy)).
+- **PCI Express links**: the lanes, found from the net names and followed
+  through their AC coupling capacitors; the loss, return loss, skew and
+  impedance of each pair at each generation from 2.5 to 32 GT/s; missing or
+  odd capacitors; and the fastest generation the routing supports, with what
+  stops the next one. Guidance, not compliance
+  ([what it rests on](docs/validation.md#pci-express-links-fysasimpciepy-fysapcie_linkspy)).
 - A design report (HTML or PDF), usable in CI.
 
 **Finding your way**
@@ -198,7 +204,7 @@ On Linux or macOS, or to work on the code, see
    once. Or pick net classes, single nets, differential pairs and name patterns
    on the *Simulation* tab.
 4. **Press Run**, at the right of the tabs. It runs *Impedance*, *Coupling*,
-   *Noise*, *SI*, *Channels* and *I2C* in turn, skipping any whose results are up to
+   *Noise*, *SI*, *Channels* and *Interfaces* in turn, skipping any whose results are up to
    date; each tab can also be run by itself. Each starts with tiles that
    count what passed and what was flagged, lists the worst first and says
    what it assumed.
@@ -222,7 +228,7 @@ tutorial, user guide, validation (it has published measurements to compare with)
 or verification (it has known answers to check against). The
 [demo board](ExampleDesigns/Demo_Board) comes set up: press **Run** and every
 results tab has something to show. The [I2C board](ExampleDesigns/I2C_Board) has a
-bus to check on the *I2C* tab. The **Help** tab (`F1`) has every shortcut and what each tab does.
+bus to check on the *Interfaces* tab. The **Help** tab (`F1`) has every shortcut and what each tab does.
 
 ## Documentation
 
@@ -639,12 +645,13 @@ python FYSA.py channel   YourBoard.PrjPcb --set eye_mask=usb2_hs_rx --set mask_p
 python FYSA.py whatif    run LINK.whatif --mask custom --mask-set mask_inner_v=0.1   # an eye mask
 python FYSA.py ddr       YourBoard.PrjPcb            # DDR interface timing: skews, eyes, strobe position, margins
 python FYSA.py i2c       YourBoard.PrjPcb            # I2C margins at three speeds, highest clock, pull-up range
+python FYSA.py pcie      YourBoard.PrjPcb            # PCIe links: loss, skew, highest generation
 python FYSA.py sparams   YourBoard.PrjPcb out.s2p --net N --port U1.1 --port U2.1
-python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels --ddr --i2c
+python FYSA.py report    YourBoard.PrjPcb report.pdf --noise --si --channels --ddr --i2c --pcie
 ```
 
-`impedance`, `coupling`, `noise`, `si`, `channel`, `ddr`, `i2c`, `gaps` and `path` take
-`--json`: the whole result as one JSON document on standard output, with the
+`impedance`, `coupling`, `noise`, `si`, `channel`, `ddr`, `i2c`, `pcie`, `gaps` and
+`path` take `--json`: the whole result as one JSON document on standard output, with the
 settings and assumptions it rests on (progress goes to standard error). With
 `--fail-exit` they exit with status 1 when something fails or is flagged, as
 `report --fail-exit` does. `report --json` without an output file prints the
@@ -679,6 +686,15 @@ typed in:
 python FYSA.py i2c YourBoard.PrjPcb --only I2C1                      # one bus, every check
 python FYSA.py i2c YourBoard.PrjPcb --pullup I2C1=2.2k --extra-pf I2C1=100   # try a pull-up and a cable
 python FYSA.py i2c YourBoard.PrjPcb --device U3:leak_ua=1,c_pf=8 --save      # a datasheet's figures
+```
+
+`pcie` finds the links from the pairs' net names or a PCIe net class:
+
+```sh
+python FYSA.py pcie YourBoard.PrjPcb --only PCIE                     # one link, every check
+python FYSA.py pcie YourBoard.PrjPcb --want PCIE=4 --board PCIE=card --save  # it is an add-in card, for Gen 4
+python FYSA.py pcie YourBoard.PrjPcb --share PCIE=60                 # this board's part of the loss, %
+python FYSA.py pcie YourBoard.PrjPcb --pair SSD_A_P,SSD_A_N=tx:0     # a pair it did not find
 ```
 
 `--set name=value` changes a simulation setting for one run (for example
