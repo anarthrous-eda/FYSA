@@ -13,6 +13,10 @@ From those transfers:
   toggling as a clock (exact from the clock's harmonics,
   :mod:`fysa.sim.waveform`), at every active pin of the victim, and the
   worst-case sum with every aggressor's edges aligned.
+  A driver with its own frequency or pattern (:mod:`fysa.sim.stimulus`)
+  sends that instead. Aggressors that share a clock have their edges
+  aligned; those at different frequencies slide past each other, so their
+  extremes add.
 * **Spectrum** of the noise at the victim's receiver.
 * **In-band noise**: the noise below the victim's band edge after the
   victim's own filter, i.e. at the receiving pin behind the series
@@ -26,7 +30,7 @@ From those transfers:
   amplitude), weighted by the bus's activity.
 
 **Driver choice** per aggressor: a pin tagged as driver in the project; else
-an IBIS output model; else the part on the most aggressor buses drives the
+one with a driver setup or a frequency of its own; else an IBIS output model; else the part on the most aggressor buses drives the
 outgoing lines (clock, MOSI, chip selects) and the part on the fewest
 drives data returning to it (MISO, SDO). Every other active pin on an
 aggressor is a receiver.
@@ -49,6 +53,7 @@ from fysa.sim import waveform as wf
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet, part_kind
 from fysa.sim.netcircuit import NetCircuit, active_pins, build_net_circuit
 from fysa.sim.settings import SimSettings
+from fysa.sim.stimulus import DATA, Activity, Lines, overlay, worst_peak
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +88,8 @@ class AggressorNoise:
     peak_victim_v: float             # worst victim pin
     peak_rx_v: float                 # at the receiver
     inband_rms_v: float              # at the receiver, in band
+    #: Its driver's own frequency and pattern, in words ("": the settings').
+    stimulus: str = ""
 
 
 @dataclass
@@ -119,14 +126,22 @@ class NoiseResult:
     def worst(self) -> list[VictimNoise]:
         return sorted(self.victims, key=lambda v: -v.peak_rx_v)
 
+    def own_stimuli(self) -> str:
+        """The aggressors with a frequency or pattern of their own, in words."""
+        own = {a.aggressor: a.stimulus for v in self.victims for a in v.aggressors if a.stimulus}
+        shown = [f"{n} {text}" for n, text in sorted(own.items())]
+        more = f" and {len(shown) - 6} more" if len(shown) > 6 else ""
+        return ", ".join(shown[:6]) + more
+
 
 # --- driver choice ---------------------------------------------------------------
 
 def choose_driver(board, xnet, project, models: ModelSet, bus_parts: dict[str, int],
-                  ) -> tuple[str, str] | None:
+                  pins: list[tuple[str, str]] | None = None) -> tuple[str, str] | None:
     """The driving pin of an aggressor extended net (see the module
-    docstring)."""
-    pins = [(d, p) for n in xnet.nets for d, p in active_pins(board, n)]
+    docstring). *pins*: the net's active pins, where they are known."""
+    if pins is None:
+        pins = [(d, p) for n in xnet.nets for d, p in active_pins(board, n)]
     if not pins:
         return None
     for d, p in pins:
@@ -134,6 +149,9 @@ def choose_driver(board, xnet, project, models: ModelSet, bus_parts: dict[str, i
             return d, p
     for d, p in pins:
         if models.driver_setup(d, p) is not None:
+            return d, p
+    for d, p in pins:
+        if models.stimulus(d, p) is not None:
             return d, p
     for d, p in pins:
         spec = models.part(d)
@@ -295,23 +313,28 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
     # Each aggressor switches with its own driver's edges (the what-if's
     # edge, when set, applies to all of them).
     rises = {a: aggressor_rise(nc.pin_models.get(drv), s, w) for a, drv in agg_info.items()}
-    clk = wf.clock(s.clock_hz, s.rise_s, v_high=s.v_io)
     falls = {a: rises[a] if w.rise_s is not None else aggressor_fall(
         nc.pin_models.get(drv), rises[a]) for a, drv in agg_info.items()}
     fmax = s.fmax(min([*rises.values(), *falls.values()], default=s.rise_s))
-    n_h = max(1, int(fmax / s.clock_hz))
-    f_clk = clk.freqs(n_h)
+    acts = {a: mset.activity(*drv, s) for a, drv in agg_info.items()}
+    for a, act in acts.items():
+        if act.too_slow(rises[a], falls[a]):
+            notes.append(f"{a}: its edges are too slow for its {act.describe()}, so it never "
+                         "reaches its levels.")
+    used = list(acts.values()) or [Activity.of(None, s)]
     sweep = np.geomspace(10.0, 1e9, 61)
-    frame = wf.burst(s.clock_hz, s.rise_s, s.burst_cycles, s.frame_s, v_high=s.v_io)
-    sol = nc.circuit.solve(np.concatenate([f_clk, sweep]))
-    nk = len(f_clk)
+    lines = Lines({**{act.wave_key: act.wave_freqs(fmax) for act in used}, "sweep": sweep})
+    sol = nc.circuit.solve(lines.grid)
+
+    def wave_transfer(node: str, name: str, act: Activity) -> np.ndarray:
+        return lines.of(act.wave_key, sol.transfer(node, name))
 
     # Band edge.
     band, band_from = s.band_hz, "set"
     if band <= 0:
         band, band_from = 1e6, "default (no victim source found)"
         if src is not None and rx_node is not None and "victim_src" in sol.sources:
-            h = np.abs(sol.transfer(rx_node, "victim_src")[nk:])
+            h = np.abs(lines.of("sweep", sol.transfer(rx_node, "victim_src")))
             ref = h[0]
             below = np.nonzero(h < ref / math.sqrt(2))[0]
             if ref > 0 and len(below):
@@ -320,27 +343,27 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
                     if rx else "victim filter"
     band = min(max(band, 100.0), 100e6)
     # In-band harmonics of the activity pattern.
-    stim_band = frame if s.pattern == "burst" else clk
-    n_b = max(1, int(band * stim_band.period))
-    f_b = stim_band.freqs(n_b)
-    sol_b = nc.circuit.solve(f_b) if len(f_b) else None
-    activity = (s.burst_cycles / s.clock_hz / s.frame_s) if s.pattern == "burst" else 1.0
-    activity = min(activity, 1.0)
+    blines = Lines({act: act.band_freqs(band) for act in used})
+    sol_b = nc.circuit.solve(blines.grid)
 
     agg_rows: list[AggressorNoise] = []
-    total_rx = np.zeros(0)
-    total_vic = np.zeros(0)
-    t = np.zeros(0)
+    # Summed over the aggressors that switch in step: the time, the receiver's
+    # and the worst victim pin's voltage.
+    totals: dict[tuple[bool, float], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
     # The legs of one differential driver switch together, so their voltages
     # add with their signs; different drivers' add as powers.
-    inband: dict[str, np.ndarray] = {}
-    spectra: dict[str, np.ndarray] = {}
+    inband: dict[tuple[str, Activity], np.ndarray] = {}
+    spectra: dict[tuple[str, tuple[bool, float]], np.ndarray] = {}
     coeffs: dict[str, np.ndarray] = {}
     for p in pairs:
         name = f"agg:{p.aggressor}"
         if name not in sol.sources:
             continue
         drv = agg_info[p.aggressor]
+        act = acts[p.aggressor]
+        key = act.wave_key
+        f_wave = lines.freqs(key)
+        n_h = len(f_wave) - 1
         rise_a = rises.get(p.aggressor, s.rise_s)
         fall_a = falls.get(p.aggressor, rise_a)
         model = nc.pin_models.get(drv)
@@ -348,51 +371,58 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
         leg = model.drive if model else None
         # A pair's N leg goes the other way (falling where the pattern rises),
         # and later by the skew.
-        turn = leg.polarity * np.exp(-2j * np.pi * f_clk * leg.delay_s) if leg else 1.0
+        turn = leg.polarity * np.exp(-2j * np.pi * f_wave * leg.delay_s) if leg else 1.0
         up, down = (fall_a, rise_a) if leg and leg.polarity < 0 else (rise_a, fall_a)
-        c_clk = wf.clock(s.clock_hz, up, fall_s=down, v_high=1.0).harmonics(n_h) * turn
-        coeffs[name] = c_clk * (amp if leg else s.v_io)
-        stim_a = (wf.burst(s.clock_hz, up, s.burst_cycles, s.frame_s, fall_s=down)
-                  if s.pattern == "burst" else wf.clock(s.clock_hz, up, fall_s=down))
+        c_wave = act.wave(n_h, up, down) * turn
+        coeffs[name] = c_wave * (amp if leg else s.v_io)
         scale = amp
         found = mset.driver_setup(*drv)
         group = f"setup:{found[0]}" if found is not None else name
-        h_rx = sol.transfer(rx_node, name)[:nk] if rx_node else np.zeros(nk, complex)
-        t, v_rx = wf.synthesize(c_clk * h_rx * scale, clk.period, 2048)
+        h_rx = wave_transfer(rx_node, name, act) if rx_node else np.zeros(n_h + 1, complex)
+        t_a, v_rx = wf.synthesize(c_wave * h_rx * scale, act.wave_period, 2048)
         peak_v = 0.0
         v_vic_worst = np.zeros_like(v_rx)
         for node in vic_nodes:
-            _, vv = wf.synthesize(c_clk * sol.transfer(node, name)[:nk] * scale, clk.period,
-                                  2048)
+            _, vv = wf.synthesize(c_wave * wave_transfer(node, name, act) * scale,
+                                  act.wave_period, 2048)
             pk = float(np.max(np.abs(vv - vv.mean())))
             if pk > peak_v:
                 peak_v, v_vic_worst = pk, vv
         ib = 0.0
-        if sol_b is not None and rx_node is not None:
-            cb = stim_a.harmonics(len(f_b) - 1) * sol_b.transfer(rx_node, name) * scale
+        if rx_node is not None:
+            f_b = blines.freqs(act)
+            cb = act.band(f_b, up, down) * blines.of(act, sol_b.transfer(rx_node, name)) * scale
             if leg:
                 cb = cb * leg.polarity * np.exp(-2j * np.pi * f_b * leg.delay_s)
             ib = wf.band_rms(f_b, cb, 1.0, band)
-            inband[group] = inband[group] + cb if group in inband else cb
-        spec = c_clk * h_rx * scale
-        spectra[group] = spectra[group] + spec if group in spectra else spec
-        total_rx = v_rx - v_rx.mean() if total_rx.size == 0 else total_rx + v_rx - v_rx.mean()
-        total_vic = (v_vic_worst - v_vic_worst.mean() if total_vic.size == 0
-                     else total_vic + v_vic_worst - v_vic_worst.mean())
+            inband[group, act] = inband[group, act] + cb if (group, act) in inband else cb
+        spec = c_wave * h_rx * scale
+        spectra[group, key] = spectra[group, key] + spec if (group, key) in spectra else spec
+        _t, sum_rx, sum_vic = totals.get(key, (t_a, 0.0, 0.0))
+        totals[key] = (t_a, sum_rx + v_rx - v_rx.mean(),
+                       sum_vic + v_vic_worst - v_vic_worst.mean())
         agg_rows.append(AggressorNoise(
             aggressor=p.aggressor, driver=f"{drv[0]}.{drv[1]}",
             driver_model=(model.describe() if model else "") + f", {rise_a * 1e9:.3g} ns edges",
             coupled_mm=sum(x.length_mm for x in p.stretches),
             peak_victim_v=peak_v, peak_rx_v=float(np.max(np.abs(v_rx - v_rx.mean()))),
-            inband_rms_v=ib))
-    inband_sq = sum(wf.band_rms(f_b, cb, 1.0, band) ** 2 for cb in inband.values())
-    spec_total = sum((np.abs(v) for v in spectra.values()), np.zeros(nk))
-    peak_rx = float(np.max(np.abs(total_rx))) if total_rx.size else 0.0
-    peak_vic = float(np.max(np.abs(total_vic))) if total_vic.size else 0.0
+            inband_rms_v=ib, stimulus=act.describe() if act.own else ""))
+    inband_sq = sum(wf.band_rms(blines.freqs(act), cb, 1.0, band) ** 2
+                    for (_group, act), cb in inband.items())
+    spec_f, spec_total = _add_spectra([(lines.freqs(key), np.abs(v))
+                                       for (_group, key), v in spectra.items()]
+                                      or [(lines.freqs(used[0].wave_key), 0.0)])
+    t, total_rx = overlay([(tt, rx_) for tt, rx_, _vic in totals.values()])
+    _t, total_vic = overlay([(tt, vic) for tt, _rx, vic in totals.values()])
+    peak_rx = worst_peak([rx_ for _t, rx_, _vic in totals.values()])
+    peak_vic = worst_peak([vic for _t, _rx, vic in totals.values()])
+    if len(totals) > 1:
+        notes.append("The aggressors run at different frequencies, so their edges line up only "
+                     "now and then: the peak and the waveform are for the moment they do.")
     # Rectification at amplifier inputs (active, non-source pins on the victim side).
     rect = 0.0
     if rx_node is not None:
-        rf = f_clk > RF_FLOOR_HZ
+        busiest = max((act.share for act in used), default=1.0)
         for k, node in v_pins:
             if k == src:
                 continue
@@ -402,9 +432,16 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
             for p in pairs:
                 name = f"agg:{p.aggressor}"
                 if name in coeffs:
-                    vrf += float(np.sum(2 * np.abs(coeffs[name][rf]
-                                                   * sol.transfer(node, name)[:nk][rf])))
-            rect = max(rect, activity * vrf * vrf / 0.1 * 10 ** (-emirr / 20))
+                    act = acts[p.aggressor]
+                    rf = lines.freqs(act.wave_key) > RF_FLOOR_HZ
+                    v_lines = coeffs[name] * wave_transfer(node, name, act) * rf
+                    if act.kind == DATA:
+                        # Hundreds of small lines, never all in phase: their waveform's peak.
+                        pk = float(np.max(np.abs(wf.synthesize(v_lines, act.wave_period)[1])))
+                    else:
+                        pk = float(np.sum(2 * np.abs(v_lines[rf])))
+                    vrf += pk * math.sqrt(act.share / busiest)
+            rect = max(rect, busiest * vrf * vrf / 0.1 * 10 ** (-emirr / 20))
     z_rx = 0.0
     if rx_node is not None:
         try:
@@ -421,8 +458,21 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
         band_hz=band, band_from=band_from, aggressors=sorted(agg_rows, key=lambda a: -a.peak_rx_v),
         peak_rx_v=peak_rx, peak_victim_v=peak_vic, inband_rms_v=math.sqrt(inband_sq),
         rectified_v=rect, pins=pins_desc, z_rx_ohm=z_rx, t=t, v_rx=total_rx,
-        v_victim=total_vic, spec_f=f_clk, spec_v=spec_total, notes=notes,
+        v_victim=total_vic, spec_f=spec_f, spec_v=spec_total, notes=notes,
         whatif=w.label, flagged=flagged)
+
+
+def _add_spectra(parts: Sequence[tuple[np.ndarray, np.ndarray | float]]
+                 ) -> tuple[np.ndarray, np.ndarray]:
+    """``(f, magnitudes)`` of line spectra, those on the same lines added."""
+    f = parts[0][0]
+    if any(len(g) != len(f) or not np.array_equal(g, f) for g, _v in parts):
+        f = np.unique(np.concatenate([g for g, _v in parts]))
+        f = f[np.concatenate([[True], np.diff(f) > 1e-9 * f[1:]])]
+    out = np.zeros(len(f))
+    for g, v in parts:
+        out[np.clip(np.searchsorted(f, g * (1 - 1e-9)), 0, len(f) - 1)] += v
+    return f, out
 
 
 def aggressor_stretches(board, xnets, aggressors: Sequence[str], curves=None) -> list:

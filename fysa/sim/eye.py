@@ -394,6 +394,30 @@ def eye_metrics(wave: np.ndarray, samples_per_ui: int, *, threshold: float | Non
                       level_one=one, level_zero=zero, crossing_jitter_ui_pp=jitter)
 
 
+def clock_metrics(wave: np.ndarray, samples_per_ui: int, *, skip_ui: int = 16) -> EyeMetrics:
+    """The same of a clock whose half cycles are the UI, measured half way
+    between its crossings. (The best phase, as data is measured at, would be
+    the top of the ringing, which every cycle has at the same moment.) The
+    crossings are of the waveform's mean; unequal halves narrow the width."""
+    w = np.asarray(wave, dtype=float)[skip_ui * samples_per_ui:]
+    thr = float(w.mean())
+    centre = _crossing_centre(w, samples_per_ui, 0, thr)
+    if centre is None:
+        raise ValueError("the clock does not switch")
+    s = w[int(round(centre)) % samples_per_ui::samples_per_ui]
+    hi, lo = s[s > thr], s[s <= thr]
+    if not len(hi) or not len(lo):
+        raise ValueError("the clock does not switch")
+    seg = w - thr
+    i = np.nonzero(np.signbit(seg[1:]) != np.signbit(seg[:-1]))[0]
+    t = (i + seg[i] / (seg[i] - seg[i + 1]) - centre) / samples_per_ui
+    dphi = np.mod(t, 1.0) - 0.5
+    jitter = float(dphi.max() - dphi.min())
+    return EyeMetrics(height_v=float(hi.min() - lo.max()), width_ui=1.0 - jitter,
+                      centre_phase_ui=centre / samples_per_ui, level_one=float(hi.mean()),
+                      level_zero=float(lo.mean()), crossing_jitter_ui_pp=jitter)
+
+
 def peak_distortion(pulse: np.ndarray, samples_per_ui: int, *, v_high: float = 1.0,
                     v_low: float = 0.0) -> PdaResult:
     """Worst-case eye from the pulse cursors (peak-distortion analysis).

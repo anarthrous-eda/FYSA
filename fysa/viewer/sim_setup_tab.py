@@ -1,11 +1,14 @@
 """The Simulation tab (SETUP): what to simulate and with which models.
 
-Three pages:
+Four pages:
 
 * **Signals** - aggressors and victims, by net class, single net or
   differential pair (:mod:`fysa.viewer.signal_picker`), and name patterns
   (wildcards with ranges, or ``re:`` regular expressions), with a live
   count of the nets they match. Tags set on the board still apply too.
+* **Drivers and receivers** - every signal with the pin that drives it, what
+  that sends and how it is modelled, and its receivers
+  (:mod:`fysa.viewer.drivers_page`).
 * **Settings** - every :class:`fysa.sim.settings.SimSettings` value, a
   page per group behind a list on the left, with units and help.
 * **Models** - per part: an IBIS file and component, PSRR, EMIRR, and
@@ -47,6 +50,7 @@ from fysa.signals import SignalRules
 from fysa.sim.eye_mask import MaskChoice
 from fysa.sim.models import ModelSet
 from fysa.sim.settings import SimSettings, settings_fields
+from fysa.viewer.drivers_page import DriversPage
 from fysa.viewer.page_list import PagedTab
 from fysa.viewer.plain_text import plain
 from fysa.viewer.signal_picker import SignalPicker
@@ -79,6 +83,8 @@ class SimSetupTab(QWidget):
         self.pages = QTabWidget()
         lay.addWidget(self.pages)
         self.pages.addTab(self._build_signals(), "Signals")
+        self.drivers = DriversPage(window)
+        self.pages.addTab(self.drivers, "Drivers and receivers")
         self.pages.addTab(self._build_settings(), "Settings")
         self.pages.addTab(self._build_models(), "Models")
 
@@ -135,6 +141,7 @@ class SimSetupTab(QWidget):
         self.rules_count.setText(plain(
             f"The simulation uses {count(aggs, 'aggressor signal', agg_from)} and "
             f"{count(vics, 'victim signal', vic_from)}."))
+        self.drivers.refresh()
 
     # --- settings --------------------------------------------------------------------
 
@@ -573,10 +580,11 @@ class SimSetupTab(QWidget):
             pdn["files"] = [{"touchstone": e["touchstone"],
                              **({"ports": dict(e["ports"])} if e.get("ports") else {})}
                             for e in self._pdn_entries]
-        # Set on the Board tab (Driver setup), not in these tables.
+        # Set per driver (Driver setup), not in these tables.
         project = self.main.project
-        drivers = dict((project.models if project else {}).get("drivers") or {})
-        return ModelSet(pins=pins, parts=parts, pdn=pdn, drivers=drivers)
+        kept = ModelSet.from_dict(project.models if project else None)
+        return ModelSet(pins=pins, parts=parts, pdn=pdn, drivers=kept.drivers,
+                        stimuli=kept.stimuli, pin_ibis=kept.pin_ibis)
 
     def _on_models_changed(self, *_a) -> None:
         if self._loading or self.main.project is None:
@@ -597,7 +605,16 @@ class SimSetupTab(QWidget):
             self.agg_picker.set_board(rules, has_classes or bool(rules.aggressor_classes))
             self.vic_picker.set_board(rules, has_classes or bool(rules.victim_classes))
             self._show_settings(SimSettings.from_dict(project.sim_settings))
-            ms = ModelSet.from_dict(project.models)
+            self.show_models()
+        finally:
+            self._loading = False
+
+    def show_models(self) -> None:
+        """The project's models in the tables, also after another page changed one."""
+        was = self._loading
+        self._loading = True
+        try:
+            ms = ModelSet.from_dict(self.main.project.models)
             self.parts.setRowCount(0)
             for des, spec in sorted(ms.parts.items()):
                 r = self.parts.rowCount()
@@ -612,8 +629,9 @@ class SimSetupTab(QWidget):
             self._pdn_entries = pdn_entries(ms.pdn)
             self._fill_pdn_files(0)
         finally:
-            self._loading = False
+            self._loading = was
 
     def _changed(self) -> None:
         self.main._save_project()
         self.main._mark_results_stale()
+        self.drivers.refresh()

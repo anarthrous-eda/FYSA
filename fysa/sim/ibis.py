@@ -703,9 +703,23 @@ def _get_component(ibis: IbisFile, component_name: str) -> Component:
     raise KeyError(f"no component {component_name!r} in {ibis.file_name or 'IBIS file'}")
 
 
-def find_model_for_pin(ibis: IbisFile, component_name: str, pin_name: str) -> Model | None:
-    """The model behind a pin, resolving a [Model Selector] to its default
-    (first) entry; None for POWER / GND / NC pins."""
+def model_choices(ibis: IbisFile, component_name: str, pin_name: str) -> list[tuple[str, str]]:
+    """``(model, description)`` of every model the file offers for a pin, its
+    default first: the pin's [Model Selector] entries, or its one model.
+    Empty for a pin that has none (POWER, GND, NC) or is not in the file."""
+    pin = _get_component(ibis, component_name).pins.get(pin_name)
+    if pin is None or pin.model_name.upper() in ("POWER", "GND", "NC"):
+        return []
+    return [(name, text) for name, text in
+            ibis.model_selectors.get(pin.model_name) or [(pin.model_name, "")]
+            if name in ibis.models]
+
+
+def find_model_for_pin(ibis: IbisFile, component_name: str, pin_name: str,
+                       choice: str = "") -> Model | None:
+    """The model behind a pin; None for POWER / GND / NC pins. A [Model
+    Selector] gives *choice* where it lists it, else its default (first)
+    entry."""
     comp = _get_component(ibis, component_name)
     pin = comp.pins.get(pin_name)
     if pin is None:
@@ -714,7 +728,8 @@ def find_model_for_pin(ibis: IbisFile, component_name: str, pin_name: str) -> Mo
     if name.upper() in ("POWER", "GND", "NC"):
         return None
     if name in ibis.model_selectors and ibis.model_selectors[name]:
-        name = ibis.model_selectors[name][0][0]
+        offered = [entry[0] for entry in ibis.model_selectors[name]]
+        name = choice if choice in offered else offered[0]
     if name not in ibis.models:
         raise KeyError(f"pin {pin_name!r} uses model {name!r}, which the file doesn't define")
     return ibis.models[name]

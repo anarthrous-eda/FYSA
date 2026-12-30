@@ -785,7 +785,8 @@ def _with_odt(models: ModelSet, s: SimSettings, pins: Sequence[tuple[str, str]],
     the user has given an R or C of their own are left alone."""
     if not odt_ohm or odt_ohm <= 0:
         return models
-    out = ModelSet(dict(models.pins), models.parts, models.pdn, models.drivers)
+    out = ModelSet(dict(models.pins), models.parts, models.pdn, models.drivers,
+                   models.stimuli, models.pin_ibis)
     for d, p in pins:
         key = f"{d}.{p}"
         ov = out.pins.get(key)

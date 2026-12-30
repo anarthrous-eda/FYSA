@@ -395,7 +395,8 @@ class _Builder:
                 ib = load_ibis(path)
                 comp = spec.get("component") or (next(iter(ib.components))
                                                   if len(ib.components) == 1 else None)
-                model = find_model_for_pin(ib, comp, pin) if comp else None
+                model = (find_model_for_pin(ib, comp, pin, self.m.ibis_choice(designator, pin))
+                         if comp else None)
                 if model is not None and role == DRIVER and not _can_drive(model):
                     self.notes.append(f"{designator}.{pin}: {model.name} "
                                       f"({model.model_type}) cannot drive; an ideal driver "
@@ -671,13 +672,21 @@ def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str
     if added:
         bld.topo.notes += f" with aggressors {', '.join(added)}"
     bld.topo.notes += "."
-    if len(signals) > 1:
+    if _own_stimulus(bld, drivers[main], len(signals) > 1, main in paired):
+        pass
+    elif len(signals) > 1:
         rate = s.data_rate_bps if main in paired else 2 * s.clock_hz
         bld.topo.settings["stimulus"].update(kind="prbs", bit_rate_mbps=rate / 1e6, n_bits=127)
-        if not g.coupled and not g.bundles:
-            bld.notes.append("No coupled stretches found. The selected traces are uncoupled.")
     else:
         bld.topo.settings["stimulus"].update(kind="step", window_ns=0.0)
+    if len(signals) > 1 and not g.coupled and not g.bundles:
+        bld.notes.append("No coupled stretches found. The selected traces are uncoupled.")
+    sent = mset.activity(*drivers[main], s)
+    for name, drv in drivers.items():
+        act = mset.activity(*drv, s)
+        if name not in paired.get(main, (main,)) and act != sent:
+            bld.notes.append(f"{name}: its driver sends a {act.describe()} on the board. A What-if "
+                             f"schematic has one stimulus, so here it runs at {main}'s rate.")
     _check_selection(g, bld.selected)
     _build_pieces(bld, g)
 
@@ -702,6 +711,28 @@ def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str
     if paired:
         bld.orient_pair_lines([g.pins[drivers[n]] for n in paired if drivers[n] in g.pins])
     return _finish(bld, g), blocks
+
+
+def _own_stimulus(bld: _Builder, drv: Pin, several: bool, pair: bool) -> bool:
+    """Set the schematic's stimulus to the driver's own frequency and pattern,
+    if it has them (:mod:`fysa.sim.stimulus`)."""
+    from fysa.sim.stimulus import CLOCK, DATA
+    st = bld.m.stimulus(*drv)
+    if st is None:
+        return False
+    hz = bld.m.activity(*drv, bld.s).hz
+    stim = bld.topo.settings["stimulus"]
+    if st.pattern == CLOCK:
+        stim.update(kind="clock", clock_mhz=hz / 1e6)
+    elif st.pattern == DATA:
+        stim.update(kind="prbs", bit_rate_mbps=hz / 1e6, n_bits=127)
+    elif pair:
+        return False
+    elif several:                 # a frequency alone: as the settings' clock would be sent
+        stim.update(kind="prbs", bit_rate_mbps=2 * hz / 1e6, n_bits=127)
+    else:
+        stim.update(kind="step", window_ns=0.0, clock_mhz=hz / 1e6, bit_rate_mbps=hz / 1e6)
+    return True
 
 
 def _check_selection(g: NetGraph, picked: frozenset[SegmentKey]) -> None:
@@ -850,7 +881,8 @@ def _cut(bld: _Builder, name: str, xnets, scope: str, pins: Sequence[Pin],
                          "outside the path are omitted.")
     bld.topo.name = f"{desc} from {board.path.name}"
     bld.topo.notes = f"Sent from board mode: {board.path.name}, {desc}."
-    bld.topo.settings["stimulus"].update(kind="step", window_ns=0.0)
+    if not (pins and _own_stimulus(bld, pins[0], False, False)):
+        bld.topo.settings["stimulus"].update(kind="step", window_ns=0.0)
     _build_pieces(bld, g)
     if parts:
         bld.add_parts(set(signal.nets), lambda d, p: g.pins.get((d, p)), only=parts)

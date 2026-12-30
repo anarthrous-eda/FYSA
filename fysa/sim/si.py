@@ -22,7 +22,9 @@
   is flagged when below the margin times the signal's knee frequency
   (0.35 / rise time).
 * **Eye diagrams.** A PRBS at the clock rate through the net's step response
-  (:mod:`fysa.sim.eye`).
+  (:mod:`fysa.sim.eye`). A driver with its own frequency and pattern
+  (:mod:`fysa.sim.stimulus`) runs at those: random data at its bit rate, or
+  its clock, whose "eye" is the clock's two halves laid over each other.
 
 IBIS drivers are linearised (output resistance and edge rate), so the
 driver's nonlinear I-V is not modelled here; :mod:`fysa.sim.si_accurate`
@@ -51,6 +53,7 @@ from fysa.sim.models import DRIVER, RECEIVER, ModelSet, part_kind
 from fysa.sim.netcircuit import NetCircuit, active_pins, build_net_circuit
 from fysa.sim.netgraph import NetGraph, ViaOptions
 from fysa.sim.settings import SimSettings
+from fysa.sim.stimulus import Activity
 from fysa.solver2d.board_xsec import trace_impedance
 
 if TYPE_CHECKING:
@@ -110,6 +113,8 @@ class NetSI:
     mask: MaskResult | None = None
     #: The full-table run, where one was asked for.
     accurate: AccurateSI | None = None
+    #: What the driver sends, for the eye.
+    activity: Activity | None = None
 
     @property
     def needs_attention(self) -> bool:
@@ -335,7 +340,8 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
     out = NetSI(net=net, nets=tuple(x.nets), driver=f"{drv[0]}.{drv[1]}",
                 driver_model=m.describe() if m else "", z0=z0, length_mm=length,
                 delay_s=total_delay, receivers=results, t=t, waves=waves,
-                notes=list(nc.notes), driver_pin=drv)
+                notes=list(nc.notes), driver_pin=drv,
+                activity=mset.activity(*drv, s))
     if clipped:
         out.notes.append("Receiver clamp estimate: clipped at " + ", ".join(clipped[:4])
                          + (" and more" if len(clipped) > 4 else "")
@@ -356,7 +362,8 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
             out.overshoot_terminated = term.worst_overshoot
             out.waves_terminated = term.waves
     if with_eye and rx and waves:
-        out.eye, out.eye_wave, out.eye_spu = _eye_for(nc, rx[0], s, rise, swing, fall, v_low)
+        out.eye, out.eye_wave, out.eye_spu = _eye_for(
+            nc, rx[0], s, rise, swing, fall, v_low, mset.activity(*drv, s))
     return out
 
 
@@ -390,9 +397,11 @@ def _add_driver_r(nc: NetCircuit, r: float) -> None:
 
 
 def _eye_for(nc: NetCircuit, rx: tuple[str, str], s: SimSettings, rise: float,
-             swing: float, fall: float, v_low: float) -> tuple[eyemod.EyeMetrics | None, np.ndarray, int]:
-    """PRBS7 at the clock rate through the net, at receiver *rx*."""
-    ui = 1.0 / s.clock_hz
+             swing: float, fall: float, v_low: float, act: Activity
+             ) -> tuple[eyemod.EyeMetrics | None, np.ndarray, int]:
+    """What the driver sends (PRBS7 at the clock rate, unless it is set to
+    something else) through the net, at receiver *rx*."""
+    ui = act.ui_s
     # Samples per UI: a quarter of the edge, between 32 and 512.
     spu = int(min(max(32, math.ceil(ui / (min(rise, fall) / 4))), 512))
     nbits = 127
@@ -401,7 +410,7 @@ def _eye_for(nc: NetCircuit, rx: tuple[str, str], s: SimSettings, rise: float,
     n = min(int(s.fmax(min(rise, fall)) * period), 160 * spu // 2 - 1)
     h = nc.circuit.solve(stim.freqs(n)).transfer(nc.pin_nodes[rx], "drv")
     _t, pulse = wf.synthesize(stim.harmonics(n) * h, period, 160 * spu)
-    bits = eyemod.prbs(7, nbits * 3)
+    bits = act.eye_bits(nbits * 3)
     p_short = pulse[: 40 * spu]
     wave = eyemod.waveform_from_pulse(p_short, bits, spu, v_high=v_low + swing, v_low=v_low)
     if fall != rise:
@@ -409,33 +418,37 @@ def _eye_for(nc: NetCircuit, rx: tuple[str, str], s: SimSettings, rise: float,
         _t, bump = wf.synthesize(change.harmonics(n) * h, period, 160 * spu)
         wave = eyemod.add_falling_edges(wave, swing * bump[: 40 * spu], bits, spu)
     try:
-        met = eyemod.eye_metrics(wave, spu, bits=bits,
-                                 max_delay_ui=eyemod.delay_search_ui(p_short, spu))
+        met = eyemod.clock_metrics(wave, spu) if act.clock_eye else eyemod.eye_metrics(
+            wave, spu, bits=bits, max_delay_ui=eyemod.delay_search_ui(p_short, spu))
     except Exception as e:  # noqa: BLE001 - an eye that can't be measured is reported
         log.debug("eye metrics failed: %s", e)
         met = None
     return met, wave, spu
 
 
-def eye_mask(wave: np.ndarray, spu: int, s: SimSettings) -> MaskResult | None:
-    """A net's eye (at the clock rate, one bit a clock) against the mask set."""
+def eye_mask(wave: np.ndarray, spu: int, s: SimSettings, act: Activity | None = None
+             ) -> MaskResult | None:
+    """A net's eye (at the clock rate, one bit a clock, unless its driver has
+    its own) against the mask set. A mask is for data, so a clock has none."""
     choice = MaskChoice.from_dict(vars(s))
-    if not wave.size or choice.mask() is None:
+    if not wave.size or choice.mask() is None or (act is not None and act.clock_eye):
         return None
     try:
         eye = eyemod.eye_diagram(wave, spu, max_traces=0)
     except ValueError:
         return None
-    return judge_choice(eye, choice, diff=False, rate_bps=s.clock_hz)
+    return judge_choice(eye, choice, diff=False,
+                        rate_bps=act.hz if act is not None and act.own else s.clock_hz)
 
 
 def judge_masks(nets: Sequence[NetSI], s: SimSettings) -> None:
     """Set the mask result of every eye of *nets*, without running them again.
     It is shown beside a net's verdict, which stays the one on its edges."""
     for r in nets:
-        r.mask = eye_mask(r.eye_wave, r.eye_spu, s)
+        r.mask = eye_mask(r.eye_wave, r.eye_spu, s, r.activity)
         if r.accurate is not None:
-            r.accurate.mask = eye_mask(r.accurate.eye_wave, r.accurate.eye_spu, s)
+            r.accurate.mask = eye_mask(r.accurate.eye_wave, r.accurate.eye_spu, s,
+                                       r.activity)
 
 
 # --- buses, timing, stubs --------------------------------------------------------------
@@ -467,10 +480,12 @@ def bus_timing(board, xnets, name: str, members: Sequence[str], nets_si: dict[st
         ret = [m for m in members if _RETURNING.search(m) and m in delays]
         if ret:
             t_data = max(delays[m] for m in ret)
-            margin = 0.5 / s.clock_hz - (delays[clock] + s.tco_s + t_data + s.tsu_s)
+            act = nets_si[clock].activity
+            hz = act.hz if act is not None and act.own else s.clock_hz
+            margin = 0.5 / hz - (delays[clock] + s.tco_s + t_data + s.tsu_s)
             detail = (f"clock {delays[clock] * 1e12:.0f} ps + tco {s.tco_s * 1e9:g} ns + data "
                       f"{t_data * 1e12:.0f} ps + setup {s.tsu_s * 1e9:g} ns against half a "
-                      f"{s.clock_hz / 1e6:g} MHz period")
+                      f"{hz / 1e6:g} MHz period")
     flagged = skew > s.max_skew_s or (margin is not None and margin < 0)
     return BusTiming(name=name, nets=list(members), delays_s=delays, skew_s=skew,
                      flagged=flagged, round_trip_margin_s=margin, clock=clock, detail=detail)

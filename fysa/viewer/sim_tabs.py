@@ -412,7 +412,8 @@ class NoiseTab(_SimTab):
         self.status.setText(
             plain(f"{len(noise.victims)} victims (aggressors {p1.coupling.aggressors_from}, victims "
             f"{p1.coupling.victims_from}); {s.clock_hz / 1e6:g} MHz, {s.rise_s * 1e9:g} ns "
-            f"edges, {s.pattern} activity. "
+            f"edges, {s.pattern} activity"
+            + (f", except {own}. " if (own := noise.own_stimuli()) else ". ")
             + (f"{len(noise.skipped)} skipped. " if noise.skipped else "")
             + " ".join(sup.notes)))
         if self.victims.table.rowCount():
@@ -469,7 +470,8 @@ class NoiseTab(_SimTab):
             metrics=[f"Victim peak {eng(v.peak_victim_v, 'V')}",
                      f"Receiver peak {eng(v.peak_rx_v, 'V')}"])
         self.spec_plot.set_traces(
-            f"{v.victim} · Clock harmonics", [
+            f"{v.victim} · " + ("Spectral lines" if any(
+                a.stimulus for a in v.aggressors) else "Clock harmonics"), [
                 Trace(f"Receiver {v.receiver_pin or ''}", v.spec_f[1:] / 1e6,
                       2 * v.spec_v[1:] * 1e6, 1)],
             x_label="Frequency", x_unit="MHz", y_label="Amplitude", unit="µV",
@@ -642,7 +644,7 @@ class SITab(_SimTab):
             if r.net in run.nets:
                 r.accurate = run.nets[r.net]
                 r.accurate.mask = eye_mask(r.accurate.eye_wave, r.accurate.eye_spu,
-                                           self.result.settings)
+                                           self.result.settings, r.activity)
         keys = self.nets.selected_keys()
         self._show_result()
         self.nets.select_keys(keys)
@@ -790,12 +792,13 @@ class SITab(_SimTab):
             metrics.append("Receiver clamp estimate enabled")
         self.wave_plot.set_traces(f"{r.net} · Rising edge from {r.driver}", waves,
                                   y_label="Receiver", unit="V", metrics=metrics)
+        rate = r.activity.eye_text if r.activity is not None else "at the clock rate"
         if acc is not None and acc.eye_wave.size:
             _draw_eye(self.eye_plot, self.mask_bar, acc.eye_wave, acc.eye_spu,
-                      f"{r.net} at the clock rate · {corner}", acc.eye, acc.mask)
+                      f"{r.net} {rate} · {corner}", acc.eye, acc.mask)
         elif r.eye_wave.size:
             _draw_eye(self.eye_plot, self.mask_bar, r.eye_wave, r.eye_spu,
-                      f"{r.net} at the clock rate", r.eye, r.mask)
+                      f"{r.net} {rate}", r.eye, r.mask)
         else:
             self.mask_bar.show_result(None)
             self.eye_plot.clear("Eyes are drawn for the 20 nets with the most overshoot.")
@@ -986,8 +989,8 @@ class ChannelTab(_SimTab):
             (str(n_fail), "fail", bad_tone(n_fail, len(res.channels), "fail")),
             (str(sum(1 for c in res.channels if c.profile)), "judged against a profile", "")])
         self.status.setText(
-            plain(f"{len(res.channels)} channels at {eng(s.data_rate_bps, 'b/s')} (a profile sets "
-            f"its own rate), PRBS"
+            plain(f"{len(res.channels)} channels at {eng(s.data_rate_bps, 'b/s')} (a profile or a driver "
+            f"with a data rate sets its own), PRBS"
             f"{s.prbs_order}." + (f" {len(res.skipped)} skipped: "
                                   + "; ".join(res.skipped[:3]) if res.skipped else "")
             + ("" if res.channels else " The design declares no differential pairs and none "

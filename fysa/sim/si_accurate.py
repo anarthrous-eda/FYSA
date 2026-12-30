@@ -14,7 +14,8 @@ and clamp curves and the switching waveforms in time.
 * Flight time is to 50 % of the swing, against the same driver into no line
   (as in the linear run). The waveforms are shifted so that this reference
   falls where the linear driver's does, so the two can be drawn together.
-* The eye is PRBS7 at the clock rate, one bit per cycle, as the linear one.
+* The eye is what the linear one is: PRBS7 at the clock rate, one bit per
+  cycle, or what its driver is set to (:mod:`fysa.sim.stimulus`).
 * A pin with no IBIS model stays ideal. Such a receiver keeps the *Receiver
   clamp estimate*, if it is on. With no IBIS model on any pin the run would
   repeat the linear one, so it is refused.
@@ -34,6 +35,7 @@ from fysa.sim import eye as eyemod
 from fysa.sim.eye_mask import MaskResult
 from fysa.sim.models import DRIVER, RECEIVER, ModelSet
 from fysa.sim.settings import SimSettings
+from fysa.sim.stimulus import Activity
 from fysa.sim.si import NetSI, ReceiverResult, clamp_levels, eye_mask, step_metrics
 
 log = logging.getLogger(__name__)
@@ -182,19 +184,20 @@ def simulate_net_accurate(board, project, xnets, linear: NetSI, *,
     if with_eye:
         k = next(iter(probes))
         out.eye, out.eye_wave, out.eye_spu, more = _eye(
-            net, probes[k], lambda w: at_pin(k, w), s, linear.delay_s)
+            net, probes[k], lambda w: at_pin(k, w), models.activity(*drv, s),
+            linear.delay_s)
         out.notes += [n for n in more if n not in out.notes]
-        out.mask = eye_mask(out.eye_wave, out.eye_spu, s)
+        out.mask = eye_mask(out.eye_wave, out.eye_spu, s, models.activity(*drv, s))
     return out
 
 
-def _eye(net, node: str, at_pin: Callable[[np.ndarray], np.ndarray], s: SimSettings,
+def _eye(net, node: str, at_pin: Callable[[np.ndarray], np.ndarray], act: Activity,
          delay_s: float):
-    """PRBS7 at the clock rate, at *node*."""
+    """What the driver sends, at *node*."""
     from fysa.prelayout.engine_nonlinear import run_accurate
     from fysa.prelayout.stimulus import Pattern, time_step
-    ui = 1.0 / s.clock_hz
-    bits = eyemod.prbs(7, EYE_BITS + _EYE_SKIP).astype(np.int8)
+    ui = act.ui_s
+    bits = act.eye_bits(EYE_BITS + _EYE_SKIP).astype(np.int8)
     pattern = Pattern("prbs", bits, ui)
     dt, spu, notes = time_step(pattern, net.edge_min_s, per_edge=_EYE_PER_EDGE)
     _t, v, more = run_accurate(net, pattern, dt)
@@ -205,8 +208,9 @@ def _eye(net, node: str, at_pin: Callable[[np.ndarray], np.ndarray], s: SimSetti
         wave = np.interp(x, np.arange(len(wave)) / spu, wave)
         spu = keep
     try:
-        met = eyemod.eye_metrics(wave, spu, bits=bits, skip_ui=_EYE_SKIP,
-                                 max_delay_ui=min(8 + math.ceil(delay_s / ui), 64))
+        met = eyemod.clock_metrics(wave, spu, skip_ui=_EYE_SKIP) if act.clock_eye \
+            else eyemod.eye_metrics(wave, spu, bits=bits, skip_ui=_EYE_SKIP,
+                                    max_delay_ui=min(8 + math.ceil(delay_s / ui), 64))
     except Exception as e:  # noqa: BLE001 - an eye that can't be measured is reported
         log.debug("eye metrics failed: %s", e)
         met = None

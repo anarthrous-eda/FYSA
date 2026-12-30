@@ -35,7 +35,8 @@ def noise_section(noise, supply=None) -> tuple[SimSection, list[Finding]]:
     note = (f"{len(noise.victims)} victims simulated with their {s.max_aggressors} most coupled "
             f"aggressors, as coupled transmission lines with every part and pin around them. "
             f"Aggressors switch at {s.clock_hz / 1e6:g} MHz with {s.rise_s * 1e9:g} ns edges "
-            f"({s.pattern} activity); peaks add every path with the edges aligned (worst "
+            f"({s.pattern} activity)"
+            + (f", except {own}" if (own := noise.own_stimuli()) else "") + "; peaks add every path with the edges aligned (worst "
             "case), in-band noise is the rms below the victim's own filter corner at its "
             "receiver. Supply-path figures use "
             + ("FYPA's PDN export where a file covers the rail, else " if supply else "")
