@@ -394,7 +394,7 @@ def test_drivers_page(qapp, tmp_path, design, ibs, ibs2):  # noqa: F811
     page.panel.ibis.setCurrentIndex(1)
     # The third by hand.
     rate("CLK_C", "32.768")
-    page.panel.use.setChecked(True)
+    page.panel.set_mode("own")
     for key, text in (("v_high_v", "1.8"), ("rise_ps", "700"), ("fall_ps", "900"),
                       ("r_out_ohm", "30")):
         page.panel.edits[key].setText(text)
@@ -434,7 +434,4 @@ def test_drivers_page(qapp, tmp_path, design, ibs, ibs2):  # noqa: F811
     page.driver.setCurrentIndex(0)
     qapp.processEvents()
     assert w.project.pin_role("U3", "1") is None
-    # The Board tab shows the same settings.
-    w.select("CLK_A")
-    assert w.driver_panel.pin == ("U1", "1") and w.driver_panel.rate.text() == "100"
     w.close()

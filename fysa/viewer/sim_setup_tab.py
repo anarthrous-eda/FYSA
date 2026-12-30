@@ -7,14 +7,15 @@ Four pages:
   (wildcards with ranges, or ``re:`` regular expressions), with a live
   count of the nets they match. Tags set on the board still apply too.
 * **Drivers and receivers** - every signal with the pin that drives it, what
-  that sends and how it is modelled, and its receivers
-  (:mod:`fysa.viewer.drivers_page`).
+  that sends and how it is modelled, and its receivers, with the values set
+  for a single pin (:mod:`fysa.viewer.drivers_page`).
 * **Settings** - every :class:`fysa.sim.settings.SimSettings` value, a
   page per group behind a list on the left, with units and help.
-* **Models** - per part: an IBIS file and component, PSRR, EMIRR, and
-  whether it is a regulator; per pin: a resistance / capacitance override
-  and a role; the PDN Touchstone files FYPA exports (one per rail), their
-  ports mapped to parts by the .ports.json FYPA writes beside each.
+* **Parts and power** - per part: an IBIS file and component, PSRR, EMIRR,
+  an edge rate and whether it is a regulator; the PDN Touchstone files FYPA
+  exports (one per rail), their ports mapped to parts by the .ports.json FYPA
+  writes beside each. Values stored for pins that are on no signal are listed
+  here, where there are any.
 
 Every change is saved to the project file and marks the results out of
 date.
@@ -51,6 +52,7 @@ from fysa.sim.eye_mask import MaskChoice
 from fysa.sim.models import ModelSet
 from fysa.sim.pdn import PdnMap, PdnPort, pdn_map, ports_json_path
 from fysa.sim.settings import SimSettings, settings_fields
+from fysa.viewer.driver_panel import PIN_FIELDS, pin_text
 from fysa.viewer.drivers_page import DriversPage
 from fysa.viewer.page_list import PagedTab
 from fysa.viewer.plain_text import plain
@@ -60,15 +62,10 @@ log = logging.getLogger(__name__)
 
 PART_COLUMNS = ["Part", "IBIS file", "IBIS component", "PSRR (dB)", "EMIRR (dB)", "Regulator",
                 "Edge (ns)"]
-PIN_COLUMNS = ["Pin (PART.PIN)", "Resistance (Ω)", "C to ground (pF)", "Role", "Edge (ns)"]
-#: Tooltip of the edge-rate columns.
-EDGE_TIP = ("10-90 % edge of this part's (or pin's) outputs when they drive an aggressor. "
-            "Blank: the IBIS ramp if a model is set, else the global edge rate.")
-#: Tooltip of the pin table's resistance column.
-PIN_R_TIP = ("Driver: its output resistance, in series with the output. "
-             "Receiver: its load resistance to ground. "
-             "Blank role: a pin that drives the net is a driver, any other pin is a load.")
-PIN_ROLES = ("", "driver", "receiver", "source")
+#: Tooltip of the edge-rate column.
+EDGE_TIP = ("10-90 % edge of this part's outputs when they drive an aggressor. Blank: the IBIS "
+            "ramp if a model is set, else the global edge rate. One pin's own edge is on "
+            "Drivers and receivers.")
 
 
 def _float_or_none(text: str) -> float | None:
@@ -76,6 +73,15 @@ def _float_or_none(text: str) -> float | None:
         return float(text.strip())
     except ValueError:
         return None
+
+
+def _typed(text: str, old: float | None, scale: float) -> float | None:
+    """A table cell's value in the project's units (*scale*: the cell's per
+    stored unit); *old* where the cell still shows it, as it is rounded."""
+    if old is not None and text.strip() == f"{old * scale:g}":
+        return old
+    v = _float_or_none(text)
+    return None if v is None else v / scale
 
 
 class SimSetupTab(QWidget):
@@ -91,7 +97,7 @@ class SimSetupTab(QWidget):
         self.drivers = DriversPage(window)
         self.pages.addTab(self.drivers, "Drivers and receivers")
         self.pages.addTab(self._build_settings(), "Settings")
-        self.pages.addTab(self._build_models(), "Models")
+        self.pages.addTab(self._build_models(), "Parts and power")
 
     # --- signals ------------------------------------------------------------------
 
@@ -147,6 +153,7 @@ class SimSetupTab(QWidget):
             f"The simulation uses {count(aggs, 'aggressor signal', agg_from)} and "
             f"{count(vics, 'victim signal', vic_from)}."))
         self.drivers.refresh()
+        self._show_other_pins()
 
     # --- settings --------------------------------------------------------------------
 
@@ -311,29 +318,23 @@ class SimSetupTab(QWidget):
         gl.addLayout(hb)
         lay.addWidget(g, 2)
 
-        g = QGroupBox("Pin overrides")
+        g = self.other_pins_box = QGroupBox("Values of pins on no signal")
         gl = QVBoxLayout(g)
-        self.pins = QTableWidget(0, len(PIN_COLUMNS))
-        self.pins.setHorizontalHeaderLabels(PIN_COLUMNS)
-        if (hdr := self.pins.horizontalHeaderItem(1)) is not None:
-            hdr.setToolTip(plain(PIN_R_TIP))
-        if (hdr := self.pins.horizontalHeaderItem(4)) is not None:
-            hdr.setToolTip(plain(EDGE_TIP))
-        self.pins.verticalHeader().setVisible(False)
-        self.pins.itemChanged.connect(self._on_models_changed)
-        gl.addWidget(self.pins)
-        hb = QHBoxLayout()
-        self.pin_edit = QLineEdit()
-        self.pin_edit.setPlaceholderText("PART.PIN, e.g. U3.7")
-        self.pin_edit.setMaximumWidth(200)
-        add = QPushButton("Add pin")
-        add.clicked.connect(self._add_pin)
+        note = QLabel("The project holds these for pins that are not on Drivers and receivers: on "
+                      "a power or ground net, or of a part that is not fitted or not on the "
+                      "board. No simulation uses them.")
+        note.setWordWrap(True)
+        gl.addWidget(note)
+        self.other_pins = QTableWidget(0, 1 + len(PIN_FIELDS))
+        self.other_pins.setHorizontalHeaderLabels(["Pin", *(f[1] for f in PIN_FIELDS)])
+        self.other_pins.verticalHeader().setVisible(False)
+        self.other_pins.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.other_pins.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        gl.addWidget(self.other_pins)
         rm = QPushButton("Remove selected")
-        rm.clicked.connect(lambda: self._remove_selected(self.pins))
-        for x in (self.pin_edit, add, rm):
-            hb.addWidget(x)
-        hb.addStretch(1)
-        gl.addLayout(hb)
+        rm.clicked.connect(self._remove_other_pins)
+        gl.addWidget(rm, 0, Qt.AlignmentFlag.AlignLeft)
+        g.hide()
         lay.addWidget(g, 1)
 
         g = QGroupBox("Power distribution (FYPA PDN export)")
@@ -411,31 +412,31 @@ class SimSetupTab(QWidget):
         self.parts.setItem(r, 6, QTableWidgetItem("" if spec.get("rise_s") is None
                                                   else f"{spec['rise_s'] * 1e9:g}"))
 
-    def _add_pin(self) -> None:
-        key = self.pin_edit.text().strip()
-        if "." not in key:
+    def _show_other_pins(self) -> None:
+        """The stored values of the pins that no signal's page can show."""
+        w = self.main
+        if w.board is None or w.project is None or w.xnets is None:
             return
-        self._loading = True
-        r = self.pins.rowCount()
-        self.pins.insertRow(r)
-        self._fill_pin_row(r, key, {})
-        self._loading = False
-        self.pin_edit.clear()
-        self._on_models_changed()
+        pins, shown = ModelSet.from_dict(w.project.models).pins, self.drivers.shown_pins()
+        rows = sorted((k, v) for k, v in pins.items() if v and k not in shown)
+        self.other_pins.setRowCount(len(rows))
+        for r, (key, spec) in enumerate(rows):
+            self.other_pins.setItem(r, 0, QTableWidgetItem(key))
+            for c, (k, _label, scale, _tip) in enumerate(PIN_FIELDS, 1):
+                self.other_pins.setItem(r, c, QTableWidgetItem(pin_text(spec.get(k), scale)))
+        self.other_pins_box.setVisible(bool(rows))
 
-    def _fill_pin_row(self, r: int, key: str, spec: dict) -> None:
-        self.pins.setItem(r, 0, QTableWidgetItem(key))
-        self.pins.setItem(r, 1, QTableWidgetItem("" if spec.get("r") is None
-                                                 else f"{spec['r']:g}"))
-        self.pins.setItem(r, 2, QTableWidgetItem("" if spec.get("c") is None
-                                                 else f"{spec['c'] * 1e12:g}"))
-        combo = QComboBox()
-        combo.addItems(list(PIN_ROLES))
-        combo.setCurrentText(str(spec.get("role") or ""))
-        combo.currentIndexChanged.connect(self._on_models_changed)
-        self.pins.setCellWidget(r, 3, combo)
-        self.pins.setItem(r, 4, QTableWidgetItem("" if spec.get("rise_s") is None
-                                                 else f"{spec['rise_s'] * 1e9:g}"))
+    def _remove_other_pins(self) -> None:
+        w = self.main
+        gone = {it.text() for i in self.other_pins.selectedIndexes()
+                if (it := self.other_pins.item(i.row(), 0)) is not None}
+        if not gone:
+            return
+        pins = {k: v for k, v in w.project.models["pins"].items() if k not in gone}
+        w.project.models = {**{k: v for k, v in w.project.models.items() if k != "pins"},
+                            **({"pins": pins} if pins else {})}
+        self._show_other_pins()
+        self._changed()
 
     def _browse_ibis(self) -> None:
         rows = sorted({i.row() for i in self.parts.selectedIndexes()})
@@ -555,12 +556,15 @@ class SimSetupTab(QWidget):
         self._on_models_changed()
 
     def model_set(self) -> ModelSet:
+        project = self.main.project
+        kept = ModelSet.from_dict(project.models if project else None)
         parts: dict[str, dict] = {}
         for r in range(self.parts.rowCount()):
             cells = [self.parts.item(r, c) for c in range(len(PART_COLUMNS))]
             des = cells[0].text().strip() if cells[0] else ""
             if not des:
                 continue
+            old = kept.part(des)
             spec: dict = {}
             if cells[1] and cells[1].text().strip():
                 spec["ibis"] = cells[1].text().strip()
@@ -568,48 +572,23 @@ class SimSetupTab(QWidget):
                 spec["component"] = cells[2].text().strip()
             for key, col in (("psrr_db", 3), ("emirr_db", 4)):
                 cell = cells[col]
-                v = _float_or_none(cell.text()) if cell else None
+                v = _typed(cell.text(), old.get(key), 1.0) if cell else None
                 if v is not None:
                     spec[key] = v
             reg = cells[5]
             if reg is not None and reg.checkState() == Qt.CheckState.Checked:
                 spec["regulator"] = True
-            v = _float_or_none(cells[6].text()) if cells[6] else None
+            v = _typed(cells[6].text(), old.get("rise_s"), 1e9) if cells[6] else None
             if v is not None and v > 0:
-                spec["rise_s"] = v * 1e-9
+                spec["rise_s"] = v
             parts[des] = spec
-        pins: dict[str, dict] = {}
-        for r in range(self.pins.rowCount()):
-            k = self.pins.item(r, 0)
-            if k is None or "." not in k.text():
-                continue
-            spec = {}
-            rv = self.pins.item(r, 1)
-            cv = self.pins.item(r, 2)
-            v = _float_or_none(rv.text()) if rv else None
-            if v is not None:
-                spec["r"] = v
-            v = _float_or_none(cv.text()) if cv else None
-            if v is not None:
-                spec["c"] = v * 1e-12
-            combo = self.pins.cellWidget(r, 3)
-            if isinstance(combo, QComboBox) and combo.currentText():
-                spec["role"] = combo.currentText()
-            ev = self.pins.item(r, 4)
-            v = _float_or_none(ev.text()) if ev else None
-            if v is not None and v > 0:
-                spec["rise_s"] = v * 1e-9
-            pins[k.text().strip()] = spec
         pdn: dict = {}
         if self._pdn_entries:
             pdn["files"] = [{"touchstone": e["touchstone"],
                              **({"ports": dict(e["ports"])} if e.get("ports") else {})}
                             for e in self._pdn_entries]
-        # Set per driver (Driver setup), not in these tables.
-        project = self.main.project
-        kept = ModelSet.from_dict(project.models if project else None)
-        return ModelSet(pins=pins, parts=parts, pdn=pdn, drivers=kept.drivers,
-                        stimuli=kept.stimuli, pin_ibis=kept.pin_ibis)
+        # What belongs to a pin is set on Drivers and receivers, not here.
+        return replace(kept, parts=parts, pdn=pdn)
 
     def _on_models_changed(self, *_a) -> None:
         if self._loading or self.main.project is None:
@@ -645,11 +624,7 @@ class SimSetupTab(QWidget):
                 r = self.parts.rowCount()
                 self.parts.insertRow(r)
                 self._fill_part_row(r, des, spec)
-            self.pins.setRowCount(0)
-            for key, spec in sorted(ms.pins.items()):
-                r = self.pins.rowCount()
-                self.pins.insertRow(r)
-                self._fill_pin_row(r, key, spec)
+            self._show_other_pins()
             from fysa.sim.pdn import pdn_entries
             self._pdn_entries = pdn_entries(ms.pdn)
             self._fill_pdn_files(0)

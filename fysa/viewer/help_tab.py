@@ -87,7 +87,7 @@ with that setup. If the design has moved, FYSA asks where it is.</p>
 <table>
   <tr><th>Gesture</th><th>Action</th></tr>
   <tr><td>Click copper</td><td>Select its signal (the whole extended net) and show its
-  trace's properties; click a pad to set a driver or receiver pin</td></tr>
+  trace's properties; click a pad to mark a driver or receiver pin</td></tr>
   <tr><td><kbd>Shift</kbd>+click a trace</td><td>Pick that segment alone for the trace
   properties; again to drop it</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+click</td><td>Pick every segment from the last
@@ -370,18 +370,20 @@ modelled, its frequency and pattern, and its receivers. See below.</li>
 channel settings, each with its unit and help. Pick a group in the list on the left; the
 word beside it says whether the group is at its defaults or how many settings are
 changed.</li>
-<li><b>Models</b>: per part, an IBIS file, PSRR, EMIRR, a regulator flag and an edge
-rate; per pin, a resistance / capacitance, role and edge rate; and the PDN files
-exported from FYPA, one per rail.</li>
+<li><b>Parts and power</b>: per part, an IBIS file, PSRR, EMIRR, a regulator flag and an
+edge rate; and the PDN files exported from FYPA, one per rail. What belongs to one pin is
+under Drivers and receivers.</li>
 </ul>
 <p>An aggressor switches with its own driver's edges: set on the pin, else the part,
 else its IBIS ramp, else the global edge rate.</p>
 <h3>Drivers and receivers</h3>
-<p>Pick a signal in the list. On the right, choose its driving pin (<i>Automatic</i> shows the
-pin the simulations would assume), give the driver's part an IBIS file, and set what the
-driver sends. The table below has the receiving pins: an IBIS file, the IBIS model, or a
-resistance and capacitance of your own. The same driver settings are on the <b>Board</b> tab
-under <b>Driver setup</b>, for the pad you click.</p>
+<p>Every driver and receiver is set up here. Pick a signal in the list. On the right, choose
+its driving pin (<i>Automatic</i> shows the pin the simulations would assume), what the driver
+sends and its <b>Driver model</b>. The table below has the receiving pins: an IBIS file, the
+IBIS model, or a resistance and capacitance of your own.</p>
+<p>From the <b>Board</b> tab, click a pad and press <b>Driver</b> or <b>Receiver</b>: the pin
+is marked and this page opens on it. A signal has one driver, so marking another pin takes
+the mark from the first. <b>Show on board</b> goes back with the pin selected.</p>
 <ul>
 <li><b>Pattern</b> and <b>Frequency</b> are this driver's own, with an IBIS model or without,
 so clocks at different speeds can be run together. Left alone, a driver follows the
@@ -395,22 +397,30 @@ the moment they do.</li>
 strengths. The first is the file's default.</li>
 <li>An SI Lab schematic has one stimulus, so it takes the main signal's.</li>
 </ul>
-<h3>Driver setup</h3>
-<p>To describe one driver as in SI Lab, click its pad on the <b>Board</b> tab, or pick its signal
-under <b>Drivers and receivers</b>, and tick <b>Set up this driver</b>. A single-ended driver has a low and a
+<h3>Driver model</h3>
+<ul>
+<li><b>Default</b>: the simulation settings. Type a resistance, a capacitance or an edge to
+change it for this pin. With a resistance or capacitance the list says <i>Default, with own R
+or C</i>; an IBIS file of the part is not used for the pin then.</li>
+<li><b>IBIS file</b>: the file of the driver's part. It asks for one if the part has none.
+<i>Default</i> keeps this pin off the file and leaves the part's other pins on it.</li>
+<li><b>My own values</b>: the driver as in SI Lab. A single-ended driver has a low and a
 high level; tick <b>Differential</b> on a leg of a pair for one driver on both legs, with
 its open-circuit swing, common mode and the N leg's skew. Both have an output resistance
-and separate rise and fall times. The pin becomes its signal's driver.</p>
+and separate rise and fall times.</li>
+</ul>
+<p>Choosing a model marks the pin as its signal's driver. What you typed for another model is
+kept, not used, and comes back when you choose that model again.</p>
 <ul>
-<li>A setup comes before the part's IBIS model, the pin's resistance and edge under
-Models, the settings, and an interface profile's swing, edge and impedance. The frequency
-and pattern are separate: the driver's own, else the settings' or the profile's.</li>
+<li>Your own values come before the part's IBIS file, the settings, and an interface
+profile's swing, edge and impedance. The frequency and pattern are separate: the driver's
+own, else the settings' or the profile's.</li>
 <li><b>All pairs</b> and <b>Noise</b> use the swing, resistance, both edges and the skew.
 They work with changes in voltage, so the common mode does not alter them.</li>
 <li><b>Signal Integrity</b> uses the levels, resistance and both edges, and reports the worse edge. It
-runs each net by itself, so a pair's legs separately. <b>Run Accurate</b> takes the setup
+runs each net by itself, so a pair's legs separately. <b>Run Accurate</b> takes them
 too, but needs an IBIS model on another pin of the net, such as the receiver.</li>
-<li><b>Open in SI Lab</b> takes the whole setup along.</li>
+<li><b>Open in SI Lab</b> takes all of them along.</li>
 </ul>
 """),
     ("Scenarios", """
@@ -550,7 +560,7 @@ transmission lines with every part around them, plus the supply path (switching
 current through the rail impedance and the parts' PSRR). Each victim shows a noise
 budget by path; each supply line says where its rail impedance came from:</p>
 <ul>
-<li><i>FYPA PDN</i>: a file exported from FYPA (Simulation &gt; Models).
+<li><i>FYPA PDN</i>: a file exported from FYPA (Simulation &gt; Parts and power).
 Keep the .ports.json beside the file to see each port's reference and
 included components. Joint models can include die loading at a board
 port. Re-export older files with die capacitors for accurate transfer terms.</li>
@@ -574,7 +584,7 @@ diagrams. This check uses a linear version of each buffer, so it is quick on man
 curves, clamps and switching waveforms, as SI Lab's Accurate engine does. Pick
 <i>Selected nets</i> (Ctrl or Shift for several) or <i>Flagged nets</i>, and the IBIS
 corner. Both results stay in the table and on the plots; the Accurate one decides the
-verdict. A net needs an IBIS file on its driver or a receiver (Simulation &gt; Models).
+verdict. A net needs an IBIS file on its driver or a receiver (Simulation &gt; Drivers and receivers).
 Overshoot is the worse of the rising and falling edges. Point at an Accurate cell for
 what the run assumed.</p>
 """),

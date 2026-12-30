@@ -397,6 +397,8 @@ class _Builder:
         ov = self.m.pins.get(f"{designator}.{pin}")
         if isinstance(ov, dict) and (ov.get("r") is not None or ov.get("c") is not None):
             path = None                          # the pin's own R and C come first
+        if self.m.ibis_off(designator, pin):
+            path = None
         if path:
             try:
                 from fysa.sim.ibis import find_model_for_pin, load_ibis

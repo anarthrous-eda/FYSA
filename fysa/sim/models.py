@@ -13,7 +13,8 @@ active pin needs a model, chosen in this order:
    component), linearised by :mod:`fysa.sim.ibis` (a driver's output
    resistance and edge, a receiver's input capacitance). Where the file offers
    the pin several ([Model Selector]), ``models.pin_ibis["U3.7"]`` names the
-   one to use, else it is the file's default;
+   one to use, else it is the file's default; :data:`NO_IBIS` there keeps the
+   pin off its part's file;
 3. the **defaults** in :class:`fysa.sim.settings.SimSettings`: an aggressor
    driver is ``driver_r_ohm`` with ``rise_s`` edges, an aggressor receiver
    ``receiver_c_f``, and any other active pin ``unknown_pin_ohm`` to AC
@@ -24,6 +25,10 @@ were read from the design and which were assumed.
 
 What a driver sends is separate from its model: ``models.stimuli["U3.7"]``
 gives it its own frequency and pattern (:mod:`fysa.sim.stimulus`).
+
+``models.unused["U3.7"]`` keeps what was typed for a pin and then switched off
+(a driver setup, a resistance and capacitance, an IBIS model's name), to be
+switched on again. No simulation reads it.
 
 The same file holds supply-path data: per-part PSRR and EMIRR, and the PDN
 Touchstone file (from FYPA) with its port map (:mod:`fysa.sim.supply`).
@@ -49,6 +54,8 @@ IGNORED_PREFIXES = frozenset({"TP", "MH", "FID", "H", "TV", "SW", "S", "JP"})
 CONNECTOR_PREFIXES = frozenset({"J", "P", "CN", "X", "CON"})
 
 DRIVER, RECEIVER, PASSIVE = "driver", "receiver", "passive"
+#: In ``pin_ibis``: the pin does not use its part's IBIS file.
+NO_IBIS = "-"
 
 
 @dataclass(frozen=True)
@@ -107,13 +114,16 @@ class ModelSet:
     stimuli: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: The IBIS model chosen for a pin whose file offers several.
     pin_ibis: dict[str, str] = field(default_factory=dict)
+    #: Values typed for a pin that are switched off; not simulated.
+    unused: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any] | None) -> ModelSet:
         d = d or {}
         return cls(dict(d.get("pins") or {}), dict(d.get("parts") or {}),
                    dict(d.get("pdn") or {}), dict(d.get("drivers") or {}),
-                   dict(d.get("stimuli") or {}), dict(d.get("pin_ibis") or {}))
+                   dict(d.get("stimuli") or {}), dict(d.get("pin_ibis") or {}),
+                   dict(d.get("unused") or {}))
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -129,6 +139,8 @@ class ModelSet:
             out["stimuli"] = self.stimuli
         if self.pin_ibis:
             out["pin_ibis"] = self.pin_ibis
+        if self.unused:
+            out["unused"] = self.unused
         return out
 
     # --- what a driver sends -------------------------------------------------
@@ -199,12 +211,17 @@ class ModelSet:
 
     def ibis_choice(self, designator: str, pin: str) -> str:
         """The IBIS model chosen for the pin ("": the file's default)."""
-        return str(self.pin_ibis.get(f"{designator}.{pin}") or "")
+        name = str(self.pin_ibis.get(f"{designator}.{pin}") or "")
+        return "" if name == NO_IBIS else name
+
+    def ibis_off(self, designator: str, pin: str) -> bool:
+        """Whether the pin is kept off its part's IBIS file."""
+        return self.pin_ibis.get(f"{designator}.{pin}") == NO_IBIS
 
     def _ibis_model(self, designator: str, pin: str):
         spec = self.part(designator)
         path, comp = spec.get("ibis"), spec.get("component")
-        if not path:
+        if not path or self.ibis_off(designator, pin):
             return None, ""
         try:
             from fysa.sim.ibis import find_model_for_pin, load_ibis

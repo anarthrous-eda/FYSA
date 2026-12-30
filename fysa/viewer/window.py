@@ -97,8 +97,9 @@ from fysa.viewer.copper import BoardCopper, load_or_build_copper
 from fysa.viewer.features import BoardFeatures, load_or_build_features
 from fysa.viewer.panels import FeaturesPanel, LayersPanel, RealisticFeaturesPanel, style_list
 from fysa.sim.eye_mask import MaskChoice
+from fysa.sim.models import part_kind
 from fysa.sim.settings import SimSettings
-from fysa.viewer.driver_panel import DriverPanel
+from fysa.viewer.driver_panel import make_driver
 from fysa.viewer.models_panel import ModelsPanel
 from fysa.viewer.viewer_icons import swatch
 from fysa.viewer.fypa_copies.solve_progress import _SolveProgressUpdater
@@ -897,14 +898,17 @@ class FysaWindow(TitledWindow):
         lay.addWidget(self.pin_label)
         row = QHBoxLayout()
         self.btn_drv = QPushButton("Driver")
-        self.btn_drv.setToolTip("Mark the selected pin as driving the signal "
-                                "(purple triangle)")
+        self.btn_drv.setToolTip("Mark the selected pin as driving the signal (purple "
+                                "triangle), and open its settings in Simulation > Drivers and "
+                                "receivers")
         self.btn_drv.clicked.connect(lambda: self.set_selected_pin_role(PIN_DRIVER))
         self.btn_rcv = QPushButton("Receiver")
-        self.btn_rcv.setToolTip("Mark the selected pin as receiving the signal "
-                                "(yellow triangle)")
+        self.btn_rcv.setToolTip("Mark the selected pin as receiving the signal (yellow "
+                                "triangle), and open its settings in Simulation > Drivers and "
+                                "receivers")
         self.btn_rcv.clicked.connect(lambda: self.set_selected_pin_role(PIN_RECEIVER))
         self.btn_pin_clear = QPushButton("Clear")
+        self.btn_pin_clear.setToolTip("Remove the selected pin's mark. Its settings are kept.")
         self.btn_pin_clear.clicked.connect(lambda: self.set_selected_pin_role(None))
         for b in (self.btn_drv, self.btn_rcv, self.btn_pin_clear):
             row.addWidget(b)
@@ -913,22 +917,10 @@ class FysaWindow(TitledWindow):
         self.selection_section = add_section(
             side, "selection", "Selection", "pointer",
             "Click copper on the board, or a signal in the list below. Tag the "
-            "signal as an aggressor (A) or a victim (V). Click a pad to mark its "
-            "pin as the signal's driver or receiver.",
+            "signal as an aggressor (A) or a victim (V). Click a pad and press Driver "
+            "or Receiver to mark its pin: that opens Simulation > Drivers and "
+            "receivers, where the pin is set up. Show on board there comes back.",
             body)
-
-        side.addSpacing(8)
-        self.driver_panel = DriverPanel(self)
-        self.driver_section = add_section(
-            side, "driver_setup", "Driver setup", "pins",
-            "Describe the selected driver as in SI Lab: single-ended with its low and "
-            "high levels, or differential with its open-circuit swing and common mode, "
-            "and its resistance, rise and fall times. Click the driver's pad, then tick "
-            "Set up this driver. It is used by Noise, Signal Integrity, All pairs and SI Lab, "
-            "before an IBIS model or the simulation settings. Pattern and Frequency give any "
-            "driver its own clock or data, with an IBIS model too. Every signal's driver is "
-            "listed in Simulation > Drivers and receivers.",
-            self.driver_panel)
 
         side.addSpacing(8)
         body = QWidget()
@@ -2033,16 +2025,57 @@ class FysaWindow(TitledWindow):
         self._note_still_ruled(xnets, tag)
 
     def set_selected_pin_role(self, role: str | None) -> None:
-        if self.selected_pin is None or self.project is None:
+        """Mark the selected pin, or with None clear it. Marking one opens its
+        settings, on Simulation > Drivers and receivers."""
+        pin = self.selected_pin
+        if pin is None or self.project is None or self.xnets is None:
             return
-        self.project.set_pin_role(self.selected_pin.designator, self.selected_pin.pin, role)
-        self._save_project()
-        self._refresh_selection()
-        self.sim_setup.drivers.refresh()
-        self._refresh_canvas()
+        before = set(self.project.pin_roles)
+        # A passive part's pin can't drive: it takes the mark from no other.
+        if role == PIN_DRIVER and part_kind(pin.designator) in ("active", "connector"):
+            make_driver(self, pin.designator, pin.pin)
+        else:
+            self.project.set_pin_role(pin.designator, pin.pin, role)
+        if set(self.project.pin_roles) != before:
+            self.driver_setup_changed()
+        if role is None:
+            return
+        try:
+            name = self.xnets.of(pin.net).name
+        except KeyError:
+            name = ""
+        if self.sim_setup.drivers.show_pin(name, (pin.designator, pin.pin)):
+            self.sim_setup.pages.setCurrentWidget(self.sim_setup.drivers)
+            self._go_to_tab("Simulation")
+        else:
+            self.notify(f"{pin.designator}.{pin.pin} is marked, but it is not an active pin on a "
+                        "signal, so it has no settings on Simulation > Drivers and receivers.",
+                        10000)
+
+    def show_pin(self, designator: str, pin: str) -> None:
+        """The Board tab with a pin and its signal selected, and a ring on the
+        pin; framed where the pin is out of view."""
+        if self.board is None or self.xnets is None or self.copper is None:
+            return
+        comp = next((c for c in self.board.components if c.designator == designator), None)
+        p = next((q for q in comp.pins if q.designator == pin), None) if comp else None
+        if p is None or not p.net:
+            return
+        x = self.xnets.of(p.net)
+        self._go_to_tab("Board")
+        self.canvas.link_points.clear()
+        self.canvas.link_tris.clear()
+        self.canvas.find_point = (p.center.x, p.center.y)
+        self.selected_pin = model.PinHit(designator, pin, p.net, p.center.x, p.center.y)
+        self.select(x.name, p.net)
+        if not self.view3d_act.isChecked():
+            sx, sy = self.canvas.world_to_screen(p.center.x, p.center.y)
+            bounds = model.xnet_bounds(self.copper, x)
+            if bounds and not (0 <= sx <= self.canvas.width() and 0 <= sy <= self.canvas.height()):
+                self.canvas.fit(bounds)
 
     def driver_setup_changed(self) -> None:
-        """The Driver setup section changed the project."""
+        """A driver's or receiver's mark or settings changed."""
         self._save_project()
         self._mark_results_stale()
         self._refresh_selection()
@@ -2430,7 +2463,6 @@ class FysaWindow(TitledWindow):
                                    + (f" - {role}" if role else "")))
         else:
             self.pin_label.setText("Click a pad to set a driver or receiver.")
-        self.driver_panel.refresh()
         for b in (self.btn_drv, self.btn_rcv, self.btn_pin_clear):
             b.setEnabled(pin is not None)
 

@@ -130,8 +130,10 @@ def test_click_tag_and_save(window, tmp_path):
 
 def test_pin_role_marker(window, tmp_path):
     pin = next(p for p in window.board.component("J12").pins if p.designator == "1")
+    window.tabs.setCurrentWidget(window.board_page)
     window._on_canvas_click(pin.center.x, pin.center.y)
     assert window.selected_pin is not None
+    assert window.tabs.currentWidget() is window.board_page
     assert (window.selected_pin.designator, window.selected_pin.pin) == ("J12", "1")
     window.set_selected_pin_role(PIN_DRIVER)
     assert [(m.role) for m in window.canvas.markers] == [PIN_DRIVER]
@@ -856,10 +858,6 @@ def test_simulation_tabs(qapp, tmp_path):
     w.sim_setup._on_settings_changed()
     assert w.project.sim_settings == {"clock_hz": 25e6, "roughness_um": 1.5}
     assert rough.text() == "1.5"
-    w.sim_setup.pin_edit.setText("U4.1")
-    w.sim_setup._add_pin()
-    w.sim_setup.pins.item(0, 2).setText("10")
-    assert w.project.models["pins"]["U4.1"] == {"c": pytest.approx(10e-12)}
     # A part's edge rate (ns in the table, seconds in the project).
     w.sim_setup.part_edit.setText("U1")
     w.sim_setup._add_part()

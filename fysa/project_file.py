@@ -107,7 +107,7 @@ class ProjectFile:
     # Simulation settings (fysa.sim.settings.SimSettings.to_dict); additive.
     sim_settings: dict[str, Any] = field(default_factory=dict)
     # Part and pin models for simulation (fysa.sim.models.ModelSet.to_dict):
-    # pin R/C overrides, IBIS assignments, PSRR, the PDN Touchstone; additive.
+    # pin R/C, driver setups, IBIS assignments, PSRR, the PDN Touchstone; additive.
     models: dict[str, Any] = field(default_factory=dict)
     # Target impedances and interface profiles per net class (fysa.targets):
     # {"classes": {name: {"z_ohm", "diff", "tol_pct", "profile"}}}; additive.
