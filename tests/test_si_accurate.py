@@ -1,4 +1,4 @@
-"""The SI tab's Accurate run: a routed net with its full IBIS tables."""
+"""The Signal Integrity tab's Accurate run: a routed net with its full IBIS tables."""
 from __future__ import annotations
 
 import numpy as np
@@ -53,7 +53,7 @@ def _both(routed, net, driver, *, parts=None, pins=None, corner="typ", settings=
 
 
 def test_agrees_with_what_if(routed):
-    """The same net through Send to What-if and its Accurate engine, where
+    """The same net through Open in SI Lab and its Accurate engine, where
     the clamps (from 2.1 V) hold the peak below the linear one."""
     from fysa.prelayout.from_board import topology_from_net
     from fysa.prelayout.run import simulate

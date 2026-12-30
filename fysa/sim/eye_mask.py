@@ -178,7 +178,7 @@ def _number(v: Any, default: float) -> float:
 class MaskChoice:
     """Which mask an eye is held to, and how. Saved with the project: the same
     names are fields of :class:`fysa.sim.settings.SimSettings` and keys of a
-    What-if file's ``eye_mask`` setting."""
+    SI Lab file's ``eye_mask`` setting."""
     eye_mask: str = OFF
     mask_x1_ui: float = 0.15
     mask_x2_ui: float = 0.35

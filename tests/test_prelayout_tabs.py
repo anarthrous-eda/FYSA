@@ -1,4 +1,4 @@
-"""The What-if window's tabs: Schematic, Messages, Settings (What-if's own)
+"""The SI Lab window's tabs: Schematic, Messages, Settings (SI Lab's own)
 and Help."""
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def test_settings_tab_shows_and_changes_the_topology(win):
     st = win.settings_tab
     assert st.engine.currentData() == "live" and st.per_edge.value() == 12
     assert st.kind.currentText() == "prbs" and st.rate.text() == "800"
-    # Only What-if settings, a page each: no board-mode groups.
+    # Only SI Lab settings, a page each: no board-mode groups.
     from fysa.viewer.page_list import STATUS_ROLE
 
     def status(key: str) -> str:

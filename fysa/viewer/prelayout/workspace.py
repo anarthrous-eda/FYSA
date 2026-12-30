@@ -1,4 +1,4 @@
-"""The What-if workspace strip, inline parameter editor and receiver readout."""
+"""The SI Lab workspace strip, inline parameter editor and receiver readout."""
 from __future__ import annotations
 
 import math

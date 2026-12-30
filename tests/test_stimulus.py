@@ -309,7 +309,7 @@ def test_data_and_a_slow_clock_in_noise(design):
     assert sup.budgets[0].peak_v > 0
 
 
-# --- Channels, timing and What-if -------------------------------------------------------
+# --- Channels, timing and SI Lab -------------------------------------------------------
 
 def test_channel_takes_the_drivers_data_rate():
     from fysa.sim.channel import simulate_channel

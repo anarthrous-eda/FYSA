@@ -1,5 +1,5 @@
-"""What-if mode, second round: intra-pair skew, per-driver data and quiet
-victims, coupled-line crosstalk, sending a board signal to What-if, running
+"""SI Lab, second round: intra-pair skew, per-driver data and quiet
+victims, coupled-line crosstalk, sending a board signal to SI Lab, running
 IBIS-AMI libraries, and the PDF report."""
 from __future__ import annotations
 

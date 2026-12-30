@@ -1,4 +1,4 @@
-"""Compare What-if mode's waveforms with ngspice on the same circuits.
+"""Compare SI Lab's waveforms with ngspice on the same circuits.
 
     uv run python scripts/crosscheck_ngspice.py --lib "C:/Program Files/KiCad/10.0/bin/ngspice.dll"
     uv run python scripts/crosscheck_ngspice.py --lib ... --out DIR    # and one CSV per case
@@ -10,7 +10,7 @@ simulator) is not part of FYSA. This script loads the shared library that
 KiCad installs. ngspice solves in the time domain; the Live engine solves in
 the frequency domain, so the two share neither method nor code.
 
-Each case states its circuit twice: as a What-if topology and as a netlist
+Each case states its circuit twice: as an SI Lab topology and as a netlist
 written by hand from the same component values. FYSA's 10-90 % edge is a
 linear ramp 1 / 0.8 times as long, starting at the bit boundary. Live gives
 the periodic steady state, so ngspice runs the pattern twice and the second

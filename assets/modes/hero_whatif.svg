@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="480" height="200" viewBox="0 0 480 200">
-  <!-- What-if hero: a link on a schematic - transmitter (purple), line,
+  <!-- SI Lab hero: a link on a schematic - transmitter (purple), line,
        receiver (yellow) - and the eye it gives. -->
   <rect width="480" height="200" rx="14" fill="#140f1e"/>
   <g fill="#2e2545">

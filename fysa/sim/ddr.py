@@ -5,7 +5,7 @@ For each interface that :mod:`fysa.ddr_roles` recognises:
 * **Flight times.** Every net's delay from its controller pin to each
   memory pin: the shortest path through its sections, with the field-solved
   delay per layer and width and the via barrels (:func:`fysa.sim.si.
-  path_delays`, as the SI tab's bus skew), through its series parts. A
+  path_delays`, as the Signal Integrity tab's bus skew), through its series parts. A
   package delay is added per pin where one is given (a pin-delay table in
   the project, else an IBIS file's per-pin ``L_pin`` and ``C_pin`` as
   ``sqrt(L C)``, the delay of a lossless line with that total inductance

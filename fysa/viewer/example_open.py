@@ -76,7 +76,7 @@ class _RowList(QListWidget):
 
 class ExamplesDialog(QDialog):
     """The examples, each with the tags that say what it is for. *whatif*
-    lists the What-if designs first."""
+    lists the SI Lab designs first."""
 
     def __init__(self, parent: QWidget | None = None, *, whatif: bool = False) -> None:
         super().__init__(parent)
@@ -90,7 +90,7 @@ class ExamplesDialog(QDialog):
         for group in (True, False) if whatif else (False, True):
             rows = [e for e in examples if e.is_whatif == group]
             if rows:
-                self._add_heading("What-if designs" if group else "Boards")
+                self._add_heading("SI Lab designs" if group else "Boards")
             for e in rows:
                 self._add_example(e)
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Open

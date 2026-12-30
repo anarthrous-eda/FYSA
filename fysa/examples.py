@@ -5,7 +5,7 @@
 
 ``ExampleDesigns/`` holds a small Altium board and its KiCad twin (FYPA's
 sandboxes), boards with published measurements to validate against (each README
-has the comparison), a board and What-if designs of worked cases from a textbook,
+has the comparison), a board and SI Lab designs of worked cases from a textbook,
 a made-up demo board that comes with its setup and a made-up board with an I2C
 bus (``tools/make_example_board.py`` and ``tools/make_i2c_board.py`` write them). Each has tags (:data:`TAGS`) that say
 what it is for. They sit beside the ``fysa`` package: at the

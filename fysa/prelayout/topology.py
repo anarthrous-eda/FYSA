@@ -1,6 +1,6 @@
-"""What-if topologies: blocks, wires, settings and sweeps, as JSON.
+"""SI Lab topologies: blocks, wires, settings and sweeps, as JSON.
 
-A ``.whatif`` file is the saved What-if project. The schematic editor reads
+A ``.whatif`` file is the saved SI Lab project. The schematic editor reads
 and writes it, and it can equally be written by hand or by a script::
 
     {
@@ -1013,9 +1013,9 @@ class Topology:
     @classmethod
     def from_dict(cls, d: dict[str, Any], path: Path | None = None) -> Topology:
         if not isinstance(d, dict):
-            raise ValueError("a What-if file holds one JSON object")
+            raise ValueError("an SI Lab file holds one JSON object")
         if d.get("format", FORMAT) != FORMAT:
-            raise ValueError(f"not a What-if file (format {d.get('format')!r})")
+            raise ValueError(f"not an SI Lab file (format {d.get('format')!r})")
         if int(d.get("version", VERSION)) > VERSION:
             raise ValueError(f"written by a newer FYSA (version {d.get('version')}); "
                              "update FYSA to open it")
@@ -1031,7 +1031,7 @@ class Topology:
         ref = d.get("board_reference")
         if ref is not None:
             if not isinstance(ref, dict) or "board_reference" in ref:
-                raise ValueError("Invalid board reference in What-if file")
+                raise ValueError("Invalid board reference in SI Lab file")
             topo.board_reference = cls.from_dict(ref, path)
         for raw in d.get("blocks") or []:
             btype = str(raw.get("type", ""))

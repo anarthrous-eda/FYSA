@@ -1,4 +1,4 @@
-"""What-if mode: topology files, the IBIS additions and index, switching
+"""SI Lab: topology files, the IBIS additions and index, switching
 extraction, both engines (against closed-form answers and each other),
 lines, sweeps and the command line."""
 from __future__ import annotations

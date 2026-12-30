@@ -71,7 +71,7 @@ _KIND_CHIPS: dict[str, tuple[str, str]] = {
     "odbpp":    ("ODB++",    "#e3d3ee"),     # an ODB++ job (folder or archive)
     "board":    ("Board",    "#f6e2a6"),     # an Altium .PcbDoc without its project
     "setup":    ("Project",  "#d6e9d0"),     # a design's .fysa saved anywhere
-    "whatif":   ("What-if",  "#c9e8c3"),     # a pre-layout topology (.whatif)
+    "whatif":   ("SI Lab",  "#c9e8c3"),     # a pre-layout topology (.whatif)
 }
 _CHIP_FG = "#2a2a2a"
 

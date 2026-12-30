@@ -1,4 +1,4 @@
-"""The What-if window, headless: the launcher's mode cards, editing through
+"""The SI Lab window, headless: the launcher's mode cards, editing through
 the undo stack, Live re-runs, the IBIS picker, Accurate runs, files."""
 from __future__ import annotations
 

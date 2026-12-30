@@ -35,7 +35,7 @@ def main(design: Path | None = None, *, template: str | None = None) -> int:
     update_session().start_automatic()
     if template is not None or (design is not None and design.suffix.lower() == ".whatif"):
         from fysa.viewer.prelayout.window import open_whatif_window
-        splash.step("Opening the What-if window", 0.9)
+        splash.step("Opening the SI Lab window", 0.9)
         open_whatif_window(design, template=template)
         splash.close()
         return app.exec()

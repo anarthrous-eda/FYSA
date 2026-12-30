@@ -1,4 +1,4 @@
-"""Native Draft / Probe / Compare workflows with the actual What-if solver."""
+"""Native Draft / Probe / Compare workflows with the actual SI Lab solver."""
 from __future__ import annotations
 
 import os
@@ -43,7 +43,7 @@ def win(app, monkeypatch):
 def test_grouped_tabs_keep_run_top_right_and_canvas_modes_local(win, app):
     assert win.wait_idle()
     strip, run = win._tab_strip, win.run_btn
-    assert strip.group_caption("views") == ("WHAT-IF", "accent")
+    assert strip.group_caption("views") == ("SI LAB", "accent")
     assert strip.group_caption("app") == ("APP", "neutral")
     assert [win.tabs.tabText(i) for i in strip.tab_order()] == [
         "Schematic", "Messages", "Settings", "Help"]
@@ -473,12 +473,22 @@ def test_insert_both_conductors_as_one_edit(win, kind):
     assert win.topo.to_dict() == before
 
 
-def test_template_launcher():
+@pytest.mark.parametrize("option", ["--silab", "--whatif"])
+def test_template_launcher(option):
+    """--whatif is the option's name from before What-if became SI Lab."""
     from fysa.cli import build_parser
-    args = build_parser().parse_args(["gui", "--whatif", "multidrop"])
+    args = build_parser().parse_args(["gui", option, "multidrop"])
     assert args.whatif == "multidrop" and args.design is None
     with pytest.raises(SystemExit):
-        build_parser().parse_args(["gui", "other.whatif", "--whatif", "multidrop"])
+        build_parser().parse_args(["gui", "other.whatif", option, "multidrop"])
+
+
+@pytest.mark.parametrize("command", ["silab", "whatif"])
+def test_command_keeps_its_earlier_name(command, tmp_path):
+    from fysa.cli import main
+    f = tmp_path / "link.whatif"
+    assert main([command, "new", str(f), "--template", "cmos"]) == 0
+    assert main([command, "check", str(f)]) == 0
 
 
 def test_t3_pin_names_match_graph_and_measurements(win, app):

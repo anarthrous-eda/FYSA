@@ -1,4 +1,4 @@
-"""What-if probe identities, graph links, browser visibility and pinning."""
+"""SI Lab probe identities, graph links, browser visibility and pinning."""
 from __future__ import annotations
 
 import os

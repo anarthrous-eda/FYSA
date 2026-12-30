@@ -1,4 +1,4 @@
-"""A routed board signal as a What-if topology ("send to What-if").
+"""A routed board signal as an SI Lab topology ("send to SI Lab").
 
 The signal's extended net (its nets joined through series parts) is turned
 into the graph the board simulations use (:func:`fysa.sim.netgraph.build_graph`)
@@ -236,7 +236,7 @@ class _Builder:
         self.attach(p.b, f"{b.id}.b")
 
     def add_gap(self, p: GapPiece) -> None:
-        """A plane-gap crossing as an inductor in series: no What-if block
+        """A plane-gap crossing as an inductor in series: no SI Lab block
         has the slot line of board mode (:mod:`fysa.sim.planegap`). A closed
         opening is sent as its inductance at low frequency, a split as its
         resistance and reactance at 1 GHz, with a note."""
@@ -352,7 +352,7 @@ class _Builder:
         n = len(p.nets)
         if n > 8:
             raise ValueError(f"Bundle {'/'.join(p.nets)} has {n} lines. "
-                             "What-if supports up to eight. Select fewer neighbours.")
+                             "SI Lab supports up to eight. Select fewer neighbours.")
 
         def text(m) -> str:
             return "; ".join(" ".join(f"{v:.6g}" for v in row) for row in m)
@@ -483,7 +483,7 @@ class _Builder:
                 else:
                     btype, params = "resistor", {"r_ohm": val if val is not None else 0.0}
                 if val is None:
-                    self.notes.append(f"{label}: no value read; set it in What-if")
+                    self.notes.append(f"{label}: no value read; set it in SI Lab")
                 b = self.topo.add_block(btype, params=params, block_id=self.unique(label))
                 b.origin.update(nets=[na, nb], pins=pins, part=comp.designator)
                 for (kind, node), pin in zip(ends, ("a", "b"), strict=True):
@@ -574,7 +574,7 @@ def _builder(board, project, settings, models) -> _Builder:
                    settings or SimSettings.from_dict(project.sim_settings if project else None),
                    models or ModelSet.from_dict(project.models if project else None))
     # Existing saved projects without a pad preference retain the original
-    # What-if transfer. Board Accurate SI passes its resolved settings.
+    # SI Lab transfer. Board Accurate SI passes its resolved settings.
     bld.pads = settings.pads if settings is not None else bool(
         project and project.sim_settings.get("pads", False))
     return bld
@@ -685,7 +685,7 @@ def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str
     for name, drv in drivers.items():
         act = mset.activity(*drv, s)
         if name not in paired.get(main, (main,)) and act != sent:
-            bld.notes.append(f"{name}: its driver sends a {act.describe()} on the board. A What-if "
+            bld.notes.append(f"{name}: its driver sends a {act.describe()} on the board. An SI Lab "
                              f"schematic has one stimulus, so here it runs at {main}'s rate.")
     _check_selection(g, bld.selected)
     _build_pieces(bld, g)

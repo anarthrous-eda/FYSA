@@ -42,7 +42,7 @@ class ReportDialog(QDialog):
         self.whatifs.setChecked(settings.include_whatifs)
         self.noise = QCheckBox("Include crosstalk and supply noise (Noise tab)")
         self.noise.setChecked(settings.include_noise)
-        self.si = QCheckBox("Include reflections, timing and via stubs (SI tab)")
+        self.si = QCheckBox("Include reflections, timing and via stubs (Signal Integrity tab)")
         self.si.setChecked(settings.include_si)
         self.channels = QCheckBox("Include every differential pair and channel (Interfaces tab)")
         self.channels.setChecked(settings.include_channels)

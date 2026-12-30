@@ -1,6 +1,6 @@
 # From schematic pins to waveforms
 
-Run `python FYSA.py gui --whatif multidrop` or double-click `FYSA-WhatIf.cmd`
+Run `python FYSA.py gui --silab multidrop` or double-click `FYSA-SILab.cmd`
 in a Windows checkout. This opens an unsaved copy of the three-drop bus.
 The first simulation opens Probe. The **Run** button at the top right
 of the tab row switches to **Stop** during a simulation. **Esc** also
@@ -24,8 +24,8 @@ selection or switch modes. Double-clicking a symbol opens its **Properties**.
 
 Open **Demo Board** in Board mode and select **SPI_CS**. Ctrl-click **SPI_MISO**
 to include that specific neighbour. Alternatively select just **SPI_CS** and
-ask for the three strongest aggressors. Choose **Signals > Create What-if
-Schematic** (Ctrl+Shift+W). The same command is on the board's right-click
+ask for the three strongest aggressors. Choose **Signals > Open in
+SI Lab** (Ctrl+Shift+W). The same command is on the board's right-click
 menu, the Signals list, the Nets table and Trace Properties.
 
 ![SPI_CS and SPI_MISO on the demo board, with two coupled sections and two vias](whatif-workspace/spi-cs.png)
@@ -52,8 +52,8 @@ Choose **Review circuit** to see exactly which endpoints and passive parts came
 through. Read the assumptions and fix any wrong pin roles or missing models in
 Board before extraction. Pull-ups use the voltage in the rail name. For rails
 such as VCC, FYSA flags the assumed signal swing. Check the supply driver's
-high level in What-if before relying on the results.
-**Open in What-if** opens a separate copy. The PCB
+high level in SI Lab before relying on the results.
+**Open in SI Lab** opens a separate copy. The PCB
 stays unchanged. **Messages** keeps the extraction notes.
 
 1. Click an extracted block to highlight its original copper on an open board.
@@ -136,7 +136,7 @@ two differential ports. Without **Shift** it goes into that one leg. A two-chann
 coupled section always takes both. Both wires highlight before the drop. The coupled section uses channel 1 for P and channel 2 for N.
 
 Try **LVDS with breakouts** from the template menu or run
-`python FYSA.py gui --whatif split`. Change **TX_N** from 8 mm to 16 mm
+`python FYSA.py gui --silab split`. Change **TX_N** from 8 mm to 16 mm
 and leave **TX_P** at 8 mm. Select **RX** and choose **P, N and common mode**
 to see how unequal arrival times affect the common-mode voltage.
 

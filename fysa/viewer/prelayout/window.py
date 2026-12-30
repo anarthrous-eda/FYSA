@@ -1,10 +1,10 @@
-"""The What-if window: a schematic of a pre-layout topology, run as you edit.
+"""The SI Lab window: a schematic of a pre-layout topology, run as you edit.
 
 Tabs, grouped as in board mode, open **Schematic** (the block palette on the left,
 the schematic in the middle, the inspector - the selected block's
 parameters - on the right, and the results - waveforms, eye, table - along
 the bottom), then **Messages** (the log, the topology's problems and the
-runs' notes), **Settings** (What-if's own: engine, corner, time step,
+runs' notes), **Settings** (SI Lab's own: engine, corner, time step,
 stimulus, IBIS-AMI, Live re-runs, the IBIS index cache) and **Help** (F1).
 The tab row ends with **Run** (F5) or **Stop** (Esc). The toolbar holds the engine -
 *Live* (IBIS linearised; re-runs a moment after every edit) or *Accurate*
@@ -110,10 +110,10 @@ from fysa.viewer.prelayout.schematic import (
 
 log = logging.getLogger(__name__)
 
-FILE_FILTER = f"What-if topologies (*{EXTENSION});;JSON (*.json);;All files (*)"
+FILE_FILTER = f"SI Lab designs (*{EXTENSION});;JSON (*.json);;All files (*)"
 _CLIP_MIME = "application/x-fysa-whatif-blocks"
 
-#: Open What-if windows (kept so they aren't collected).
+#: Open SI Lab windows (kept so they aren't collected).
 _open_windows: list[QMainWindow] = []
 
 
@@ -193,7 +193,7 @@ class _RunWorker(QObject):
             self.failed.emit("", self.gen)
             return
         except Exception as e:  # noqa: BLE001 - reported in the window
-            log.debug("What-if run failed", exc_info=True)
+            log.debug("SI Lab run failed", exc_info=True)
             self.failed.emit(str(e) or type(e).__name__, self.gen)
             return
         self.done.emit(res, self.gen)
@@ -330,7 +330,7 @@ def parse_values(text: str) -> list[float]:
 
 
 HELP_HTML = """
-<h2>What-if mode</h2>
+<h2>SI Lab</h2>
 <p>Try a link before there is a board: draw drivers, lines and receivers,
 choose ideal or IBIS buffers, and see waveforms, eyes and margins.</p>
 <p>The top-right <b>Run</b> button (F5) becomes <b>Stop</b> (Esc) during a simulation.
@@ -458,20 +458,20 @@ The eyes have no random jitter or noise, so clearing a mask is not a compliance
 result; <i>Transmitter jitter</i> widens the mask to allow for some.</p>
 <p><b>File &gt; Export Report</b> (Ctrl+P): the schematic, setup, table,
 waveforms and eyes of the last run, as PDF or HTML.</p>
-<p>From board mode, <b>Signals &gt; Create What-if Schematic</b> (Ctrl+Shift+W)
+<p>From board mode, <b>Signals &gt; Open in SI Lab</b> (Ctrl+Shift+W)
 opens an editable circuit. Amber corners mark tracks picked on the board.
 Double-click a line to edit length or choose <b>Edit board geometry</b> to
 recalculate its electrical model. Click a symbol to highlight its original
 copper. <b>Simulate &gt; Compare with Original Board</b> uses the saved extraction
 as A. Each sweep point in B is compared with the original at the same corner.</p>
 <p>The file is JSON; it can be written by hand or a script and run from the
-command line: <code>FYSA whatif run link.whatif --corner all --pdf link.pdf</code>.</p>
+command line: <code>FYSA silab run link.whatif --corner all --pdf link.pdf</code>.</p>
 <h3>Tabs and settings</h3>
 <p><b>Messages</b>: the application log with the topology's problems (errors) and
 the last run's notes (cautions as warnings) - filter by level or by any column.
 <b>Settings</b>: the engine, corner, time step, stimulus and IBIS-AMI switch are
 saved with the topology (and can be undone); whether Live re-runs after each edit,
-and the IBIS index cache, are this computer's. <b>File &gt; Close What-if</b>
+and the IBIS index cache, are this computer's. <b>File &gt; Close SI Lab</b>
 (Ctrl+W) returns to the launcher; the window's close button or <b>File &gt; Exit</b>
 (Ctrl+Q) quits.</p>
 """
@@ -480,7 +480,7 @@ and the IBIS index cache, are this computer's. <b>File &gt; Close What-if</b>
 def help_sections() -> list[tuple[str, str]]:
     """The help as collapsible sections (the Help tab), one per heading."""
     parts = re.split(r"<h3>(.*?)</h3>", HELP_HTML)
-    out = [("Getting started", parts[0].replace("<h2>What-if mode</h2>", ""))]
+    out = [("Getting started", parts[0].replace("<h2>SI Lab</h2>", ""))]
     out += [(parts[k], parts[k + 1]) for k in range(1, len(parts) - 1, 2)]
     return out
 
@@ -645,7 +645,7 @@ class PrelayoutWindow(TitledWindow):
         self.schematic_page = page
         self._tab_schematic = self.tabs.addTab(page, "Schematic")
 
-        self.messages = MessagesTab(self, live=True, name="What-if messages",
+        self.messages = MessagesTab(self, live=True, name="SI Lab messages",
                                     notify=lambda m: self.statusBar().showMessage(m, 6000),
                                     file_stem=lambda: self.topo.name,
                                     start_dir=lambda: str(self.topo.path.parent)
@@ -662,7 +662,7 @@ class PrelayoutWindow(TitledWindow):
         self.help_tab = HelpTab(sections=help_sections(), expanded={"Getting started"})
         self._tab_help = self.tabs.addTab(self.help_tab, "Help")
         self._tab_strip.rebuild([
-            TabGroup([self._tab_schematic], caption="WHAT-IF", key="views", tone="accent"),
+            TabGroup([self._tab_schematic], caption="SI LAB", key="views", tone="accent"),
             TabGroup([self._tab_messages, self._tab_settings, self._tab_help], caption="APP",
                      key="app", tone="neutral"),
         ])
@@ -691,7 +691,7 @@ class PrelayoutWindow(TitledWindow):
     def _build_menus(self) -> None:
         mb = self.menuBar()
         f = mb.addMenu("&File")
-        new = f.addMenu("&New What-if")
+        new = f.addMenu("&New SI Lab Design")
         for key, (label, desc, _fn) in TEMPLATES.items():
             a = QAction(label, self)
             a.setToolTip(plain(desc))
@@ -699,7 +699,7 @@ class PrelayoutWindow(TitledWindow):
             new.addAction(a)
         self._act(f, "&Open…", self.open_dialog, QKeySequence.StandardKey.Open)
         self._act(f, "Open &Recent…", self._open_recent,
-                  tip="Recent designs, projects and What-ifs")
+                  tip="Recent boards, projects and SI Lab designs")
         self._act(f, "&Save", self.save, QKeySequence.StandardKey.Save)
         self._act(f, "Save &As…", self.save_as, QKeySequence("Ctrl+Shift+S"))
         f.addSeparator()
@@ -711,7 +711,7 @@ class PrelayoutWindow(TitledWindow):
         self._act(f, "Open &Board Design…", self._open_board,
                   tip="Board mode: open an Altium or KiCad design")
         f.addSeparator()
-        self._act(f, "&Close What-if", self._close_to_launcher, QKeySequence.StandardKey.Close,
+        self._act(f, "&Close SI Lab", self._close_to_launcher, QKeySequence.StandardKey.Close,
                   tip="Close this topology and go back to the launcher")
         f.addSeparator()
         self._act(f, "E&xit", _quit, QKeySequence.StandardKey.Quit, tip="Quit FYSA (every window)")
@@ -775,7 +775,7 @@ class PrelayoutWindow(TitledWindow):
         self.board_action.setVisible(False)
 
         h = mb.addMenu("&Help")
-        self._act(h, "What-if &Help", self.show_help, QKeySequence("F1"))
+        self._act(h, "SI Lab &Help", self.show_help, QKeySequence("F1"))
         h.addSeparator()
         add_website_actions(h, self)
         self._act(h, "Check for &Updates…", lambda: update_session().check_now(self))
@@ -1011,7 +1011,7 @@ class PrelayoutWindow(TitledWindow):
 
     def _update_title(self) -> None:
         name = self.topo.path.name if self.topo.path else f"{self.topo.name} (unsaved)"
-        self.setWindowTitle(f"FYSA What-if - {name}[*]")
+        self.setWindowTitle(f"FYSA SI Lab - {name}[*]")
 
     # --- edits from the views -------------------------------------------------------
 
@@ -1815,7 +1815,7 @@ class PrelayoutWindow(TitledWindow):
         if not self.isWindowModified():
             return True
         r = QMessageBox.question(
-            self, "What-if", plain(f"Save changes to {self.topo.name}?"),
+            self, "SI Lab", plain(f"Save changes to {self.topo.name}?"),
             QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
             | QMessageBox.StandardButton.Cancel)
         if r == QMessageBox.StandardButton.Save:
@@ -1832,7 +1832,7 @@ class PrelayoutWindow(TitledWindow):
         if not self._confirm_discard():
             return
         start = str(self.topo.path.parent) if self.topo.path else ""
-        path, _ = QFileDialog.getOpenFileName(self, "Open What-if", start, FILE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open SI Lab Design", start, FILE_FILTER)
         if path:
             self.open_file(Path(path))
 
@@ -1848,7 +1848,7 @@ class PrelayoutWindow(TitledWindow):
                     if not e.share or not ask_shares(self, path.name, [e.share]):
                         return False
         except (OSError, ValueError) as e:
-            QMessageBox.warning(self, "Open What-if", plain(f"{path}\n\n{e}"))
+            QMessageBox.warning(self, "Open SI Lab Design", plain(f"{path}\n\n{e}"))
             return False
         self.set_topology(topo, path=path)
         self.setWindowModified(False)
@@ -1862,7 +1862,7 @@ class PrelayoutWindow(TitledWindow):
 
     def save_as(self) -> bool:
         start = str(self.topo.path) if self.topo.path else f"{self.topo.name}{EXTENSION}"
-        path, _ = QFileDialog.getSaveFileName(self, "Save What-if", start, FILE_FILTER)
+        path, _ = QFileDialog.getSaveFileName(self, "Save SI Lab Design", start, FILE_FILTER)
         if not path:
             return False
         p = Path(path)
@@ -1877,7 +1877,7 @@ class PrelayoutWindow(TitledWindow):
                     else path.stem
             self.topo.save(path)
         except OSError as e:
-            QMessageBox.warning(self, "Save What-if", plain(f"{path}\n\n{e}"))
+            QMessageBox.warning(self, "Save SI Lab Design", plain(f"{path}\n\n{e}"))
             return False
         self.undo.setClean()
         self.setWindowModified(False)
@@ -1924,7 +1924,7 @@ class PrelayoutWindow(TitledWindow):
         RecentDialog(self, opener=self._open_window).exec()
 
     def _open_window(self, path: Path, clean: bool = False) -> None:
-        """Open an entry of the Recent list: a What-if or a board, in a
+        """Open an entry of the Recent list: an SI Lab design or a board, in a
         window of its own."""
         if path.suffix.lower() == ".whatif":
             open_whatif_window(path)

@@ -1,4 +1,4 @@
-"""A What-if run as a PDF report.
+"""An SI Lab run as a PDF report.
 
 One document per run: a summary (pass / fail per receiver, the worst
 margin), the schematic (when an image of it is given - the window renders
@@ -319,7 +319,7 @@ def write_pdf(topo: Topology, res: RunResult, path: str | Path, *,
         return Image(io.BytesIO(png), width=w, height=w * ih / iw)
 
     story: list = []
-    story.append(Paragraph(f"What-if report: {esc(topo.name)}", h1))
+    story.append(Paragraph(f"SI Lab report: {esc(topo.name)}", h1))
     story.append(Paragraph(
         f"FYSA {esc(__version__)} &middot; {_dt.datetime.now():%Y-%m-%d %H:%M} &middot; "
         f"{esc(str(topo.path) if topo.path else 'unsaved topology')}", muted))
@@ -408,7 +408,7 @@ def write_pdf(topo: Topology, res: RunResult, path: str | Path, *,
     out = Path(path)
     doc = SimpleDocTemplate(str(out), pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
                             topMargin=14 * mm, bottomMargin=14 * mm,
-                            title=f"What-if report: {topo.name}", author="FYSA")
+                            title=f"SI Lab report: {topo.name}", author="FYSA")
     doc.build(story)
     return out
 
@@ -460,8 +460,8 @@ def write_html(topo: Topology, res: RunResult, path: str | Path, *,
     cls = "fail" if n_fail else "pass"
     parts = [
         '<!doctype html><html><head><meta charset="utf-8">',
-        f"<title>What-if report: {esc(topo.name)}</title><style>{_CSS}</style></head><body>",
-        f"<h1>What-if report: {esc(topo.name)}</h1>",
+        f"<title>SI Lab report: {esc(topo.name)}</title><style>{_CSS}</style></head><body>",
+        f"<h1>SI Lab report: {esc(topo.name)}</h1>",
         f'<p class="muted">FYSA {esc(__version__)} &middot; '
         f"{_dt.datetime.now():%Y-%m-%d %H:%M} &middot; {esc(where)}</p>",
         f'<p><b class="{cls}">{verdict}</b> - {len(res.cases)} run(s), {n_pass} receiver '

@@ -4,7 +4,7 @@
 
 The dimensions and part values are the worked cases listed in ../README.md
 (with the section of the book beside each). Run it from a source checkout: it
-uses FYSA's own What-if model to write the .whatif files.
+uses FYSA's own SI Lab model to write the .whatif files.
 """
 import json
 import math
@@ -103,7 +103,7 @@ def setup():
                        "targets": {"fallback_ohm": 50.0}}, indent=2) + "\n"
 
 
-# --- the What-if designs ------------------------------------------------------------
+# --- the SI Lab designs ------------------------------------------------------------
 
 EPS = 4.0
 

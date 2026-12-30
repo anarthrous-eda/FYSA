@@ -369,7 +369,7 @@ def test_launcher_offers_the_examples(qapp, monkeypatch):
     asked = []
     monkeypatch.setattr(example_open, "choose_example",
                         lambda w, whatif=False: asked.append((w, whatif)))
-    for name in ("moreBoard", "moreWhatif"):
+    for name in ("moreBoard", "moreSILab"):
         btn = next(b for b in lw.tabs.widget(0).findChildren(QPushButton)
                    if b.objectName() == name)
         assert "example" in btn.text().lower()
@@ -385,7 +385,7 @@ def test_every_example_is_there_and_tagged():
     assert len({e.label for e in examples}) == len(examples)
     for e in examples:
         assert e.tags and set(e.tags) <= set(TAGS)
-    # Every board and What-if design in a validation folder is offered.
+    # Every board and SI Lab design in a validation folder is offered.
     root = SANDBOX.parents[1]
     offered = {e.path for e in examples}
     for pattern in ("Validation_*/*.kicad_pcb", "Validation_*/WhatIf/*.whatif"):

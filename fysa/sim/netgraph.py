@@ -589,7 +589,7 @@ def _reference_nets(board, nets: set[str]) -> set[str]:
 
 def barrel_z0(drill_mm: float, antipad_mm: float, dk: float) -> float:
     """A via barrel's impedance (ohm): a coaxial line of the drilled hole
-    inside the antipad (see the module docstring). Board mode and What-if's
+    inside the antipad (see the module docstring). Board mode and SI Lab's
     via block both use it."""
     z0 = 60.0 / math.sqrt(dk) * math.log(
         max(antipad_mm, drill_mm + 0.05) / max(drill_mm, 0.05))
@@ -898,7 +898,7 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
     whole via model (pads, back-drilling) and then stands in for
     *measure_vias*. With *gaps* (and the copper attached) crossings of
     openings in the reference planes get their series element; *cap_esr_ohm*
-    and *cap_esl_h* are those of a capacitor across a split. What-if can
+    and *cap_esl_h* are those of a capacitor across a split. SI Lab can
     retain the original tracks/arcs, splitting at the boundaries of selected
     ones before the coupled sections are spliced into the graph. For isolated
     copper, omit pins and unselected runs. Pin paths disable ideal shortcuts

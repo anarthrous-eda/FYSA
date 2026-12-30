@@ -1,4 +1,4 @@
-"""Editing and simulation feedback on the native What-if schematic."""
+"""Editing and simulation feedback on the native SI Lab schematic."""
 from __future__ import annotations
 
 import os

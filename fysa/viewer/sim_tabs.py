@@ -1,4 +1,4 @@
-"""The simulation result tabs: Noise (Phases 2 and 3) and SI (Phase 4), and
+"""The simulation result tabs: Noise (Phases 2 and 3) and Signal Integrity (Phase 4), and
 what they share with the Interfaces tab's pages.
 
 Each tab runs its analysis in the background (:mod:`fysa.viewer.sim_worker`)
@@ -510,7 +510,7 @@ class NoiseTab(_SimTab):
                                     y_label="Crosstalk", unit="mV")
 
 
-# --- SI (Phase 4) -------------------------------------------------------------------
+# --- Signal Integrity (Phase 4) -------------------------------------------------------------
 
 def _si_job(*, board, project, xnets, settings, models, names, progress):
     from fysa.sim.si import run_si
@@ -575,7 +575,7 @@ class SITab(_SimTab):
         hb = QHBoxLayout()
         self.accurate_btn = QPushButton("Run Accurate")
         self.accurate_btn.setToolTip(
-            "Run these nets again with their full IBIS tables, as What-if's Accurate engine "
+            "Run these nets again with their full IBIS tables, as SI Lab's Accurate engine "
             "does. The linear result stays beside it; the Accurate one decides the verdict.")
         self.accurate_btn.clicked.connect(self.run_accurate)
         self.accurate_btn.setEnabled(False)

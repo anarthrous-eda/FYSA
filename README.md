@@ -5,7 +5,7 @@ Altium, KiCad or Cadence Allegro design, an IPC-2581 file or an ODB++ job, direc
 sensitive signals, by which path (crosstalk, the supply, the return path),
 and whether your fast signals arrive cleanly and on time.
 
-![FYSA What-if mode: an LVDS point-to-point link drawn as a schematic, passing at 800 Mb/s, with the receiver's eye diagram below](screenshots/whatif-lvds-eye.png)
+![FYSA SI Lab: an LVDS point-to-point link drawn as a schematic, passing at 800 Mb/s, with the receiver's eye diagram below](screenshots/whatif-lvds-eye.png)
 
 > **Disclaimer:** FYSA is a design-aid tool. Treat its results as guidance
 > and validate against measurement. See [Validation](docs/validation.md) for
@@ -68,7 +68,7 @@ and whether your fast signals arrive cleanly and on time.
   file; for other designs, name the back-drilled nets and the stub the drill
   leaves in Simulation setup (*Back-drilled nets*, *Stub left by
   back-drilling*). The shortened stub goes into the stub check, eyes,
-  channels, TDR, S-parameters and What-if.
+  channels, TDR, S-parameters and SI Lab.
 - **Vias from their fields** (on by default): the inductance follows the return
   current through the ground vias nearby, the capacitance is solved for the
   barrel, its pads and the planes' holes, and power lost between the planes is
@@ -119,7 +119,7 @@ and whether your fast signals arrive cleanly and on time.
 - Summary tiles on every results tab: how many passed, were flagged, failed.
 - JSON output and exit codes from the command line, for scripts and CI.
 
-**What-if mode: before there is a board**
+**SI Lab: before there is a board**
 
 - Draw a link on a schematic: drivers, transmission lines, vias, receivers,
   terminations, R / L / C and S-parameter blocks; point to point or
@@ -141,7 +141,7 @@ and whether your fast signals arrive cleanly and on time.
 - Typical, slow-weak and fast-strong corners, and sweeps of any number:
   waveforms, eyes, and a pass / fail table of margins, overshoot and timing;
   a **PDF or HTML report** of it all.
-- **Signals > Create What-if Schematic** turns a routed signal (with
+- **Signals > Open in SI Lab** turns a routed signal (with
   its strongest aggressors, if you like) or differential pair into a
   topology to experiment on.
 
@@ -204,7 +204,7 @@ On Linux or macOS, or to work on the code, see
    once. Or pick net classes, single nets, differential pairs and name patterns
    on the *Simulation* tab.
 4. **Press Run**, at the right of the tabs. It runs *Impedance*, *Coupling*,
-   *Noise*, *SI* and *Interfaces* in turn, skipping any whose results are up to
+   *Noise*, *Signal Integrity* and *Interfaces* in turn, skipping any whose results are up to
    date; each tab can also be run by itself. Each starts with tiles that
    count what passed and what was flagged, lists the worst first and says
    what it assumed.
@@ -218,11 +218,11 @@ On Linux or macOS, or to work on the code, see
    noise and signal integrity - with the design as it is.
 
 *File > Close Project* (Ctrl+W) closes a design and returns to the launcher; in
-a What-if window the same item is *File > Close What-if*. *File > Exit* (Ctrl+Q)
+an SI Lab window the same item is *File > Close SI Lab*. *File > Exit* (Ctrl+Q)
 quits FYSA.
 
 To try it without your own board, click **Try an example board…** on the
-launcher's Board card, or **Try an example What-if…** on its What-if card (or
+launcher's Board card, or **Try an SI Lab example…** on its SI Lab card (or
 *File > Open Example*). Each example has tags that say what it is for: demo,
 tutorial, user guide, validation (it has published measurements to compare with)
 or verification (it has known answers to check against). The
@@ -244,19 +244,19 @@ bus to check on the *Interfaces* tab. The **Help** tab (`F1`) has every shortcut
 | [Graph workbench](docs/graph-redesign.md#using-the-workbench) | Split traces, compare A/B cursors and jump to a trace's maximum or minimum |
 | [Developer guide](docs/developer-guide.md) | Building the executable, releases |
 
-## What-if mode
+## SI Lab
 
-On the launcher, the **What-if** card starts a new topology from a template
+On the launcher, the **SI Lab** card starts a new topology from a template
 (LVDS, LVDS with breakouts, single-ended, multi-drop bus, crosstalk or blank) or opens a
-`.whatif` file. No board is required. Try the [What-if walkthrough](docs/whatif-workspace.md)
-with `python FYSA.py gui --whatif multidrop` or `FYSA-WhatIf.cmd` on Windows.
+`.whatif` file. No board is required. Try the [SI Lab walkthrough](docs/whatif-workspace.md)
+with `python FYSA.py gui --silab multidrop` or `FYSA-SILab.cmd` on Windows.
 
 1. **Draft.** The controls at the top centre of the schematic switch modes.
    Open *Blocks* to drag symbols onto the canvas. Wire pins by
    dragging from pin to pin. Three or more pins form a multi-drop junction.
    Drop a series component on a highlighted single-ended wire to insert it.
    For differential links, wire P (+) and N (−) separately or Shift-drag
-   between matching pins to connect both. Try `python FYSA.py gui --whatif split`
+   between matching pins to connect both. Try `python FYSA.py gui --silab split`
    to edit the two 50 Ω breakouts independently on either side of a 100 Ω pair.
 2. **Set it up.** Select a symbol to edit its values above the canvas.
    Drag a number horizontally or type a value with units and press Enter.
@@ -342,7 +342,7 @@ More to try:
   (`CTLE.Mode=2`). The library runs inside FYSA: use models from vendors
   you trust.
 - **From a board.** Choose one or several signals, or Shift-click the tracks
-  you want to edit. Choose **Signals > Create What-if Schematic** (Ctrl+Shift+W).
+  you want to edit. Choose **Signals > Open in SI Lab** (Ctrl+Shift+W).
   The default keeps the whole circuit and gives picked segments their own
   marked blocks. Vias retain their holes, antipads and stubs, with their pads
   as capacitors when that setting is on, and crossings of slots and splits
@@ -356,23 +356,23 @@ The file is JSON and can be written by hand or a script (parameter names
 carry their unit: `length_mm`, `rise_ps`):
 
 ```sh
-python FYSA.py whatif new link.whatif --template lvds      # start from a template
-python FYSA.py whatif check link.whatif                    # what stops it running
-python FYSA.py whatif run link.whatif --corner all --engine accurate --csv out.csv
-python FYSA.py whatif run link.whatif --set "T1.length_mm=10 in" --plot rx.png
-python FYSA.py whatif ibis agilex_5_device_gpio.ibs --search "tds13 out" --drivers
-python FYSA.py whatif run link.whatif --corner all --pdf link.pdf       # a PDF report
-python FYSA.py whatif run link.whatif --html link.html                  # or HTML
-python FYSA.py whatif from-board Board.PrjPcb clk.whatif --net CLK      # a board signal
-python FYSA.py whatif from-board Board.PrjPcb bus.whatif --net CS --net DATA --split-all
-python FYSA.py whatif from-board Board.PrjPcb ain.whatif --net AIN --aggressors 3
-python FYSA.py whatif from-board Board.PrjPcb lnk.whatif --pair LNK_P LNK_N
+python FYSA.py silab new link.whatif --template lvds      # start from a template
+python FYSA.py silab check link.whatif                    # what stops it running
+python FYSA.py silab run link.whatif --corner all --engine accurate --csv out.csv
+python FYSA.py silab run link.whatif --set "T1.length_mm=10 in" --plot rx.png
+python FYSA.py silab ibis agilex_5_device_gpio.ibs --search "tds13 out" --drivers
+python FYSA.py silab run link.whatif --corner all --pdf link.pdf       # a PDF report
+python FYSA.py silab run link.whatif --html link.html                  # or HTML
+python FYSA.py silab from-board Board.PrjPcb clk.whatif --net CLK      # a board signal
+python FYSA.py silab from-board Board.PrjPcb bus.whatif --net CS --net DATA --split-all
+python FYSA.py silab from-board Board.PrjPcb ain.whatif --net AIN --aggressors 3
+python FYSA.py silab from-board Board.PrjPcb lnk.whatif --pair LNK_P LNK_N
 python FYSA.py gui link.whatif                             # the schematic editor
 ```
 
-`whatif run` exits with status 1 when a receiver fails a margin or a supply
+`silab run` exits with status 1 when a receiver fails a margin or a supply
 rail its noise limit. See
-[Validation](docs/validation.md#what-if-mode-fysaprelayout) for how the
+[Validation](docs/validation.md#si-lab-fysaprelayout) for how the
 engines are checked and what they leave out.
 
 ## Targets, profiles and verdicts
@@ -431,7 +431,7 @@ Pick a mask above any eye, or type one in under *Mask settings*. FYSA tests
 every simulated bit and gives the margin: how far the shape can grow before a
 bit touches it, and the smallest distance in mV and UI. A built-in mask
 belongs to one test point and bit rate; on any other eye it is drawn dashed
-and not judged. `python FYSA.py whatif masks` lists them with their sources.
+and not judged. `python FYSA.py silab masks` lists them with their sources.
 
 > **Clearing a mask is not a compliance result.** The eyes have no random
 > jitter or noise. The masks and where each figure was read are in
@@ -472,8 +472,8 @@ edges you type, so clocks at different speeds run in one simulation.
 
 *Simulation > Models* makes them yours, per part or pin:
 
-- an **IBIS** file (drivers linearised, receiver clamps from its curves; the SI
-  tab's *Run Accurate* uses the full tables on the nets you pick),
+- an **IBIS** file (drivers linearised, receiver clamps from its curves; the
+  *Signal Integrity* tab's *Run Accurate* uses the full tables on the nets you pick),
 - **PSRR** and **EMIRR**, and whether a part is a **regulator**,
 - an **edge rate** for a part's or a pin's outputs,
 - a resistance / capacitance to ground for a pin.
@@ -642,7 +642,7 @@ python FYSA.py noise     YourBoard.PrjPcb            # crosstalk + supply noise 
 python FYSA.py si        YourBoard.PrjPcb            # reflections, termination, timing, via stubs
 python FYSA.py channel   YourBoard.PrjPcb            # differential pairs and channel eyes
 python FYSA.py channel   YourBoard.PrjPcb --set eye_mask=usb2_hs_rx --set mask_point=rx_connector
-python FYSA.py whatif    run LINK.whatif --mask custom --mask-set mask_inner_v=0.1   # an eye mask
+python FYSA.py silab    run LINK.whatif --mask custom --mask-set mask_inner_v=0.1   # an eye mask
 python FYSA.py ddr       YourBoard.PrjPcb            # DDR interface timing: skews, eyes, strobe position, margins
 python FYSA.py i2c       YourBoard.PrjPcb            # I2C margins at three speeds, highest clock, pull-up range
 python FYSA.py pcie      YourBoard.PrjPcb            # PCIe links: loss, skew, highest generation

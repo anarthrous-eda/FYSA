@@ -1,4 +1,4 @@
-"""The What-if line editor previews changes independently of the plot."""
+"""The SI Lab line editor previews changes independently of the plot."""
 from __future__ import annotations
 
 import os

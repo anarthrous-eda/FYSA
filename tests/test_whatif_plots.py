@@ -1,4 +1,4 @@
-"""Selection, case matching and waveform comparison in the What-if results pane."""
+"""Selection, case matching and waveform comparison in the SI Lab results pane."""
 from __future__ import annotations
 
 import os

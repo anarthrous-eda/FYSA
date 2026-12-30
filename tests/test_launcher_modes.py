@@ -1,5 +1,5 @@
 """The launcher's mode cards, closing the last window quits (no launcher),
-File > Exit, and the What-if symbols in FYSA's colours."""
+File > Exit, and the SI Lab symbols in FYSA's colours."""
 from __future__ import annotations
 
 import os
@@ -46,7 +46,7 @@ def test_mode_cards_have_art_and_act(qapp, monkeypatch):
     assert len(cards) == 2
     heroes = {lab.objectName(): lab for lab in lw.findChildren(QLabel)
               if lab.objectName().startswith("hero")}
-    assert set(heroes) == {"heroBoard", "heroWhatif"}
+    assert set(heroes) == {"heroBoard", "heroSILab"}
     assert all(h.pixmap() is not None and not h.pixmap().isNull() for h in heroes.values())
     picked = []
     monkeypatch.setattr(lw, "pick_design", lambda clean=False: picked.append(clean))
@@ -80,7 +80,7 @@ def test_closing_the_last_window_quits_without_a_launcher(returning, qapp):
 
 def test_close_and_exit_end_the_file_menu(returning, qapp):
     """Close Project, a separator, then Exit, as in FYPA and FYTA; the
-    What-if window has Close What-if."""
+    SI Lab window has Close SI Lab."""
     from PySide6.QtWidgets import QMenu
 
     from fysa.viewer.prelayout.window import open_whatif_window
@@ -90,7 +90,7 @@ def test_close_and_exit_end_the_file_menu(returning, qapp):
     whatif.setWindowModified(False)
     whatif.undo.setClean()
     board = FysaWindow()
-    for w, close in ((board, "Close Project"), (whatif, "Close What-if")):
+    for w, close in ((board, "Close Project"), (whatif, "Close SI Lab")):
         menu = next(m for m in w.menuBar().findChildren(QMenu) if m.title() == "&File")
         ends = [None if a.isSeparator() else a.text().replace("&", "")
                 for a in menu.actions()[-4:]]

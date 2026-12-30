@@ -1,4 +1,4 @@
-"""Schematic layout and routing on the drawing users get from Send to What-if."""
+"""Schematic layout and routing on the drawing users get from Open in SI Lab."""
 import gc
 import weakref
 from itertools import combinations, pairwise

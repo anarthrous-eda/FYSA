@@ -1,5 +1,5 @@
-"""The board window's side of What-if, headless: the Scenarios tab (renamed
-from What-If), Signals > Send to What-if, and the What-if window's PDF
+"""The board window's side of SI Lab, headless: the Scenarios tab (renamed
+from What-If), Signals > Open in SI Lab, and the SI Lab window's PDF
 export."""
 from __future__ import annotations
 

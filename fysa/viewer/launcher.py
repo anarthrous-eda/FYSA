@@ -58,13 +58,13 @@ def _main_windows(app) -> list:
             if isinstance(w, (FysaWindow, PrelayoutWindow, LauncherWindow)) and w.isVisible()]
 
 
-#: Launchers shown by File > Close Project / Close What-if (kept so they
+#: Launchers shown by File > Close Project / Close SI Lab (kept so they
 #: aren't collected; each holds the window it opens).
 _launchers: list[LauncherWindow] = []
 
 
 def close_to_launcher(window) -> bool:
-    """File > Close Project (board) or Close What-if: close *window* (which may
+    """File > Close Project (board) or Close SI Lab: close *window* (which may
     ask to save) and, when it was the last FYSA window, show the launcher. The
     window's X just closes it, so closing the last one quits, as in FYPA.
     False when the window stays open."""
@@ -154,7 +154,7 @@ class LauncherWindow(TitledWindow):
         act.triggered.connect(lambda: self.pick_design(clean=True))
         m.addAction(act)
         act = QAction("Open &Recent…", self)
-        act.setToolTip("Recent designs, projects and What-ifs")
+        act.setToolTip("Recent boards, projects and SI Lab designs")
         act.triggered.connect(lambda: RecentDialog(self).exec())
         m.addAction(act)
         from fysa.viewer.example_open import choose_example
@@ -164,13 +164,13 @@ class LauncherWindow(TitledWindow):
         m.addAction(act)
         m.addSeparator()
         from fysa.prelayout.templates import TEMPLATES
-        new = m.addMenu("&New What-if")
+        new = m.addMenu("&New SI Lab Design")
         for key, (label, desc, _fn) in TEMPLATES.items():
             a = QAction(label, self)
             a.setToolTip(plain(desc))
             a.triggered.connect(lambda _c=False, k=key: self.new_whatif(k))
             new.addAction(a)
-        act = QAction("Open &What-if…", self)
+        act = QAction("Open SI &Lab Design…", self)
         act.triggered.connect(self.pick_whatif)
         m.addAction(act)
         m.addSeparator()
@@ -220,7 +220,7 @@ class LauncherWindow(TitledWindow):
         title.setTextFormat(Qt.TextFormat.RichText)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(title)
-        # Two modes: a board to analyse, or a what-if with no board yet.
+        # Two modes: a board to analyse, or a link to try in SI Lab.
         cards = QHBoxLayout()
         cards.addStretch(1)
         cards.addWidget(self._mode_card(
@@ -236,13 +236,12 @@ class LauncherWindow(TitledWindow):
                   lambda _b: self._choose_example())))
         cards.addSpacing(18)
         cards.addWidget(self._mode_card(
-            "What-if", "modes/mark_whatif.svg", "modes/hero_whatif.svg",
-            "Try a link before there is a board: drivers, lines and receivers on a "
-            "schematic, ideal or IBIS, at every corner and over sweeps.",
+            "SI Lab", "modes/mark_whatif.svg", "modes/hero_whatif.svg",
+            "Pre-layout signal integrity: try drivers, traces and receivers before you route.",
             [("New…", "Start from a template (LVDS, single-ended, crosstalk, multi-drop, "
               "blank)", self._new_whatif_menu),
              ("Open…", "Open a .whatif topology", lambda _b: self.pick_whatif())],
-            more=("Try an example What-if…", "Open one of the What-if designs that ship with "
+            more=("Try an SI Lab example…", "Open one of the SI Lab designs that ship with "
                   "FYSA", lambda _b: self._choose_example(whatif=True))))
         cards.addStretch(1)
         lay.addLayout(cards)
@@ -301,7 +300,7 @@ class LauncherWindow(TitledWindow):
             hl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             hl.setCursor(Qt.CursorShape.PointingHandCursor)
             hl.setToolTip(plain(buttons[0][1]))
-            hl.setObjectName(f"hero{title.replace('-', '')}")
+            hl.setObjectName(f"hero{title.replace(' ', '')}")
             v.addWidget(hl)
         body = QLabel(plain(text))
         body.setWordWrap(True)
@@ -319,7 +318,7 @@ class LauncherWindow(TitledWindow):
         if more is not None:
             label, tip, slot = more
             b = QPushButton(label)
-            b.setObjectName(f"more{title.replace('-', '')}")
+            b.setObjectName(f"more{title.replace(' ', '')}")
             b.setToolTip(plain(tip))
             b.setFlat(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -355,7 +354,7 @@ class LauncherWindow(TitledWindow):
 
     def pick_whatif(self) -> None:
         from fysa.viewer.prelayout.window import FILE_FILTER
-        path, _ = QFileDialog.getOpenFileName(self, "Open What-if", "", FILE_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open SI Lab Design", "", FILE_FILTER)
         if path:
             self.open_design(Path(path))
 

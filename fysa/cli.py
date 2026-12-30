@@ -16,7 +16,7 @@
     python FYSA.py pcie     DESIGN [--json]   PCI Express links: loss, skew, highest generation
                             (:mod:`fysa.cli_pcie`)
     python FYSA.py gui      [DESIGN]          the board viewer (or a .whatif file)
-    python FYSA.py whatif   new|check|run|ibis ...   What-if mode, no board
+    python FYSA.py silab    new|check|run|ibis ...   SI Lab, no board
                             (:mod:`fysa.prelayout.cli`)
 
 The project file beside the design (``<design>.fysa``) supplies the variant,
@@ -250,7 +250,7 @@ def cmd_gaps(board: Board, project: ProjectFile, only: str | None,
     for a, (ok, n) in ready.items():
         if only and a != only:
             continue
-        lines.append(f"  {rd.ANALYSIS_LABEL[a]:<10} {'ready' if ok else 'not ready'}"
+        lines.append(f"  {rd.ANALYSIS_LABEL[a]:<16} {'ready' if ok else 'not ready'}"
                      + (f" ({n} open)" if n else ""))
     for g in gaps:
         lines.append("")
@@ -434,11 +434,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"Exit with status 1 when {when}")
 
     from fysa.prelayout.templates import TEMPLATES
-    sp = sub.add_parser("gui", help="Open a board or What-if workspace")
+    sp = sub.add_parser("gui", help="Open a board or SI Lab workspace")
     source = sp.add_mutually_exclusive_group()
     source.add_argument("design", type=Path, nargs="?", default=None, help=_DESIGN_HELP)
-    source.add_argument("--whatif", choices=sorted(TEMPLATES),
-                        help="Open a fresh What-if topology from a template")
+    source.add_argument("--silab", "--whatif", dest="whatif", choices=sorted(TEMPLATES),
+                        help="Open a fresh SI Lab topology from a template")
     design_cmd("summary", "Summarise nets, layers, stackup and parts")
     design_cmd("stackup", "Show the ply-by-ply stack and the gap per layer")
     sp = design_cmd("traces", "Routed trace length and widths per net and layer")
@@ -558,7 +558,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "gui":
         from fysa.viewer.app import main as gui_main
         return gui_main(args.design, template=args.whatif)
-    if args.command == "whatif":
+    if args.command in ("silab", "whatif"):
         from fysa.prelayout.cli import run as run_whatif
         return run_whatif(args)
     if not args.design.exists():

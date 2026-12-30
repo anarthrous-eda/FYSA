@@ -1,4 +1,4 @@
-"""Eye masks where they are used: What-if's Eye tab, table, report and command
+"""Eye masks where they are used: SI Lab's Eye tab, table, report and command
 line, and the board's channels, SI nets, tabs and settings."""
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ def qapp(tmp_path_factory):
     yield QApplication.instance() or QApplication([])
 
 
-# --- What-if ----------------------------------------------------------------------------
+# --- SI Lab ----------------------------------------------------------------------------
 
 def test_a_run_holds_every_receiver_to_the_mask():
     topo = make("lvds")

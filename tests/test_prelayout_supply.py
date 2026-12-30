@@ -1,4 +1,4 @@
-"""Power-aware IBIS in What-if mode: [Composite Current] and [ISSO PU] /
+"""Power-aware IBIS in SI Lab: [Composite Current] and [ISSO PU] /
 [ISSO PD] parsing, the supply rail block, and simultaneous switching noise
 from the Accurate engine against closed forms and an independent
 time-stepper (the synthetic models of :mod:`tests.prelayout_ibis`)."""

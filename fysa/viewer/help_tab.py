@@ -50,7 +50,7 @@ with a default, most important first, each with a button to the tab that sets it
 signals): tag them on the board or in the Nets tab, or set rules by net class and
 name pattern on the <i>Simulation</i> tab.</li>
 <li>Press <b>Run</b>, at the right of the tabs: it runs <b>Impedance</b>, <b>Coupling</b>,
-<b>Noise</b>, <b>SI</b> and <b>Interfaces</b> in turn, skipping any that are up to date. It is
+<b>Noise</b>, <b>Signal Integrity</b> and <b>Interfaces</b> in turn, skipping any that are up to date. It is
 grey when they all are; <kbd>Ctrl</kbd>+click then runs them again. Each tab also has a
 button to run it by itself, and says what it assumed.</li>
 <li>Pick from the list at the top left of the board to paint a result onto the copper.</li>
@@ -386,17 +386,17 @@ under <b>Driver setup</b>, for the pad you click.</p>
 <li><b>Pattern</b> and <b>Frequency</b> are this driver's own, with an IBIS model or without,
 so clocks at different speeds can be run together. Left alone, a driver follows the
 Clock frequency and Activity settings.</li>
-<li><b>Clock</b> toggles all the time, and the SI tab's eye is that clock. <b>Random data</b>
-runs at the bit rate you type, on the SI tab and the All pairs page too.</li>
+<li><b>Clock</b> toggles all the time, and the Signal Integrity tab's eye is that clock. <b>Random data</b>
+runs at the bit rate you type, on the Signal Integrity tab and the All pairs page too.</li>
 <li><b>Noise</b> runs each aggressor at its own frequency. Aggressors on one clock switch
 together. Those at different frequencies line up only now and then, and the peak is for
 the moment they do.</li>
 <li><b>IBIS model</b> is there when the file offers the pin several, such as drive
 strengths. The first is the file's default.</li>
-<li>A What-if schematic has one stimulus, so it takes the main signal's.</li>
+<li>An SI Lab schematic has one stimulus, so it takes the main signal's.</li>
 </ul>
 <h3>Driver setup</h3>
-<p>To describe one driver as in What-if, click its pad on the <b>Board</b> tab, or pick its signal
+<p>To describe one driver as in SI Lab, click its pad on the <b>Board</b> tab, or pick its signal
 under <b>Drivers and receivers</b>, and tick <b>Set up this driver</b>. A single-ended driver has a low and a
 high level; tick <b>Differential</b> on a leg of a pair for one driver on both legs, with
 its open-circuit swing, common mode and the N leg's skew. Both have an output resistance
@@ -407,10 +407,10 @@ Models, the settings, and an interface profile's swing, edge and impedance. The 
 and pattern are separate: the driver's own, else the settings' or the profile's.</li>
 <li><b>All pairs</b> and <b>Noise</b> use the swing, resistance, both edges and the skew.
 They work with changes in voltage, so the common mode does not alter them.</li>
-<li><b>SI</b> uses the levels, resistance and both edges, and reports the worse edge. It
+<li><b>Signal Integrity</b> uses the levels, resistance and both edges, and reports the worse edge. It
 runs each net by itself, so a pair's legs separately. <b>Run Accurate</b> takes the setup
 too, but needs an IBIS model on another pin of the net, such as the receiver.</li>
-<li><b>Create What-if Schematic</b> takes the whole setup along.</li>
+<li><b>Open in SI Lab</b> takes the whole setup along.</li>
 </ul>
 """),
     ("Scenarios", """
@@ -545,13 +545,13 @@ aggressor changing layer, crossing a void or a split) are warnings unless
 cavity between its two reference planes.</p>
 <p>Scenarios: wider spacing, guard traces, a series resistor, slower edges.</p>
 """),
-    ("SI", """
+    ("Signal Integrity", """
 <p>Each signal from its driver to every receiver: overshoot, ringing, monotonic edges,
 a suggested series resistor, bus skew and SPI round-trip timing, via stubs and eye
 diagrams. This check uses a linear version of each buffer, so it is quick on many nets.</p>
 <h3>Full IBIS tables</h3>
 <p><b>Run Accurate</b>, under the nets table, runs nets again with their full IBIS
-curves, clamps and switching waveforms, as What-if's Accurate engine does. Pick
+curves, clamps and switching waveforms, as SI Lab's Accurate engine does. Pick
 <i>Selected nets</i> (Ctrl or Shift for several) or <i>Flagged nets</i>, and the IBIS
 corner. Both results stay in the table and on the plots; the Accurate one decides the
 verdict. A net needs an IBIS file on its driver or a receiver (Simulation &gt; Models).
@@ -668,7 +668,7 @@ cannot be solved yet. <kbd>docs/solver-3d.md</kbd> lists what is left out.</p>
 """),
     ("Eye masks", """
 <p>An eye mask is a shape in the middle of the eye that the signal must stay out of, with
-outer limits it must not pass. Pick one above any eye (SI, All pairs, and What-if's Eye
+outer limits it must not pass. Pick one above any eye (Signal Integrity, All pairs, and SI Lab's Eye
 tab). The choice is saved with the project, and both board tabs share it. Changing it
 judges the eyes again without a new simulation.</p>
 <ul>
@@ -681,7 +681,7 @@ Equal times give a rectangle, full height at 0.5 UI a diamond, anything between 
 <p>Every simulated bit is tested. The margin is how far the shape can grow before a bit
 touches it (negative: how far it must shrink), with the smallest distance in mV and in UI.
 A cross marks the tightest place, and the <i>Mask</i> button above the plot shows or hides
-the shape. On a channel the mask is one of the checks behind its verdict; on the SI tab it
+the shape. On a channel the mask is one of the checks behind its verdict; on the Signal Integrity tab it
 is shown beside the net's verdict, which stays the one on its edges.</p>
 <p>A built-in mask applies at one test point and bit rate. On any other eye it is drawn
 dashed and <b>not judged</b>. FYSA's board eyes are at the receiver's pins; if your net ends
@@ -709,7 +709,7 @@ colours, and how extended nets are joined (the largest series resistor and small
 series capacitor that still join two nets into one signal).</p>
 <p><b>File &gt; Export Settings…</b> (or <i>Share settings</i> on the Settings tab)
 saves the theme, colour scheme, aggressor / victim colours, the table export choices and how
-What-if's Live engine re-runs to a file, to use on another computer or across a team;
+SI Lab's Live engine re-runs to a file, to use on another computer or across a team;
 recent designs and what is saved with a design stay out. <b>Import Settings…</b> reads
 one back: it lists the settings that differ from yours, untick any to keep, and nothing
 changes before OK. A file from another tool (FYTA, FYPA) is imported in that tool.</p>
@@ -730,22 +730,22 @@ front: a <b>DESIGN CHANGED &middot; Reload</b> chip appears at the right of the 
 bar. Click it (or <b>File &gt; Reload Design</b>) to read the design again; results
 are cleared, because they were for the old board.</p>
 """),
-    ("What-if mode (no board)", """
-<p>From the launcher's <b>What-if</b> card (or <b>File &gt; New What-if</b> there):
+    ("SI Lab (no board)", """
+<p>From the launcher's <b>SI Lab</b> card (or <b>File &gt; New SI Lab Design</b> there):
 a schematic of drivers, transmission lines, vias and receivers to try a link before
 there is a board. Buffers are ideal or IBIS (large FPGA files are indexed once and
 searched); lines are typed in, field-solved from a cross-section, RLGC or Touchstone.
 <b>Live</b> re-runs as you edit (IBIS linearised); <b>Accurate</b> runs the full
 nonlinear IBIS. Run at one corner or all three, and sweep any number. Saved as a
-<kbd>.whatif</kbd> JSON file; <kbd>FYSA.py whatif run file.whatif</kbd> runs it from
+<kbd>.whatif</kbd> JSON file; <kbd>FYSA.py silab run file.whatif</kbd> runs it from
 the command line. F1 in its window has the details.</p>
-<p><b>Signals &gt; Create What-if Schematic</b> (Ctrl+Shift+W) opens an editable copy
+<p><b>Signals &gt; Open in SI Lab</b> (Ctrl+Shift+W) opens an editable copy
 of the selected signals. Ctrl+click to add a signal, or Shift+click the tracks to
 experiment on. The default keeps the whole circuit with picked tracks marked and
 separately editable. You can also isolate a continuous section or a path between pins.
 Choose neighbours and differential pairs, then review the endpoints and assumptions.</p>
 <p>Click a symbol to highlight its original copper or click the board to locate the
-symbol. <b>Compare</b> uses the original circuit saved in the What-if file.</p>
+symbol. <b>Compare</b> uses the original circuit saved in the SI Lab file.</p>
 <p class='muted'>The <b>Scenarios</b> tab here is the board-mode counterpart: it changes
 the stackup and widths of the loaded board.</p>
 """),
@@ -772,7 +772,7 @@ the stackup and widths of the loaded board.</p>
   <td>List, or solve in 3D, a net's vias and plane crossings</td></tr>
   <tr><td><kbd>FYSA.py report &lt;design&gt; out.pdf --noise --si --channels</kbd></td>
   <td>The report</td></tr>
-  <tr><td><kbd>FYSA.py whatif new|check|run|ibis ...</kbd></td><td>What-if mode: no
+  <tr><td><kbd>FYSA.py silab new|check|run|ibis ...</kbd></td><td>SI Lab: no
   board</td></tr>
 </table>
 <p class='muted'><kbd>--set name=value</kbd> overrides a simulation setting for one run;
@@ -808,7 +808,7 @@ def help_html(expanded: set[str], sections=None) -> str:
 
 class HelpTab(QWidget):
     """Collapsible help sections: board mode's, or *sections* given as
-    ``(title, html)`` (What-if mode's); *expanded* opens to start."""
+    ``(title, html)`` (SI Lab's); *expanded* opens to start."""
 
     def __init__(self, parent=None, *, sections=None, expanded: set[str] | None = None) -> None:
         super().__init__(parent)

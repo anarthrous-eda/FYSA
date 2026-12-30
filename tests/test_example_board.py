@@ -117,14 +117,14 @@ def test_run_gives_every_tab_results(demo):
     QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton)
     assert asked == []
     QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier)
-    assert [s.name for s in asked[0]] == ["Impedance", "Coupling", "Noise", "SI", "Interfaces"]
+    assert [s.name for s in asked[0]] == ["Impedance", "Coupling", "Noise", "Signal Integrity", "Interfaces"]
 
     # Only what is out of date is run by a plain click.
     w._results_state[w._tab_si] = "stale"
     w._refresh_tab_strip_state()
     assert not w.run_btn.up_to_date
     QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton)
-    assert [s.name for s in asked[1]] == ["SI"]
+    assert [s.name for s in asked[1]] == ["Signal Integrity"]
 
 
 def test_ground_plane_selection_preserves_tag_colours(demo):

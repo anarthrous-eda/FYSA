@@ -1,6 +1,6 @@
 """Via pad capacitance: the axisymmetric solver against closed forms, the pad
 model against a solve of the whole via, and the pads in the net graph, the
-circuit, the path profile and the What-if export."""
+circuit, the path profile and the SI Lab export."""
 from __future__ import annotations
 
 import math
@@ -270,7 +270,7 @@ def test_no_copper_or_no_planes_means_no_pad_capacitance():
     assert none.pad_caps == []
 
 
-# --- in the circuit, the path and the What-if export --------------------------------------
+# --- in the circuit, the path and the SI Lab export --------------------------------------
 
 def _delay_ps(board, settings: SimSettings) -> np.ndarray:
     from fysa.sim.channel import export_sparams

@@ -3,7 +3,7 @@ another computer or another user.
 
 Only the settings worth sharing are written, from the list below
 (:data:`SETTINGS`): theme, colour scheme, the aggressor / victim colours, table export, and
-how What-if's Live engine re-runs. Recent designs, recent IBIS files and
+how SI Lab's Live engine re-runs. Recent designs, recent IBIS files and
 other personal state stay out. Each setting has a stable name in the file
 (``colours.aggressor``), not the name it is stored under, so the store can
 change without breaking an old file.
@@ -155,10 +155,10 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("table_export", "excel_text", "Table export: keep text as text in Excel",
             prefs.load_table_export_excel_text, prefs.save_table_export_excel_text,
             _bool, _on_off),
-    Setting("whatif", "live_autorun", "What-if: Live re-runs after each edit",
+    Setting("whatif", "live_autorun", "SI Lab: Live re-runs after each edit",
             whatif_prefs.live_autorun,
             lambda v: whatif_prefs._save(whatif_prefs._LIVE_KEY, v), _bool, _on_off),
-    Setting("whatif", "live_delay_ms", "What-if: re-run after",
+    Setting("whatif", "live_delay_ms", "SI Lab: re-run after",
             whatif_prefs.live_delay_ms,
             lambda v: whatif_prefs._save(whatif_prefs._DELAY_KEY, v),
             _int_range(50, 5000), lambda v: f"{v} ms"),
@@ -267,7 +267,7 @@ def read_settings_file(path: str | Path) -> SettingsFile:
 
 def apply_changes(changes: list[Change]) -> list[str]:
     """Save each change's incoming value. Returns the labels of those saved.
-    Table export and What-if's Live re-runs read their setting each time;
+    Table export and SI Lab's Live re-runs read their setting each time;
     the caller re-applies the theme and colours
     (:meth:`FysaWindow.apply_saved_prefs`)."""
     done: list[str] = []

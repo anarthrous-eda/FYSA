@@ -1,4 +1,4 @@
-"""The What-if window's Settings tab: only what What-if mode uses,
+"""The SI Lab window's Settings tab: only what SI Lab uses,
 as pages behind a list on the left, each row saying how its page is set.
 
 * **Appearance** - the theme and colour scheme (shared with board mode).

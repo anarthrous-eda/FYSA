@@ -509,9 +509,9 @@ class FysaWindow(TitledWindow):
         act.triggered.connect(self._on_clear_tags)
         s.addAction(act)
         s.addSeparator()
-        act = self.create_whatif_action = QAction("Create &What-if Schematic…", self)
+        act = self.create_whatif_action = QAction("Open in SI &Lab…", self)
         act.setShortcut("Ctrl+Shift+W")
-        act.setToolTip("Send selected signals, pairs or trace segments to What-if")
+        act.setToolTip("Send selected signals, pairs or trace segments to SI Lab")
         act.triggered.connect(self.send_to_whatif)
         s.addAction(act)
 
@@ -701,7 +701,7 @@ class FysaWindow(TitledWindow):
         self.si_tab = SITab(self, *tab_args)
         self.si_tab.netPicked.connect(self._on_impedance_pick)
         self.si_tab.maskChanged.connect(self._on_mask)
-        self._tab_si = self.tabs.addTab(self.si_tab, "SI")
+        self._tab_si = self.tabs.addTab(self.si_tab, "Signal Integrity")
         self.interfaces_tab = InterfacesTab(self, *tab_args)
         self.channel_tab = self.interfaces_tab.pages[ALL_PAIRS]
         self.channel_tab.maskChanged.connect(self._on_mask)
@@ -909,10 +909,10 @@ class FysaWindow(TitledWindow):
         self.driver_panel = DriverPanel(self)
         self.driver_section = add_section(
             side, "driver_setup", "Driver setup", "pins",
-            "Describe the selected driver as in What-if: single-ended with its low and "
+            "Describe the selected driver as in SI Lab: single-ended with its low and "
             "high levels, or differential with its open-circuit swing and common mode, "
             "and its resistance, rise and fall times. Click the driver's pad, then tick "
-            "Set up this driver. It is used by Noise, SI, All pairs and Create What-if Schematic, "
+            "Set up this driver. It is used by Noise, Signal Integrity, All pairs and SI Lab, "
             "before an IBIS model or the simulation settings. Pattern and Frequency give any "
             "driver its own clock or data, with an IBIS model too. Every signal's driver is "
             "listed in Simulation > Drivers and receivers.",
@@ -939,7 +939,7 @@ class FysaWindow(TitledWindow):
         self.signal_list.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         self.signal_list.addAction(self.create_whatif_action)
         lay.addWidget(self.signal_list, 1)
-        self.signal_whatif_btn = QPushButton("Create What-if Schematic…")
+        self.signal_whatif_btn = QPushButton("Open in SI Lab…")
         self.signal_whatif_btn.clicked.connect(self.create_whatif_action.trigger)
         lay.addWidget(self.signal_whatif_btn)
         self.show_tags_box = QCheckBox("Show tags on board")
@@ -1134,7 +1134,7 @@ class FysaWindow(TitledWindow):
         out = [(self._tab_impedance, Step("Impedance", imp.compute, lambda: imp.busy)),
                (self._tab_coupling, Step("Coupling", coup.run, lambda: coup.busy))]
         for index, name, tab in ((self._tab_noise, "Noise", self.noise_tab),
-                                 (self._tab_si, "SI", self.si_tab)):
+                                 (self._tab_si, "Signal Integrity", self.si_tab)):
             out.append((index, Step(name, tab.run, lambda t=tab: t.runner.busy)))
         out.append((self._tab_interfaces, Step("Interfaces", self.interfaces_tab.run,
                                                lambda: self.interfaces_tab.busy)))
@@ -1178,7 +1178,7 @@ class FysaWindow(TitledWindow):
         if self.noise_tab.result is not None and not self.noise_tab.result[1].victims:
             out.append("Noise")
         if self.si_tab.result is not None and not self.si_tab.result.nets:
-            out.append("SI")
+            out.append("Signal Integrity")
         return out
 
     def _refresh_run_button(self) -> None:
@@ -1190,7 +1190,7 @@ class FysaWindow(TitledWindow):
             "Open a design first." if self.board is None else
             "Running…" if running else
             "The results are up to date. Ctrl+click runs every analysis again." if fresh else
-            "Run Impedance, Coupling, Noise, SI and Interfaces, one after another. Results "
+            "Run Impedance, Coupling, Noise, Signal Integrity and Interfaces, one after another. Results "
             "that are up to date are kept. Scenarios are run from their own tab.")
 
     # --- checklist ------------------------------------------------------------------
@@ -1321,7 +1321,7 @@ class FysaWindow(TitledWindow):
         self.nets_table.cellDoubleClicked.connect(self._on_nets_table_double)
         self.nets_table.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         self.nets_table.addAction(self.create_whatif_action)
-        self.nets_whatif_btn = QPushButton("Create What-if Schematic…")
+        self.nets_whatif_btn = QPushButton("Open in SI Lab…")
         self.nets_whatif_btn.clicked.connect(self.create_whatif_action.trigger)
         bar.addWidget(self.nets_whatif_btn)
         self.nets_filter = TableColumnFilter(self.nets_table, numeric_cols=(5,))
@@ -1437,7 +1437,7 @@ class FysaWindow(TitledWindow):
         another computer or user (also on the File menu)."""
         note = QLabel("Save FYSA's settings to a file, or read them from one, to use the same "
                       "settings on another computer or across a team. Theme, colour scheme, aggressor and "
-                      "victim colours, the scale bar, table export and What-if's Live re-runs; not recent "
+                      "victim colours, the scale bar, table export and SI Lab's Live re-runs; not recent "
                       "designs, nor what is saved with a design. You see what an import "
                       "changes before it does.")
         note.setWordWrap(True)
@@ -1474,7 +1474,7 @@ class FysaWindow(TitledWindow):
 
     def apply_saved_prefs(self) -> None:
         """Show the saved preferences again after they changed underneath
-        (Import Settings). Table export and What-if's Live re-runs read
+        (Import Settings). Table export and SI Lab's Live re-runs read
         theirs each time they are used."""
         from fysa.viewer.prefs import (
             load_colour_scheme,
@@ -1564,7 +1564,7 @@ class FysaWindow(TitledWindow):
         menu.deleteLater()
 
     def send_to_whatif(self, *, ask: bool = True, aggressors: int = 0):
-        """Review the selected copper and open a separate, editable What-if circuit."""
+        """Review the selected copper and open a separate, editable SI Lab circuit."""
         if self.board is None or self.project is None or self.xnets is None:
             return None
         names = self.selection_names()
@@ -1572,7 +1572,7 @@ class FysaWindow(TitledWindow):
         if not names and segments:
             names = [segments[0].net]
         if not names:
-            QMessageBox.information(self, "Create What-if Schematic",
+            QMessageBox.information(self, "Open in SI Lab",
                                     "Select signals in a list or pick a trace on the board first.")
             return None
         from fysa.viewer.board_extraction import ExtractionDialog, _extract
@@ -1586,13 +1586,13 @@ class FysaWindow(TitledWindow):
                 topo = _extract(board=self.board, project=self.project,
                                 progress=lambda _: None, **dialog.options())
         except (ValueError, KeyError) as e:
-            QMessageBox.warning(self, "Create What-if Schematic", plain(str(e).strip("'\"")))
+            QMessageBox.warning(self, "Open in SI Lab", plain(str(e).strip("'\"")))
             return None
         finally:
             dialog.deleteLater()
         from fysa.viewer.prelayout.window import open_whatif_window
         win = open_whatif_window(topology=topo)
-        self.statusBar().showMessage(f"Sent {topo.name} to What-if ({len(topo.blocks)} blocks)",
+        self.statusBar().showMessage(f"Sent {topo.name} to SI Lab ({len(topo.blocks)} blocks)",
                                      8000)
         return win
 
@@ -1602,7 +1602,7 @@ class FysaWindow(TitledWindow):
         its design, with that file as the project file. *project_path*: a
         project file for *path* other than the one beside it."""
         if path.suffix.lower() == ".whatif":
-            # A What-if topology (from the Recent list): its own window.
+            # An SI Lab topology (from the Recent list): its own window.
             from fysa.viewer.prelayout.window import open_whatif_window
             open_whatif_window(path)
             return
@@ -2210,7 +2210,7 @@ class FysaWindow(TitledWindow):
             verdicts = self.net_verdicts()
             if not verdicts:
                 return [], [(bc.GREY, "Run an analysis first (Impedance, Coupling, Noise, "
-                                      "SI or Interfaces)")], "Worst verdict of the analyses run"
+                                      "Signal Integrity or Interfaces)")], "Worst verdict of the analyses run"
             return bc.verdict_groups(verdicts)
         if mode == bc.MODE_SCENARIO:
             shown = self.whatif_tab.shown_result()

@@ -1,4 +1,4 @@
-"""What-if cursor display preferences are local to this computer."""
+"""SI Lab cursor display preferences are local to this computer."""
 from __future__ import annotations
 
 import os

@@ -1,9 +1,9 @@
-"""Accurate signal integrity on routed nets: the SI tab's *Run Accurate*.
+"""Accurate signal integrity on routed nets: the Signal Integrity tab's *Run Accurate*.
 
 :func:`fysa.sim.si.simulate_net` checks every net with linear buffers. Here
 one net is run again with its IBIS buffers as they are: the net becomes the
-same circuit *Send to What-if* makes (:mod:`fysa.prelayout.from_board`),
-from the same driver, and What-if's Accurate engine
+same circuit *Open in SI Lab* makes (:mod:`fysa.prelayout.from_board`),
+from the same driver, and SI Lab's Accurate engine
 (:mod:`fysa.prelayout.engine_nonlinear`) steps the full pull-up, pull-down
 and clamp curves and the switching waveforms in time.
 

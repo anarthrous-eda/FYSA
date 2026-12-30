@@ -1,4 +1,4 @@
-"""Auto-layout of What-if buses and pairs, including files without positions."""
+"""Auto-layout of SI Lab buses and pairs, including files without positions."""
 
 import pytest
 

@@ -418,7 +418,7 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
                              f"({ui * 1e12:.4g} ps): the driver never reaches its levels.")
     if act.clock_eye:
         res.notes.append(f"The driver is set to a {act.describe()}. A channel is run with random "
-                         "data, so this is not that clock; the SI tab runs it.")
+                         "data, so this is not that clock; the Signal Integrity tab runs it.")
     if is_pair and any(drives) and not all(drives):
         res.notes.append("Only one leg has a driver setup; the other uses the channel settings.")
     if is_pair and scd21.size:

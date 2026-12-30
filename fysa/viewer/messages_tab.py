@@ -23,7 +23,7 @@ Two modes:
   given list (a run's problems, notes and errors).
 
 In log mode :meth:`MessagesTab.set_records` adds a window's own records to
-the log's, in time order (the What-if window's problems and run notes).
+the log's, in time order (the SI Lab window's problems and run notes).
 """
 from __future__ import annotations
 

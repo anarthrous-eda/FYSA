@@ -1,6 +1,6 @@
 # Validation: worked cases from a signal-integrity textbook
 
-A board and six What-if designs built from the worked cases in Eric Bogatin,
+A board and six SI Lab designs built from the worked cases in Eric Bogatin,
 *Signal and Power Integrity - Simplified*, 3rd edition. The tables give the
 section of the book each case comes from. No text or figures from the book are
 copied here. The author and publisher have not reviewed or endorsed FYSA.
@@ -41,11 +41,11 @@ results are by construction.
 The book gives the far end as a coefficient, 4 / 2 / 1.5 %, to multiply by line
 delay over rise time. The table uses FYSA's 0.578 ns delay and 1 ns edge.
 
-## What-if designs: `WhatIf/`
+## SI Lab designs: `WhatIf/`
 
-Open one from the What-if window, or run it:
+Open one from the SI Lab window, or run it:
 
-    python FYSA.py whatif run ExampleDesigns/Validation_Textbook/WhatIf/01_Ringing_Open_Line.whatif
+    python FYSA.py silab run ExampleDesigns/Validation_Textbook/WhatIf/01_Ringing_Open_Line.whatif
 
 | Design | Read off | Reference | FYSA | Kind | Section |
 |---|---|---|---|---|---|
@@ -59,9 +59,9 @@ Open one from the What-if window, or run it:
 
 The exact values are for an ideal step (design 01 has a 50 ps edge, 03 a 50 ps
 one, so FYSA differs slightly). In 02 the book quotes 10-90 %, which is 2.2 x
-50 ohm x C; What-if reports 20-80 %, which is 1.386 x 50 ohm x C.
+50 ohm x C; SI Lab reports 20-80 %, which is 1.386 x 50 ohm x C.
 
 ## Files
 
-`reference/make_designs.py` writes the board, its setup file and the What-if
+`reference/make_designs.py` writes the board, its setup file and the SI Lab
 designs. `tests/test_textbook_validation.py` checks the tables above.

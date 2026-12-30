@@ -35,7 +35,7 @@ SI = "si"
 CHANNELS = "channels"
 DDR = "ddr"
 ANALYSES = (IMPEDANCE, COUPLING, NOISE, SI, CHANNELS, DDR)
-ANALYSIS_LABEL = {IMPEDANCE: "Impedance", COUPLING: "Coupling", NOISE: "Noise", SI: "SI",
+ANALYSIS_LABEL = {IMPEDANCE: "Impedance", COUPLING: "Coupling", NOISE: "Noise", SI: "Signal Integrity",
                   CHANNELS: "All pairs", DDR: "DDR"}
 
 #: Where to fix a gap: a tab of the main window.
@@ -174,7 +174,7 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
         gaps.append(Gap(
             "no-aggressors", HIGH, "No aggressors chosen",
             "No signal is tagged as an aggressor and no rule picks any. The coupling scan "
-            "then treats every routed signal as a possible aggressor, and the noise and SI "
+            "then treats every routed signal as a possible aggressor, and the noise and signal integrity "
             "runs have nothing to drive.",
             (COUPLING, NOISE, SI), TAB_BOARD, "Click a fast switching signal and press A, "
             "use Signals > Suggest Aggressors, or set a rule by net class or name on "
