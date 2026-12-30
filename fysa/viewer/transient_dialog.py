@@ -7,7 +7,8 @@ from threading import Event
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import Qt, QSignalBlocker, QTimer
+from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtGui import QPainter, QPalette, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -60,6 +61,35 @@ def _slider(value, low=0, high=100):
     return slider
 
 
+class StepButton(QPushButton):
+    """A drawn arrow and bar. As text, Windows takes the arrow from a small bitmap font."""
+
+    def __init__(self, name, direction):
+        super().__init__()
+        self.direction = direction
+        self.setToolTip(name)
+        self.setAccessibleName(name)
+        self.setFixedWidth(44)
+
+    def sizeHint(self):  # noqa: N802
+        # As tall as the Play button beside it, which has text.
+        size = super().sizeHint()
+        return QSize(44, max(size.height(), QPushButton("Play").sizeHint().height()))
+
+    def paintEvent(self, event):  # noqa: N802
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        group = QPalette.ColorGroup.Normal if self.isEnabled() else QPalette.ColorGroup.Disabled
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(self.palette().color(group, QPalette.ColorRole.ButtonText))
+        p.translate(self.width() / 2, self.height() / 2)
+        p.scale(self.direction, 1)
+        p.drawPolygon(QPolygonF([QPointF(-5, -5.5), QPointF(3.5, 0), QPointF(-5, 5.5)]))
+        p.drawRect(QRectF(3.5, -5.5, 2, 11))
+        p.end()
+
+
 class TransientDialog(QDialog):
     def __init__(self, parent: Any = None, *, board_mode=False):
         super().__init__(parent)
@@ -109,7 +139,22 @@ class TransientDialog(QDialog):
         )
         self.run_button.clicked.connect(self._start_or_stop)
         self.run_button.setDefault(True)
-        self.source_bar = row(QLabel("Circuit"), self.subject, QLabel("Via"), self.via, self.engine)
+        self.engine.setToolTip(
+            "What Run transient calculates. The settings on the left change to suit. "
+            "Choose a 3D fields solver to see the electric field and surface current."
+        )
+        self.source_bar = QWidget()
+        sources = QHBoxLayout(self.source_bar)
+        sources.setContentsMargins(0, 0, 0, 0)
+        for name, combo in (("Circuit", self.subject), ("Via", self.via), ("Solver", self.engine)):
+            if sources.count():
+                sources.addSpacing(12)
+            label = QLabel(name)
+            label.setBuddy(combo)
+            sources.addWidget(label)
+            # Only the lists stretch, so each name stays beside its own list.
+            sources.addWidget(combo, 1)
+        sources.addSpacing(6)
         actions = QHBoxLayout()
         actions.addWidget(self.source_bar, 1)
         actions.addWidget(self.run_button)
@@ -181,8 +226,8 @@ class TransientDialog(QDialog):
         self.sweep = TransientPlot()
         self.mode_view = FieldView()
         self.mode_view.explode = 0.35
-        self.mode_view.elevation = 1.24
-        self.mode_view.angle = 0.0
+        self.mode_view.home_pose = (0.0, 1.24)
+        self.mode_view.home()
         self.mode_view.geometry_on = True
         self.tabs.addTab(self.mode_view, "Impedance")
         self.sweep.cursorMoved.connect(self._frequency)
@@ -210,10 +255,8 @@ class TransientDialog(QDialog):
         self.plot.cursorMoved.connect(self._seek)
         self.play = QPushButton("Play")
         self.play.clicked.connect(self._toggle)
-        self.prev = QPushButton("◀")
-        self.next = QPushButton("▶")
-        self.prev.setToolTip("Previous frame")
-        self.next.setToolTip("Next frame")
+        self.prev = StepButton("Previous frame", -1)
+        self.next = StepButton("Next frame", 1)
         self.prev.clicked.connect(lambda: self._step(-1))
         self.next.clicked.connect(lambda: self._step(1))
         self.scale = _slider(0)
@@ -252,6 +295,10 @@ class TransientDialog(QDialog):
         self.setup.edited.connect(self._changed)
         self.view.probe.connect(self._add_probe)
         self.view.stitch.connect(self._move_stitch)
+        self.view.probe_picked.connect(self._pick_probe)
+        self.view.probe_moved.connect(self._move_probe)
+        self.view.probe_removed.connect(self._remove_probes)
+        self.setup.probes.selected.connect(self.view.select_probes)
         for slider in (self.gain, self.explode, self.alpha, self.cut):
             slider.valueChanged.connect(self._display)
         self.overlay.toggled.connect(self._display)
@@ -371,6 +418,9 @@ class TransientDialog(QDialog):
                 t = self.setup.geometry_data()[0]
                 points = self.setup.probe_points()
                 t.validate()
+                self.view.editable = (
+                    len(self.setup.probes.points()) if self.setup.isTabEnabled(2) else 0
+                )
                 self.view.set_data(t, points)
             except (ValueError, TypeError) as exc:
                 self.status.setText(str(exc))
@@ -512,7 +562,20 @@ class TransientDialog(QDialog):
         if self.runner.busy or not self.setup.isTabEnabled(2):
             return
         self.setup.setCurrentIndex(2)
-        self.setup.probes.appendPlainText(_coords([(x, y)]))
+        self.setup.probes.add(x, y)
+
+    def _pick_probe(self, i):
+        if i >= 0 and not self.runner.busy:
+            self.setup.setCurrentIndex(2)
+        self.setup.probes.select([i] if i >= 0 else [])
+
+    def _move_probe(self, i, x, y):
+        if not self.runner.busy:
+            self.setup.probes.move(i, x, y)
+
+    def _remove_probes(self, rows):
+        if not self.runner.busy:
+            self.setup.probes.remove(rows)
 
     def _move_stitch(self, i, x, y):
         if self.runner.busy:

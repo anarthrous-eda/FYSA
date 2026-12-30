@@ -9,6 +9,8 @@ from threading import Event
 import numpy as np
 import pytest
 
+from PySide6.QtWidgets import QLabel
+
 from fysa.prelayout.topology import Topology
 from fysa.prelayout.transient import Stimulus
 from fysa.sim.transient_fdtd import simulate_fields
@@ -137,6 +139,58 @@ def test_board_action_uses_real_route(app, tmp_path):
         w.close()
 
 
+@pytest.mark.parametrize("width", [1000, 1270, 1900])
+def test_top_row_names_each_list(app, width):
+    from PySide6.QtCore import QPoint
+
+    from fysa.viewer.transient_dialog import TransientDialog
+
+    d = TransientDialog()
+    try:
+        d.resize(width, 850)
+        d.show()
+        app.processEvents()
+        labels = {w.text(): w for w in d.source_bar.findChildren(QLabel)}
+        for name, combo in (("Circuit", d.subject), ("Via", d.via), ("Solver", d.engine)):
+            label = labels[name]
+            assert label.buddy() is combo
+            left = label.mapTo(d, QPoint(0, 0)).x()
+            text_end = left + label.fontMetrics().horizontalAdvance(name)
+            gap = combo.mapTo(d, QPoint(0, 0)).x() - text_end
+            assert 0 < gap < 20, f"{name} is {gap} px from its list"
+    finally:
+        d.reject()
+
+
+@pytest.mark.parametrize("tab", [0, 1, 2])
+@pytest.mark.parametrize("engine", [PLANES, FDTD])
+def test_setup_rows_stay_together(app, tab, engine):
+    from fysa.viewer.transient_dialog import TransientDialog
+
+    d = TransientDialog()
+    try:
+        d.resize(1270, 1100)
+        d.engine.setCurrentText(engine)
+        d.setup.setCurrentIndex(tab)
+        d.show()
+        app.processEvents()
+        form = (d.setup.source_form, d.setup.via_form, d.setup.probe_form)[tab]
+        rows = [
+            form.itemAt(i).geometry() for i in range(form.count()) if form.itemAt(i).widget()
+            and form.itemAt(i).widget().isVisible()
+        ]
+        rows.sort(key=lambda r: r.top())
+        assert len(rows) > 3
+        gaps = [b.top() - a.bottom() for a, b in zip(rows, rows[1:], strict=False)]
+        assert max(gaps) < 20, gaps
+        for i in range(form.count()):
+            w = form.itemAt(i).widget()
+            if isinstance(w, QLabel) and w.isVisible() and w.wordWrap():
+                assert w.height() < w.heightForWidth(w.width()) + 20, w.text()
+    finally:
+        d.reject()
+
+
 def test_whatif_action_edit_undo_and_playback(app):
     from fysa.viewer.prelayout.window import PrelayoutWindow
 
@@ -170,7 +224,7 @@ def test_whatif_action_edit_undo_and_playback(app):
         d.setup.dim["x_mm"].setValue(5.1)
         d.setup.dim["y_mm"].setValue(3.0)
         d.setup.mode.setCurrentIndex(d.setup.mode.findData(0))
-        d.setup.probes.setPlainText("7.5, 3")
+        d.setup.probes.set_points([(7.5, 3.0)])
         d.run_button.click()
         assert d.runner.wait(45)
         assert d.output is not None, d.status.text()
@@ -209,3 +263,196 @@ def test_whatif_action_edit_undo_and_playback(app):
         w.undo.setIndex(0)
         w.undo.setClean()
         w.close()
+
+
+@pytest.fixture
+def dialog(app):
+    from fysa.viewer.transient_dialog import TransientDialog
+
+    d = TransientDialog()
+    d.engine.setCurrentText(FDTD)
+    d.resize(1270, 850)
+    d.show()
+    app.processEvents()
+    d.view.grab()
+    yield d
+    d.reject()
+
+
+def _mouse(view, kind, at, button="LeftButton", *, held=None, mods="NoModifier"):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+
+    b = getattr(Qt.MouseButton, button)
+    down = Qt.MouseButton.NoButton if kind == "MouseButtonRelease" or held is False else b
+    event = QMouseEvent(getattr(QEvent.Type, kind), at, view.mapToGlobal(at), b, down,
+                        getattr(Qt.KeyboardModifier, mods))
+    QApplication.sendEvent(view, event)
+
+
+def _drag(view, a, b, button="LeftButton", mods="NoModifier"):
+    from PySide6.QtCore import QPointF
+
+    _mouse(view, "MouseButtonPress", a, button, mods=mods)
+    for i in (1, 2):
+        _mouse(view, "MouseMove", QPointF(a + (b - a) * (i / 2)), button, mods=mods)
+    _mouse(view, "MouseButtonRelease", b, button, mods=mods)
+
+
+def _spot(view, i=0):
+    from PySide6.QtCore import QPointF
+
+    view.grab()
+    return view._xy.map(QPointF(*list(view.probes.values())[i]))
+
+
+def test_probes_are_added_selected_moved_and_removed(app, dialog):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    d, view, probes = dialog, dialog.view, dialog.setup.probes
+    assert probes.points() == ((21.0, 7.5),) and not probes.remove_button.isEnabled()
+    # A double-click on a probe selects it, and does not put a second on top.
+    at = _spot(view)
+    for kind in ("MouseButtonPress", "MouseButtonRelease", "MouseButtonDblClick",
+                 "MouseButtonRelease"):
+        _mouse(view, kind, at)
+    assert len(probes.points()) == 1
+    assert probes.rows() == [0] and view.selected == {0} and d.setup.currentIndex() == 2
+
+    empty = view._xy.map(QPointF(6.0, 11.0))
+    _mouse(view, "MouseButtonDblClick", empty)
+    assert probes.points()[1] == pytest.approx((6.0, 11.0), abs=0.01)
+    assert list(view.probes) == ["P1", "P2"] and probes.rows() == [1]
+
+    target = view._xy.map(QPointF(9.0, 3.0))
+    pose = view.angle, view.elevation, view.pan
+    _drag(view, _spot(view, 1), target)
+    assert probes.points()[1] == pytest.approx((9.0, 3.0), abs=0.05)
+    assert (view.angle, view.elevation, view.pan) == pose
+    assert d.setup.probe_points()["P2"] == probes.points()[1]
+
+    # Off the probes a click clears the selection.
+    _mouse(view, "MouseButtonPress", empty)
+    _mouse(view, "MouseButtonRelease", empty)
+    assert not probes.rows() and not view.selected
+
+    probes.add_button.click()
+    assert len(probes.points()) == 3 and len(set(probes.points())) == 3
+    probes.select([0, 2])
+    assert view.selected == {0, 2}
+    QTest.keyClick(view, Qt.Key.Key_Delete)
+    assert probes.points() == (pytest.approx((9.0, 3.0), abs=0.05),)
+    assert list(view.probes) == ["P1"]
+    probes.select([0])
+    probes.table.setFocus()
+    QTest.keyClick(probes.table, Qt.Key.Key_Delete)
+    assert probes.points() == () and not d.setup.probe_points()
+    probes.reset_button.click()
+    assert probes.points() == ((21.0, 7.5),)
+
+
+def test_probe_position_is_typed_in_the_list(app, dialog):
+    from PySide6.QtWidgets import QDoubleSpinBox
+
+    probes = dialog.setup.probes
+    dialog.setup.setCurrentIndex(2)
+    probes.set_points([(20.98178, 7.493492)])
+    delegate, index = probes.table.itemDelegate(), probes.table.model().index(0, 0)
+    editor = delegate.createEditor(probes.table, None, index)
+    assert isinstance(editor, QDoubleSpinBox) and editor.maximum() == 30.0
+    delegate.setEditorData(editor, index)
+    delegate.setModelData(editor, probes.table.model(), index)
+    assert probes.points() == ((20.98178, 7.493492),)      # unchanged, not rounded
+    editor.setValue(12.5)
+    delegate.setModelData(editor, probes.table.model(), index)
+    assert probes.points() == ((12.5, 7.493492),)
+    assert dialog.view.probes["P1"] == (12.5, 7.493492)
+
+
+def test_probe_menu_removes_the_probe_under_the_cursor(app, dialog):
+    from PySide6.QtWidgets import QMenu
+
+    view = dialog.view
+    at = _spot(view)
+    _mouse(view, "MouseButtonPress", at, "RightButton")
+    _mouse(view, "MouseButtonRelease", at, "RightButton")
+    menu = view.findChild(QMenu)
+    assert [a.text() for a in menu.actions()] == ["Remove P1"]
+    menu.actions()[0].trigger()
+    menu.hide()
+    assert dialog.setup.probes.points() == ()
+
+
+def test_field_view_moves_as_the_3d_board(app, dialog):
+    import math
+
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+
+    view = dialog.view
+    a, d = QPointF(150, 120), QPointF(40, 24)
+
+    def pose():
+        return view.angle, view.elevation, view.zoom
+
+    # Drag pans, with either button.
+    for button in ("LeftButton", "RightButton"):
+        home, before = pose(), view._project(3, 4, 0.5)
+        _drag(view, a, a + d, button)
+        moved = view._project(3, 4, 0.5) - before
+        assert pose() == home
+        assert (moved.x(), moved.y()) == pytest.approx((d.x(), d.y()))
+        assert dialog.reference.pan == view.pan
+
+    # Shift + drag orbits at the board's rate, about the point under the cursor.
+    view.home()
+    view.grab()
+    at = view._project(20, 5, view.t.length_mm)
+    _drag(view, at, at + d, mods="ShiftModifier")
+    assert math.degrees(view.angle) == pytest.approx(math.degrees(-0.36) - d.x() / 4)
+    assert math.degrees(view.elevation) == pytest.approx(math.degrees(0.62) + d.y() / 4)
+    held = view._project(20, 5, view.t.length_mm)
+    assert (held.x(), held.y()) == pytest.approx((at.x(), at.y()), abs=1e-6)
+
+    # The wheel zooms 1.2x a click about the cursor, as does the middle button.
+    view.home()
+    view.grab()
+    at = view._xy.map(QPointF(25, 4))
+    wheel = QWheelEvent(at, view.mapToGlobal(at), QPoint(), QPoint(0, 120),
+                        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                        Qt.ScrollPhase.NoScrollPhase, False)
+    QApplication.sendEvent(view, wheel)
+    assert view.zoom == pytest.approx(1.2)
+    held = view._xy.map(QPointF(25, 4))
+    assert (held.x(), held.y()) == pytest.approx((at.x(), at.y()))
+    _drag(view, at, at - QPointF(0, 150), "MiddleButton")
+    assert view.zoom == pytest.approx(2.4)
+    held = view._xy.map(QPointF(25, 4))
+    assert (held.x(), held.y()) == pytest.approx((at.x(), at.y()))
+
+
+def test_probe_cannot_be_dragged_over_a_result(app, dialog):
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QPointF
+
+    view, at = dialog.view, _spot(dialog.view)
+    x, y, z = view._axes()
+    view.movie = SimpleNamespace(x_mm=x, y_mm=y, z_mm=z)
+    try:
+        _drag(view, at, at + QPointF(40, 0))
+        assert dialog.setup.probes.rows() == [0]
+        assert dialog.setup.probes.points() == ((21.0, 7.5),)
+    finally:
+        view.movie = None
+
+
+def test_step_buttons_draw_their_arrows(app, dialog):
+    for button in (dialog.prev, dialog.next):
+        assert not button.text() and button.accessibleName() == button.toolTip()
+    dialog.timeline.setEnabled(True)
+    left, right = dialog.prev.grab().toImage(), dialog.next.grab().toImage()
+    assert left != right and left.height() == dialog.play.grab().toImage().height()

@@ -5,14 +5,15 @@ The simulator works on a copy. You can experiment without changing the board.
 
 ## Follow a pulse through a via
 
-1. Choose **Demo • four-layer via** in the circuit list. In the solver list,
-   select **3D fields • built-in** and click **Run transient**. No external
-   solver is required.
+1. Set **Circuit** to **Demo • four-layer via** and **Solver** to
+   **3D fields • built-in**, then click **Run transient**. No external solver
+   is required.
 2. Select **E + surface current** and **L2 inner**. Colour shows the magnitude
    of the electric field halfway between the reference planes. Arrows show the
    direction of sheet current on the chosen face where it exceeds the display
    threshold. Watch the disturbance spread away from the via and reflect
-   from the edges. Drag to orbit, scroll to zoom or pause and step a frame.
+   from the edges. The mouse moves the view as it does the 3D board: drag to
+   pan, Shift + drag to orbit and scroll to zoom. Pause to step a frame.
 3. Check **Pin A**. On the **Via** tab set **Stitching** to **4 vias** and
    leave the radius at 1.2 mm. Run again. The two views share the time cursor,
    camera and colour scale. Keep the same solver and time grid. When both runs
@@ -103,8 +104,11 @@ and spreading radius. Otherwise it sums independently solved via currents.
   or one explicit SPICE waveform such as `PWL(0 0 50p 0 100p 2 200p 0)`.
   Expressions use seconds, volts and Hz, for example
   `hi*exp(-((t-150e-12)/40e-12)**2)`.
-- Double-click a horizontal field view to add a plane probe. Changing inputs
-  clears the active result. **Pin A** retains a reference. Use identical probe
+- Double-click a horizontal field view to add a plane probe. Click a probe to
+  select it and press Delete to remove it. Before a run, drag it to move it.
+  The **Probes** tab lists the positions, where you can type exact values.
+  Probes are numbered from the top of the list, so removing one renumbers
+  those below it. Changing inputs clears the active result. **Pin A** retains a reference. Use identical probe
   coordinates for quantitative comparisons. Toggle traces in the scope,
   switch between voltage and current, zoom with the wheel or export CSV.
 - **Measurements & model** reports assumptions, limits and available receiver

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QTabWidget,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -27,6 +28,7 @@ from fysa.prelayout.transient import Stimulus, read_waveform
 from fysa.sim.transient_cavity import Capacitor
 from fysa.transient import Transition
 from fysa.viewer.plain_text import plain
+from fysa.viewer.transient_probes import ProbeList
 from fysa.transient_run import CIRCUIT, COMPARE, CUT, FDTD, OPEN, PLANES, Experiment
 
 
@@ -237,7 +239,7 @@ class Setup(QTabWidget):
                 "posts in the preview to customise their positions."
             )
         )
-        f = self._page("Probes")
+        self.probe_form = f = self._page("Probes")
         f.addRow(
             hint(
                 "Every circuit pin and supported branch is probed automatically. "
@@ -246,12 +248,14 @@ class Setup(QTabWidget):
         )
         f.addRow(
             hint(
-                "Plane probes in local millimetres, one X, Y pair per line. "
-                "Double-click the field view to add a probe."
+                "Plane probes measure the voltage between the planes. Double-click the "
+                "field view to add one and drag it to move it. X and Y start at the "
+                "plane rectangle’s lower left corner."
             )
         )
-        self.probes = QPlainTextEdit()
-        self.probes.setMaximumHeight(120)
+        self.probes = ProbeList(
+            lambda: (self.dim["width_mm"].value(), self.dim["height_mm"].value())
+        )
         f.addRow(self.probes)
         self.victims = QCheckBox("Probe neighbouring vias")
         self.multiple = QCheckBox("Include other vias on this plane pair")
@@ -280,7 +284,7 @@ class Setup(QTabWidget):
         for edit in self.findChildren(QLineEdit):
             if not isinstance(edit.parent(), QDoubleSpinBox):
                 edit.textChanged.connect(self.edited)
-        self.probes.textChanged.connect(self.edited)
+        self.probes.edited.connect(self.edited)
         self.points.textChanged.connect(self.edited)
 
     def _page(self, name):
@@ -288,7 +292,12 @@ class Setup(QTabWidget):
         area = QScrollArea()
         area.setWidgetResizable(True)
         area.setWidget(body)
-        form = QFormLayout(body)
+        # The stretch takes the spare height. A form alone shares it between its
+        # wrapped texts, which leaves large gaps around them.
+        box = QVBoxLayout(body)
+        form = QFormLayout()
+        box.addLayout(form)
+        box.addStretch(1)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.addTab(area, name)
@@ -331,10 +340,11 @@ class Setup(QTabWidget):
             )
             self.cap_y.setValue(t.y_mm)
             self.points.setPlainText(_coords(t.stitches))
-            self.probes.setPlainText(_coords([((t.x_mm + 0.2 * t.width_mm) % t.width_mm, t.y_mm)]))
+            self.probes.set_points([((t.x_mm + 0.2 * t.width_mm) % t.width_mm, t.y_mm)])
             self.victim_list.setText(
                 "\n".join(f"{n}   ({x:.2f}, {y:.2f})" for n, x, y in t.victims)
             )
+            self.probe_form.setRowVisible(self.victim_list, bool(t.victims))
             self.victims.setChecked(bool(t.victims))
         self.edited.emit()
 
@@ -432,7 +442,7 @@ class Setup(QTabWidget):
         return t, base, custom, cap
 
     def probe_points(self):
-        points = {f"P{i + 1}": p for i, p in enumerate(_points(self.probes.toPlainText()))}
+        points = {f"P{i + 1}": p for i, p in enumerate(self.probes.points())}
         if self.victims.isChecked():
             points.update(
                 {f"{n} #{i + 1}": (x, y) for i, (n, x, y) in enumerate(self.base.victims)}

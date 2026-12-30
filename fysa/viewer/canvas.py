@@ -56,6 +56,10 @@ from fysa.viewer.orbit_camera import (
     CAM_DEFAULT_PITCH_DEG,
     CAM_DEFAULT_YAW_DEG,
     CAM_FOV_DEG,
+    CLICK_SLOP_PX,
+    MIDDLE_ZOOM_PIXELS_PER_DOUBLING,
+    ROTATE_PIXELS_PER_DEG,
+    WHEEL_ZOOM_STEP,
     OrbitCamera,
 )
 from fysa.viewer.scale_bar import pick_length
@@ -67,9 +71,6 @@ RECEIVER_COLOUR = "#f0f921"   # FYSA yellow: receiver
 VIOLATION_RGBA = (0.95, 0.12, 0.12, 1.0)
 SEGMENT_RGBA = (1.0, 0.25, 0.72, 1.0)
 MARKER_PX = 18.0
-_CLICK_SLOP_PX = 4.0
-_MIDDLE_ZOOM_PIXELS_PER_DOUBLING = 150.0   # as FYPA
-_ROTATE_PIXELS_PER_DEG = 4.0
 #: The view cube's buttons in the bottom-right corner, which the scale bar
 #: keeps clear of, px.
 _CORNER_PX = 40.0
@@ -1298,16 +1299,16 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             self._mid_press = None
         if self._press is not None:
             dx, dy = pos.x() - self._press.x(), pos.y() - self._press.y()
-            if self._dragging or math.hypot(dx, dy) > _CLICK_SLOP_PX:
+            if self._dragging or math.hypot(dx, dy) > CLICK_SLOP_PX:
                 self._dragging = True
                 cx0, cy0, target0, yaw0, pitch0 = self._press_view
                 if self.mode == "2d":
                     self.cx = cx0 - dx * self.mpp * self._x_direction
                     self.cy = cy0 + dy * self.mpp
                 elif self._press_shift:
-                    pitch = max(-90.0, min(90.0, pitch0 + dy / _ROTATE_PIXELS_PER_DEG))
+                    pitch = max(-90.0, min(90.0, pitch0 + dy / ROTATE_PIXELS_PER_DEG))
                     self.orbit_about(self._pivot, target0, yaw0, pitch0,
-                                     yaw0 - dx / _ROTATE_PIXELS_PER_DEG, pitch)
+                                     yaw0 - dx / ROTATE_PIXELS_PER_DEG, pitch)
                 else:
                     right, up, _ = self._cam_basis()
                     k = self._mm_per_px()
@@ -1315,7 +1316,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
                 self.view_changed()
         elif self._mid_press is not None:
             dy = pos.y() - self._mid_press.y()
-            factor = 2.0 ** (dy / _MIDDLE_ZOOM_PIXELS_PER_DOUBLING)
+            factor = 2.0 ** (dy / MIDDLE_ZOOM_PIXELS_PER_DOUBLING)
             if self.mode == "2d":
                 self._zoom_2d_about(self._mid_press.x(), self._mid_press.y(), *self._mid_world,
                                     self._mid_mpp * factor)
@@ -1353,7 +1354,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         delta = ev.angleDelta().y()
         if delta == 0:
             return
-        factor = pow(1.0 / 1.2, delta / 120.0)
+        factor = pow(1.0 / WHEEL_ZOOM_STEP, delta / 120.0)
         self.stop_animation()
         pos = ev.position()
         if self.mode == "3d":
