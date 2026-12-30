@@ -265,6 +265,12 @@ whole board's.</p>
 can carry its unit (<kbd>4mil</kbd>, <kbd>35um</kbd>, <kbd>1oz</kbd>). A changed value is
 marked <i>edited</i>; its reset arrow, or clearing the cell, puts the design's back. Changes
 are saved in the project, and results from before one are marked out of date.</p>
+<p><b>Material.</b> Click a dielectric's Material cell to pick one from the library instead of
+typing its Dk and Df. The entries are estimates at 1 GHz, not a maker's figures: standard FR-4
+by glass style and resin content (a style such as 1080 is a weave, so its Dk depends on the
+resin), and generic mid to ultra low loss laminates. For a named laminate, type the values from
+its datasheet, at 1 GHz where it gives them. <i>From design</i>
+puts the design's own values back.</p>
 <p><b>Assumed values.</b> <i>assumed</i> marks a Dk the design did not store, where FYSA uses
 a default. Type the real one, or the same one again to confirm it. Where a ply
 has no Df (<i>not set</i>), losses use that of the plies beside the same copper, or 0.02
@@ -392,6 +398,8 @@ are saved in the project.</p>
 <ul>
 <li><b>New scenario&hellip;</b>, then type a thickness, Dk or Df over the base design's
 value, or pick a layer and a trace width to redraw at another width.</li>
+<li><b>Replace dielectrics</b> gives every dielectric layer one material from the library, to
+see what a better laminate would bring. Thicknesses and soldermask stay as they are.</li>
 <li><b>Changes from base</b> lists each change; &#8634; takes that one back.</li>
 <li><b>Run Scenario</b> solves it; <b>Stop</b> ends a run at its next step.</li>
 <li>Tick <b>Coupling</b>, <b>Noise</b> or <b>Signal integrity</b> to compare those too, with

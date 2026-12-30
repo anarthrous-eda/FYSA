@@ -533,6 +533,27 @@ def test_whatif_tab(window, tmp_path):
     assert tab.status_of(s) == "Solved" and tab.overview.rowCount() == 2
 
 
+def test_scenario_replaces_every_dielectric(window, tmp_path):
+    """One material on every dielectric, thicknesses and soldermask left as
+    they are; the base design's values come back the same way."""
+    from fysa.materials import LIBRARY
+    tab = window.whatif_tab
+    s = tab.new_scenario("Better laminate")
+    m = next(m for m in LIBRARY if m.name.startswith("Very low loss"))
+    names = {p.name for p in window.board.stackup.plies if p.kind == "dielectric"}
+    s.stackup_overrides["Dielectric 2"] = {"thickness_mm": 0.05, "dk": 9.0}
+    menu = {a.text().split("\t")[0]: a for a in tab.material_btn.menu().actions()}
+    menu[m.name].trigger()
+    assert set(s.stackup_overrides) == names and len(names) == 3
+    assert all((o["dk"], o["df"]) == (m.dk, m.df) for o in s.stackup_overrides.values())
+    assert s.stackup_overrides["Dielectric 2"]["thickness_mm"] == 0.05
+    assert _stack_item(tab.stack, "Dielectric 1", 3).text() == f"{m.dk:g}"
+    saved = ProjectFile.load(tmp_path / "Sandbox.fysa").what_ifs[0]["stackup_overrides"]
+    assert saved == s.stackup_overrides
+    menu["Base design's values"].trigger()
+    assert s.stackup_overrides == {"Dielectric 2": {"thickness_mm": 0.05}}
+
+
 def test_scenario_change_is_greyed_out_without_scenarios(window):
     from fysa.viewer import board_colours as bc
     from fysa.viewer.canvas_controls import NO_SCENARIOS_TIP

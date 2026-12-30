@@ -280,3 +280,30 @@ def test_inspector_units_and_bad_values(win, qapp):
     win._on_param("T1", "definition", "stackup")
     qapp.processEvents()
     assert "width_mm" in win.inspector._edits and "zdiff_ohm" not in win.inspector._edits
+
+
+def test_inspector_material(win, qapp):
+    """Picking a material sets Dk and Df as one undo step; a typed Dk shows as
+    Custom."""
+    from fysa.materials import LIBRARY
+    win.scene.select_block("T1")
+    win._on_param("T1", "definition", "stackup")
+    qapp.processEvents()
+    before = win.topo.block("T1").p("er"), win.topo.block("T1").p("df")
+    combo = win.inspector._edits["__material__"]
+    assert combo.currentText() == "Custom"
+    m = LIBRARY[0]
+    combo.setCurrentIndex(1)
+    combo.activated.emit(1)
+    qapp.processEvents()
+    b = win.topo.block("T1")
+    assert (b.p("er"), b.p("df")) == (m.dk, m.df)
+    assert win.inspector._edits["__material__"].currentText() == m.name
+    ed = win.inspector._edits["er"]
+    ed.setText("4.05")
+    ed.editingFinished.emit()
+    qapp.processEvents()
+    assert win.inspector._edits["__material__"].currentText() == "Custom"
+    win.undo.undo()
+    win.undo.undo()
+    assert (win.topo.block("T1").p("er"), win.topo.block("T1").p("df")) == before

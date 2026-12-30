@@ -23,6 +23,7 @@ from PySide6.QtCore import (
     QRectF,
     QSize,
     Qt,
+    QTimer,
     Signal,
 )
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QMouseEvent, QPainter, QPen
@@ -99,14 +100,19 @@ def copper_oz(thickness_mm: float) -> str:
 class StackupDelegate(QStyledItemDelegate):
     """Paints every cell of the Stackup table. *ply_col* is the column of the
     ply names and *value_cols* are those that can be edited; *reset(row,
-    column)* is called when an edited value's ↺ is clicked."""
+    column)* is called when an edited value's ↺ is clicked. A cell of
+    *menu_col* that can be edited opens a menu, by *menu(row)*, on a click or
+    from the keyboard."""
 
     def __init__(self, ply_col: int, value_cols: Iterable[int],
-                 reset: Callable[[int, int], None], parent=None) -> None:
+                 reset: Callable[[int, int], None], parent=None, *,
+                 menu_col: int = -1, menu: Callable[[int], None] | None = None) -> None:
         super().__init__(parent)
         self._ply_col = ply_col
         self._value_cols = frozenset(value_cols)
         self._reset = reset
+        self._menu_col = menu_col
+        self._menu = menu
 
     # --- geometry ---------------------------------------------------------
 
@@ -142,6 +148,8 @@ class StackupDelegate(QStyledItemDelegate):
         elif col in self._value_cols:
             w = self._value_parts(QRect(0, 0, 10000, 20), index, fm,
                                   QFontMetrics(self._small(option.font)))[2] + 12
+        elif col == self._menu_col:
+            w = 8 + fm.horizontalAdvance((index.data() or "") + "  ▾") + 14
         return s.expandedTo(QSize(w, fm.height() + 10))
 
     # --- painting ---------------------------------------------------------
@@ -191,6 +199,13 @@ class StackupDelegate(QStyledItemDelegate):
                 p.drawText(pill, Qt.AlignmentFlag.AlignCenter, "edited")
                 p.setFont(option.font)
                 p.drawText(reset, Qt.AlignmentFlag.AlignCenter, "↺")
+        elif col == self._menu_col and index.flags() & Qt.ItemFlag.ItemIsEditable:
+            arrow = fm.horizontalAdvance("▾")
+            p.setPen(fg)
+            p.drawText(inner, mid, fm.elidedText(text, Qt.TextElideMode.ElideRight,
+                                                 inner.width() - arrow - 6))
+            p.setPen(dim)
+            p.drawText(inner, Qt.AlignmentFlag.AlignRight | mid, "▾")
         else:
             align = index.data(Qt.ItemDataRole.TextAlignmentRole)
             align = Qt.AlignmentFlag(align) if align else Qt.AlignmentFlag.AlignLeft
@@ -209,7 +224,28 @@ class StackupDelegate(QStyledItemDelegate):
             if reset is not None and reset.contains(event.position().toPoint()):
                 self._reset(index.row(), index.column())
                 return True
+        if (index.column() == self._menu_col and event.type() == QEvent.Type.MouseButtonRelease
+                and event.button() == Qt.MouseButton.LeftButton
+                and not event.modifiers() & (Qt.KeyboardModifier.ControlModifier
+                                             | Qt.KeyboardModifier.ShiftModifier)
+                and index.flags() & Qt.ItemFlag.ItemIsEditable):
+            self._open_menu(index.row())
+            return True
         return super().editorEvent(event, model, option, index)
+
+    def _open_menu(self, row: int) -> None:
+        """Once the event under way is over: the menu runs its own loop."""
+        menu = self._menu
+        if menu is not None:
+            QTimer.singleShot(0, self, lambda: menu(row))
+
+    def createEditor(self, parent, option, index):  # noqa: N802 - Qt override
+        """The menu column has no editor: a key opens its menu instead. (A
+        double-click has opened it already, by its first click.)"""
+        if index.column() == self._menu_col:
+            self._open_menu(index.row())
+            return None
+        return super().createEditor(parent, option, index)
 
     def setModelData(self, editor, model, index) -> None:  # noqa: N802 - Qt override
         """What was typed, also when it is the value shown: that is how an

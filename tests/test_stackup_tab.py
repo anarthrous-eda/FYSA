@@ -303,6 +303,72 @@ def test_50_ohm_widths(tab, window):
     assert float(top.text()) > 2 * w and float(bottom.text()) == pytest.approx(w, abs=0.001)
 
 
+def _pick(st, row: int, name: str) -> None:
+    """Choose an entry of the Material menu of *row*."""
+    menu = st._build_material_menu(row)
+    next(a for a in menu.actions() if a.text().split("\t")[0] == name).trigger()
+    _settle()
+
+
+def test_material_sets_dk_and_df(tab, window, said):
+    """One change for the two values, on every dielectric selected; other
+    kinds are left out; typing a value makes it Custom; the design's come back."""
+    from fysa.materials import LIBRARY
+    t, names, diel = tab.table, _names(tab), _rows(tab, "dielectric")
+    d = min(diel)
+    m = next(m for m in LIBRARY if "1080" in m.name)
+    assert t.item(d, tab.C_MAT).text() == "From design"
+    changes = []
+    tab.edited.connect(changes.append)
+    try:
+        t.select_rows(range(t.rowCount()))
+        _pick(tab, d, m.name)
+    finally:
+        tab.edited.disconnect(changes.append)
+    assert len(changes) == 1
+    assert window.project.stackup_overrides == {names[r]: {"dk": m.dk, "df": m.df} for r in diel}
+    assert said == ["Material set on 3 plies. Copper has no Material: 4 plies left out. "
+                    "Soldermask has no Material: 2 plies left out."]
+    assert {t.item(r, tab.C_MAT).text() for r in diel} == {m.name}
+    checked = [a.text().split("\t")[0] for a in tab._build_material_menu(d).actions()
+               if a.isChecked()]
+    assert checked == [m.name]
+    t.select_rows({d})
+    _type(tab, d, tab.C_DK, "3.95")
+    assert t.item(d, tab.C_MAT).text() == "Custom"
+    t.select_rows(diel)
+    _pick(tab, d, "From design")
+    assert not window.project.stackup_overrides
+
+
+def test_material_keeps_a_typed_thickness(tab, window):
+    d = min(_rows(tab, "dielectric"))
+    _type(tab, d, tab.C_TH, "0.1")
+    _pick(tab, d, "FR-4, general")
+    _pick(tab, d, "From design")
+    assert window.project.stackup_overrides == {_names(tab)[d]: {"thickness_mm": 0.1}}
+
+
+def test_material_cell_opens_its_menu(tab, window, monkeypatch):
+    """A click on a dielectric's cell, or the edit key; not on copper's."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    window.tabs.setCurrentWidget(tab)
+    _settle()
+    t, opened = tab.table, []
+    monkeypatch.setattr(t.itemDelegate(), "_menu", opened.append)
+    d, cu = min(_rows(tab, "dielectric")), min(_rows(tab, "copper"))
+    for row in (d, cu):
+        QTest.mouseClick(t.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                         t.visualRect(t.model().index(row, tab.C_MAT)).center())
+        QTest.qWait(20)
+    assert opened == [d]
+    t.setCurrentCell(d, tab.C_MAT)
+    QTest.keyClick(t, Qt.Key.Key_F2)
+    QTest.qWait(20)
+    assert opened == [d, d]
+
+
 def test_table_and_key_clicks(tab, window):
     """A plain click inside a selection of several keeps it, and one outside
     selects that row alone; each entry of the key is a button."""
