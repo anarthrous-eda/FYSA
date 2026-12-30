@@ -114,7 +114,7 @@ def _render_ai(result: dict, sources: int) -> tuple[str, str]:
         sections[change["section"]].append((title, detail))
         # Keep importance order across features, fixes and examples in the updater.
         if change["section"] != SECTIONS[0]:
-            highlights.append(f"- {title} — {detail}")
+            highlights.append(f"- {title}: {detail}")
 
     page = [_markdown(overview)]
     prompt = [overview]
@@ -123,10 +123,10 @@ def _render_ai(result: dict, sources: int) -> tuple[str, str]:
             continue
         page.extend(["", f"### {section}", ""])
         for title, detail in items:
-            page.append(f"- **{_markdown(title)}** — {_markdown(detail)}")
+            page.append(f"- **{_markdown(title)}**: {_markdown(detail)}")
     upgrades = sections[SECTIONS[0]]
     if upgrades:
-        prompt.extend(["", SECTIONS[0], *(f"- {title} — {detail}" for title, detail in upgrades)])
+        prompt.extend(["", SECTIONS[0], *(f"- {title}: {detail}" for title, detail in upgrades)])
     if highlights:
         prompt.extend(["", "Highlights", *highlights[:4]])
     return "\n".join(page), "\n".join(prompt)

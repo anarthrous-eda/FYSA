@@ -1,5 +1,6 @@
 """Read-only planning for published versions, with no network or Git history required."""
 import json
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -91,6 +92,8 @@ def test_preview_all_six_reviewed_pages(notes, monkeypatch, tmp_path):
         tag, body = row["tag_name"], row["body"]
         page = (notes.REVIEWED / f"{tag}.md").read_text(encoding="utf-8").strip()
         assert page.startswith(f"## What's new in FYSA {tag}\n") and "\n### " in page
+        bullets = [line for line in page.splitlines() if line.startswith("- ")]
+        assert bullets and all(re.match(r"- \*\*[^*]+\*\*: \S", line) for line in bullets), tag
         assert page.endswith(f"]({body.split()[-1]})") and page in summary
         expected = f"{notes.START}\n\n{page}\n\n{notes.END}\n"
         assert record == {"id": row["id"], "tag": tag, "before": body, "after": expected}
