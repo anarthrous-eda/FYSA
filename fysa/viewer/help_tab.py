@@ -203,7 +203,7 @@ same all the way. A surface pad is wider than its trace, so Z&#8320; dips there
 a slow edge hardly sees the dip; the TDR shows how much a fast one does; its cursor marks the place on the board. <b>Impedance Tab</b> opens the same path
 there, with its TDR, and picks the net in the table. On the demo board, <b>STEPPED</b>
 changes width three times.</li>
-<li><b>Per unit length</b>: Z&#8320;, capacitance, inductance, delay and effective Dk of one
+<li><b>Per unit length</b>: Z&#8320;, capacitance, inductance, delay, loss and effective Dk of one
 section. The box above them says which, starting with the width and layer most of the trace is
 routed at; pick another width, layer or pad there. <b>Copy</b> copies them all.</li>
 <li><b>Total of the trace</b>: every width and layer, each over its own length, with the trace

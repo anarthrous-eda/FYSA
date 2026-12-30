@@ -15,6 +15,7 @@ from fysa.sim.loss import Hammerstad, dc_resistance, line_loss
 from fysa.sim.settings import SimSettings
 from fysa.solver2d.board_xsec import trace_impedance
 from fysa.trace_props import (
+    loss_db_per_mm,
     net_segments,
     segment,
     segment_at,
@@ -81,6 +82,35 @@ def test_loss_is_the_line_loss_models(demo):
     want = float(ll.attenuation_db_per_m()) * 30e-3
     assert p.loss_db[1e9] == pytest.approx(want, rel=0.05)
     assert p.loss_db[5e9] > p.loss_db[1e9]
+
+
+def test_loss_per_mm_adds_up_to_the_total(demo, step, pair):
+    from fysa.viewer.trace_panel import as_text, pair_as_text, pair_section_group, section_group
+    for (board, project), net in ((demo, "SPI_MOSI"), (demo, "STEPPED"), (step, "L90_STEP")):
+        p = trace_props(board, project, net)
+        assert not p.branched
+        for f, total in p.loss_db.items():
+            assert sum(s.loss_db_per_mm[f] * s.length_mm for s in p.sections) == pytest.approx(total)
+    p = trace_props(*demo, "STEPPED")
+    # A pad's own figures are there too.
+    pad = p.base.pads.sections[0]
+    want = loss_db_per_mm(demo[0], pad.z, SimSettings.from_dict(demo[1].sim_settings))
+    assert list(pad.loss_db_per_mm.values()) == pytest.approx(want.tolist()) and want[0] > 0
+    for q, group, text in ((p.main, section_group(p, p.main), as_text(p)),
+                           (pair.main, pair_section_group(pair.main), pair_as_text(pair))):
+        rows = {a: b for a, b, _v in group.rows}
+        for ghz in (1, 5):
+            value, unit = rows[f"Loss at {ghz} GHz"].split()
+            assert unit == "dB/mm"
+            assert float(value) == pytest.approx(q.loss_db_per_mm[ghz * 1e9], rel=0.01)
+        head, first = text.split("\n")[3:5]
+        assert head.endswith("\tdB/mm at 1 GHz\tdB/mm at 5 GHz")
+        assert head.count("\t") == first.count("\t")
+    # The pair's total is of its trace inside the pads too, so a little more.
+    mm = sum(s.length_mm for s in pair.sections)
+    for f, total in pair.loss_db.items():
+        part = sum(s.loss_db_per_mm[f] * s.length_mm for s in pair.sections)
+        assert part < total and part / mm == pytest.approx(total / pair.legs[0].length_mm, rel=0.03)
 
 
 def test_width_changes_are_summed_by_section(step):

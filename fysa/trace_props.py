@@ -174,6 +174,8 @@ class Section:
     #: The pad it is in ("R1.2"), ``width_mm`` then being the pad's across
     #: the trace.
     pad: str = ""
+    #: Matched-line loss at each of :data:`LOSS_HZ` (dB/mm).
+    loss_db_per_mm: dict[float, float] = field(default_factory=dict, hash=False)
 
     @property
     def key(self) -> tuple[str, int, float]:
@@ -391,7 +393,8 @@ def net_path(board: Board, project, net: str, models: ModelSet | None = None,
                 inside[key] = inside.get(key, 0.0) + q.length_mm
         pads = PadTotals(
             len(g.pads), extra, path.pad_range if path is not None else None,
-            tuple(Section(lid, board.stackup.layer(lid).name, w, ln, solved(lid, w), name)
+            tuple(Section(lid, board.stackup.layer(lid).name, w, ln, solved(lid, w), name,
+                          unit_loss(board, solved(lid, w), s))
                   for (name, lid, w), ln in inside.items()))
     return path, vias, pads, list(g.notes)
 
@@ -456,6 +459,11 @@ def loss_db_per_mm(board: Board, z: TraceImpedance, settings: SimSettings,
     r_fn, g_fn = line_fns(board.stackup, z.layer_id, z.width_mm, l, c, z.eps_eff, settings)
     jw = 2j * np.pi * f
     return NP_TO_DB * np.abs(np.sqrt((r_fn(f) + jw * l) * (g_fn(f) + jw * c)).real) * 1e-3
+
+
+def unit_loss(board: Board, z: TraceImpedance, settings: SimSettings) -> dict[float, float]:
+    """:func:`loss_db_per_mm` at each of :data:`LOSS_HZ`."""
+    return dict(zip(LOSS_HZ, loss_db_per_mm(board, z, settings).tolist(), strict=True))
 
 
 def reference_cover(board: Board, segs: Iterable[SegRef]) -> list[RefCover]:
@@ -600,7 +608,8 @@ def trace_props(board: Board, project, net: str, segs: Sequence[SegRef] = (),
         if stopped():
             return None
         solved[k] = trace_impedance(st, *k)
-    sections = [Section(lid, st.layer(lid).name, w, ln, solved[(lid, w)])
+    sections = [Section(lid, st.layer(lid).name, w, ln, solved[(lid, w)],
+                        loss_db_per_mm=unit_loss(board, solved[(lid, w)], settings))
                 for (lid, w), ln in sorted(lengths.items(),
                                            key=lambda kv: (st.layer(kv[0][0]).index, kv[0][1]))]
     total = sum(lengths.values())

@@ -38,6 +38,7 @@ from fysa.pair_props import PairStretch, PairView, pair_to_view, pair_view
 from fysa.sim.tdr import PathProfile, PathSection
 from fysa.solver2d.batch import SolveStep
 from fysa.trace_props import (
+    LOSS_HZ,
     REF_OK,
     RefCover,
     Section,
@@ -101,6 +102,10 @@ def num(v: float, digits: int = 4) -> str:
     return f"{v:.{min(places, 6)}f}"
 
 
+def _loss_rows(loss: dict[float, float], unit: str) -> list[Row]:
+    return [(f"Loss at {f / 1e9:g} GHz", f"{num(db, 3)} {unit}", "") for f, db in loss.items()]
+
+
 def _range(lo: float, hi: float) -> str:
     a, b = f"{lo:.1f}", f"{hi:.1f}"
     return a if a == b else f"{a} to {b}"
@@ -132,6 +137,7 @@ def section_group(p: TraceProps, s: Section) -> Group:
         ("Capacitance", f"{num(z.c_pf_per_mm)} pF/mm", ""),
         ("Inductance", f"{num(z.l_nh_per_mm)} nH/mm", ""),
         ("Delay", f"{num(z.delay_ps_per_mm)} ps/mm", ""),
+        *_loss_rows(s.loss_db_per_mm, "dB/mm"),
         ("Effective Dk", f"{z.eps_eff:.2f}", ""),
         ("Speed", f"{100 / math.sqrt(z.eps_eff):.0f} % of light", "")])
 
@@ -190,7 +196,7 @@ def property_groups(p: TraceProps) -> list[Group]:
              ("Inductance", f"{num(p.l_nh)} nH", ""),
              ("Delay", f"{num(p.delay_ps)} ps", ""),
              ("DC resistance", f"{num(p.r_ohm * 1e3, 3)} mΩ at 20 °C", "")]
-    rows += [(f"Loss at {f / 1e9:g} GHz", f"{num(db, 3)} dB", "") for f, db in p.loss_db.items()]
+    rows += _loss_rows(p.loss_db, "dB")
     n = len({s.width_mm for s in p.sections}), len({s.layer_id for s in p.sections})
     added = " and ".join(f"{k} {w}s" for k, w in zip(n, ("width", "layer"), strict=True) if k > 1)
     note = " ".join(([f"Adds up its {added}."] if added else [])
@@ -265,6 +271,7 @@ def pair_section_group(s: PairStretch) -> Group:
         ("Capacitance", f"{num(s.c_pf_per_mm)} pF/mm", ""),
         ("Inductance", f"{num(s.l_nh_per_mm)} nH/mm", ""),
         ("Delay", f"{num(s.delay_ps_per_mm)} ps/mm", ""),
+        *_loss_rows(s.loss_db_per_mm, "dB/mm"),
         ("Effective Dk", f"{s.eps_eff:.2f}", ""),
         ("Speed", f"{100 / math.sqrt(s.eps_eff):.0f} % of light", ""),
         ("Z₀, each leg alone", f"{s.alone.z0:.1f} Ω", "")])
@@ -298,7 +305,7 @@ def pair_groups(v: PairView) -> list[Group]:
     rows = [("Capacitance", f"{num(v.c_pf)} pF", ""), ("Inductance", f"{num(v.l_nh)} nH", ""),
             ("Delay", f"{num(v.delay_ps)} ps", ""),
             ("DC resistance", f"{num(v.r_ohm * 1e3, 3)} mΩ at 20 °C, out and back", "")]
-    rows += [(f"Loss at {f / 1e9:g} GHz", f"{num(db, 3)} dB", "") for f, db in v.loss_db.items()]
+    rows += _loss_rows(v.loss_db, "dB")
     out.append(Group("Total of the pair, differential", rows, "Delay and loss are the mean of the legs."
                      + (f" Their {apart} are listed below." if apart else "")))
     if vias:
@@ -339,15 +346,20 @@ def pair_groups(v: PairView) -> list[Group]:
     return out
 
 
+#: Of the copied text's per unit length tables.
+_LOSS_COLUMNS = tuple(f"dB/mm at {f / 1e9:g} GHz" for f in LOSS_HZ)
+
+
 def pair_as_text(v: PairView) -> str:
     """The pair's figures, tab separated, for the clipboard."""
     lines = [f"{' / '.join(v.nets)} (differential pair {v.name})", "",
              "Differential, per unit length",
              "\t".join(("Section", "Layer", "Width mm", "Length mm", "Zdiff ohm", "Lowest ohm",
-                        "Highest ohm", "pF/mm", "nH/mm", "ps/mm", "Effective Dk"))]
+                        "Highest ohm", "pF/mm", "nH/mm", "ps/mm", "Effective Dk", *_LOSS_COLUMNS))]
     lines += ["\t".join((_gap(s), s.layer, f"{s.width_mm:g}", f"{s.length_mm:.3f}",
                          f"{s.zdiff:.2f}", *(f"{z:.2f}" for z in s.z_range), num(s.c_pf_per_mm),
-                         num(s.l_nh_per_mm), num(s.delay_ps_per_mm), f"{s.eps_eff:.2f}"))
+                         num(s.l_nh_per_mm), num(s.delay_ps_per_mm), f"{s.eps_eff:.2f}",
+                         *(num(db, 3) for db in s.loss_db_per_mm.values())))
               for s in v.sections]
     for title, rows, note in pair_groups(v):
         lines += ["", title, *([note] if note else []), *(f"{a}\t{b}" for a, b, _v in rows)]
@@ -360,10 +372,11 @@ def as_text(p: TraceProps) -> str:
     lines = [p.net + (f" ({len(p.segments)} segment{'s' * (len(p.segments) > 1)})" if p.segments else ""),
              "", "Per unit length",
              "\t".join(("Section", "Layer", "Width mm", "Length mm", "Z0 ohm", "pF/mm", "nH/mm",
-                        "ps/mm", "Effective Dk"))]
+                        "ps/mm", "Effective Dk", *_LOSS_COLUMNS))]
     lines += ["\t".join((f"Pad {s.pad}" if s.pad else "Trace", s.layer, f"{s.width_mm:g}",
                          f"{s.length_mm:.3f}", f"{s.z.z0:.2f}", num(s.z.c_pf_per_mm),
-                         num(s.z.l_nh_per_mm), num(s.z.delay_ps_per_mm), f"{s.z.eps_eff:.2f}"))
+                         num(s.z.l_nh_per_mm), num(s.z.delay_ps_per_mm), f"{s.z.eps_eff:.2f}",
+                         *(num(db, 3) for db in s.loss_db_per_mm.values())))
               for s in choices(p)]
     for title, rows, note in property_groups(p):
         lines += ["", title, *([note] if note else []), *(f"{a}\t{b}" for a, b, _v in rows)]
