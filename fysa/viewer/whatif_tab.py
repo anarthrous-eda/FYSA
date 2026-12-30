@@ -44,6 +44,7 @@ from fysa.board import Board
 from fysa.importers.altium.extract import STACK_PLY_COPPER
 from fysa.project_file import ProjectFile
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.header_badge import add_dk_df_badges
 from fysa.viewer.item_colours import recolour, set_flagged
 from fysa.viewer.plain_text import plain
 from fysa.viewer.sim_tabs import _Table
@@ -293,6 +294,7 @@ class WhatIfTab(QWidget):
         lay.addLayout(row)
         self.stack = QTableWidget(0, 5)
         self.stack.setHorizontalHeaderLabels(["Layer", "Kind", "Thickness (mm)", "Dk", "Df"])
+        add_dk_df_badges(self.stack, 3, 4)
         self.stack.verticalHeader().setVisible(False)
         self.stack.itemChanged.connect(self._on_stack_edit)
         lay.addWidget(self.stack, 2)

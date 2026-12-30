@@ -43,6 +43,7 @@ from fysa.stackup import OZ_MM, CopperLayer, Ply, Stackup, build_stackup
 from fysa.viewer.fypa_copies.table_export import TableCsvExport
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.fypa_copies.widgets import HelpBadge
+from fysa.viewer.header_badge import add_dk_df_badges
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
 from fysa.viewer.sim_worker import BackgroundRun
@@ -300,6 +301,7 @@ class StackupTab(QWidget):
         lay.setSpacing(4)
         t = self.table = PlyTable(0, len(self.COLS))
         t.setHorizontalHeaderLabels(self.COLS)
+        add_dk_df_badges(t, self.C_DK, self.C_DF)
         t.verticalHeader().setVisible(False)
         t.setShowGrid(False)
         t.setItemDelegate(StackupDelegate(self.C_PLY, self.KEYS, self._reset_cell, t))

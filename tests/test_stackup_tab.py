@@ -349,3 +349,12 @@ def test_reset_arrow_click(tab, window):
                      Qt.KeyboardModifier.NoModifier, arrow.center())
     _settle()
     assert not window.project.stackup_overrides
+
+
+def test_dk_and_df_say_their_frequency(window):
+    """The help icons are on the Dk and Df headings here and in the scenario
+    editor's stackup."""
+    for table in (window.stackup_tab.table, window.whatif_tab.stack):
+        badges = table.horizontalHeader().badges
+        assert [table.horizontalHeaderItem(c).text() for c in badges] == ["Dk", "Df"]
+        assert all("1 GHz" in b._popup.text() for b in badges.values())
