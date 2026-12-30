@@ -54,6 +54,7 @@ from __future__ import annotations
 import heapq
 import logging
 import math
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -75,6 +76,7 @@ from fysa.sim.si import path_delays
 log = logging.getLogger(__name__)
 
 WRITE, READ = "write", "read"
+UNCHECKED = "UNCHECKED"
 DIRECTIONS = (WRITE, READ)
 P2P, FLYBY, TREE = "point-to-point", "fly-by", "tree"
 #: Samples per unit interval of the eye simulation (at least).
@@ -389,6 +391,32 @@ class InterfaceResult:
         return None if q is None else q.strobe
 
 
+def group_checks(r: InterfaceResult) -> tuple[dict[int, list[DdrCheck]],
+                                              dict[str, list[DdrCheck]]]:
+    """The interface's checks by byte lane, and those of the clock and address
+    group by memory."""
+    lanes: dict[int, list[DdrCheck]] = {ln.index: [] for ln in r.interface.lanes}
+    clock: dict[str, list[DdrCheck]] = {c.memory: [] for c in r.clock}
+    for c in r.checks:
+        lane = re.match(r"lane (\d+) ", c.name)
+        mem = re.search(r" at (\S+)(?: \[.*)?$", c.name)
+        if lane:
+            lanes.setdefault(int(lane[1]), []).append(c)
+        elif mem:
+            clock.setdefault(mem[1], []).append(c)
+    return lanes, clock
+
+
+def group_verdict(checks: Sequence[DdrCheck], judged: bool) -> str:
+    """The worst status of a group. With no timing margin to judge (*judged*
+    false: a device parameter is missing) skews within FYSA's guides are not
+    a pass."""
+    for status in (FAIL, WARN):
+        if any(c.status == status for c in checks):
+            return status
+    return PASS if judged else UNCHECKED
+
+
 @dataclass
 class DdrResult:
     interfaces: list[InterfaceResult]
@@ -512,7 +540,6 @@ def read_pin_delays(path, designator: str) -> dict[str, float]:
     column names another unit (``ns`` or ``s``); where a row has a minimum
     and a maximum (three columns) their mean is used, as AMD's UG863 asks.
     Returns ``{"U1.A3": seconds}``."""
-    import re
     from pathlib import Path
     scale = 1e-12
     out: dict[str, float] = {}

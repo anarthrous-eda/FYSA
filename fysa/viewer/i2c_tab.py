@@ -75,8 +75,6 @@ class I2cTab(InterfacePage):
         self._filling = False
         self._copper = None
         self._keep: str | None = None
-        #: An edit came in during a run: run again when it ends.
-        self._again = False
         #: A result that came in while a device's figure was being typed.
         self._held = None
         split = QSplitter(Qt.Orientation.Vertical)
@@ -156,18 +154,12 @@ class I2cTab(InterfacePage):
     def clear(self) -> None:
         super().clear()
         self._copper = self._keep = self._held = None
-        self._again = False
         self._filling = True
         for t in (self.buses, self.checks, self.devices):
             t.fill([], [])
         self._filling = False
         self.notes.setText("")
         self._show_inputs(None)
-
-    def _on_finished(self) -> None:
-        super()._on_finished()
-        if self._again:
-            self._go()
 
     def _show_held(self) -> None:
         if self._held is not None:
@@ -326,11 +318,7 @@ class I2cTab(InterfacePage):
         setup = I2cSetup.of(self.main.project)
         setup.set_value(table, name, key, value)
         self.main.project.i2c = setup.to_dict()
-        self.setupChanged.emit()
-        if self.runner.busy:
-            self._again = True
-        else:
-            self._go()
+        self.edited()
         return True
 
     def _on_bus_input(self) -> None:

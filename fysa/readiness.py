@@ -44,6 +44,7 @@ TAB_STACKUP = "Stackup"
 TAB_SIMULATION = "Simulation"
 TAB_IMPEDANCE = "Impedance"
 TAB_SETTINGS = "Settings"
+TAB_INTERFACES = "Interfaces"
 
 
 @dataclass(frozen=True)
