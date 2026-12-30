@@ -331,7 +331,8 @@ class Inspector(QWidget):
     def _material(self, b: Block) -> QPushButton:
         """The library's dielectrics: picking one sets Dk and Df together."""
         button = QPushButton()
-        # A long name must not widen the panel.
+        # A long name must not widen the panel, and loses its end, not its start.
+        button.setStyleSheet("text-align: left;")
         button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         menu = QMenu(button)
         add_library(menu, lambda m, bid=b.id: self.geometry_changed.emit(
