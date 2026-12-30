@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from fysa.materials import LIBRARY, find
 from fysa.prelayout.run import CaseResult
 from fysa.prelayout.topology import (
     BLOCK_LABELS,
@@ -219,6 +220,9 @@ class Inspector(QWidget):
             if p.rating:
                 ratings.append(p)
                 continue
+            if p.key == "er" and any(q.key == "df" and q.applies(params)
+                                      for q in param_specs(b.type)):
+                form.addRow("Material", self._material(b))
             row = self._row(b, p, p.key in swept)
             label = p.label
             if p.key == "length_mm" and b.origin.get("geometry", {}).get("stub"):
@@ -321,6 +325,30 @@ class Inspector(QWidget):
         grid.addRow(button)
         self._edits["__geometry__"] = button
 
+    def _material(self, b: Block) -> QComboBox:
+        """The library's dielectrics: picking one sets Dk and Df together."""
+        combo = QComboBox()
+        combo.addItem("Custom")
+        for m in LIBRARY:
+            combo.addItem(m.name, {"er": m.dk, "df": m.df})
+            combo.setItemData(combo.count() - 1,
+                              plain(f"{m.note}. Dk {m.dk:g}, Df {m.df:g} at 1 GHz"),
+                              Qt.ItemDataRole.ToolTipRole)
+        combo.setToolTip("Sets Dk and Df from the library. You can still type your own below")
+        combo.activated.connect(
+            lambda i, bid=b.id: self.geometry_changed.emit(bid, dict(combo.itemData(i)))
+            if combo.itemData(i) else None)
+        self._edits["__material__"] = combo
+        self._show_material(b)
+        return combo
+
+    def _show_material(self, b: Block) -> None:
+        """The material *b*'s Dk and Df belong to, or Custom."""
+        combo = self._edits.get("__material__")
+        if isinstance(combo, QComboBox):
+            shown = find(b.p("er"), b.p("df"))
+            combo.setCurrentText(shown.name if shown else "Custom")
+
     def _row(self, b: Block, p: Param, swept: bool) -> QWidget:
         value = b.p(p.key)
         tip = p.help
@@ -402,6 +430,8 @@ class Inspector(QWidget):
                 edit.setText(_fmt(value))
         if value != self.topo.block(block_id).p(p.key):
             self.param_changed.emit(block_id, p.key, value)
+            if p.key in ("er", "df") and self.topo is not None and self.topo.has_block(block_id):
+                self._show_material(self.topo.block(block_id))
 
     def _browse(self, block_id: str, p: Param, edit: QLineEdit) -> None:
         start = ""

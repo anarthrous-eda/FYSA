@@ -265,6 +265,11 @@ whole board's.</p>
 can carry its unit (<kbd>4mil</kbd>, <kbd>35um</kbd>, <kbd>1oz</kbd>). A changed value is
 marked <i>edited</i>; its reset arrow, or clearing the cell, puts the design's back. Changes
 are saved in the project, and results from before one are marked out of date.</p>
+<p><b>Material.</b> Click a dielectric's Material cell to pick one from the library instead of
+typing its Dk and Df. The entries are estimates for standard FR-4 at 1 GHz, by glass style and
+resin content (a style such as 1080 is a weave, so its Dk depends on the resin). For any other
+laminate, type the values from its datasheet, at 1 GHz where it gives them. <i>From design</i>
+puts the design's own values back.</p>
 <p><b>Assumed values.</b> <i>assumed</i> marks a Dk the design did not store, where FYSA uses
 a default. Type the real one, or the same one again to confirm it. Where a ply
 has no Df (<i>not set</i>), losses use that of the plies beside the same copper, or 0.02

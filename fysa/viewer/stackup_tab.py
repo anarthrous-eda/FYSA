@@ -3,7 +3,8 @@
 """The Stackup tab: the plies in a tinted table beside a cross-section drawn
 to scale, with the whole board's figures above.
 
-A thickness, Dk or Df typed here overrides the design's value. An edit to a
+A thickness, Dk or Df typed here overrides the design's value, and a material
+picked from the library (:mod:`fysa.materials`) sets Dk and Df. An edit to a
 row of a selection of several is made to every row of it (the key below the
 table selects the plies of a kind, or those that differ from their mirror),
 and with Auto mirror on to each one's mirror too.
@@ -17,7 +18,7 @@ import html
 import logging
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMenu,
     QPushButton,
     QSplitter,
     QTableWidgetItem,
@@ -32,7 +34,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from fysa.importers.altium.extract import STACK_PLY_COPPER, STACK_PLY_DIELECTRIC
+from fysa.importers.altium.extract import (
+    STACK_PLY_COPPER,
+    STACK_PLY_DIELECTRIC,
+    STACK_PLY_SOLDERMASK,
+)
+from fysa.materials import LIBRARY, Material, find
 from fysa.solver2d.board_xsec import (
     WIDTH_RANGE_MM,
     build_trace_section,
@@ -195,9 +202,9 @@ class StackupTab(QWidget):
 
     #: The project's new stackup overrides: ply name -> key -> value.
     edited = Signal(dict)
-    COLS = ["Ply", "Thickness (mm)", "Dk", "Df", "Delay (ps/mm)", "Depth (mm)",
-            f"{WIDTH_OHM:g} Ω width (mm)", "Notes"]
-    C_PLY, C_TH, C_DK, C_DF, C_DELAY, C_DEPTH, C_WIDTH, C_NOTES = range(8)
+    COLS = ["Ply", "Thickness (mm)", "Material", "Dk", "Df", "Delay (ps/mm)",
+            "Depth (mm)", f"{WIDTH_OHM:g} Ω width (mm)", "Notes"]
+    C_PLY, C_TH, C_MAT, C_DK, C_DF, C_DELAY, C_DEPTH, C_WIDTH, C_NOTES = range(9)
     KEYS = {C_TH: "thickness_mm", C_DK: "dk", C_DF: "df"}
 
     def __init__(self, window, notify: Callable[[str], None], parent=None) -> None:
@@ -302,12 +309,15 @@ class StackupTab(QWidget):
         t.setHorizontalHeaderLabels(self.COLS)
         t.verticalHeader().setVisible(False)
         t.setShowGrid(False)
-        t.setItemDelegate(StackupDelegate(self.C_PLY, self.KEYS, self._reset_cell, t))
+        t.setItemDelegate(StackupDelegate(self.C_PLY, self.KEYS, self._reset_cell, t,
+                                          menu_col=self.C_MAT, menu=self._material_menu))
         t.itemChanged.connect(self._on_edit)
         t.itemSelectionChanged.connect(self._on_selection)
         again = "Clear it to put the design's value back"
         tips = {self.C_TH: "Double-click to type a thickness (with a unit if you like: 0.035mm, "
                            f"1.4mil, 1oz). {again}. Copper also shows its weight",
+                self.C_MAT: "Click a dielectric's to pick a material from the library, which "
+                            "sets its Dk and Df. You can still type your own",
                 self.C_DK: f"Relative permittivity. Double-click to type one. {again}",
                 self.C_DF: f"Loss tangent. Double-click to type one. {again}",
                 self.C_DELAY: "Delay of a wave wholly inside the ply's material: √Dk over the "
@@ -511,6 +521,24 @@ class StackupTab(QWidget):
             it.setData(Qt.ItemDataRole.UserRole, float(number))
         return it
 
+    def _material_item(self, p: Ply) -> QTableWidgetItem:
+        """Where a dielectric's Dk and Df come from: a material of the
+        library, typed values or the design."""
+        if p.kind != STACK_PLY_DIELECTRIC:
+            return self._item("", p.kind)
+        material = find(p.dk, p.df) if {"dk", "df"} & set(p.overridden) else None
+        if material is not None:
+            text, tip = material.name, f"{material.note}. Values at 1 GHz"
+        elif {"dk", "df"} & set(p.overridden):
+            text, tip = "Custom", "Dk or Df typed by hand"
+        else:
+            text = "Not set" if p.dk_assumed and p.df is None else "From design"
+            tip = ""
+        it = self._item(text, p.kind)
+        it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
+        it.setToolTip(plain(". ".join(filter(None, (tip, "Click to pick a material")))))
+        return it
+
     def _fill_row(self, r: int, p: Ply, design: Ply | None,
                   mirror: tuple[Ply, tuple[str, ...]] | None, note: str) -> None:
         t = self.table
@@ -552,6 +580,7 @@ class StackupTab(QWidget):
                 tips.append(f"Not symmetric: its mirror, {other.name}, has "
                             f"{_shown(key, getattr(other, key)) or 'none'}.")
             it.setToolTip(plain("\n".join(tips)))
+        t.setItem(r, self.C_MAT, self._material_item(p))
         right = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         delay = None if copper or p.dk is None else ply_delay(p.dk)
         for col, number, text in (
@@ -649,40 +678,89 @@ class StackupTab(QWidget):
     def _reset_cell(self, row: int, col: int) -> None:
         self._set(row, self.KEYS[col], None)
 
+    def _material_menu(self, row: int) -> None:
+        """Offer the library under the Material cell of *row*."""
+        if not 0 <= row < len(self._plies):
+            return
+        menu = self._build_material_menu(row)
+        rect = self.table.visualRect(self.table.model().index(row, self.C_MAT))
+        menu.exec(self.table.viewport().mapToGlobal(rect.bottomLeft()))
+        menu.deleteLater()
+
+    def _build_material_menu(self, row: int) -> QMenu:
+        menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        ply = self._plies[row]
+        edited = bool({"dk", "df"} & set(ply.overridden))
+        shown = find(ply.dk, ply.df) if edited else None
+        design = menu.addAction("From design")
+        design.setCheckable(True)
+        design.setChecked(not edited)
+        design.setToolTip("Put the design's own Dk and Df back")
+        design.triggered.connect(lambda: self.set_material(row, None))
+        menu.addSeparator()
+        menu.addAction("Library\tDk / Df at 1 GHz").setEnabled(False)
+        for m in LIBRARY:
+            act = menu.addAction(f"{m.name}\t{m.dk:.2f} / {m.df:.3f}")
+            act.setCheckable(True)
+            act.setChecked(m is shown)
+            act.setToolTip(plain(m.note))
+            act.triggered.connect(lambda _on=False, m=m: self.set_material(row, m))
+        return menu
+
+    def set_material(self, row: int, material: Material | None) -> None:
+        """Give *row*, and every dielectric that goes with it, the Dk and Df
+        of *material* (None: put the design's back)."""
+        self._change(row, {"dk": material.dk if material else None,
+                           "df": material.df if material else None},
+                     "Material", material.name if material else None, (STACK_PLY_DIELECTRIC,))
+
     def _set(self, row: int, key: str, value: float | None) -> None:
         """Override *key* with *value* (None: put the design's back) on
         *row* and every row that goes with it, as one change."""
+        kinds = (STACK_PLY_DIELECTRIC, STACK_PLY_SOLDERMASK)
+        self._change(row, {key: value}, _NAMES[key], None if value is None else f"{value:g}",
+                     kinds if key != "thickness_mm" else (STACK_PLY_COPPER, *kinds))
+
+    def _change(self, row: int, values: Mapping[str, float | None], what: str,
+                shown: str | None, kinds: tuple[str, ...]) -> None:
+        """Override each key of *values* (None: put the design's back) on
+        *row* and every row that goes with it, as one change. Plies not of
+        *kinds* are left out. The change is reported as *what* set to *shown*
+        (None: put back)."""
         overrides = {k: dict(v) for k, v in self.main.project.stackup_overrides.items()}
         rows, skipped = self._targets(row)
-        copper = [r for r in rows if key != "thickness_mm"
-                  and self._plies[r].kind == STACK_PLY_COPPER]
+        left_out = [r for r in rows if self._plies[r].kind not in kinds]
         done = 0
         for r in rows:
-            if r in copper:
+            if r in left_out:
                 continue
             own = overrides.setdefault(self._plies[r].name, {})
-            if value is None:
-                done += own.pop(key, None) is not None
-            else:
-                done += own.get(key) != value
-                own[key] = value
+            before = dict(own)
+            for key, value in values.items():
+                if value is None:
+                    own.pop(key, None)
+                else:
+                    own[key] = value
+            done += own != before
         overrides = {k: v for k, v in overrides.items() if v}
         if not done:
             self._refill()
             return
-        what = _NAMES[key]
         log.info("Stackup: %s of %s %s", what,
-                 ", ".join(self._plies[r].name for r in rows if r not in copper),
-                 "put back to the design's" if value is None else f"set to {value:g}")
+                 ", ".join(self._plies[r].name for r in rows if r not in left_out),
+                 "put back to the design's" if shown is None else f"set to {shown}")
         said = []
         if done > 1:
-            said.append(f"{what} {'put back' if value is None else 'set'} on {_plies(done)}.")
+            said.append(f"{what} {'put back' if shown is None else 'set'} on {_plies(done)}.")
         for b, m in skipped:
             pb, pm = self._plies[b], self._plies[m]
             said.append(f"{pm.name}, the mirror of {pb.name}, is {pm.kind}, not {pb.kind}: "
                         "left as it was.")
-        if copper:
-            said.append(f"Copper has no {what}: {_plies(len(copper))} left out.")
+        for kind in (STACK_PLY_COPPER, STACK_PLY_SOLDERMASK):
+            n = sum(self._plies[r].kind == kind for r in left_out)
+            if n:
+                said.append(f"{kind.capitalize()} has no {what}: {_plies(n)} left out.")
         if said:
             self._notify(" ".join(said))
         self.edited.emit(overrides)
