@@ -868,13 +868,16 @@ def test_simulation_tabs(qapp, tmp_path):
     w.sim_setup.parts.item(0, 6).setText("")
     assert "rise_s" not in w.project.models["parts"]["U1"]
     # A PDN export from FYPA: its port map fills the ports table.
-    from .test_pdn import fypa_export
-    ts = fypa_export(tmp_path, "3V3", ["U1", "U5"], 0.05, 0.02)
+    from .test_pdn import port_model_export
+    ts = port_model_export(tmp_path)
     w.sim_setup.add_pdn_files([str(ts)])
     files = w.sim_setup.pdn_files
     assert files.rowCount() == 1 and files.item(0, 1).text() == "3V3"
     ports = w.sim_setup.pdn_ports
     assert [ports.item(i, 1).text() for i in range(ports.rowCount())] == ["U1", "U5"]
+    assert [ports.item(i, 3).text() for i in range(ports.rowCount())] == ["IC die", "PCB plane"]
+    assert "Die C 200 nF" in ports.item(0, 4).text()
+    assert "Joint" in w.sim_setup.pdn_status.text()
     assert w.project.models["pdn"]["files"][0]["touchstone"] == str(ts)
     ports.item(0, 2).setText("rail:3V3")
     assert w.project.models["pdn"]["files"][0]["ports"] == {"U1_probe": "rail:3V3"}

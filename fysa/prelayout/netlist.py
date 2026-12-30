@@ -30,6 +30,7 @@ has a pair probe for Vp - Vn and separate .p and .n probes for its pins.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
@@ -40,6 +41,7 @@ from fysa.sim.circuit import GROUND, Circuit, FreqFn
 from fysa.sim.dispersion import DISPERSION_NOTE, Microstrip, add_dispersion
 from fysa.sim.ibis import Corner, pin_parasitics
 from fysa.sim.ibis_index import IbisLibrary, open_library
+from fysa.sim.pdn import PdnPort, pdn_map
 from fysa.solver2d.lines import LineParams
 from fysa.prelayout.buffer import Buffer, make_buffer
 from fysa.prelayout.lines import (
@@ -200,6 +202,7 @@ class Netlist:
     # Branches stamped by each component. Retain their exact admittances
     # for transient current probes, including package models and ESL/ESR.
     branch_ranges: dict[str, range] = field(default_factory=dict)
+    pdn_summaries: dict[str, str] = field(default_factory=dict)
 
 
 class _Nodes:
@@ -496,6 +499,31 @@ def _rail_node(node: str) -> str | None:
     return None if node == GROUND else node
 
 
+def _pdn_note(b: Block, port: PdnPort, warning: str) -> str:
+    """A supply block adds to the imported network. Flag numerical matches
+    without dropping any intentional extra component from the circuit."""
+    parts = [f"PDN port {int(b.p('pdn_port'))} ({port.name}). {port.description}."]
+    if warning:
+        parts.append(warning)
+    included = port.included_elements
+    if included:
+        via = included.get("via_l_h", 0.0)
+        pkg = included.get("package_l_h", 0.0)
+        matches = []
+        for field_name, label, values in (
+            ("r_vdd_mohm", "Power path R", (included.get("package_r_ohm", 0.0),)),
+            ("l_vdd_nh", "Power path L", (via, pkg, via + pkg)),
+            ("c_decap_nf", "Decoupling C", (included.get("package_c_f", 0.0),)),
+        ):
+            if any(v > 0 and math.isclose(b.si(field_name), v, rel_tol=1e-6) for v in values):
+                matches.append(label)
+        if matches:
+            parts.append("Possible double counting. Check " + ", ".join(matches)
+                         + " against the imported values. Set matching fields to zero unless "
+                         "they represent additional components.")
+    return " ".join(parts)
+
+
 def _rail(topo: Topology, b: Block, corner: str, pin_nodes, c: Circuit, net: Netlist,
           probe) -> None:
     """Stamp a supply rail block (see the module docstring)."""
@@ -524,14 +552,17 @@ def _rail(topo: Topology, b: Block, corner: str, pin_nodes, c: Circuit, net: Net
     l_up = b.si("l_vdd_nh")
     z_pdn = None
     if b.p("pdn_file"):
-        from fysa.sim.touchstone import read_touchstone
         fp = topo.resolve(b.p("pdn_file"))
         if fp is None or not fp.exists():
             raise ValueError(f"PDN Touchstone file not found: {b.p('pdn_file')!r}")
-        nw = read_touchstone(fp)
+        nw = load_network(fp)
         port = int(b.p("pdn_port"))
         if not 1 <= port <= nw.n_ports:
             raise ValueError(f"{fp.name} has {nw.n_ports} port(s); there is no port {port}")
+        info = pdn_map(fp, nw.ports)
+        note = _pdn_note(b, info.ports[port - 1], info.warning)
+        net.pdn_summaries[b.id] = note
+        net.notes.append(f"{b.id}: {note}")
         f_pdn = np.asarray(nw.freqs_hz, float)
         z_self = nw.z()[:, port - 1, port - 1]
         fmax = float(f_pdn[-1])

@@ -91,6 +91,7 @@ class CaseResult:
     line_sections: dict[str, LineParams] = field(default_factory=dict)
     #: supply rail blocks' noise (Accurate engine)
     rails: list[RailMetrics] = field(default_factory=list)
+    pdn_summaries: dict[str, str] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool | None:
@@ -472,6 +473,7 @@ def run_case(topo: Topology, case: Case, engine: str,
         cr.lines = dict(net.line_summaries)
         cr.line_delays_s = dict(net.line_delays_s)
         cr.line_sections = dict(net.line_sections)
+        cr.pdn_summaries = net.pdn_summaries
         stim = topo.stimulus()
         pattern = make_pattern(stim, delay_s=net.delay_total_s, edge_s=net.edge_min_s)
         dt, spu, notes = time_step(pattern, net.edge_min_s,

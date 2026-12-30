@@ -318,6 +318,12 @@ The other modules are checked the same way:
   probes, which default to the rail's loads: add a probe on the switching
   part in FYPA for a true transfer impedance. Above the file's highest
   frequency the last value is held.
+  With the v2 port map the budget identifies both reference planes and
+  the elements included at each port. FYSA interpolates the complex
+  receiving-row, driving-column entry before taking its magnitude.
+  A legacy multiport export with a die capacitor uses a different loading
+  for self and transfer terms. FYSA reports this and keeps the file
+  readable. Re-export from FYPA to include that shunt in all paths.
 - Otherwise the rail impedance is **estimated** by FYSA, and each budget
   line says which was used and why. Where the rail's copper faces ground
   copper on an adjacent layer, the plane pair is a cavity (see the table
@@ -852,6 +858,16 @@ decoupling capacitor (with ESR and ESL) between the two, and optionally a
 Touchstone PDN (FYPA's `export-z`, or any `.sNp`) whose self impedance at one
 port is put in series with the power path. Both nodes are pins, so further
 capacitors or S-parameter blocks can be wired to them, and both are probes.
+The v2 FYPA port map identifies the model already embedded at that port.
+Selecting a plane or pad on a joint model still leaves downstream die
+capacitors attached. Use a board-only model to remove those branches.
+SI Lab checks power R, power L (including the via and package sum) and
+decoupling C against the included values to a relative tolerance of one
+part per million. A match is advisory. Intentional extra components remain
+active. Different values and separate wired components require manual
+review. The rail block uses one self impedance, so independent blocks
+do not exchange current through the other file ports.
+
 An IBIS driver whose *Supply rail* property names the block takes its
 pull-up and pull-down references from those nodes; several drivers can share
 one. A topology with no rail block, or drivers that name none, is solved

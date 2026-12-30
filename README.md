@@ -518,6 +518,17 @@ beside it maps each port to its part, so there is nothing to set up. Each
 supply line in a noise budget says whether it used FYPA's PDN or FYSA's
 estimate, and why.
 
+Keep the two files together. The ports table identifies the PCB plane, IC
+pad or IC die for each port of a new FYPA export. A **joint** model can
+include die capacitance even at a plane or pad. Use **board only** in FYPA
+when adding the package yourself. Older multiport files with die capacitance
+carry a warning because their transfer terms omit that loading.
+
+In SI Lab, set *PDN Touchstone* and *PDN port* on the Supply rail and run
+Accurate. Select the rail to see what is already in its self impedance.
+Enter only additional power-path R, L and decoupling C. A matching value
+raises a warning and stays in the circuit until you change it.
+
 ## KiCad designs
 
 Every command that takes a `.PrjPcb` also takes a KiCad `.kicad_pcb` or

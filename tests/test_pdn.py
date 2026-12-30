@@ -53,6 +53,83 @@ def fypa_export(folder: Path, rail: str, parts: list[str], z_self: float,
     return path
 
 
+def port_model_export(folder: Path, *, board_only: bool = False) -> Path:
+    """A die and a board port. A board-only export retains the settings,
+    but applies only the via to the pad."""
+    path = fypa_export(folder, "3V3", ["U1", "U5"], 0.05, 0.02)
+    sidecar = path.with_suffix(".ports.json")
+    doc = json.loads(sidecar.read_text(encoding="utf-8"))
+    doc.update(model_version=2, model="board_only" if board_only else "joint",
+               reference_plane="pad" if board_only else "selected")
+    package = {"via_l_h": 0.1e-9, "package_r_ohm": 0.002,
+               "package_l_h": 0.35e-9, "package_c_f": 200e-9}
+    doc["ports"][0].update(reference_plane="pad" if board_only else "die", **package,
+                           included_elements=["via_l_h"] if board_only else list(package))
+    doc["ports"][1].update(reference_plane="pad" if board_only else "plane", included_elements=[])
+    # The port numbers define the order, not the position in the JSON list.
+    doc["ports"].reverse()
+    sidecar.write_text(json.dumps(doc), encoding="utf-8")
+    return path
+
+
+def test_joint_model_identifies_both_ends_and_survives_an_override(tmp_path):
+    path = port_model_export(tmp_path)
+    pdn = load_pdn({"touchstone": str(path), "ports": {"U1_probe": "U3.10"}})
+    assert not pdn.problems
+    driver, victim = pdn.files[0].ports
+    assert (driver.target, driver.origin) == ("U3.10", "override")
+    assert driver.reference_plane == "die" and victim.reference_plane == "plane"
+    assert driver.included_elements["package_c_f"] == pytest.approx(200e-9)
+    z, src = pdn.transfer("3V3", ["U3"], ("U5", "1"), None, F)
+    assert z is not None and np.allclose(z, 0.02)
+    for token in ("IC die", "PCB plane", "Via L 0.1 nH", "Package R 2 mOhm",
+                  "Package L 0.35 nH", "Die C 200 nF"):
+        assert token in src
+    # A file with an asymmetric two-port uses Z21 for current from 1 to 2.
+    pdn.files[0].z[:, 1, 0] = 0.012j
+    z, _ = pdn.transfer("3V3", ["U3"], ("U5", "1"), None, F)
+    assert z is not None and np.allclose(z, 0.012)
+
+
+def test_board_only_uses_included_elements_not_stored_settings(tmp_path):
+    path = port_model_export(tmp_path, board_only=True)
+    pdn = load_pdn({"touchstone": str(path)})
+    assert not pdn.problems
+    port = pdn.files[0].ports[0]
+    assert port.included_elements == {"via_l_h": 0.1e-9}
+    assert "IC pad (board only)" in port.description
+    assert "Package" not in port.description and "Die C" not in port.description
+
+
+def test_legacy_package_transfer_remains_readable_with_warning(tmp_path):
+    path = fypa_export(tmp_path, "3V3", ["U1", "U5"], 0.05, 0.02)
+    sidecar = path.with_suffix(".ports.json")
+    doc = json.loads(sidecar.read_text(encoding="utf-8"))
+    doc["ports"][0]["package_c_f"] = 200e-9
+    sidecar.write_text(json.dumps(doc), encoding="utf-8")
+    pdn = load_pdn({"touchstone": str(path)})
+    assert "Legacy FYPA" in pdn.problems[0]
+    z, src = pdn.transfer("3V3", ["U1"], ("U5", "1"), None, F)
+    assert z is not None and np.allclose(z, 0.02)
+    assert "self impedance only" in src and "Re-export" in src
+
+
+@pytest.mark.parametrize("bad", [{"name": "U7"}, {"included_elements": ["bad_key"]},
+                                 {"reference_plane": "invalid"}, {"via_l_h": "nan"}])
+def test_stale_map_preserves_explicit_mapping_only(tmp_path, bad):
+    path = port_model_export(tmp_path)
+    sidecar = path.with_suffix(".ports.json")
+    doc = json.loads(sidecar.read_text(encoding="utf-8"))
+    doc["ports"][1].update(bad)
+    sidecar.write_text(json.dumps(doc), encoding="utf-8")
+    pdn = load_pdn({"touchstone": str(path), "ports": {"U1_probe": "rail:3V3", "U5_probe": "U5"}})
+    assert "Cannot use .ports.json" in pdn.problems[0]
+    assert pdn.files[0].ports[0].target == "rail:3V3"
+    assert not pdn.files[0].ports[0].included_elements
+    z, _ = pdn.transfer("3V3", [], ("U5", "1"), None, F)
+    assert z is not None and np.allclose(z, 0.02)
+
+
 def test_port_map_resolves_driver_and_victim_ends(tmp_path):
     path = fypa_export(tmp_path, "3V3", ["U1", "U5", "U9"], 0.05, 0.02)
     pdn = load_pdn({"files": [{"touchstone": str(path)}]})

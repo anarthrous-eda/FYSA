@@ -49,6 +49,7 @@ from fysa.project_file import TAG_AGGRESSOR, TAG_VICTIM
 from fysa.signals import SignalRules
 from fysa.sim.eye_mask import MaskChoice
 from fysa.sim.models import ModelSet
+from fysa.sim.pdn import PdnMap, PdnPort, pdn_map, ports_json_path
 from fysa.sim.settings import SimSettings, settings_fields
 from fysa.viewer.drivers_page import DriversPage
 from fysa.viewer.page_list import PagedTab
@@ -352,10 +353,18 @@ class SimSetupTab(QWidget):
             hb.addWidget(x)
         hb.addStretch(1)
         gl.addLayout(hb)
-        self.pdn_ports = QTableWidget(0, 3)
+        self.pdn_status = QLabel()
+        self.pdn_status.setWordWrap(True)
+        self.pdn_status.hide()
+        gl.addWidget(self.pdn_status)
+        self.pdn_ports = QTableWidget(0, 5)
         self.pdn_ports.setHorizontalHeaderLabels(
-            ["Touchstone port", "From FYPA", "Override (PART, PART.PIN or rail:NAME)"])
-        self.pdn_ports.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+            ["Touchstone port", "From FYPA", "Override", "Reference", "Included elements"])
+        header = self.pdn_ports.horizontalHeaderItem(2)
+        if header is not None:
+            header.setToolTip("PART, PART.PIN or rail:NAME. Changes only the mapping.")
+        self.pdn_ports.horizontalHeader().setSectionResizeMode(
+            4, QHeaderView.ResizeMode.ResizeToContents)
         self.pdn_ports.verticalHeader().setVisible(False)
         self.pdn_ports.itemChanged.connect(self._on_pdn_port_edited)
         gl.addWidget(self.pdn_ports)
@@ -457,19 +466,16 @@ class SimSetupTab(QWidget):
             self._on_models_changed()
 
     @staticmethod
-    def _pdn_info(path: str) -> tuple[list[str], dict, dict[str, str], str]:
-        """Port names, FYPA's port map document, its port -> part map, and a
-        problem to show (or "")."""
-        from fysa.sim.pdn import read_port_map
+    def _pdn_info(path: str) -> PdnMap:
         from fysa.sim.touchstone import read_touchstone
         try:
             names = list(read_touchstone(path).ports)
         except Exception as e:  # noqa: BLE001 - shown in the table
-            return [], {}, {}, f"not read: {e}"
-        doc = read_port_map(path) or {}
-        parts = {str(p.get("name")): str(p.get("designator") or "")
-                 for p in doc.get("ports") or [] if isinstance(p, dict)}
-        return names, doc, parts, "" if doc else "no .ports.json"
+            return PdnMap(warning=f"File not read: {e}")
+        info = pdn_map(path, names)
+        if not ports_json_path(path).is_file():
+            info.warning = "No .ports.json. Map the ports manually and check package loading."
+        return info
 
     def _fill_pdn_files(self, select: int = 0) -> None:
         was = self._loading
@@ -477,14 +483,15 @@ class SimSetupTab(QWidget):
         try:
             self.pdn_files.setRowCount(len(self._pdn_entries))
             for r, e in enumerate(self._pdn_entries):
-                names, doc, _parts, problem = self._pdn_info(e["touchstone"])
-                cells = [Path(e["touchstone"]).name, str(doc.get("rail") or "-"),
-                         str(doc.get("level") or "-"),
-                         f"{len(names)}" + (f" ({problem})" if problem else "")]
+                info = self._pdn_info(e["touchstone"])
+                cells = [Path(e["touchstone"]).name, info.rail or "-", info.level or "-",
+                         f"{len(info.ports)}" + (" (check)" if info.warning else "")]
                 for c, text in enumerate(cells):
                     it = QTableWidgetItem(text)
                     if c == 0:
                         it.setToolTip(plain(e["touchstone"]))
+                    elif c == 3 and info.warning:
+                        it.setToolTip(plain(info.warning))
                     self.pdn_files.setItem(r, c, it)
             if self._pdn_entries:
                 self.pdn_files.selectRow(max(select, 0))
@@ -499,18 +506,30 @@ class SimSetupTab(QWidget):
         try:
             if not 0 <= r < len(self._pdn_entries):
                 self.pdn_ports.setRowCount(0)
+                self.pdn_status.hide()
                 return
             e = self._pdn_entries[r]
-            names, _doc, parts, _problem = self._pdn_info(e["touchstone"])
+            info = self._pdn_info(e["touchstone"])
+            status = info.warning
+            if not status and info.ports:
+                status = {"joint": "Joint FYPA model. Die capacitors load the whole network.",
+                          "board_only": "Board only. No package or die components included."}.get(
+                              info.ports[0].model, "Legacy port map. Check the reference planes.")
+            self.pdn_status.setText(plain(status))
+            self.pdn_status.setVisible(bool(status))
             overrides = dict(e.get("ports") or {})
-            names = list(dict.fromkeys([*names, *overrides]))
-            self.pdn_ports.setRowCount(len(names))
-            for i, n in enumerate(names):
-                for c, text in enumerate((n, parts.get(n, "") or "-",
-                                          str(overrides.get(n, "")))):
+            names = {p.name for p in info.ports}
+            ports = info.ports + [PdnPort(n, "", "") for n in overrides if n not in names]
+            self.pdn_ports.setRowCount(len(ports))
+            for i, p in enumerate(ports):
+                for c, text in enumerate((p.name, p.target or "-", str(overrides.get(p.name, "")),
+                                          p.reference, p.elements)):
                     it = QTableWidgetItem(text)
-                    if c < 2:
+                    if c != 2:
                         it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                        it.setToolTip(plain(p.description if c >= 3 else text))
+                    else:
+                        it.setToolTip("Map to PART, PART.PIN or rail:NAME")
                     self.pdn_ports.setItem(i, c, it)
         finally:
             self._loading = was

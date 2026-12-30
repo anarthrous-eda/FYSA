@@ -57,6 +57,7 @@ from fysa.viewer.plain_text import plain
 _FILE_FILTERS = {
     "ibis_file": "IBIS models (*.ibs *.IBS);;All files (*)",
     "sparam_file": "Touchstone (*.s*p *.S*P *.ts);;All files (*)",
+    "pdn_file": "PDN Touchstone (*.s*p *.S*P *.ts);;All files (*)",
     "pkg_file": "Touchstone (*.s*p *.S*P);;All files (*)",
     "pkg_file_min": "Touchstone (*.s*p *.S*P);;All files (*)",
     "pkg_file_max": "Touchstone (*.s*p *.S*P);;All files (*)",

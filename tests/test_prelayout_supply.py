@@ -472,6 +472,41 @@ def test_pdn_touchstone_is_the_same_series_impedance(synth, tmp_path):
     assert "no port 2" in (run_case(bad, Case("typ"), "accurate").error or "")
 
 
+def test_pdn_components_reported_and_matched_without_dropping_user_input(synth, tmp_path):
+    from fysa.prelayout.report import write_html
+    from .test_pdn import port_model_export
+    path = port_model_export(tmp_path)
+    topo = _topo(synth, pdn_file=str(path), r_vdd_mohm=2., l_vdd_nh=0.45, c_decap_nf=200.)
+    result = simulate(topo)
+    case = result.cases[0]
+    assert case.error is None
+    note = case.pdn_summaries["VR1"]
+    assert "IC die" in note and "Possible double counting" in note
+    assert "Power path R, Power path L, Decoupling C" in note
+    assert "Die C 200 nF" in note
+    assert build(topo, "typ").rails[0].c_decap_f == pytest.approx(200e-9)
+    html = write_html(topo, result, tmp_path / "supply.html").read_text(encoding="utf-8")
+    assert "Possible double counting" in html and "IC die" in html
+    topo.block("VR1").params["pdn_port"] = 2
+    note = build(topo, "typ").pdn_summaries["VR1"]
+    assert "PCB plane" in note and "double counting" not in note
+
+
+def test_pdn_extra_components_and_board_only(synth, tmp_path):
+    from .test_pdn import port_model_export
+    topo = _topo(synth, pdn_file=str(port_model_export(tmp_path)), l_vdd_nh=0.2,
+                 r_vdd_mohm=1., c_decap_nf=10., l_vss_nh=0.35)
+    note = build(topo, "typ").pdn_summaries["VR1"]
+    assert "joint" in note and "double counting" not in note
+    topo.block("VR1").params.update(l_vdd_nh=0.35, c_decap_nf=200.)
+    assert "Power path L" in build(topo, "typ").pdn_summaries["VR1"]
+    port_model_export(tmp_path, board_only=True)
+    note = build(topo, "typ").pdn_summaries["VR1"]
+    assert "board only" in note and "double counting" not in note
+    topo.block("VR1").params["l_vdd_nh"] = 0.1
+    assert "Power path L" in build(topo, "typ").pdn_summaries["VR1"]
+
+
 def test_cli_and_report(synth, tmp_path, capsys):
     from fysa.prelayout import cli
     from fysa.prelayout.report import write_html
@@ -521,6 +556,14 @@ def test_rail_block_in_the_editor(synth, tmp_path_factory):
         assert w.topo.block("VR1").p("l_vdd_nh") == 2.5
         w.undo.undo()
         assert w.topo.block("VR1").p("l_vdd_nh") == 1.0
+        from .test_pdn import port_model_export
+        w._on_param("VR1", "pdn_file", str(port_model_export(path.parent)))
+        w._on_param("VR1", "l_vdd_nh", 0.35)
+        w.run()
+        assert w.wait_idle(60000)
+        w.scene.select_block("VR1")
+        assert "IC die" in w.inspector.summary.text()
+        assert "Possible double counting" in w.inspector.summary.text()
         w._on_param("U1", "rail", "")
         assert w.wait_idle(60000)
         assert w.topo.block("U1").p("rail") == ""

@@ -413,6 +413,10 @@ figure), <i>stackup</i> (a microstrip or stripline cross-section, field
 solved), <i>RLGC</i>, or a <i>Touchstone</i> file with its ports mapped.</li>
 <li><b>Termination</b> - to ground, to Vtt, Thevenin, RC, across a pair, or
 split with a centre-tap capacitor. <b>S-parameter block</b> - any N-port.</li>
+<li><b>Supply rail</b> - a PDN file adds the selected port's self impedance.
+Keep FYPA's .ports.json beside it. After running, select the rail to check
+the reference plane and included elements. Enter only additional R, L and C.
+Run Accurate for switching noise.</li>
 <li><b>Coupled lines</b> - 2 to 8 lines side by side, for crosstalk: Z0 and a
 near-end coefficient, a cross-section, or L and C matrices. Route P and N
 through separate channels, for example a1 to b1 and a2 to b2.</li>
@@ -1405,6 +1409,9 @@ class PrelayoutWindow(TitledWindow):
         if block and not (block.type == "tline" and block.p("definition") == "stackup"):
             if block.type == "receiver":
                 summary = vin_readout(self.receiver_panel.latest.get(block.id))
+            elif block.type == "rail" and block.p("pdn_file"):
+                summary = (case.pdn_summaries.get(block.id) if case else None) or (
+                    "Run (F5) to check the PDN port. Enter only additional R, L and C.")
             elif case and block.id in case.lines:
                 summary = f"Computed · {case.lines[block.id]}"
             elif block.type == "via" or (block.type == "tline"
@@ -1962,7 +1969,8 @@ class PrelayoutWindow(TitledWindow):
         super().closeEvent(event)
 
 
-_CAUTION = ("ibis not used", "inferred", "omitted", "no value", "no voltage", "unavailable",
+_CAUTION = ("possible double counting", "legacy fypa file", "ibis not used", "inferred",
+            "omitted", "no value", "no voltage", "unavailable",
             "vin fail", "not run", "would conduct", "fewer than", "not found", "left out", "skew",
             "not modelled", "is not", "held", "scaled", "limited", "cannot", "no library")
 

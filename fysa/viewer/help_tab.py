@@ -550,7 +550,10 @@ transmission lines with every part around them, plus the supply path (switching
 current through the rail impedance and the parts' PSRR). Each victim shows a noise
 budget by path; each supply line says where its rail impedance came from:</p>
 <ul>
-<li><i>FYPA PDN</i>: a file exported from FYPA (Simulation &gt; Models);</li>
+<li><i>FYPA PDN</i>: a file exported from FYPA (Simulation &gt; Models).
+Keep the .ports.json beside the file to see each port's reference and
+included components. Joint models can include die loading at a board
+port. Re-export older files with die capacitors for accurate transfer terms.</li>
 <li><i>estimated PDN, plane pair</i>: FYSA's cavity model of the rail's planes, with
 the regulator, capacitors, drivers and victim at their positions;</li>
 <li><i>estimated PDN, lumped</i>: a rail with no plane pair, as one point.</li>

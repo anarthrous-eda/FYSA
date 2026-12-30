@@ -412,7 +412,8 @@ _SPECS: dict[str, tuple[Param, ...]] = {
         Param("pdn_file", "PDN Touchstone", "", "file",
               help="A rail's impedance as a Touchstone file (FYPA's export-z, or any "
               ".sNp): the self impedance at the port below is put in series with the "
-              "power path. Blank: none"),
+              "power path. Keep FYPA's .ports.json beside it. Enter only extra path R, L "
+              "and decoupling C here. Run to check for matching values. Blank: none"),
         Param("pdn_port", "PDN port", 1, "int", minimum=1,
               help="The Touchstone port at the part these buffers are in"),
         Param("limit_mv", "Rail noise limit", 0.0, unit="mV", scale=1e-3,
