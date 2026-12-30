@@ -2,9 +2,11 @@
   <!-- SI Lab mark: a transmitter driving into an open eye. -->
   <rect x="2" y="2" width="60" height="60" rx="12" fill="#1d1630"/>
   <rect x="2" y="2" width="60" height="60" rx="12" fill="none" stroke="#f0f921" stroke-width="3"/>
-  <path d="M10 20 L26 32 L10 44 Z" fill="#8f0da4" stroke="#d27ce0" stroke-width="2" stroke-linejoin="round"/>
-  <g fill="none" stroke-width="2.5" stroke-linecap="round">
-    <path d="M30 22 C38 22 40 42 46 42 C52 42 54 22 56 22" stroke="#fca636"/>
-    <path d="M30 42 C38 42 40 22 46 22 C52 22 54 42 56 42" stroke="#e16462"/>
+  <path d="M8 21 L20 32 L8 43 Z" fill="#8f0da4" stroke="#d27ce0" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Two equal bit periods. Both transitions cross at (32,32) and (48,32). -->
+  <g fill="none" stroke-width="2.8" stroke-linecap="round">
+    <path d="M24 23 C31 23 33 41 40 41 S49 23 56 23" stroke="#fca636"/>
+    <path d="M24 41 C31 41 33 23 40 23 S49 41 56 41" stroke="#e16462"/>
+    <path d="M24 22.4 H56 M24 41.6 H56" stroke="#f0f921" stroke-width="1.6"/>
   </g>
 </svg>
