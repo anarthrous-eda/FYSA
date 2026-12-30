@@ -180,7 +180,7 @@ class TransientDialog(QDialog):
         self.pin = QCheckBox("Pin A")
         self.pin.setToolTip(
             "Keep this run on the left for the next simulation. "
-            "Use the same solver and time grid for linked playback."
+            "Use the same solver and time settings for linked playback."
         )
         self.pin.toggled.connect(self._pin)
         self.baseline = None
@@ -476,7 +476,7 @@ class TransientDialog(QDialog):
             self.lock_scale.setChecked(True)
             self.lock_scale.setEnabled(False)
             self.status.setText(
-                "A pinned. Change the return path and run again with the same time grid."
+                "A pinned. Change the return path and run again with the same time settings."
             )
         elif self.baseline is not None:
             self.baseline = None
@@ -500,12 +500,15 @@ class TransientDialog(QDialog):
         def matches(first, second):
             return first.shape == second.shape and np.allclose(first, second, rtol=1e-7, atol=1e-16)
 
+        # The mesh of a 3D run follows its geometry, and its time step the mesh. Two
+        # runs over the same duration are linked by time instead.
+        fields = a.movie is not None and result.movie is not None
         if (
             self.ran.engine != self._baseline_engine
-            or not matches(a.time, result.time)
             or (a.movie is None) != (result.movie is None)
             or (a.cavity is None) != (result.cavity is None)
-            or (a.movie is not None and not matches(a.movie.times_s,result.movie.times_s))
+            or not (abs(a.time[-1] - result.time[-1]) < 0.01 * result.time[-1] if fields
+                    else matches(a.time, result.time))
             or (
                 a.cavity is not None
                 and not matches(a.cavity.frame_time_s, result.cavity.frame_time_s)
@@ -530,7 +533,9 @@ class TransientDialog(QDialog):
                 if key in data
             }
 
-        self.plot.set_curves(result.time, group(a.volts, result.volts), group(a.amps, result.amps))
+        volts, amps = ({k: np.interp(result.time, a.time, v) for k, v in data.items()}
+                       if fields else data for data in (a.volts, a.amps))
+        self.plot.set_curves(result.time, group(volts, result.volts), group(amps, result.amps))
         if result.movie is not None and "Planes 1" in a.volts and "Planes 1" in result.volts:
             # Isolate the millivolt-level cavity traces from the much larger drive.
             for key, button in self.plot.checks.items():
@@ -773,7 +778,7 @@ class TransientDialog(QDialog):
             )
         )
         if self.baseline is not None and self.reference.isHidden():
-            self.status.setText("A is pinned. Choose the same solver and time grid to compare.")
+            self.status.setText("A is pinned. Choose the same solver and time settings to compare.")
         if result.movie is not None:
             self._toggle()
         elif result.cavity is not None:
@@ -852,7 +857,9 @@ class TransientDialog(QDialog):
         self.view.frame = i
         self.view.update()
         if not self.reference.isHidden():
-            self.reference.frame = i
+            movie = self.reference.movie
+            self.reference.frame = i if movie is None else int(
+                np.argmin(abs(movie.times_s - self._times[i])))
             self.reference.update()
         t = float(self._times[i])
         self.clock.setText(f"{t * 1e12:.2f} ps" if t < 1e-8 else f"{t * 1e9:.3f} ns")

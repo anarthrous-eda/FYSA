@@ -1,51 +1,51 @@
 """Parity and sampling checks for the native three-dimensional Yee update."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
-from fysa.sim.plane import MU0
-from fysa.sim.transient_fdtd import _cell_centres, _make_step, simulate_fields
+from fysa.sim import transient_fdtd
+from fysa.sim.transient_fdtd import _cell_centres, _make_step, _post_scale, simulate_fields
+from fysa.solver2d.closed_form import microstrip_z0
 from fysa.transient import Transition
 
 
-def test_flat_stencils_match_six_independent_curls_and_never_wrap():
+def test_flat_stencils_match_six_independent_curls_and_never_wrap(monkeypatch):
+    # Blocks much shorter than the mesh, so their joins are checked too.
+    monkeypatch.setattr(transient_fdtd, "_BLOCK", 500)
     shape = (11, 13, 17)
     rng = np.random.default_rng(18)
     damp = rng.uniform(.85, 1, shape).astype("f")
     damp[:, :, (0, -1)] = damp[:, (0, -1), :] = damp[(0, -1), :, :] = 0
-    # Include test PEC edges in the interior, and two dielectric coefficients.
-    ax, ay, az = (damp * (rng.random(shape) > .1) for _ in range(3))
-    ce, cz = rng.uniform(.005, .02, (2, *shape)).astype("f")
+    # Include test PEC edges in the interior, and a coefficient for each sample.
+    decays = [damp * (rng.random(shape) > .1) for _ in range(3)]
+    chs, ces = rng.uniform(.05, .3, (2, 3, *shape)).astype("f")
     e, h = rng.uniform(-1., 1., (2, 3, *shape)).astype("f") * damp
     ref_e, ref_h = e.copy(), h.copy()
     ex, ey, ez = ref_e
     hx, hy, hz = ref_h
-    dx, dy, dz = .243, .276, .15
-    dt = 2.8e-13
-    ch = dt / MU0
-    sx, sy, sz = 1e3 / dx, 1e3 / dy, 1e3 / dz
-    advance = _make_step(e, h, ce, cz, damp, ax, ay, az, dt, dx, dy, dz)
+    advance = _make_step(e, h, chs, ces, damp, decays)
     for _ in range(4):
         advance()
         # Direct forward differences of E and backward differences of H,
         # excluding the outer stencil boundary instead of using flat views.
-        hx[:-1, :-1] += (ey[1:, :-1] - ey[:-1, :-1]) * (ch*sz) - (
-            ez[:-1, 1:] - ez[:-1, :-1]) * (ch*sy)
-        hy[:-1, :, :-1] += (ez[:-1, :, 1:] - ez[:-1, :, :-1]) * (ch*sx) - (
-            ex[1:, :, :-1] - ex[:-1, :, :-1]) * (ch*sz)
-        hz[:, :-1, :-1] += (ex[:, 1:, :-1] - ex[:, :-1, :-1]) * (ch*sy) - (
-            ey[:, :-1, 1:] - ey[:, :-1, :-1]) * (ch*sx)
+        hx[:-1, :-1] += chs[0][:-1, :-1] * ((ey[1:, :-1] - ey[:-1, :-1])
+                                            - (ez[:-1, 1:] - ez[:-1, :-1]))
+        hy[:-1, :, :-1] += chs[1][:-1, :, :-1] * ((ez[:-1, :, 1:] - ez[:-1, :, :-1])
+                                                  - (ex[1:, :, :-1] - ex[:-1, :, :-1]))
+        hz[:, :-1, :-1] += chs[2][:, :-1, :-1] * ((ex[:, 1:, :-1] - ex[:, :-1, :-1])
+                                                  - (ey[:, :-1, 1:] - ey[:, :-1, :-1]))
         ref_h *= damp
-        ex[1:, 1:] += ce[1:, 1:] * ((hz[1:, 1:] - hz[1:, :-1]) * sy -
-                                     (hy[1:, 1:] - hy[:-1, 1:]) * sz)
-        ey[1:, :, 1:] += ce[1:, :, 1:] * ((hx[1:, :, 1:] - hx[:-1, :, 1:]) * sz -
-                                            (hz[1:, :, 1:] - hz[1:, :, :-1]) * sx)
-        ez[:, 1:, 1:] += cz[:, 1:, 1:] * ((hy[:, 1:, 1:] - hy[:, 1:, :-1]) * sx -
-                                            (hx[:, 1:, 1:] - hx[:, :-1, 1:]) * sy)
-        ex *= ax
-        ey *= ay
-        ez *= az
+        ex[1:, 1:] += ces[0][1:, 1:] * ((hz[1:, 1:] - hz[1:, :-1])
+                                        - (hy[1:, 1:] - hy[:-1, 1:]))
+        ey[1:, :, 1:] += ces[1][1:, :, 1:] * ((hx[1:, :, 1:] - hx[:-1, :, 1:])
+                                              - (hz[1:, :, 1:] - hz[1:, :, :-1]))
+        ez[:, 1:, 1:] += ces[2][:, 1:, 1:] * ((hy[:, 1:, 1:] - hy[:, 1:, :-1])
+                                              - (hx[:, 1:, 1:] - hx[:, :-1, 1:]))
+        for field, decay in zip(ref_e, decays, strict=True):
+            field *= decay
         np.testing.assert_array_equal(e, ref_e)
         np.testing.assert_array_equal(h, ref_h)
 
@@ -76,8 +76,10 @@ def test_probe_currents_and_voltages_share_the_half_step():
                                np.interp(m.history.times_s, ts, source), atol=1e-7)
     assert 0 < m.times_s[0] < 1e-12
     assert ts[-1] - m.times_s[-1] == pytest.approx(m.times_s[0], abs=1e-22)
-    assert m.x_mm[0] == pytest.approx(.15)
-    assert m.z_mm[0] == pytest.approx(.1)
+    # Cell centres of a mesh that covers the board and is finer at the feeds.
+    for centres, size in ((m.x_mm, 7.2), (m.y_mm, 4.8), (m.z_mm, t.length_mm)):
+        assert 0 < centres[0] < .25 and size - .25 < centres[-1] < size
+    assert np.diff(m.y_mm).min() < .5 * np.diff(m.y_mm).max()
     assert set(m.currents) == {"Port 1", "Port 2", "Cap 1", "Via", "Stitch 1"}
     for trace in m.currents.values():
         assert np.max(np.abs(trace)) > 1e-7
@@ -85,3 +87,70 @@ def test_probe_currents_and_voltages_share_the_half_step():
     np.testing.assert_allclose(m.currents["Port 1"] * 40 + m.probes["Port 1"],
                                np.interp(m.times_s, ts, source), atol=1e-7)
     np.testing.assert_allclose(m.currents["Port 2"] * 70, m.probes["Port 2"], atol=1e-7)
+
+
+def _edge(t: Transition):
+    """A 2 V edge from 50 Ω, with the impedance the feed shows it before the via."""
+    ts = np.arange(121) * 2e-12
+    m = simulate_fields(t, ts, np.interp(ts, [0, 30e-12, 60e-12, 1], [0, 0, 2, 2]),
+                        probes_mm=[(t.x_mm + 2, t.y_mm)], frames=3)
+    assert m.history is not None
+    early = (m.history.times_s > 68e-12) & (m.history.times_s < 80e-12)
+    volts, amps = m.history.volts, m.history.amps
+    return float((volts["Port 1"][early] / amps["Port 1"][early]).mean()), volts
+
+
+_COUPON = Transition(width_mm=12, height_mm=6, x_mm=7, y_mm=3)
+
+
+def test_feed_impedance_follows_the_trace_width():
+    """These widths once fell on the same mesh lines and gave identical results."""
+    widths = (.38, .5, .59)
+    found = [_edge(replace(_COUPON, trace_mm=w))[0] for w in widths]
+    wanted = [microstrip_z0(w, _COUPON.top_mm, _COUPON.dk) for w in widths]
+    np.testing.assert_allclose(found, wanted, rtol=.02)
+    # The steps between them, more closely than the values.
+    np.testing.assert_allclose(np.divide(found[1:], found[:-1]),
+                               np.divide(wanted[1:], wanted[:-1]), rtol=.01)
+
+
+def test_wider_return_vias_leave_less_voltage_between_the_planes():
+    peaks = []
+    for drill in (.2, .25, .3, .4):
+        volts = _edge(replace(_COUPON.ring(4, 1.2), drill_mm=drill))[1]
+        peaks.append(np.abs(volts["Planes 1"]).max())
+    assert all(b < .97 * a for a, b in zip(peaks, peaks[1:], strict=False)), peaks
+
+
+@pytest.mark.parametrize("step", (.1, .2, .4))
+@pytest.mark.parametrize("radius", (.05, .1, .15, .3))
+def test_post_on_the_mesh_has_its_own_radius(step, radius):
+    """Between concentric cylinders the capacitance is 2 pi / ln(b / a). Solve the
+    scaled mesh out to a far larger outer one than the scale itself was found with."""
+    from scipy.sparse import lil_array
+    from scipy.sparse.linalg import spsolve
+
+    x = np.arange(-30, 31) * step
+    columns, k = _post_scale(x, x, 0., 0., radius)
+    outer = 28 * step
+    n = len(x)
+    post = np.zeros((n, n), bool)
+    for i, j in columns:
+        post[j, i] = True
+    fixed = post | (np.hypot(*np.meshgrid(x, x)) >= outer)
+    lap, rhs, links = lil_array((n * n, n * n)), np.zeros(n * n), []
+    for j in range(n):
+        for i in range(n):
+            a = j * n + i
+            if fixed[j, i]:
+                lap[a, a], rhs[a] = 1, post[j, i]
+                continue
+            for q, p in ((j, i - 1), (j, i + 1), (j - 1, i), (j + 1, i)):
+                g = k if post[q, p] else 1.
+                lap[a, a] += g
+                lap[a, q * n + p] -= g
+                if post[q, p]:
+                    links.append((a, g))
+    v = spsolve(lap.tocsr(), rhs)
+    found = sum(g * (1 - v[a]) for a, g in links)
+    assert found == pytest.approx(2 * np.pi / np.log(outer / radius), rel=.02)

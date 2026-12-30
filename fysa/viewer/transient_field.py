@@ -80,6 +80,25 @@ def _hull(points):
     return QPolygonF([QPointF(*q) for q in [*ring, ring[0]]])
 
 
+def _even(u, v):
+    return all(np.allclose(np.diff(a), a[1] - a[0]) for a in (u, v))
+
+
+def _nearest(axis, level):
+    """The sample nearest to a share *level* of the way along an axis."""
+    return int(np.argmin(abs(axis - (axis[0] + (axis[-1] - axis[0]) * level))))
+
+
+def _resample(u, v, data, across, up):
+    """Interpolate samples on the lines *v* and *u* to evenly spaced points."""
+    from scipy.interpolate import RegularGridInterpolator
+
+    uu, vv = np.linspace(u[0], u[-1], across), np.linspace(v[0], v[-1], up)
+    rows, cols = np.meshgrid(vv, uu, indexing="ij")
+    return uu, vv, RegularGridInterpolator(
+        (v, u), data, bounds_error=False, fill_value=None)((rows, cols))
+
+
 class FieldView(QWidget):
     """The 3D coupon, moved with the mouse as the 3D board is.
 
@@ -291,14 +310,9 @@ class FieldView(QWidget):
         levels = np.clip((data / scale * 0.5 + 0.5 if signed else data / scale), 0.0, 1.0)
         rgba = _TABLES[int(signed)][np.rint(levels * 255).astype("uint8")]
         height, width = data.shape
-        # Rectilinear openEMS coordinates can be highly non-uniform.
-        if not (np.allclose(np.diff(u), u[1] - u[0]) and np.allclose(np.diff(v), v[1] - v[0])):
-            from scipy.interpolate import RegularGridInterpolator
-
-            rows, cols = np.mgrid[v[0] : v[-1] : 160j, u[0] : u[-1] : 320j]
-            levels = RegularGridInterpolator((v, u), levels, bounds_error=False, fill_value=0.0)(
-                (rows, cols)
-            )
+        # The meshes of both 3D solvers are finer at the traces and vias.
+        if not _even(u, v):
+            levels = _resample(u, v, levels, 320, 160)[2]
             rgba = _TABLES[int(signed)][np.rint(levels * 255).astype("uint8")]
             height, width = levels.shape
         img = QImage(rgba.data, width, height, 4 * width, QImage.Format.Format_RGBA8888)
@@ -315,6 +329,10 @@ class FieldView(QWidget):
     def _draw_arrows(self, p, vectors, data, scale, u, v, origin, du, dv, indices):
         if self.arrows == "Hidden":
             return
+        if not _even(u, v):
+            # Arrows as evenly spread as on an even mesh, not crowded at the via.
+            vectors = _resample(u, v, vectors, 26, 13)[2]
+            u, v, data = _resample(u, v, data, 26, 13)
         p.setPen(QPen(QColor("#e7ffff"), 1.2))
         uniform = self.arrows == "Uniform"
         rows, cols = max(1, len(v) // 12), max(1, len(u) // 25)
@@ -380,7 +398,7 @@ class FieldView(QWidget):
             "L3 outer": (zlo, -1),
             "L3 inner": (zlo, 1),
         }
-        iz = round((len(z) - 1) * self.level)
+        iz = _nearest(z, self.level)
         if self.plane in offset:
             target, sign = offset[self.plane]
             index = (
@@ -425,7 +443,7 @@ class FieldView(QWidget):
             if self.plane == "XY + XZ":
                 pos = abs(axis - (t.y_mm if self.model is None else 0.0)).argmin()
             else:
-                pos = round((len(axis) - 1) * self.level)
+                pos = _nearest(axis, self.level)
             sl = (slice(None), pos) if along_x else (slice(None), slice(None), pos)
             start = P(x[0], axis[pos], z[0]) if along_x else P(axis[pos], y[0], z[0])
             # Shared scale across the two perpendicular cuts.

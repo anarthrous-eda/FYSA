@@ -740,7 +740,7 @@ waveform cursor to inspect a frame.</li>
 <kbd>Delete</kbd> to remove the selected ones. The <b>Probes</b> tab lists them. Run again
 to measure at the new positions.</li>
 <li>Check <b>Pin A</b>, change <b>Via &gt; Stitching</b> to <b>4 vias</b> and run again.
-Both views share a scale and a cursor. Keep the same solver and time grid.</li>
+Both views share a scale and a cursor. Keep the same solver and time settings.</li>
 </ol>
 <p>The built-in model uses a finite rectangular four-layer coupon and straight feeds.
 Check the finer mesh before relying on amplitudes. The optional openEMS board cutout

@@ -16,25 +16,24 @@ The simulator works on a copy. You can experiment without changing the board.
    pan, Shift + drag to orbit and scroll to zoom. Pause to step a frame.
 3. Check **Pin A**. On the **Via** tab set **Stitching** to **4 vias** and
    leave the radius at 1.2 mm. Run again. The two views share the time cursor,
-   camera and colour scale. Keep the same solver and time grid. When both runs
+   camera and colour scale. Keep the same solver and time settings. When both runs
    have a plane probe, the scope initially isolates their first plane probes.
-   Drag the scope cursor to about 310 ps to compare the two return paths.
+   Drag the scope cursor to about 265 ps to compare the two return paths.
 4. Clear **Pin A** and try **Surface current** on the outer and inner faces.
    Use **Electric field** with **XY + XZ** to follow the incident and transmitted
    pulses. **Slice** moves a section. The vertical cut in the combined XY and XZ
    view runs along the feed. **Z scale** stretches the drawing only.
 
-![The same pulse at 309 ps with no return vias on the left and four on the right](transient-simulator.png)
+![The same pulse at 265 ps with no return vias on the left and four on the right](transient-simulator.png)
 
 In the built-in demo, the default probe P1 lies 6 mm to the right of the
 signal via at (21, 7.5) mm. These are simulated peak absolute voltages over
-the first 1 ns, sampled at every solver step. The grid changes the absolute
-peaks. Both meshes show the same reduction in plane noise with local returns.
+the first 1 ns, sampled at every solver step.
 
 | Built-in mesh | No returns | Four returns at 1.2 mm |
 | --- | ---: | ---: |
-| Standard | 120 mV | 21.0 mV |
-| Finer | 98.4 mV | 20.3 mV |
+| Standard | 147 mV | 18.6 mV |
+| Finer | 145 mV | 18.8 mV |
 
 The example recreates the experiment in [the via return-path video](https://www.youtube.com/watch?v=2UKfWowTvOs).
 It uses an original layout and estimated dimensions. The KiCad board and
@@ -123,14 +122,49 @@ peak over the run. **Square root** brings out the weaker arrows. **Gain**
 lengthens both. Arrows near the peak are drawn at one longest size.
 
 The view draws the coupon as it is solved: flat traces, pads and planes with
-no copper thickness, and round vias. The built-in solver puts this copper on a
-square mesh, so a feature narrower than a cell acts as one line of the mesh. A
-standard cell is the smallest of the drill, the trace width and a third of the
-antipad, 0.3 mm in the demo, and a finer cell is two thirds of that. In the
-demo the trace and the signal via are each one mesh line wide on both meshes.
-Trace widths from 0.38 to 0.59 mm then give identical results on the standard
-mesh. Every return via is one line whatever its drill. Do not use this solver
-to compare trace widths or trace impedance.
+no copper thickness, and round vias.
+
+The built-in mesh is fine at the edges of the traces and round the signal via,
+and coarse over the rest of the planes. Trace width, pad, antipad, drill and
+layer heights all count, including steps much smaller than a cell:
+
+- Mesh lines sit a third of a cell inside each trace edge and two thirds
+  outside, moved in by a small fixed share of the cell height that was set
+  against the closed form below.
+- Edges and faces that a pad or antipad partly covers keep the open part of
+  their length and area.
+- The cells against each via barrel are scaled so that its capacitance and
+  inductance are those of its real radius. This holds for return vias too.
+  The coupon has one drill size for the signal and return vias.
+
+With 0.2 mm outer dielectrics and a Dk of 4.2, these are the impedances the feed
+shows the pulse before it reaches the via, against the closed form of
+Hammerstad and Jensen for a trace with no thickness:
+
+| Trace width | Standard | Finer | Closed form |
+| --- | ---: | ---: | ---: |
+| 0.15 mm | 79.8 Ω | 81.1 Ω | 82.7 Ω |
+| 0.2 mm | 71.4 Ω | 72.1 Ω | 72.5 Ω |
+| 0.38 mm | 51.3 Ω | 51.5 Ω | 51.3 Ω |
+| 0.5 mm | 43.2 Ω | 43.3 Ω | 43.2 Ω |
+| 0.59 mm | 38.7 Ω | 38.8 Ω | 38.7 Ω |
+| 0.8 mm | 31.2 Ω | 31.3 Ω | 31.2 Ω |
+
+Real copper has thickness, which lowers the impedance a little. Use FYSA's
+trace impedance tools to choose a width.
+
+openEMS is an independent check of the via. This is the peak voltage between the
+planes 3.5 mm from the via of an 18 × 9 mm coupon, for a Gaussian pulse with a
+20 ps rise and 1 V peak at the source (openEMS 0.0.36, its finer mesh setting):
+
+| Coupon | Standard | Finer | openEMS |
+| --- | ---: | ---: | ---: |
+| No returns, 0.2 mm trace, 1.2 mm antipad | 137 mV | 132 mV | 139 mV |
+| No returns, 0.38 mm trace, 1.2 mm antipad | 170 mV | 170 mV | 158 mV |
+| No returns, 0.59 mm trace, 1.2 mm antipad | 206 mV | 207 mV | 200 mV |
+| Four returns at 1.2 mm, 0.2 mm drills | 42.7 mV | 41.5 mV | 40.6 mV |
+| Four returns at 1.2 mm, 0.3 mm drills | 33.4 mV | 32.7 mV | 32.2 mV |
+| Four returns at 1.2 mm, 0.5 mm drills | 13.9 mV | 16.4 mV | 17.9 mV |
 
 The built-in solver uses perfect conductors, a uniform dielectric with loss
 approximated at 5 GHz and a graded absorbing region outside the board. Its

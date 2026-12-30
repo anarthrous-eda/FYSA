@@ -390,7 +390,8 @@ class Setup(QTabWidget):
         self.notice.setText(
             "Gaussian pulse, normalised to 1 V peak. Set up openEMS in Solve in 3D."
             if ems
-            else "Finite four-layer coupon with straight feeds. Allow a few seconds per ns. "
+            else "Finite four-layer coupon with straight feeds. Allow 10 to 30 s per ns, "
+            "or a few minutes with Finer 3D mesh. "
             "Sample interval controls the input. The mesh sets the internal time step."
             if field
             else "Time-domain solve of the full circuit. IBIS drivers use the selected "

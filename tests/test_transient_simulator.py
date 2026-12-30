@@ -247,7 +247,10 @@ def test_whatif_action_edit_undo_and_playback(app):
         assert not d.reference.isHidden(), d.status.text()
         assert not d.reference.t.stitches and len(d.view.t.stitches) == 4
         d._seek(170e-12)
-        assert d.reference.frame == d.view.frame
+        # The return vias change the mesh, so the two runs are linked by time.
+        shown = [v.movie.times_s[v.frame] for v in (d.reference, d.view)]
+        assert shown[0] == pytest.approx(170e-12, abs=2e-12)
+        assert shown[1] == pytest.approx(170e-12, abs=2e-12)
         assert d.reference.locked is d.view.locked
         assert not d.reference.grab().isNull()
         assert {k for k, b in d.plot.checks.items() if b.isChecked()} == {
