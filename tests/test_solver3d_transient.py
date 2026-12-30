@@ -105,6 +105,17 @@ def test_fixture_geometry_and_finite_boundaries():
     assert tr._probe_points(m, [(15., 7.5), (2., 3.)]) == [(2., 3., 1.2, .2)]
 
 
+def test_port_terminals_are_written_on_the_mesh_lines():
+    """openEMS ignores a flat excitation that is not exactly on a line."""
+    m, g = tr._prepare(tr.build_fixture(Transition(
+        width_mm=18., height_mm=9., x_mm=9., y_mm=4.5)), True, "quick", 28.5e9)
+    root = ET.fromstring(model_xml(m, g, 0))
+    lines = root.find(".//XLines").text.split(",")
+    for name in ("r0", "r1", "drive", "u0", "u1"):
+        for corner in root.findall(f".//*[@Name='{name}']/Primitives/Box/*"):
+            assert corner.get("X") in lines
+
+
 def test_cross_net_fixture_capacitor_and_pulse_recording():
     m = tr.build_fixture(Transition(ref_b="3V3", caps=((16., 8., 1e-9, .02, .5e-9),)))
     m, g = tr._prepare(m, True, "normal", 15e9)

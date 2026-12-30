@@ -47,7 +47,7 @@ class Cancelled(SolverError):
 # --- the model file ----------------------------------------------------------------
 
 def _p(tag: str, x: float, y: float, z: float) -> str:
-    return f'<{tag} X="{x:.7g}" Y="{y:.7g}" Z="{z:.7g}"/>'
+    return f'<{tag} X="{x:.9g}" Y="{y:.9g}" Z="{z:.9g}"/>'
 
 
 def _box(a, b, priority: int = 0) -> str:
@@ -56,8 +56,8 @@ def _box(a, b, priority: int = 0) -> str:
 
 def _polygon(ring, z: float, priority: int) -> str:
     pts = list(ring.coords)[:-1]
-    vs = "".join(f'<Vertex X1="{x:.7g}" X2="{y:.7g}"/>' for x, y in pts)
-    return (f'<Polygon Priority="{priority}" Elevation="{z:.7g}" NormDir="2" '
+    vs = "".join(f'<Vertex X1="{x:.9g}" X2="{y:.9g}"/>' for x, y in pts)
+    return (f'<Polygon Priority="{priority}" Elevation="{z:.9g}" NormDir="2" '
             f'QtyVertices="{len(pts)}">{vs}</Polygon>')
 
 
