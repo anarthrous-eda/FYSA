@@ -360,3 +360,66 @@ def test_tab_runs_and_takes_edits():
     e.setModified(True)
     tab._on_bus_input()
     assert said and e.text() == "20000"
+
+
+def test_tab_keeps_what_is_typed_during_a_run():
+    pytest.importorskip("PySide6")
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QLineEdit
+    app = QApplication.instance() or QApplication([])
+    from fysa.viewer.i2c_tab import I2cTab
+    tab = I2cTab(_Main(design().board(), ProjectFile()), print, lambda: "x", lambda: "")
+    tab.show()
+
+    def finish() -> None:
+        assert tab.wait(60)
+        app.processEvents()
+
+    def cell(col: int):
+        t = tab.devices.table
+        return next(t.item(r, col) for r in range(t.rowCount()) if t.item(r, 0).text() == "U1")
+    tab.run()
+    finish()
+    tab.views.setCurrentIndex(2)
+
+    # Two figures of a device and one of the bus, with no wait between them.
+    cell(4).setText("0.5")
+    assert tab.runner.busy
+    cell(6).setText("7")
+    e = tab.inputs["pullup_ohm"]
+    e.setText("20k")
+    e.setModified(True)
+    tab._on_bus_input()
+    finish()
+    assert tab.main.project.i2c["devices"]["U1"] == pytest.approx({"leak_a": 0.5e-6, "c_f": 7e-12})
+    assert (cell(4).text(), cell(6).text(), e.text()) == ("0.5", "7", "20000")
+    assert tab.buses.table.item(0, 7).text() == "20 kΩ"
+
+    # A run that ends during typing leaves the editor and the input alone.
+    tab.run()
+    extra = tab.inputs["extra_f"]
+    extra.setText("3")
+    extra.setModified(True)
+    old = tab.result
+    tab.devices.table.editItem(cell(6))
+    editor = tab.devices.table.viewport().findChild(QLineEdit)
+    editor.setText("8")
+    finish()
+    assert tab.result is old and editor.text() == "8" and extra.text() == "3"
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    app.processEvents()             # Qt takes the text on the next event
+    finish()
+    assert cell(6).text() == "8" and tab.result is not old
+
+    # Escape gives the typing up: the result that waited is shown.
+    tab.run()
+    old = tab.result
+    tab.devices.table.editItem(cell(6))
+    editor = tab.devices.table.viewport().findChild(QLineEdit)
+    finish()
+    assert tab.result is old
+    QTest.keyClick(editor, Qt.Key.Key_Escape)
+    app.processEvents()
+    assert tab.result is not old and cell(6).text() == "8"
+    tab.close()

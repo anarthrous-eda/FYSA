@@ -9,8 +9,9 @@ capacitance, are typed in here and saved with the project.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -77,6 +78,10 @@ class I2cTab(_SimTab):
         self._filling = False
         self._copper = None
         self._keep: str | None = None
+        #: An edit came in during a run: run again when it ends.
+        self._again = False
+        #: A result that came in while a device's figure was being typed.
+        self._held = None
         split = QSplitter(Qt.Orientation.Vertical)
         top = QWidget()
         tl = QVBoxLayout(top)
@@ -117,6 +122,8 @@ class I2cTab(_SimTab):
         self.views.addTab(self._pane(self.checks, "Checks at this speed"), "Checks")
         self.devices = _Table(DEVICE_COLUMNS, (_LEAK, _CAP), "I2C devices", self)
         self.devices.table.itemChanged.connect(self._on_device_edit)
+        self.devices.table.itemDelegate().closeEditor.connect(
+            lambda *_: QTimer.singleShot(0, self, self._show_held))
         self.views.addTab(self._pane(
             self.devices, "Devices (double-click a leakage or capacitance to type it in)"),
             "Devices")
@@ -148,13 +155,15 @@ class I2cTab(_SimTab):
         w = self.main
         if not self.ready():
             return
+        self._again, self._held = False, None
         self._keep = self.buses.selected_key()
         self._start(_i2c_job, board=w.board, project=w.project, xnets=w.xnets,
                     settings=self.settings(), models=self.models(), copper=self._copper)
 
     def clear(self) -> None:
         super().clear()
-        self._copper = self._keep = None
+        self._copper = self._keep = self._held = None
+        self._again = False
         self._filling = True
         for t in (self.buses, self.checks, self.devices):
             t.fill([], [])
@@ -162,7 +171,20 @@ class I2cTab(_SimTab):
         self.notes.setText("")
         self._show_inputs(None)
 
+    def _on_finished(self) -> None:
+        super()._on_finished()
+        if self._again:
+            self._go()
+
+    def _show_held(self) -> None:
+        if self._held is not None:
+            self._on_done(self._held)
+
     def _on_done(self, res) -> None:
+        if self.devices.table.state() == QAbstractItemView.State.EditingState:
+            self._held = res            # filling the table would close the editor
+            return
+        self._held = None
         self.result = res
         self._copper = res.copper
         rows, keys = [], []
@@ -232,6 +254,8 @@ class I2cTab(_SimTab):
         own = I2cSetup.of(self.main.project).buses.get(b.name, {}) if b is not None else {}
         self.bus_label.setText(plain(b.name) if b is not None else "Bus")
         for key, e in self.inputs.items():
+            if b is not None and e.isModified():
+                continue                # a run ended while this was being typed
             v = own.get(key)
             e.setText("" if v is None else f"{v * (1e12 if key == 'extra_f' else 1.0):g}")
             e.setModified(False)
@@ -295,7 +319,8 @@ class I2cTab(_SimTab):
     # --- edits ------------------------------------------------------------------------
 
     def _store(self, table: str, name: str, key: str, text: str, scale: float) -> bool:
-        """Put one typed figure in the project; False when it is not a number."""
+        """Put one typed figure in the project and run again, after the run
+        under way if there is one; False when it is not a number."""
         value: float | None = None
         if text.strip():
             try:
@@ -309,7 +334,10 @@ class I2cTab(_SimTab):
         setup.set_value(table, name, key, value)
         self.main.project.i2c = setup.to_dict()
         self.setupChanged.emit()
-        self._go()
+        if self.runner.busy:
+            self._again = True
+        else:
+            self._go()
         return True
 
     def _on_bus_input(self) -> None:
@@ -319,8 +347,8 @@ class I2cTab(_SimTab):
             return
         e = self.inputs[edited]
         e.setModified(False)
-        if not self.ready() or not self._store("buses", found[0].name, edited, e.text(),
-                                               1e-12 if edited == "extra_f" else 1.0):
+        if not self._store("buses", found[0].name, edited, e.text(),
+                           1e-12 if edited == "extra_f" else 1.0):
             self._show_inputs(found[0])
 
     def _on_device_edit(self, item: QTableWidgetItem) -> None:
@@ -328,6 +356,6 @@ class I2cTab(_SimTab):
             return
         first = self.devices.table.item(item.row(), 0)
         key, scale = _EDITS[item.column()]
-        if first is None or not self.ready() or not self._store(
+        if first is None or not self._store(
                 "devices", first.text(), key, item.text(), scale):
             self._on_pick()
