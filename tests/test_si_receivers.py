@@ -172,15 +172,15 @@ def test_the_tab_names_and_picks_receivers_and_edges(window):
     assert cells["PLAIN"].text() == "U6.2"
     tab.nets.select_keys(["PLAIN"])
     assert not tab.receiver.isEnabled() and tab.receiver.currentData() == "U6.2"
-    assert tab.wave_plot.title.text() == \
+    assert tab.wave_plot.title._full == \
         "PLAIN · Rising edge · Driver U5.1 (inferred) → Receiver U6.2"
-    assert "Eye at receiver U6.2 ·" in tab.eye_plot.title.text()
+    assert "Eye at receiver U6.2 ·" in tab.eye_plot.title._full
 
     tab.nets.select_keys(["SCLK"])
     net = next(r for r in tab.result.nets if r.net == "SCLK")
     assert tab.receiver.isEnabled() and tab.receiver.currentText() == "All 2 receivers"
     assert _names(tab) == ["U2.2 (receiver)", "U3.2 (receiver)"]
-    assert f"Eye at receiver {net.eye_pin} (smallest of 2)" in tab.eye_plot.title.text()
+    assert f"Eye at receiver {net.eye_pin} (smallest of 2)" in tab.eye_plot.title._full
     _shot(window, "all")
 
     picked = []
@@ -188,12 +188,12 @@ def test_the_tab_names_and_picks_receivers_and_edges(window):
     other = next(k for k in net.eyes if k != net.eye_pin)
     tab.receiver.setCurrentIndex(tab.receiver.findData(other))
     assert _names(tab) == [f"{other} (receiver)"]
-    assert tab.wave_plot.title.text().endswith(f"→ Receiver {other}")
-    assert f"Eye at receiver {other} ·" in tab.eye_plot.title.text()
+    assert tab.wave_plot.title._full.endswith(f"→ Receiver {other}")
+    assert f"Eye at receiver {other} ·" in tab.eye_plot.title._full
 
     tab.edge.setCurrentIndex(tab.edge.findData("falling"))
     y = tab.wave_plot.traces[0].y
-    assert y[0] > 1.7 and abs(y[-1]) < 0.1 and "Falling edge" in tab.wave_plot.title.text()
+    assert y[0] > 1.7 and abs(y[-1]) < 0.1 and "Falling edge" in tab.wave_plot.title._full
     tab.edge.setCurrentIndex(tab.edge.findData("both"))
     assert _names(tab) == [f"{other} (receiver) ↑", f"{other} (receiver) ↓"]
     _shot(window, "both")
