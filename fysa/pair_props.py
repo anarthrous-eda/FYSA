@@ -89,6 +89,8 @@ class PairStretch:
     delay_ps_per_mm: float
     #: One leg on its own.
     alone: TraceImpedance
+    #: Differential, at each of :data:`fysa.trace_props.LOSS_HZ` (dB/mm).
+    loss_db_per_mm: dict[float, float] = field(default_factory=dict, hash=False)
 
     @property
     def key(self) -> tuple:
@@ -390,7 +392,8 @@ def pair_view(board: Board, project, net: str, base: NetBase | None = None, *,
             lid, names.get(lid, str(lid)), w, (min(gaps), max(gaps)) if gaps else None, parallel,
             length / 2, length / total, mean(lambda q, _o: q.zdiff), (min(z), max(z)),
             mean(lambda _q, o: o.c_pf) / 2, mean(lambda _q, o: o.l_nh) * 2,
-            mean(lambda _q, o: o.delay_ps), solved[(lid, w)]))
+            mean(lambda _q, o: o.delay_ps), solved[(lid, w)],
+            {f: mean(lambda _q, o, i=i: float(o.loss_db[i])) for i, f in enumerate(LOSS_HZ)}))
     sections.sort(key=lambda s: -s.length_mm)
 
     target, note = _pair_target(board, project, nets)
