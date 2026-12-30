@@ -17,7 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from fysa.project_file import ProjectFile  # noqa: E402
 
-from .conftest import SANDBOX  # noqa: E402
+from .conftest import SANDBOX, menu_entries  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -306,7 +306,7 @@ def test_50_ohm_widths(tab, window):
 def _pick(st, row: int, name: str) -> None:
     """Choose an entry of the Material menu of *row*."""
     menu = st._build_material_menu(row)
-    next(a for a in menu.actions() if a.text().split("\t")[0] == name).trigger()
+    menu_entries(menu)[name].trigger()
     _settle()
 
 
@@ -330,7 +330,7 @@ def test_material_sets_dk_and_df(tab, window, said):
     assert said == ["Material set on 3 plies. Copper has no Material: 4 plies left out. "
                     "Soldermask has no Material: 2 plies left out."]
     assert {t.item(r, tab.C_MAT).text() for r in diel} == {m.name}
-    checked = [a.text().split("\t")[0] for a in tab._build_material_menu(d).actions()
+    checked = [name for name, a in menu_entries(tab._build_material_menu(d)).items()
                if a.isChecked()]
     assert checked == [m.name]
     t.select_rows({d})
@@ -339,6 +339,17 @@ def test_material_sets_dk_and_df(tab, window, said):
     t.select_rows(diel)
     _pick(tab, d, "From design")
     assert not window.project.stackup_overrides
+
+
+def test_material_of_a_maker(tab):
+    """From the submenus; the cell names every product with those values, and
+    each of them is ticked."""
+    d = min(_rows(tab, "dielectric"))
+    _pick(tab, d, "EM-890K(A), 55 % resin")
+    assert tab.table.item(d, tab.C_MAT).text() == "EMC EM-890K / EM-890K(A), 55 % resin"
+    menu = tab._build_material_menu(d)
+    assert [n for n, a in menu_entries(menu).items() if a.isChecked()] == [
+        "EM-890K, 55 % resin", "EM-890K(A), 55 % resin"]
 
 
 def test_material_keeps_a_typed_thickness(tab, window):

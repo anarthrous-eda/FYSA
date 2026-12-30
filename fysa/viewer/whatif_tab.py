@@ -45,6 +45,7 @@ from fysa.board import Board
 from fysa.importers.altium.extract import STACK_PLY_COPPER, STACK_PLY_DIELECTRIC
 from fysa.materials import Material
 from fysa.project_file import ProjectFile
+from fysa.trace_props import LOSS_HZ
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.header_badge import add_dk_df_badges
 from fysa.viewer.item_colours import recolour, set_flagged
@@ -77,11 +78,15 @@ RESULT_COLUMNS = ["Net", "Layer", "Width (mm)", "New width (mm)", "Base Z0 (Ω)"
                   "Scenario Z0 (Ω)", "ΔZ0 (%)", "Base delay (ps)", "Scenario delay (ps)"]
 RESULT_NUMERIC = (2, 3, 4, 5, 6, 7, 8)
 METRIC_NAME = {COUPLING: "Aggressor → victim", NOISE: "Victim", SI: "Net"}
-OVERVIEW_COLUMNS = ["Design", "Changes from base", "Largest ΔZ0", "Worst crosstalk (%)",
+LOSS_COLUMNS = ["Net", "Layer", "New width (mm)", *(
+    f"{what} {hz / 1e9:g} GHz{unit}" for hz in LOSS_HZ
+    for what, unit in (("Base", ""), ("Scenario", ""), ("Change", " (%)")))]
+OVERVIEW_COLUMNS = ["Design", "Changes from base", "Largest ΔZ0",
+                    f"Largest Δloss at {max(LOSS_HZ) / 1e9:g} GHz", "Worst crosstalk (%)",
                     "Worst noise (µV)", "Worst overshoot (%)", "Status"]
 #: Overview column of each analysis's worst value.
-WORST_COLUMN = {COUPLING: 3, NOISE: 4, SI: 5}
-STATUS_COLUMN = 6
+WORST_COLUMN = {COUPLING: 4, NOISE: 5, SI: 6}
+STATUS_COLUMN = 7
 
 NOT_RUN = "Not run"
 RUNNING = "Running…"
@@ -248,6 +253,9 @@ class WhatIfTab(QWidget):
         self.imp_results = _Table(RESULT_COLUMNS, RESULT_NUMERIC, "Scenarios", self)
         self.table = self.imp_results.table
         self._add_results(self.imp_results, "Impedance")
+        self.loss_results = _Table(LOSS_COLUMNS, tuple(range(2, len(LOSS_COLUMNS))),
+                                   "Scenarios Loss", self)
+        self._add_results(self.loss_results, "Loss", "Trace loss (dB/mm)")
         self.metric_tables: dict[str, _Table] = {}
         for key in ANALYSES:
             what, unit = ANALYSIS_METRIC[key]
@@ -301,8 +309,6 @@ class WhatIfTab(QWidget):
         menu.addAction("Base design's values").triggered.connect(
             lambda: self.replace_dielectrics(None))
         add_library(menu, self.replace_dielectrics)
-        for act in menu.actions():
-            act.setCheckable(False)
         self.material_btn.setMenu(menu)
         row.addWidget(self.material_btn)
         self.reset_btn = self._button(row, "Reset all", self._reset_all)
@@ -438,11 +444,17 @@ class WhatIfTab(QWidget):
                 res = self.results.get(s.id) if s else None
                 changes = " · ".join(c.text for c in s.changes(stack)) if s else ""
                 worst = res.largest if res is not None else None
+                lossy, hz = (res.largest_loss, res.loss_hz) if res is not None else (None, None)
                 cells = [s.name if s else BASE_NAME, changes or "—",
-                         f"{worst.delta_pct:+.1f} %" if worst is not None else "—"]
+                         f"{worst.delta_pct:+.1f} %" if worst is not None else "—",
+                         "—" if lossy is None or hz is None else
+                         f"{lossy.loss_delta_pct(hz):+.1f} %"]
                 tips = [cells[0], changes, "" if worst is None else
-                        f"{worst.net} on {worst.layer}: {worst.base_z0:.1f} → {worst.z0:.1f} Ω"]
-                flags = [False] * 3
+                        f"{worst.net} on {worst.layer}: {worst.base_z0:.1f} → {worst.z0:.1f} Ω",
+                        "" if lossy is None or hz is None else
+                        f"{lossy.net} on {lossy.layer}: {_num(lossy.base_loss[hz])} → "
+                        f"{_num(lossy.loss[hz])} dB/mm"]
+                flags = [False] * 4
                 for key in ANALYSES:
                     got = self._worst(s, key)
                     cells.append("—" if got is None else _num(got[0]))
@@ -859,6 +871,14 @@ class WhatIfTab(QWidget):
                          _ro(f"{r.delay_ps:.1f}", r.delay_ps)])
             keys.append(str(i))
         self.imp_results.fill(rows, keys)
+        self.loss_results.fill([
+            [_ro(r.net), _ro(r.layer), _ro(f"{r.new_width_mm:g}", r.new_width_mm)]
+            + [_ro(text, v) for hz in LOSS_HZ
+               for text, v in ((_num(r.base_loss[hz]), r.base_loss[hz]),
+                               (_num(r.loss[hz]), r.loss[hz]),
+                               (f"{r.loss_delta_pct(hz):+.1f}", r.loss_delta_pct(hz)))]
+            for r in (res.rows if res else ())], keys)
+        recolour(self.loss_results.table, dimmed=stale)
         for i, key in enumerate(ANALYSES):
             tbl = self.metric_tables[key]
             rows, keys = [], []
@@ -875,5 +895,5 @@ class WhatIfTab(QWidget):
                 keys.append(m.name)
             tbl.fill(rows, keys)
             recolour(tbl.table, dimmed=stale)
-            self.tabs.setTabVisible(i + 1, self.analysis_boxes[key].isChecked()
+            self.tabs.setTabVisible(i + 2, self.analysis_boxes[key].isChecked()
                                     or bool(res and key in res.metrics))

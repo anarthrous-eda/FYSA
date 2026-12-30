@@ -28,14 +28,16 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from fysa.materials import LIBRARY, find
+from fysa.materials import matches, material_label
 from fysa.prelayout.run import CaseResult
 from fysa.prelayout.topology import (
     BLOCK_LABELS,
@@ -49,6 +51,7 @@ from fysa.prelayout.topology import (
 from fysa.solver2d.lines import LineParams
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import themed_style
+from fysa.viewer.material_menu import add_library
 from fysa.viewer.plain_text import plain
 
 _FILE_FILTERS = {
@@ -325,29 +328,28 @@ class Inspector(QWidget):
         grid.addRow(button)
         self._edits["__geometry__"] = button
 
-    def _material(self, b: Block) -> QComboBox:
+    def _material(self, b: Block) -> QPushButton:
         """The library's dielectrics: picking one sets Dk and Df together."""
-        combo = QComboBox()
-        combo.addItem("Custom")
-        for m in LIBRARY:
-            combo.addItem(m.name, {"er": m.dk, "df": m.df})
-            combo.setItemData(combo.count() - 1,
-                              plain(f"{m.note}. Dk {m.dk:g}, Df {m.df:g} at 1 GHz"),
-                              Qt.ItemDataRole.ToolTipRole)
-        combo.setToolTip("Sets Dk and Df from the library. You can still type your own below")
-        combo.activated.connect(
-            lambda i, bid=b.id: self.geometry_changed.emit(bid, dict(combo.itemData(i)))
-            if combo.itemData(i) else None)
-        self._edits["__material__"] = combo
+        button = QPushButton()
+        # A long name must not widen the panel.
+        button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        menu = QMenu(button)
+        add_library(menu, lambda m, bid=b.id: self.geometry_changed.emit(
+            bid, {"er": m.dk, "df": m.df}))
+        button.setMenu(menu)
+        self._edits["__material__"] = button
         self._show_material(b)
-        return combo
+        return button
 
     def _show_material(self, b: Block) -> None:
         """The material *b*'s Dk and Df belong to, or Custom."""
-        combo = self._edits.get("__material__")
-        if isinstance(combo, QComboBox):
-            shown = find(b.p("er"), b.p("df"))
-            combo.setCurrentText(shown.name if shown else "Custom")
+        button = self._edits.get("__material__")
+        if isinstance(button, QPushButton):
+            found = matches(b.p("er"), b.p("df"))
+            button.setText(material_label(found) if found else "Custom")
+            button.setToolTip(plain((f"{material_label(found)}. {found[0].note}. " if found else "")
+                                    + "Sets Dk and Df from the library. You can still type "
+                                      "your own below"))
 
     def _row(self, b: Block, p: Param, swept: bool) -> QWidget:
         value = b.p(p.key)

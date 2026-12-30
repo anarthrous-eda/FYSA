@@ -47,6 +47,37 @@ def test_run_whatif(sandbox):
     assert "traces" in res.summary()
 
 
+def test_loss_is_compared(sandbox):
+    """A better laminate lowers the loss of every trace, more so at 5 GHz; a
+    trace the scenario leaves alone keeps its own; the figures are the Trace
+    panel's."""
+    from fysa.sim.settings import SimSettings
+    from fysa.solver2d.board_xsec import trace_impedance
+    from fysa.trace_props import unit_loss
+    dielectrics = [p.name for p in sandbox.stackup.plies if p.kind == "dielectric"]
+    res = run_whatif(sandbox, WhatIf("better", {n: {"dk": 3.3, "df": 0.003}
+                                                for n in dielectrics}))
+    for r in res.rows:
+        assert r.loss_delta_pct(5e9) < r.loss_delta_pct(1e9) < 0
+        z = trace_impedance(sandbox.stackup, r.layer_id, r.width_mm)
+        assert r.base_loss == unit_loss(sandbox, z, SimSettings())
+    assert res.loss_hz == 5e9 and "Loss per mm at 5 GHz changes -" in res.summary()
+    res = run_whatif(sandbox, WhatIf("narrow", width_changes=[
+        WidthChange("Top Layer", 1.0, 0.5)]))
+    change = {r.net: r.loss_delta_pct(5e9) for r in res.rows}
+    assert change["P1V_TRACE"] != 0 and change["P1V_ARC"] == 0
+
+
+def test_loss_takes_the_roughness_setting(sandbox):
+    from fysa.project_file import ProjectFile
+    project = ProjectFile()
+    rough, _ = compare_scenario(sandbox, project, WhatIf("w", {"Dielectric 2": {"dk": 3.0}}))
+    project.sim_settings = {"roughness_um": 0.0}
+    assert rough.is_stale(sandbox, project)
+    smooth, _ = compare_scenario(sandbox, project, WhatIf("w", {"Dielectric 2": {"dk": 3.0}}))
+    assert smooth.rows[0].base_loss[5e9] < rough.rows[0].base_loss[5e9]
+
+
 def test_changes_undo_one_at_a_time(sandbox):
     s = WhatIf("x", {"Dielectric 2": {"dk": 3.0, "thickness_mm": 0.05}},
                [WidthChange("Top Layer", 1.0, 0.8)])

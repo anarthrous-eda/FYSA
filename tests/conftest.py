@@ -104,3 +104,12 @@ def sandbox() -> Board:
 @pytest.fixture(scope="session")
 def kicad_sandbox() -> Board:
     return load_board(KICAD_SANDBOX, use_cache=False)
+
+
+def menu_entries(menu) -> dict:
+    """Every action of a menu and its submenus, by its text before the tab.
+    Never call QAction.menu() here: the submenu's Python side is
+    lost with the action it came from."""
+    from PySide6.QtWidgets import QMenu
+    return {act.text().split("\t")[0]: act for m in (menu, *menu.findChildren(QMenu))
+            for act in m.actions()}

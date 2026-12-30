@@ -531,18 +531,24 @@ def test_whatif_tab(window, tmp_path):
     assert row.z0 < row.base_z0         # thinner prepreg wins over the narrower trace
     assert tab.table.rowCount() == len(res.rows)
     assert tab.status_of(s) == "Solved" and tab.overview.rowCount() == 2
+    # Its loss per mm, beside the impedances and summed up in the overview.
+    assert tab.loss_results.table.rowCount() == len(res.rows)
+    assert tab.overview.item(0, 3).text() == "—"
+    assert tab.overview.item(1, 3).text() == f"{res.largest_loss.loss_delta_pct(5e9):+.1f} %"
 
 
 def test_scenario_replaces_every_dielectric(window, tmp_path):
     """One material on every dielectric, thicknesses and soldermask left as
     they are; the base design's values come back the same way."""
     from fysa.materials import LIBRARY
+
+    from .conftest import menu_entries
     tab = window.whatif_tab
     s = tab.new_scenario("Better laminate")
     m = next(m for m in LIBRARY if m.name.startswith("Very low loss"))
     names = {p.name for p in window.board.stackup.plies if p.kind == "dielectric"}
     s.stackup_overrides["Dielectric 2"] = {"thickness_mm": 0.05, "dk": 9.0}
-    menu = {a.text().split("\t")[0]: a for a in tab.material_btn.menu().actions()}
+    menu = menu_entries(tab.material_btn.menu())
     menu[m.name].trigger()
     assert set(s.stackup_overrides) == names and len(names) == 3
     assert all((o["dk"], o["df"]) == (m.dk, m.df) for o in s.stackup_overrides.values())
@@ -626,7 +632,7 @@ def test_scenario_results_follow_the_base_design(window, monkeypatch):
     window._apply_stackup({"Dielectric 2": {"thickness_mm": 0.05}})
     QApplication.processEvents()
     assert tab.status_of(s) == "Out of date"
-    assert tab.overview.item(1, 6).text() == "Out of date"
+    assert tab.overview.item(1, tab.overview.columnCount() - 1).text() == "Out of date"
     assert s.id not in tab.current_results()
     assert "out of date" in window._result_colours()[2]
     tab.run()

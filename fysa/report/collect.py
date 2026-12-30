@@ -26,6 +26,7 @@ from fysa.report.model import (
     WhatIfEntry,
 )
 from fysa.signals import SignalRules, resolve_signals
+from fysa.sim.settings import SimSettings
 from fysa.whatif import ANALYSIS_METRIC, WhatIf, WhatIfResult, run_whatif
 from fysa.xnets import XnetRules, build_extended_nets
 
@@ -80,6 +81,17 @@ def _targets(board, project, s: ReportSettings, rows):
                 + f" (from: {', '.join(sources)}). A differential target compares Zdiff of "
                 "the coupled stretches.")
     return checks, note
+
+
+def _loss_metric(res: WhatIfResult) -> list[tuple[str, str, list[tuple[str, str, str, str]]]]:
+    """A scenario's loss per mm at each frequency, largest change first."""
+    out = []
+    for hz in res.rows[0].loss if res.rows else ():
+        top = sorted(res.rows, key=lambda r: -abs(r.loss_delta_pct(hz)))[:15]
+        out.append((f"Trace loss at {hz / 1e9:g} GHz", "dB/mm", [
+            (f"{r.net} on {r.layer}, {r.new_width_mm:g} mm wide", _text(r.base_loss[hz]),
+             _text(r.loss[hz]), f"{r.loss_delta_pct(hz):+.1f} %") for r in top]))
+    return out
 
 
 def _text(v: float | None) -> str:
@@ -187,7 +199,8 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
             res = results.get(w.id)
             if res is None and run_missing_whatifs and not w.is_empty:
                 say(f"Running scenario {w.name}…")
-                res = run_whatif(board, w, base_rows=list(base_rows))
+                res = run_whatif(board, w, base_rows=list(base_rows),
+                                 settings=SimSettings.from_dict(project.sim_settings))
             if res is None:
                 continue
             top = sorted(res.rows, key=lambda c: -abs(c.delta_pct))[:15]
@@ -195,7 +208,8 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
                 name=w.name, changes=w.describe(), summary=res.summary(),
                 rows=[(c.net, c.layer, c.new_width_mm, c.base_z0, c.z0, c.delta_pct)
                       for c in top],
-                metrics=[(*ANALYSIS_METRIC[key],
+                metrics=_loss_metric(res) + [
+                         (*ANALYSIS_METRIC[key],
                           [(m.name, _text(m.base), m.note or _text(m.value),
                             "" if m.change is None else f"{m.change:+.3g}") for m in ms[:15]])
                          for key, ms in res.metrics.items() if ms],
@@ -292,7 +306,6 @@ def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply,
     """The simulation sections: from results passed in, else run when the
     report settings ask for them."""
     from fysa.report import sim_sections as ss
-    from fysa.sim.settings import SimSettings
     sections = []
     want_noise = noise is not None or s.include_noise
     if want_noise and noise is None:
