@@ -266,10 +266,12 @@ can carry its unit (<kbd>4mil</kbd>, <kbd>35um</kbd>, <kbd>1oz</kbd>). A changed
 marked <i>edited</i>; its reset arrow, or clearing the cell, puts the design's back. Changes
 are saved in the project, and results from before one are marked out of date.</p>
 <p><b>Material.</b> Click a dielectric's Material cell to pick one from the library instead of
-typing its Dk and Df. The entries are estimates at 1 GHz, not a maker's figures: standard FR-4
+typing its Dk and Df. All values are for 1 GHz. The generic entries are estimates: standard FR-4
 by glass style and resin content (a style such as 1080 is a weave, so its Dk depends on the
-resin), and generic mid to ultra low loss laminates. For a named laminate, type the values from
-its datasheet, at 1 GHz where it gives them. <i>From design</i>
+resin), and mid to ultra low loss laminates. <i>EMC</i> holds the typical values from Elite
+Material Co.'s datasheets, read in December 2026; check them against the current datasheet.
+Products that share the same values are shown together. For any other laminate, type the values
+from its datasheet. <i>From design</i>
 puts the design's own values back.</p>
 <p><b>Assumed values.</b> <i>assumed</i> marks a Dk the design did not store, where FYSA uses
 a default. Type the real one, or the same one again to confirm it. Where a ply
@@ -426,6 +428,9 @@ see what a better laminate would bring. Thicknesses and soldermask stay as they 
 <li>Tick <b>Coupling</b>, <b>Noise</b> or <b>Signal integrity</b> to compare those too, with
 the tags, models and settings of their own tabs. Noise takes longest. The base design is run
 once and kept for the next scenario.</li>
+<li><b>Loss</b> compares each trace's loss per mm at 1 GHz and 5 GHz, for the trace on its own
+with matched ends. It is worked out on every run, with the copper roughness from
+<i>Simulation &gt; Settings</i>.</li>
 <li><b>Show on Board</b> colours each net by its impedance change, as <i>Scenario change</i>
 in the board view's list does. That entry is greyed out while there are no scenarios.</li>
 <li><b>Make this the base&hellip;</b> copies the scenario's stackup to the Stackup tab. A

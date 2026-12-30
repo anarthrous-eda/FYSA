@@ -34,7 +34,10 @@ def test_a_scenario_brings_its_other_analyses(tmp_path):
     res, _ = compare_scenario(board, project, s, ["coupling"])
     r = build_report(board, project, ReportSettings(include_coupling=False),
                      whatif_results={s.id: res})
-    ((what, unit, ((name, _b, _v, change),)),) = r.whatifs[0].metrics
+    *losses, (what, unit, ((name, _b, _v, change),)) = r.whatifs[0].metrics
+    assert [x[:2] for x in losses] == [("Trace loss at 1 GHz", "dB/mm"),
+                                       ("Trace loss at 5 GHz", "dB/mm")]
+    assert len(losses[0][2]) == len(res.rows) and losses[0][2][0][3].endswith(" %")
     assert (what, unit, name) == ("Worst crosstalk estimate", "%", "SCLK → AIN")
     assert change.startswith("+")
     write_report(r, tmp_path / "r.html")

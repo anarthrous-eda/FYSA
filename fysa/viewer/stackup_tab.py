@@ -39,7 +39,7 @@ from fysa.importers.altium.extract import (
     STACK_PLY_DIELECTRIC,
     STACK_PLY_SOLDERMASK,
 )
-from fysa.materials import Material, find
+from fysa.materials import Material, matches, material_label
 from fysa.solver2d.board_xsec import (
     WIDTH_RANGE_MM,
     build_trace_section,
@@ -529,9 +529,9 @@ class StackupTab(QWidget):
         library, typed values or the design."""
         if p.kind != STACK_PLY_DIELECTRIC:
             return self._item("", p.kind)
-        material = find(p.dk, p.df) if {"dk", "df"} & set(p.overridden) else None
-        if material is not None:
-            text, tip = material.name, f"{material.note}. Values at 1 GHz"
+        found = matches(p.dk, p.df) if {"dk", "df"} & set(p.overridden) else ()
+        if found:
+            text, tip = material_label(found), f"{found[0].note}. Values at 1 GHz"
         elif {"dk", "df"} & set(p.overridden):
             text, tip = "Custom", "Dk or Df typed by hand"
         else:
@@ -694,7 +694,7 @@ class StackupTab(QWidget):
         menu = QMenu(self)
         ply = self._plies[row]
         edited = bool({"dk", "df"} & set(ply.overridden))
-        shown = find(ply.dk, ply.df) if edited else None
+        shown = matches(ply.dk, ply.df) if edited else ()
         design = menu.addAction("From design")
         design.setCheckable(True)
         design.setChecked(not edited)

@@ -11,7 +11,8 @@ A scenario is a named set of changes on top of the base design (as FYPA's
 
 Running a scenario solves every routed signal's cross-section with the
 changes applied and compares each against the base solve, never against
-another scenario. :func:`compare_scenario` can also run the coupling scan,
+another scenario. Each trace's loss per mm is compared with it, from the
+simulations' own loss model (:func:`fysa.trace_props.unit_loss`). :func:`compare_scenario` can also run the coupling scan,
 the noise simulation and the signal-integrity check on the changed board
 (:func:`scenario_board`) and compare those. They are the same analyses the
 other tabs run: a scenario only hands them another stackup and other widths.
@@ -33,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 from fysa.board import Board
 from fysa.impedance import ImpedanceRow, impedance_rows
 from fysa.solver2d.board_xsec import trace_impedance
+from fysa.sim.settings import SimSettings
 from fysa.stackup import Stackup, build_stackup
 
 if TYPE_CHECKING:
@@ -210,10 +212,17 @@ class CompareRow:
     z0: float
     base_delay_ps: float
     delay_ps: float
+    #: Matched-line loss (dB/mm) by frequency (Hz).
+    base_loss: Mapping[float, float] = field(default_factory=dict, hash=False)
+    loss: Mapping[float, float] = field(default_factory=dict, hash=False)
 
     @property
     def delta_pct(self) -> float:
         return (self.z0 - self.base_z0) / self.base_z0 * 100.0
+
+    def loss_delta_pct(self, hz: float) -> float:
+        """How far the loss per mm at *hz* moves (%)."""
+        return (self.loss[hz] - self.base_loss[hz]) / self.base_loss[hz] * 100.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,6 +260,17 @@ class WhatIfResult:
     def largest(self) -> CompareRow | None:
         return max(self.rows, key=lambda r: abs(r.delta_pct)) if self.rows else None
 
+    @property
+    def loss_hz(self) -> float | None:
+        """The frequency a scenario's loss is summed up at: the highest."""
+        return max(self.rows[0].loss, default=None) if self.rows else None
+
+    @property
+    def largest_loss(self) -> CompareRow | None:
+        """The trace whose loss per mm moves the most at :attr:`loss_hz`."""
+        hz = self.loss_hz
+        return None if hz is None else max(self.rows, key=lambda r: abs(r.loss_delta_pct(hz)))
+
     def net_changes(self) -> dict[str, float]:
         """Net -> its impedance change (%), weighted by routed length."""
         total: dict[str, float] = {}
@@ -265,15 +285,25 @@ class WhatIfResult:
             return "No routed signals to compare."
         d = [r.delta_pct for r in self.rows]
         worst = max(self.rows, key=lambda r: abs(r.delta_pct))
-        return (f"{len(self.rows)} traces: Z0 changes {min(d):+.1f} % to {max(d):+.1f} % "
+        text = (f"{len(self.rows)} traces: Z0 changes {min(d):+.1f} % to {max(d):+.1f} % "
                 f"(largest: {worst.net} on {worst.layer}, {worst.base_z0:.1f} → "
                 f"{worst.z0:.1f} Ω)")
+        if (hz := self.loss_hz) is not None:
+            q = [r.loss_delta_pct(hz) for r in self.rows]
+            text += (f". Loss per mm at {hz / 1e9:g} GHz changes {min(q):+.1f} % to "
+                     f"{max(q):+.1f} %")
+        return text
 
 
 def run_whatif(board: Board, scenario: WhatIf,
                base_rows: list[ImpedanceRow] | None = None,
-               progress: Callable[[int, int], None] | None = None) -> WhatIfResult:
-    """Solve the scenario and compare it with the base, row by row."""
+               progress: Callable[[int, int], None] | None = None,
+               settings: SimSettings | None = None) -> WhatIfResult:
+    """Solve the scenario and compare it with the base, row by row. The
+    losses take the copper roughness and dispersion of *settings*."""
+    from fysa.trace_props import unit_loss
+    settings = settings or SimSettings()
+    after = scenario_board(board, scenario)
     base = base_rows if base_rows is not None else impedance_rows(board)
     st = scenario_stackup(board, scenario)
     combos = sorted({(r.layer_id, scenario.new_width(r.layer, r.width_mm)) for r in base})
@@ -282,6 +312,9 @@ def run_whatif(board: Board, scenario: WhatIf,
         solved[(lid, w)] = trace_impedance(st, lid, w)
         if progress is not None:
             progress(i + 1, len(combos))
+    loss = {k: unit_loss(after, z, settings) for k, z in solved.items()}
+    base_loss = {(lid, w): unit_loss(board, trace_impedance(board.stackup, lid, w), settings)
+                 for lid, w in sorted({(r.layer_id, r.width_mm) for r in base})}
     rows = []
     for r in base:
         nw = scenario.new_width(r.layer, r.width_mm)
@@ -289,7 +322,9 @@ def run_whatif(board: Board, scenario: WhatIf,
         rows.append(CompareRow(net=r.net, layer=r.layer, layer_id=r.layer_id,
                                width_mm=r.width_mm, new_width_mm=nw, length_mm=r.length_mm,
                                base_z0=r.z0, z0=z.z0, base_delay_ps=r.delay_ps,
-                               delay_ps=z.delay_ps_per_mm * r.length_mm))
+                               delay_ps=z.delay_ps_per_mm * r.length_mm,
+                               base_loss=base_loss[(r.layer_id, r.width_mm)],
+                               loss=loss[(r.layer_id, nw)]))
     return WhatIfResult(scenario=scenario, rows=tuple(rows))
 
 
@@ -298,10 +333,13 @@ def run_whatif(board: Board, scenario: WhatIf,
 def base_fingerprint(board: Board, project: ProjectFile, analyses: Sequence[str] | Mapping = ()
                      ) -> str:
     """A key for what a comparison rests on in the base design. Impedances
-    depend on the stackup (and the board); the other analyses on the tags,
-    models and simulation settings too."""
+    depend on the stackup (and the board), and losses on two of the
+    simulation settings; the other analyses on the tags, models and all the
+    simulation settings too."""
+    s = SimSettings.from_dict(project.sim_settings)
     doc: dict[str, Any] = {"board": [str(board.path), id(board.extract)],
-                           "stackup": board.stackup_overrides}
+                           "stackup": board.stackup_overrides,
+                           "loss": [s.roughness_um, s.dispersion]}
     if any(a in analyses for a in ANALYSES):
         doc.update(net_tags=project.net_tags, signal_rules=project.signal_rules,
                    pin_roles=sorted((p.designator, p.pin, p.role) for p in project.pin_roles),
@@ -427,7 +465,8 @@ def compare_scenario(board: Board, project: ProjectFile, scenario: WhatIf,
     say = progress or (lambda _m: None)
     base = solve_base(board, project, analyses, copper=copper, base=base, progress=say)
     res = run_whatif(board, scenario, base_rows=base.rows, progress=lambda i, n: say(
-        f"{scenario.name}: impedance {i} of {n}"))
+        f"{scenario.name}: impedance {i} of {n}"),
+        settings=SimSettings.from_dict(project.sim_settings))
     metrics: dict[str, tuple[MetricRow, ...]] = {}
     notes: list[str] = []
     picked = [a for a in ANALYSES if a in analyses]

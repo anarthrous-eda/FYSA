@@ -286,24 +286,25 @@ def test_inspector_material(win, qapp):
     """Picking a material sets Dk and Df as one undo step; a typed Dk shows as
     Custom."""
     from fysa.materials import LIBRARY
+
+    from .conftest import menu_entries
     win.scene.select_block("T1")
     win._on_param("T1", "definition", "stackup")
     qapp.processEvents()
     before = win.topo.block("T1").p("er"), win.topo.block("T1").p("df")
-    combo = win.inspector._edits["__material__"]
-    assert combo.currentText() == "Custom"
+    button = win.inspector._edits["__material__"]
+    assert button.text() == "Custom"
     m = LIBRARY[0]
-    combo.setCurrentIndex(1)
-    combo.activated.emit(1)
+    menu_entries(button.menu())[m.name].trigger()
     qapp.processEvents()
     b = win.topo.block("T1")
     assert (b.p("er"), b.p("df")) == (m.dk, m.df)
-    assert win.inspector._edits["__material__"].currentText() == m.name
+    assert win.inspector._edits["__material__"].text() == m.name
     ed = win.inspector._edits["er"]
     ed.setText("4.05")
     ed.editingFinished.emit()
     qapp.processEvents()
-    assert win.inspector._edits["__material__"].currentText() == "Custom"
+    assert win.inspector._edits["__material__"].text() == "Custom"
     win.undo.undo()
     win.undo.undo()
     assert (win.topo.block("T1").p("er"), win.topo.block("T1").p("df")) == before
