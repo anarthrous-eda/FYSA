@@ -117,7 +117,8 @@ def test_run_gives_every_tab_results(demo):
     QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton)
     assert asked == []
     QTest.mouseClick(w.run_btn, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier)
-    assert [s.name for s in asked[0]] == ["Impedance", "Coupling", "Noise", "SI", "Channels"]
+    assert [s.name for s in asked[0]] == ["Impedance", "Coupling", "Noise", "SI", "Channels",
+                                         "I2C"]
 
     # Only what is out of date is run by a plain click.
     w._results_state[w._tab_si] = "stale"

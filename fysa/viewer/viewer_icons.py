@@ -52,6 +52,7 @@ PATHS = {
     "noise": "M2 12h3l2-6 3 12 3-9 2 6 2-3h5",
     "eye_diagram": "M2 5h3l5 14h4l5-14h3M2 19h3l5-14h4l5 14h3",
     "channel": "M2 4h7l8 8h5M2 11h4l8 8h8",
+    "i2c": "M2 8h20M2 16h20M7 8V3M17 16v5M7 16v5M17 8V3",
     "junction": (
         "M4.5 9.5a2.5 2.5 0 1 0 .01 0M19.5 2.5a2.5 2.5 0 1 0 .01 0"
         "M19.5 16.5a2.5 2.5 0 1 0 .01 0M7 12h5M17 5h-5v14h5"
@@ -72,6 +73,7 @@ TAB_ICONS = {
     "Noise": "noise",
     "SI": "eye_diagram",
     "Channels": "channel",
+    "I2C": "i2c",
     "Messages": "chat",
     "Settings": "tune",
     "Help": "help",

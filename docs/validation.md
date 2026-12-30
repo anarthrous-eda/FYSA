@@ -1484,6 +1484,49 @@ line of that width. The two have the pad's area.
   pads in a signal sent to What-if.
 - The impedance table and the targets judge the trace alone, not its pads.
 
+## I2C buses (`fysa/sim/i2c.py`, `fysa/i2c_bus.py`)
+
+The *I2C* tab and `FYSA.py i2c` hold each I2C bus to NXP's UM10204 Rev. 7.0
+(Tables 10 and 11) at 100 kHz, 400 kHz and 1 MHz. It is **guidance, not
+compliance**.
+
+**What is computed, and from what**
+
+- **Copper**: each trace's capacitance from the 2D field solver, with the
+  ground copper beside it on a 10 % grid of distances. A via is its barrel as
+  a coaxial line, times 2 for its pads (80 vias of one board: 0.20 pF each by
+  their field solution, 0.10 pF for the barrel alone).
+- **Devices**: leakage, capacitance and sink current typed in by you, else
+  from the part's datasheet (`fysa/data/i2c_devices.json`, with the source of
+  each), else for the capacitance its IBIS or pin model, else the I2C limit
+  (10 µA, 10 pF, 3 mA at 0.4 V). The last is marked *assumed*. Where a
+  datasheet gives only a typical capacitance, that is used and marked *typ*.
+- **The edges**: the line is solved exactly as resistors and capacitors.
+  Every device is tried as the driver, and the slowest edge at any device
+  counts, 0.3 to 0.7 VDD. All leakage is at its largest and pulls down.
+- **Pull-up range**: the largest is where the rise time meets its limit or
+  the leakage takes the HIGH noise margin (0.2 VDD); the smallest is where a
+  device sinks more than it is rated for or the LOW noise margin (0.1 VDD)
+  goes. The suggested value is an E24 one inside it, with 10 % to spare where
+  there is room.
+- **Highest clock**: 1 / (tLOW + tHIGH + tr + tf) (section 7.2.1), no higher
+  than the fastest mode whose limits are all met or the slowest device's
+  rating. Devices whose rating is not known are listed.
+  When a faster mode only fails on a limit such as the rise time, the clock its
+  edges alone would allow is given beside it, as outside the standard.
+
+**Checked against closed forms** (`tests/test_i2c.py`): the rise time against
+0.8473 RC (equation 1) and the fall time against its own logarithm, to 0.01 %;
+both with leakage; a line with a series resistor against small time steps, to
+0.1 %; and the smallest pull-up against (VDD - VOL) / IOL (equation 2), to 1 %.
+
+**Left out**: trace resistance, inductance and delay, which an I2C edge is far
+too slow to see on a board; how fast a device's pull-down switches, so a real
+falling edge is no faster than the device's own; tolerance of the pull-up and
+the supply; clock stretching; and whatever is past a connector, unless you
+type its capacitance in. A bus switch's channels are separate buses: a note
+says what joining them adds.
+
 ## Vias from their fields (`fysa/sim/viafields.py`)
 
 With *Vias from their fields* on (the default), the board's copper read and a

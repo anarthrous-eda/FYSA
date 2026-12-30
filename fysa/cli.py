@@ -11,6 +11,8 @@
     python FYSA.py path     DESIGN --net N [--net N2]   impedance along a net, and its TDR
     python FYSA.py ddr      DESIGN [--roles] [--json]   memory interface timing
                             (:mod:`fysa.cli_ddr`)
+    python FYSA.py i2c      DESIGN [--json]   I2C margins, clock limit and pull-ups
+                            (:mod:`fysa.cli_i2c`)
     python FYSA.py gui      [DESIGN]          the board viewer (or a .whatif file)
     python FYSA.py whatif   new|check|run|ibis ...   What-if mode, no board
                             (:mod:`fysa.prelayout.cli`)
@@ -19,7 +21,7 @@ The project file beside the design (``<design>.fysa``) supplies the variant,
 stackup overrides, extended-net rules and tags; options override it. Only
 ``tags --accept`` / ``--set`` write it.
 
-``impedance``, ``coupling``, ``noise``, ``si``, ``channel``, ``ddr``, ``gaps`` and
+``impedance``, ``coupling``, ``noise``, ``si``, ``channel``, ``ddr``, ``i2c``, ``gaps`` and
 ``path`` take ``--json``: the full result on stdout as one JSON document
 (:mod:`fysa.cli_json`), with progress on stderr. With ``--fail-exit`` they
 exit with status 1 when something fails or is flagged; a missing design or
@@ -496,6 +498,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Include differential pairs and channels")
     sp.add_argument("--ddr", action="store_true",
                     help="Include the DDR memory interface timing")
+    sp.add_argument("--i2c", action="store_true",
+                    help="Include the I2C buses: margins, clock limit and pull-ups")
     sp.add_argument("--fail-exit", action="store_true",
                     help="Exit with status 1 when the report has a failure")
     sp = design_cmd("tags", "Aggressor / victim tags, and aggressor suggestions")
@@ -511,6 +515,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_parsers(sub, design_cmd)
     from fysa.cli_ddr import add_parser as add_ddr
     add_ddr(design_cmd)
+    from fysa.cli_i2c import add_parser as add_i2c
+    add_i2c(design_cmd)
     from fysa.cli_3d import add_parser as add_3d
     add_3d(design_cmd)
     from fysa.prelayout.cli import add_parser as add_whatif
@@ -595,7 +601,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                            ("include_noise", args.noise or None),
                            ("include_si", args.si or None),
                            ("include_channels", args.channels or None),
-                           ("include_ddr", args.ddr or None)):
+                           ("include_ddr", args.ddr or None),
+                           ("include_i2c", args.i2c or None)):
             if value is not None:
                 setattr(settings, key, value)
         report = build_report(board, project, settings)
@@ -618,9 +625,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Saved {where}", file=sys.stderr)
             else:
                 out += f"\nSaved {where}"
-    elif args.command == "ddr":
+    elif args.command in ("ddr", "i2c"):
         from fysa.cli_ddr import cmd_ddr
-        out, changed, failed = cmd_ddr(board, project, args)
+        from fysa.cli_i2c import cmd_i2c
+        cmd = cmd_ddr if args.command == "ddr" else cmd_i2c
+        out, changed, failed = cmd(board, project, args)
         if changed:
             where = save_beside(project, args.design)
             if args.json:

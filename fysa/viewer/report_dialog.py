@@ -46,7 +46,9 @@ class ReportDialog(QDialog):
         self.si.setChecked(settings.include_si)
         self.channels = QCheckBox("Include differential pairs and channels (Channels tab)")
         self.channels.setChecked(settings.include_channels)
-        for cb in (self.noise, self.si, self.channels):
+        self.i2c = QCheckBox("Include I2C buses: margins, clock limit and pull-ups (I2C tab)")
+        self.i2c.setChecked(settings.include_i2c)
+        for cb in (self.noise, self.si, self.channels, self.i2c):
             cb.setToolTip("Uses the tab's results when it has been run; otherwise the "
                           "report runs it (this can take a while).")
         self.author = QLineEdit(settings.author)
@@ -59,6 +61,7 @@ class ReportDialog(QDialog):
         f.addRow("", self.noise)
         f.addRow("", self.si)
         f.addRow("", self.channels)
+        f.addRow("", self.i2c)
         f.addRow("Prepared by", self.author)
         f.addRow("Revision", self.revision)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
@@ -85,6 +88,7 @@ class ReportDialog(QDialog):
             include_whatifs=self.whatifs.isChecked(),
             include_noise=self.noise.isChecked(), include_si=self.si.isChecked(),
             include_channels=self.channels.isChecked(),
+            include_i2c=self.i2c.isChecked(),
             author=self.author.text().strip(), revision=self.revision.text().strip())
         self.accept()
 
@@ -168,6 +172,8 @@ def generate_report(window, path: str | None = None, settings: ReportSettings | 
         sims["si"] = si
     if settings.include_channels and (channels := window.current_result(window.channel_tab)):
         sims["channels"] = channels
+    if settings.include_i2c and (i2c := window.current_result(window.i2c_tab)):
+        sims["i2c"] = i2c
     worker = _Worker(window.board, window.project, settings, rows,
                      window.whatif_tab.current_results(), Path(path),
                      window.current_result(window.coupling_tab), sims)

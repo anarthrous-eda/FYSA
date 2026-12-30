@@ -117,6 +117,9 @@ class ProjectFile:
     # Memory interfaces (fysa.ddr_roles.DdrSetup.to_dict): controller, memories,
     # standard and speed, net roles, device timing, pin delays; additive.
     ddr: dict[str, Any] = field(default_factory=dict)
+    # I2C buses (fysa.i2c_bus.I2cSetup.to_dict): buses named by hand, supplies,
+    # pull-ups and device figures typed in; additive.
+    i2c: dict[str, Any] = field(default_factory=dict)
 
     # --- tags ----------------------------------------------------------------
 
@@ -168,6 +171,8 @@ class ProjectFile:
         }
         if self.ddr:                      # written only when a memory interface is set up
             doc["ddr"] = dict(self.ddr)
+        if self.i2c:                      # written only when something was typed in
+            doc["i2c"] = dict(self.i2c)
         return doc
 
     def save(self, path: str | Path) -> None:
@@ -213,6 +218,7 @@ class ProjectFile:
             dismissed_gaps=[str(g) for g in doc.get("dismissed_gaps") or ()
                             if isinstance(g, str)],
             ddr=dict(doc.get("ddr") or {}) if isinstance(doc.get("ddr"), dict) else {},
+            i2c=dict(doc.get("i2c") or {}) if isinstance(doc.get("i2c"), dict) else {},
         )
 
 
