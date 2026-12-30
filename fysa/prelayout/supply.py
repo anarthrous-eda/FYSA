@@ -274,8 +274,17 @@ class SupplyTables:
         rule and the 100 are FYSA's own, not from a standard."""
         f = np.array([1.0 / (2.0 * np.pi * _REF_STEPS * dt)])
 
+        # One factorisation for all reference impedances. Solving the
+        # complete network afresh per pair dominates a multiport run.
+        index = {node: i for i, node in enumerate(self.rail_nodes)}
+        matrix = circuit.port_impedance(f, [(a, GROUND) for a in self.rail_nodes])[0]
+
         def conductance(a: str, b: str) -> float:
-            z = complex(circuit.port_impedance(f, [(a, b)])[0, 0, 0])
+            i = index[a]
+            z = complex(matrix[i, i])
+            if b != GROUND:
+                j = index[b]
+                z += matrix[j, j] - matrix[i, j] - matrix[j, i]
             if z.imag < 0 and abs(z.imag) > abs(z.real):
                 return min(1.0 / max(abs(z), 1e-12), 1e5)
             return 0.0

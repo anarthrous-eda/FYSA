@@ -262,6 +262,7 @@ bus to check on the *Interfaces* tab. The **Help** tab (`F1`) has every shortcut
 | [Validation](docs/validation.md) | Every solver against exact results and published formulas, and a [measured microstrip](docs/validation.md#measured-microstrip-01---14-ghz-exampledesignsvalidation_fr4_microstrip); what each model leaves out |
 | [Similarity score](docs/validation.md#s-parameter-comparisons-fysavalidationsimilaritypy) | One number for how alike two sets of S-parameters are: `python -m fysa.validation.similarity a.s2p b.s2p` |
 | [Cross-check](docs/validation-crosscheck.md) | FYSA against independent free solvers: two 2D field solvers and openEMS in 3D, with every gap found |
+| [Two shared PDN tutorials](ExampleDesigns/Multiport_PDN/README.md) | Measure noise at a quiet port, stagger two IBIS drivers and compare the receiver eyes |
 | [Transient Simulator](docs/transient-simulator.md) | Compare return paths, play 3D fields and probe transients in Board and SI Lab |
 | [Solve in 3D](docs/solver-3d.md) | Vias, plane crossings and footprints with a 3D field solver: use, accuracy, run times and what it leaves out |
 | [openEMS trial](docs/3d-solver-trial.md) | What a 3D solver took to install, set up and run: effort, run times, licences |
@@ -354,6 +355,19 @@ More to try:
   the noise, and the run says so. The Live engine keeps ideal rails. What
   this model assumes and leaves out is in
   [docs/validation.md](docs/validation.md#power-aware-ibis-and-supply-noise-fysaprelayoutsupplypy).
+- **Multiport PDN.** Connect different devices to one supply network. Add
+  a *Multiport PDN* block, set its nominal voltage and Touchstone file, then
+  choose **Create supply rails**. Assign each IBIS driver to the appropriate
+  *Supply rail*. Several drivers can share one rail. Leave a rail without
+  a driver to monitor an unloaded port. In **Accurate**, open **Results >
+  PDN** for transfer impedance, source contributions, local supply voltage
+  and port currents. **Eye > Compare ideal** compares receiver eyes at the
+  same nominal supply. The Transient Simulator's **Circuit** engine uses
+  the same shared network.
+  **File > Multiport PDN examples > Open tutorials** opens the
+  [offline guide](ExampleDesigns/Multiport_PDN/README.md). Both designs
+  include all models. In the second example, the first run deliberately
+  misses the quiet port's noise limit.
 - **IBIS-AMI.** A driver or receiver whose model has an `[Algorithmic
   Model]` runs its library for this platform (Windows 64-bit `.dll`, Linux
   `.so`), as IBIS-AMI simulators do: `AMI_Init` of each on the impulse
@@ -524,10 +538,16 @@ include die capacitance even at a plane or pad. Use **board only** in FYPA
 when adding the package yourself. Older multiport files with die capacitance
 carry a warning because their transfer terms omit that loading.
 
-In SI Lab, set *PDN Touchstone* and *PDN port* on the Supply rail and run
-Accurate. Select the rail to see what is already in its self impedance.
+In SI Lab, use one **Multiport PDN** per physical network. Set each
+Supply rail's *Shared PDN* and *PDN port* and run **Accurate**. This keeps
+the complex transfer terms between locations. Ports left unassigned are
+open by default. Set unused ports to a resistance in ohms or an AC short
+with an entry such as `2=50, 3=short`. The rail's separate *PDN Touchstone*
+option still uses a single port's self impedance for independent supplies.
 Enter only additional power-path R, L and decoupling C. A matching value
-raises a warning and stays in the circuit until you change it.
+raises a warning and stays in the circuit until you change it. Regenerate
+old multiport files that included die capacitors before using their
+transfer terms.
 
 ## KiCad designs
 

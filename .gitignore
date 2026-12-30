@@ -58,6 +58,14 @@ ExampleDesigns/I2C_Board/*
 !ExampleDesigns/I2C_Board/README.md
 !ExampleDesigns/I2C_Board/*.kicad_pcb
 !ExampleDesigns/I2C_Board/*.kicad_pro
+!ExampleDesigns/Multiport_PDN/
+ExampleDesigns/Multiport_PDN/*
+!ExampleDesigns/Multiport_PDN/README.md
+!ExampleDesigns/Multiport_PDN/01_Quiet_Victim.whatif
+!ExampleDesigns/Multiport_PDN/02_Simultaneous_Switching.whatif
+!ExampleDesigns/Multiport_PDN/switch.ibs
+!ExampleDesigns/Multiport_PDN/shared.s3p
+!ExampleDesigns/Multiport_PDN/shared.ports.json
 !ExampleDesigns/Via_Transition/
 ExampleDesigns/Via_Transition/*
 !ExampleDesigns/Via_Transition/Via_Transition.kicad_pcb

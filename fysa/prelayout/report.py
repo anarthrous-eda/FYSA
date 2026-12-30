@@ -79,7 +79,12 @@ def block_summary(b: Block, res: RunResult | None = None) -> str:
         return f"{b.p('r_ohm'):g} Ω"
     if t == "nport":
         return Path(str(b.p("sparam_file"))).name or "(choose a file)"
+    if t == "pdn":
+        name = Path(str(b.p("pdn_file"))).name or "(choose a file)"
+        return f"{b.p('voltage_v'):g} V, {name}"
     if t == "rail":
+        if group := b.p("pdn_group"):
+            return f"{group} port {b.p('pdn_port')}"
         text = f"L {b.p('l_vdd_nh'):g} / {b.p('l_vss_nh'):g} nH"
         if float(b.p("c_decap_nf")) > 0:
             text += f", C {b.p('c_decap_nf'):g} nF"

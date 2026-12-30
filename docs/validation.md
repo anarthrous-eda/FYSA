@@ -850,6 +850,71 @@ on (Live 239 mV, Accurate 163 mV). That run is the optional test
   its last point above its highest frequency (a note says when a run goes
   past it).
 
+### Shared multiport supplies
+
+Each *Multiport PDN* represents one physical supply with a common board
+return. Each bound *Supply rail* selects one port. An IBIS driver's supply
+pins connect to that rail's local VDD and VSS. Several drivers can use the
+same rail. A quiet monitor uses a rail without a switching driver. The
+*Accurate* and *Transient Simulator > Circuit* engines use the same model.
+The *Live* preview holds the drivers on ideal rails.
+
+For a positive current drawn at port j, the drop at port i is
+`sum_j Z[i,j] I[j]`. The solver retains complex phase and the actual
+receiving-row, driving-column direction. Each physical port has a current
+unknown. The added circuit equations are
+
+```text
+I drawn by local circuit = I from PDN
+VDD + (Z + diag(Rextra + jw Lextra)) I = Vnom
+```
+
+This formulation accepts singular board matrices, including coincident
+ports in a lumped FYPA model. Each group gets its own unknowns, even when
+two groups load the same file. The local decoupler spans VDD and VSS.
+The Touchstone matrix specifies voltage relative to the common return.
+Separate VSS bounce comes from explicit local return paths. A rail-to-return
+file alone cannot determine independent power and ground conductor voltages.
+
+The unbound ports default to open circuit. With a set of resistive or
+shorted terminations b around the nominal bias, the impedance retained
+at the bound ports a is `Zaa - Zab (Zbb + Rb)^-1 Zba`. This is evaluated
+at the input frequencies by solving for the terminating currents. A
+redundant short must satisfy the same equations. A termination represents
+an AC shunt to nominal, so it draws no current at the unloaded bias.
+
+The real and imaginary impedance samples are interpolated separately.
+The first and last samples bound the usable band. The DC operating point
+uses the real part at the solver's 1 Hz floor. A sweep starting above DC
+generates an advisory. If the simulation exceeds the upper band, it uses
+the last sample and records a warning. The time step and run duration
+must resolve the fastest transition and longest significant resonance.
+
+Two numerical screens generate advisory notes. The sampled Hermitian
+part of Z is checked for negative eigenvalues beyond rounding tolerance.
+A tapered inverse transform flags more than 5% of impulse energy in the
+negative-time half outside a four-sample guard. This is a finite-band
+causality check. A long, slowly decaying response can also trigger it.
+Neither screen certifies a continuous-frequency model or repairs the file.
+
+**Results > PDN** shows the imported matrix at the assigned ports after
+unused-port termination. Source attribution multiplies each port's
+recorded current spectrum by its complex transfer path. The record is
+treated as periodic, so endpoints of a single step can wrap. The sum
+retains phase and excludes local path and return drops. Use the solved
+VDD minus VSS trace for timing and peak measurements. A positive port
+current supplies the load. The ideal-eye comparison keeps the configured
+nominal bias and removes the shared impedance and local supply parasitics.
+
+[test_multiport_solver.py](../tests/test_multiport_solver.py) checks
+asymmetric complex transfer terms, coincident ports, DC bias, local
+components, terminated ports, opposing phasors and a resistive quiet
+victim against independent circuit equations. The
+[packaged examples](../ExampleDesigns/Multiport_PDN/README.md) exercise
+synthetic IBIS drivers and a three-port R-L network. The test suite
+reconstructs the shipped data folder and runs the copied designs in both
+engines. The limits in the examples are teaching values.
+
 ### Power-aware IBIS and supply noise (`fysa/prelayout/supply.py`)
 
 A *Supply rail* block is an ideal supply behind a series R and L to a power
@@ -865,8 +930,9 @@ SI Lab checks power R, power L (including the via and package sum) and
 decoupling C against the included values to a relative tolerance of one
 part per million. A match is advisory. Intentional extra components remain
 active. Different values and separate wired components require manual
-review. The rail block uses one self impedance, so independent blocks
-do not exchange current through the other file ports.
+review. A standalone rail uses one self impedance. Assign rails to a
+[shared PDN](#shared-multiport-supplies) to exchange noise via all their
+transfer impedances.
 The transient simulator includes these model details and warnings in
 the run notes under *Measurements & model*.
 

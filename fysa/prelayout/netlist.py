@@ -23,6 +23,9 @@ ground) and stamps each block:
   pull-up and pull-down references - and ``C_comp`` - from those nodes
   instead of ideal rails (:mod:`fysa.prelayout.supply`). A topology
   without a rail block is unchanged.
+* a **Multiport PDN** supplies all its assigned rails from one impedance
+  matrix, including quiet rails. Each rail retains its additional local
+  components and return connection.
 
 Every block pin (and every die node) is a *probe*. A differential terminal
 has a pair probe for Vp - Vn and separate .p and .n probes for its pins.
@@ -53,6 +56,7 @@ from fysa.prelayout.lines import (
     parse_ports,
     via_line,
 )
+from fysa.prelayout.multiport import SharedPdn, shared_pdn
 from fysa.prelayout.topology import Block, Topology
 
 log = logging.getLogger(__name__)
@@ -203,6 +207,7 @@ class Netlist:
     # for transient current probes, including package models and ESL/ESR.
     branch_ranges: dict[str, range] = field(default_factory=dict)
     pdn_summaries: dict[str, str] = field(default_factory=dict)
+    pdns: dict[str, SharedPdn] = field(default_factory=dict)
 
 
 class _Nodes:
@@ -268,13 +273,24 @@ def ibis_buffer(path: Path, model: str, corner: str) -> tuple[Buffer, IbisLibrar
 
 def build(topo: Topology, corner: str = "typ", *, ideal_rails: bool = False) -> Netlist:
     """The circuit of *topo* at IBIS *corner* (``typ``, ``min`` or ``max``).
-    *ideal_rails*: leave every driver on ideal rails whatever supply rail
-    block it names (the rail blocks are still stamped). Raises ValueError
-    when a block can't be built."""
+    *ideal_rails*: use a stiff feed at the shared PDN's configured bias.
+    Standalone rails retain the original IBIS ideal-reference comparison.
+    Raises ValueError when a block can't be built."""
     if ideal_rails:
         topo = topo.copy()
+        models = {b.id: b for b in topo.blocks if b.type == "pdn"}
+        shared = set()
         for b in topo.blocks:
-            if b.type == "driver":
+            if b.type == "rail" and (group := str(b.p("pdn_group")).strip()) in models:
+                # Keep the IBIS reference pins and the exact same nominal
+                # voltage, even if the device corner has a different VCC.
+                shared.add(b.id)
+                b.params.update(pdn_group="", voltage_v=models[group].p("voltage_v"),
+                                r_vdd_mohm=0., l_vdd_nh=0., r_vss_mohm=0., l_vss_nh=0.,
+                                c_decap_nf=0.)
+        topo.blocks = [b for b in topo.blocks if b.type != "pdn"]
+        for b in topo.blocks:
+            if b.type == "driver" and str(b.p("rail")).strip() not in shared:
                 b.params["rail"] = ""
     nodes, widths = _conductors(topo)
     c = Circuit()
@@ -306,6 +322,7 @@ def build(topo: Topology, corner: str = "typ", *, ideal_rails: bool = False) -> 
             net.branch_ranges[b.id] = range(start, len(c.branches))
         except (OSError, KeyError) as e:
             raise ValueError(f"{b.id}: {e}") from e
+    _shared_sources(topo, net, pin_nodes)
     # Every node must be reachable from ground through something: a node
     # touched by nothing but wires (an unconnected pin) is fine - gmin holds it.
     for a, bn in list(net.probes.values()):
@@ -382,6 +399,8 @@ def _stamp(topo: Topology, b: Block, corner: str, c: Circuit, net: Netlist, pin_
                 rail = (_rail_node(pin_nodes(rb, "vdd")[0]), _rail_node(pin_nodes(rb, "vss")[0]))
             _ibis_block(topo, b, corner, pins, c, net, probe, edges,
                         driving=bool(b.p("enabled")), rail=rail)
+    elif t == "pdn":
+        return  # stamped after every associated rail and its local components
     elif t == "rail":
         _rail(topo, b, corner, pin_nodes, c, net, probe)
     elif t == "receiver":
@@ -524,6 +543,29 @@ def _pdn_note(b: Block, port: PdnPort, warning: str) -> str:
     return " ".join(parts)
 
 
+def _shared_sources(topo: Topology, net: Netlist, pin_nodes) -> None:
+    for model in topo.blocks:
+        if model.type != "pdn":
+            continue
+        members = sorted((b for b in topo.blocks if b.type == "rail"
+                          and str(b.p("pdn_group")).strip() == model.id),
+                         key=lambda b: int(b.p("pdn_port")))
+        pdn = shared_pdn(topo, model, members)
+        net.pdns[model.id] = pdn
+        net.notes.extend(pdn.notes)
+        net.pdn_summaries[model.id] = " ".join(pdn.notes)
+        fmax = float(pdn.freqs_hz[-1])
+        net.f_data_max = fmax if net.f_data_max is None else min(net.f_data_max, fmax)
+        pdn.stamp(net.circuit, [pin_nodes(b, "vdd")[0] for b in members],
+                  np.array([b.si("r_vdd_mohm") for b in members]),
+                  np.array([b.si("l_vdd_nh") for b in members]))
+        for b, port in zip(members, pdn.metadata, strict=True):
+            text = f"{model.id} · " + _pdn_note(b, port, "")
+            net.pdn_summaries[b.id] = text
+            net.notes.append(f"{b.id}: {text}")
+            net.sources.append(Source(f"{b.id}.supply", b.id, "dc", pdn.nominal_v, pdn.nominal_v))
+
+
 def _rail(topo: Topology, b: Block, corner: str, pin_nodes, c: Circuit, net: Netlist,
           probe) -> None:
     """Stamp a supply rail block (see the module docstring)."""
@@ -541,7 +583,13 @@ def _rail(topo: Topology, b: Block, corner: str, pin_nodes, c: Circuit, net: Net
         if path is not None and path.exists():
             buf, _ = ibis_buffer(path, str(d.p("ibis_model")), corner)
             refs.append((d.id, buf.vcc, buf.vlo))
+    group = str(b.p("pdn_group")).strip()
     v_set = float(b.p("voltage_v"))
+    if group:
+        if not topo.has_block(group) or topo.block(group).type != "pdn":
+            raise ValueError(f"{b.id}: unknown shared PDN {group!r}")
+        v_set = float(topo.block(group).p("voltage_v"))
+        net.probes[f"{b.id}.supply"] = (vdd, vss)
     v_supply = v_set if v_set else (refs[0][1] if refs else 0.0)
     v_ground = refs[0][2] if refs else 0.0
     if not v_set and len({round(r[1], 6) for r in refs}) > 1:
@@ -551,7 +599,7 @@ def _rail(topo: Topology, b: Block, corner: str, pin_nodes, c: Circuit, net: Net
     r_up = max(b.si("r_vdd_mohm"), R_SHORT_OHM)
     l_up = b.si("l_vdd_nh")
     z_pdn = None
-    if b.p("pdn_file"):
+    if not group and b.p("pdn_file"):
         fp = topo.resolve(b.p("pdn_file"))
         if fp is None or not fp.exists():
             raise ValueError(f"PDN Touchstone file not found: {b.p('pdn_file')!r}")
@@ -575,9 +623,10 @@ def _rail(topo: Topology, b: Block, corner: str, pin_nodes, c: Circuit, net: Net
     def z_up(f: np.ndarray) -> np.ndarray:
         z = r_up + 2j * np.pi * np.asarray(f, float) * l_up
         return z + z_pdn(f) if z_pdn is not None else z
-    name = f"{b.id}.supply"
-    c.add_vsource(name, vdd, GROUND, z=z_up)
-    net.sources.append(Source(name, b.id, "dc", v_supply, v_supply))
+    if not group:
+        name = f"{b.id}.supply"
+        c.add_vsource(name, vdd, GROUND, z=z_up)
+        net.sources.append(Source(name, b.id, "dc", v_supply, v_supply))
     if vss != GROUND:
         r_dn = max(b.si("r_vss_mohm"), R_SHORT_OHM)
         l_dn = b.si("l_vss_nh")
@@ -591,7 +640,7 @@ def _rail(topo: Topology, b: Block, corner: str, pin_nodes, c: Circuit, net: Net
     if b.si("c_decap_nf") > 0:
         c.add_rlc_series(vdd, vss, r=max(b.si("esr_mohm"), R_SHORT_OHM), l=b.si("esl_nh"),
                          c=b.si("c_decap_nf"))
-    if users:
+    if users or group:
         net.rails.append(Rail(b.id, vdd, _rail_node(vss), v_supply, v_ground,
                               b.si("limit_mv"), bool(b.p("compare_ideal")),
                               b.si("c_decap_nf"), [d.id for d in users]))

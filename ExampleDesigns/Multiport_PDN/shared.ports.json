@@ -1,0 +1,48 @@
+{
+  "rail": "1V8",
+  "level": "synthetic",
+  "model_version": 2,
+  "model": "board_only",
+  "reference_plane": "plane",
+  "case": "Shared RL tree",
+  "parameter": "Z",
+  "unit": "ohm",
+  "ports": [
+    {
+      "port": 1,
+      "name": "U1",
+      "designator": "U1",
+      "kind": "component",
+      "reference_plane": "plane",
+      "included_elements": [],
+      "via_l_h": 0.0,
+      "package_r_ohm": 0.0,
+      "package_l_h": 0.0,
+      "package_c_f": 0.0
+    },
+    {
+      "port": 2,
+      "name": "U2",
+      "designator": "U2",
+      "kind": "component",
+      "reference_plane": "plane",
+      "included_elements": [],
+      "via_l_h": 0.0,
+      "package_r_ohm": 0.0,
+      "package_l_h": 0.0,
+      "package_c_f": 0.0
+    },
+    {
+      "port": 3,
+      "name": "U3",
+      "designator": "U3",
+      "kind": "component",
+      "reference_plane": "plane",
+      "included_elements": [],
+      "via_l_h": 0.0,
+      "package_r_ohm": 0.0,
+      "package_l_h": 0.0,
+      "package_c_f": 0.0
+    }
+  ]
+}

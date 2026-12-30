@@ -282,6 +282,9 @@ def simulate_transient(topo: Topology, stimulus: Stimulus, *, duration_s: float,
     voltages = {name: (values[a] if b is None else values[a] - values[b])[:count]
                 for name, (a, b) in net.probes.items()}
     currents = {label: values[f"I|{label}"][:count] for label in monitor.labels}
+    for pdn in net.pdns.values():
+        for number, node in zip(pdn.ports, pdn.current_nodes, strict=True):
+            currents[f"{pdn.group}.p{number}"] = values[node][:count]
     for src in net.circuit.sources:
         if src.name in waves and src.z is not None:
             r_out = float(src.z(np.array([0.]))[0].real)

@@ -115,6 +115,10 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     P = len(port_nodes)
     probe_nodes = sorted({nd for a, b in net.probes.values() for nd in (a, b)
                           if nd is not None and nd != GROUND})
+    # Current unknowns of the shared PDNs travel through the very same
+    # linear responses as voltage probes, including the DC operating point.
+    for pdn in net.pdns.values():
+        probe_nodes.extend(pdn.current_nodes)
     # The DC state the run starts from: each driver at its own last bit.
     ku0, kd0 = np.zeros(P), np.zeros(P)
     for i, d in enumerate(devs):
@@ -192,6 +196,14 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     freqs = np.arange(nf) / (m * dt)
     targets = list(dict.fromkeys([*port_nodes, *probe_nodes]))
     src_names = [f"port{i}" for i in range(P)] + list(src_waves)
+    if not src_names:
+        t = np.arange(n) * dt
+        out = {nd: np.full(n, op[nd]) for nd in targets}
+        if monitor is not None:
+            out.update({f"I|{label}": np.full(n, value)
+                        for label, value in zip(monitor.labels, monitor.dc(op), strict=True)})
+        out[GROUND] = np.zeros(n)
+        return t, out, notes
     spec, swing = _spectra(net, src_waves, KU, KD, P, m)
     H = transfers(c, freqs, targets, src_names, net.delay_total_s, spec, swing, monitor)
     if monitor is not None:
@@ -213,6 +225,13 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
     Hp = H[:, :, :P] * tri[:, None, None]
     if sup is not None:
         Hp = rail_kernels(Hp, H, sup.pads_on_rail, P, freqs, dt)
+    current_rows = [targets.index(node) for pdn in net.pdns.values() for node in pdn.current_nodes]
+    if current_rows and sup is not None:
+        # A direct current feedthrough must be sampled instantaneously,
+        # exactly as a rail's R*I term in rail_kernels. Sinc filtering it
+        # separately would show artificial ringing on a resistive network.
+        gain = H[-1, current_rows, :P].real
+        Hp[:, current_rows] += gain[None] * (1. - tri[:, None, None])
     W = np.fft.irfft(Hp, m, axis=0)                                     # (m, targets, P)
     W = np.ascontiguousarray(W.transpose(1, 2, 0))                     # (targets, P, m)
     # The spectrum stops at the Nyquist frequency, so a response that starts
@@ -229,6 +248,10 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
         # Rail nodes, and the pads on them, to their DC resistance exactly.
         Wp = np.ascontiguousarray(
             exact_dc(Wp.transpose(2, 0, 1), H, sup.pads_on_rail).transpose(1, 2, 0))
+    if current_rows and sup is not None:
+        # Preserve DC after folding the short pre-response into step zero.
+        W[current_rows, :, n:] = 0.
+        W[current_rows, :, 0] += H[0, current_rows, :P].real - W[current_rows, :, :n].sum(axis=2)
     v_dc = np.array([op[nd] for nd in targets])
     di = np.zeros((P, n))
     v_port = np.zeros((P, n))
@@ -245,6 +268,8 @@ def run_accurate(net: Netlist, pattern: Pattern, dt: float, *,
             # With C_comp on a rail node the other nodes' kernels lose too
             # much by being cut to t >= 0: use their whole spectra.
             Wf = np.ascontiguousarray(Hp.transpose(1, 2, 0))
+            if current_rows:
+                Wf[current_rows] = np.fft.rfft(W[current_rows], m, axis=2)
         out_v += np.fft.irfft(np.einsum("tpf,pf->tf", Wf, Dn), m, axis=1)[:, :n]
         # The pads themselves: the stepped values (identical up to rounding).
         out_v[:P] = v_port

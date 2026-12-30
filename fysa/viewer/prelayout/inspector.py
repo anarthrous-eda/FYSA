@@ -17,6 +17,7 @@ import html
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -53,6 +54,7 @@ from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.material_menu import add_library
 from fysa.viewer.plain_text import plain
+from fysa.viewer.prelayout.pdn_editor import PortChoice, port_choices
 
 _FILE_FILTERS = {
     "ibis_file": "IBIS models (*.ibs *.IBS);;All files (*)",
@@ -65,7 +67,7 @@ _FILE_FILTERS = {
 
 #: Parameters whose change shows or hides others: rebuild the form.
 _STRUCTURAL = {"diff", "rlgc_dispersion", "source", "definition", "mode", "structure", "package", "odt",
-               "per_line", "n_lines"}
+               "per_line", "n_lines", "pdn_group", "pdn_file", "pdn_port", "terminations"}
 
 
 def _fmt(v) -> str:
@@ -157,6 +159,8 @@ class Inspector(QWidget):
     rename_requested = Signal(str, str)            # old, new
     sweep_requested = Signal(str)                  # "BLOCK.key"
     choose_ibis = Signal(str)                      # block id
+    create_rails = Signal(str)                     # Multiport PDN id
+    show_rail = Signal(str)                        # mapped rail id
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -218,6 +222,14 @@ class Inspector(QWidget):
         params = {**default_params(b.type), **b.params}
         swept = {s.key for s in topo.sweeps if s.block == b.id}
         ratings = []
+        ports: list[PortChoice] = []
+        message = ""
+        source = b
+        if b.type in ("pdn", "rail"):
+            if b.type == "rail" and (group := b.p("pdn_group")):
+                source = next((m for m in topo.blocks if m.id == group and m.type == "pdn"), b)
+            if source.p("pdn_file") or b.type == "pdn":
+                ports, message = port_choices(topo, source)
         for p in param_specs(b.type):
             if not p.applies(params):
                 continue
@@ -227,7 +239,23 @@ class Inspector(QWidget):
             if p.key == "er" and any(q.key == "df" and q.applies(params)
                                       for q in param_specs(b.type)):
                 form.addRow("Material", self._material(b))
-            row = self._row(b, p, p.key in swept)
+            if p.key in ("pdn_group", "rail"):
+                is_group = p.key == "pdn_group"
+                kind = "pdn" if is_group else "rail"
+                options = [("Independent" if is_group else "Ideal rails", "", True)]
+                for m in topo.blocks:
+                    if m.type == kind:
+                        text = m.id
+                        if not is_group and m.p("pdn_group"):
+                            text += f" ({m.p('pdn_group')} port {m.p('pdn_port')})"
+                        options.append((text, m.id, True))
+                row = self._selector(b, p, options, p.key in swept)
+            elif p.key == "pdn_port" and ports:
+                options = [(pt.label + ("" if pt.available or pt.rail == b.id else f" · {pt.owner}"),
+                            pt.index, pt.available or pt.rail == b.id) for pt in ports]
+                row = self._selector(b, p, options, p.key in swept)
+            else:
+                row = self._row(b, p, p.key in swept)
             label = p.label
             if p.key == "length_mm" and b.origin.get("geometry", {}).get("stub"):
                 label = "Open stub length"
@@ -236,11 +264,24 @@ class Inspector(QWidget):
             if p.unit and p.kind in ("float", "int"):
                 label += f" ({p.unit})"
             form.addRow(label, row)
+            if p.key == "voltage_v" and b.type == "rail" and source.type == "pdn":
+                if not b.p("voltage_v"):
+                    self._note(form, f"Zero inherits {source.p('voltage_v'):g} V from {source.id}.")
         if b.type in ("driver", "receiver") and b.p("source") == "ibis":
             btn = QPushButton("Choose IBIS Model…")
             btn.setToolTip("Pick a file and search its models (large files are indexed once)")
             btn.clicked.connect(lambda _c=False, bid=b.id: self.choose_ibis.emit(bid))
             form.addRow("", btn)
+        if b.type == "pdn":
+            self._pdn_panel(form, b, ports)
+        elif b.type == "rail":
+            selected = next((pt for pt in ports if pt.index == b.p("pdn_port")), None)
+            if selected is not None:
+                self._note(form, selected.port.description)
+            elif ports:
+                self._note(form, "Choose a valid PDN port.")
+        if message:
+            self._note(form, message)
         if ratings:
             form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
             group = QGroupBox("Input voltage limits")
@@ -256,6 +297,85 @@ class Inspector(QWidget):
             limits.addRow(hint)
             form.addRow(group)
         self._scroll.setWidget(host)
+
+    def _selector(self, b: Block, p: Param, choices: list[tuple], swept: bool) -> QWidget:
+        combo = QComboBox()
+        combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(9)
+        combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        combo.setAccessibleName(p.label)
+        for label, value, enabled in choices:
+            combo.addItem(label, value)
+            i = combo.count() - 1
+            combo.setItemData(i, plain(label), Qt.ItemDataRole.ToolTipRole)
+            if not enabled:
+                model = combo.model()
+                if isinstance(model, QStandardItemModel):
+                    model.item(i).setEnabled(False)
+        index = combo.findData(b.p(p.key))
+        if index < 0:
+            combo.addItem(f"Missing · {b.p(p.key)}", b.p(p.key))
+            index = combo.count() - 1
+        combo.setCurrentIndex(index)
+        combo.setToolTip(plain(combo.currentText() + "\n" + p.help))
+        combo.currentIndexChanged.connect(
+            lambda i: self.param_changed.emit(b.id, p.key, combo.itemData(i)) if i >= 0 else None)
+        self._edits[p.key] = combo
+        if p.key != "pdn_port":
+            return combo
+        # Keep port sweep support available when a map replaces the numerical entry.
+        holder = QWidget()
+        h = QHBoxLayout(holder)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(combo, 1)
+        self._add_sweep(h, b, p, swept)
+        return holder
+
+    @staticmethod
+    def _note(form: QFormLayout, text: str) -> None:
+        note = QLabel(plain(text))
+        note.setWordWrap(True)
+        note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        themed_style(note, lambda t: f"color: {t['fg_muted']};")
+        form.addRow(note)
+
+    def _pdn_panel(self, form: QFormLayout, b: Block, ports: list[PortChoice]) -> None:
+        edit = self._edits["terminations"]
+        if isinstance(edit, QLineEdit):
+            edit.setPlaceholderText("Open, or 2=50, 3=short")
+        if not ports:
+            return
+        self._note(form, "Assign a supply rail per used port. Choose that rail on each "
+                         "IBIS driver. Run Accurate to see the shared supply response.")
+        btn = QPushButton("Create supply rails")
+        available = sum(pt.available for pt in ports)
+        btn.setEnabled(available > 0)
+        btn.setToolTip(f"Add rails for {available} open ports. Keep existing assignments and "
+                       "terminations. Undo removes the new rails together.")
+        btn.clicked.connect(lambda _c=False: self.create_rails.emit(b.id))
+        self._edits["__create_rails__"] = btn
+        form.addRow(btn)
+        group = QGroupBox("Port assignments")
+        grid = QGridLayout(group)
+        grid.setColumnStretch(0, 3)
+        grid.setColumnStretch(1, 2)
+        for i, pt in enumerate(ports):
+            label = QLabel(plain(pt.label))
+            label.setWordWrap(True)
+            label.setToolTip(plain(pt.port.description))
+            grid.addWidget(label, i, 0)
+            if pt.rail:
+                button = QPushButton(pt.rail)
+                button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+                button.setToolTip(plain(f"Inspect supply rail {pt.rail}"))
+                button.clicked.connect(lambda _c=False, rail=pt.rail: self.show_rail.emit(rail))
+                grid.addWidget(button, i, 1)
+            else:
+                value = QLabel(plain(pt.owner))
+                value.setWordWrap(True)
+                value.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                grid.addWidget(value, i, 1)
+        form.addRow(group)
 
     def _geometry(self, form: QFormLayout, b: Block) -> None:
         """Offer the actual board dimensions before changing the electrical definition."""
@@ -398,17 +518,20 @@ class Inspector(QWidget):
             btn.clicked.connect(lambda _c=False, bid=b.id, prm=p, ed=e: self._browse(bid, prm, ed))
             h.addWidget(btn)
         if p.sweepable:
-            sw = QToolButton()
-            sw.setText("⇄")
-            sw.setCheckable(True)
-            sw.setChecked(swept)
-            sw.setToolTip("Swept - edit the sweep" if swept else "Sweep this parameter")
-            sw.clicked.connect(lambda _c=False, bid=b.id, key=p.key, btn=sw: (
-                btn.setChecked(swept), self.sweep_requested.emit(f"{bid}.{key}")))
-            if swept:
-                sw.setStyleSheet(f"QToolButton {{ color: {_T()['code']}; font-weight: bold; }}")
-            h.addWidget(sw)
+            self._add_sweep(h, b, p, swept)
         return holder
+
+    def _add_sweep(self, h: QHBoxLayout, b: Block, p: Param, swept: bool) -> None:
+        sw = QToolButton()
+        sw.setText("⇄")
+        sw.setCheckable(True)
+        sw.setChecked(swept)
+        sw.setToolTip("Swept - edit the sweep" if swept else "Sweep this parameter")
+        sw.clicked.connect(lambda _c=False, bid=b.id, key=p.key, btn=sw: (
+            btn.setChecked(swept), self.sweep_requested.emit(f"{bid}.{key}")))
+        if swept:
+            sw.setStyleSheet(f"QToolButton {{ color: {_T()['code']}; font-weight: bold; }}")
+        h.addWidget(sw)
 
     # --- edits --------------------------------------------------------------------
 

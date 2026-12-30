@@ -392,10 +392,22 @@ _SPECS: dict[str, tuple[Param, ...]] = {
         Param("sparam_file", "Touchstone file", "", "file"),
         Param("n_ports", "Ports (when no file)", 2, "int", minimum=1),
     ),
+    "pdn": (
+        Param("pdn_file", "PDN Touchstone", "", "file",
+              help="Select one shared impedance network. Keep the FYPA .ports.json beside it."),
+        Param("voltage_v", "Nominal voltage", 1.0, unit="V",
+              help="Supply voltage shared by all ports. Enter a positive voltage."),
+        Param("terminations", "Unused ports", "", "text",
+              help="Unused ports are open by default. Enter resistances in ohms, "
+                   "for example 2=50, 3=short. Only set ports without a supply rail."),
+    ),
     "rail": (
+        Param("pdn_group", "Shared PDN", "", "text",
+              help="Select a Multiport PDN to share impedance with other rails. "
+                   "Choose Independent to use a separate source."),
         Param("voltage_v", "Rail voltage", 0.0, unit="V",
-              help="The supply behind the rail. 0: the reference voltage of the first "
-              "buffer on it, at the corner run ([Pullup Reference], else [Voltage Range])"),
+              help="Zero uses the shared PDN nominal voltage, or the first buffer's "
+                   "reference voltage for an independent rail."),
         Param("r_vdd_mohm", "Power path R", 0.0, unit="mohm", scale=1e-3,
               help="Series resistance from the supply to the buffers' power node "
               "(package and board)"),
@@ -410,6 +422,7 @@ _SPECS: dict[str, tuple[Param, ...]] = {
         Param("esr_mohm", "Decoupling ESR", 10.0, unit="mohm", scale=1e-3),
         Param("esl_nh", "Decoupling ESL", 0.0, unit="nH", scale=1e-9),
         Param("pdn_file", "PDN Touchstone", "", "file",
+              when=lambda p: not p.get("pdn_group") or bool(p.get("pdn_file")),
               help="A rail's impedance as a Touchstone file (FYPA's export-z, or any "
               ".sNp): the self impedance at the port below is put in series with the "
               "power path. Keep FYPA's .ports.json beside it. Enter only extra path R, L "
@@ -431,11 +444,11 @@ BLOCK_LABELS = {"driver": "Driver", "receiver": "Receiver", "tline": "Transmissi
                 "coupled": "Coupled lines", "via": "Via",
                 "resistor": "Resistor", "capacitor": "Capacitor", "inductor": "Inductor",
                 "termination": "Termination", "nport": "S-parameter block",
-                "rail": "Supply rail", "ground": "Ground"}
+                "rail": "Supply rail", "pdn": "Multiport PDN", "ground": "Ground"}
 _ID_PREFIX = {"driver": "U", "receiver": "U", "tline": "T", "coupled": "X", "via": "V",
               "resistor": "R",
               "capacitor": "C", "inductor": "L", "termination": "RT", "nport": "S",
-              "rail": "VR", "ground": "GND"}
+              "rail": "VR", "pdn": "PDN", "ground": "GND"}
 
 
 def param_specs(block_type: str) -> tuple[Param, ...]:
@@ -591,6 +604,9 @@ class Block:
         if t == "nport":
             n = n_ports if n_ports is not None else int(self.p("n_ports"))
             return [(f"p{i + 1}", 1) for i in range(max(1, n))]
+        if t == "pdn":
+            # Each port is accessed via its assigned rail's vdd/vss pair.
+            return []
         if t == "rail":
             return [("vdd", 1), ("vss", 1)]
         return [("g", 1)]
@@ -763,6 +779,8 @@ class Topology:
         """What stops this topology simulating, as sentences."""
         out: list[str] = []
         ids = [b.id for b in self.blocks]
+        groups = {b.id for b in self.blocks if b.type == "pdn"}
+        mapped: dict[tuple[str, int], str] = {}
         for d in sorted(i for i, count in Counter(ids).items() if count > 1):
             out.append(f"Two blocks are called {d}.")
         for b in self.blocks:
@@ -837,9 +855,22 @@ class Topology:
                 rail = str(b.p("rail")).strip()
                 if not any(r.id == rail and r.type == "rail" for r in self.blocks):
                     out.append(f"{b.id}: there is no supply rail block called {rail}.")
-            if b.type == "rail" and b.p("pdn_file"):
+            if b.type == "pdn" and checked.get("voltage_v") == 0:
+                out.append(f"{b.id}: the nominal voltage must be positive.")
+            if b.type == "rail" and (group := str(b.p("pdn_group")).strip()):
+                if b.p("pdn_file"):
+                    out.append(f"{b.id}: clear the independent PDN file before using {group}.")
+                if group not in groups:
+                    out.append(f"{b.id}: there is no Multiport PDN called {group}.")
+                elif "pdn_port" in checked:
+                    port = checked["pdn_port"]
+                    owner = mapped.setdefault((group, port), b.id)
+                    if owner != b.id:
+                        out.append(f"{b.id}: {group} port {port} already feeds {owner}. "
+                                   "Assign drivers at the same port to one supply rail.")
+            elif b.type == "pdn" or (b.type == "rail" and b.p("pdn_file")):
                 f = self.resolve(b.p("pdn_file"))
-                if f is None or not f.exists():
+                if f is None or not f.is_file():
                     out.append(f"{b.id}: PDN Touchstone file not found: {b.p('pdn_file')!r}")
         widths: dict[str, int] = {}
         for b in self.blocks:
@@ -917,6 +948,8 @@ class Topology:
             # Drivers name their supply rail block.
             if b.type == "driver" and b.params.get("rail") == old:
                 b.params["rail"] = new
+            if b.type == "rail" and b.params.get("pdn_group") == old:
+                b.params["pdn_group"] = new
 
     def connect(self, a: str, c: str) -> None:
         if a == c or (a, c) in self.wires or (c, a) in self.wires:

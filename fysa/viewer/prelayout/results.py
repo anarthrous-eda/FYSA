@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
@@ -52,6 +52,7 @@ from fysa.viewer.plain_text import plain
 from fysa.viewer.plot_controls import swatch
 from fysa.viewer.plot_data import Trace, quantity
 from fysa.viewer.plotting import PlotCanvas
+from fysa.viewer.prelayout.pdn_results import PdnPanel
 from fysa.viewer.prelayout.signals import SignalTree
 from fysa.viewer.prelayout.trace_style import TraceStyle, TraceStyleDialog
 
@@ -138,6 +139,9 @@ class ResultsPanel(QWidget):
         self.tabs.addTab(self._build_waves(), "Waveforms")
         self.tabs.addTab(self._build_eye(), "Eye")
         self.tabs.addTab(self._build_table(), "Table")
+        self.pdn_panel = PdnPanel(self)
+        self.pdn_panel.hide()
+        self.eye_case.currentIndexChanged.connect(self._pdn_case)
         self.tabs.currentChanged.connect(lambda index: self.wave_tools.setVisible(index == 0))
 
     # --- construction ------------------------------------------------------------
@@ -373,12 +377,28 @@ class ResultsPanel(QWidget):
         self.eye_case = QComboBox()
         self.eye_case.currentIndexChanged.connect(lambda _i: self.draw_eye())
         row.addWidget(self.eye_case, 1)
+        self.compare_ideal = QCheckBox("Compare ideal")
+        self.compare_ideal.setToolTip(
+            "Show the same receiver with ideal driver supplies. The mask applies to the "
+            "coupled eye only. Each plot centres its eye independently.")
+        self.compare_ideal.toggled.connect(self.draw_eye)
+        self.compare_ideal.hide()
+        row.addWidget(self.compare_ideal)
         self.mask_bar = MaskBar(auto=False, inline=True)
         row.addWidget(self.mask_bar, 1)
         v.addLayout(row)
         v.addWidget(self.mask_bar.verdict)
+        self.eye_change = QLabel()
+        self.eye_change.setWordWrap(True)
+        self.eye_change.hide()
+        v.addWidget(self.eye_change)
         self.eye_plot = PlotCanvas(whatif=True)
-        v.addWidget(self.eye_plot, 1)
+        self.ideal_eye_plot = PlotCanvas(whatif=True)
+        self.ideal_eye_plot.hide()
+        charts = QHBoxLayout()
+        charts.addWidget(self.eye_plot, 1)
+        charts.addWidget(self.ideal_eye_plot, 1)
+        v.addLayout(charts, 1)
         return w
 
     def _build_table(self) -> QWidget:
@@ -428,6 +448,11 @@ class ResultsPanel(QWidget):
         self._sync_browser()
         self.wave_plot.clear(message)
         self.eye_plot.clear(message)
+        self.ideal_eye_plot.clear(message)
+        self.ideal_eye_plot.hide()
+        self.eye_change.hide()
+        self.compare_ideal.hide()
+        self._pdn_case(-1)
         self.mask_bar.show_result(None)
         with QSignalBlocker(self.table):
             self.table.setRowCount(0)
@@ -481,9 +506,20 @@ class ResultsPanel(QWidget):
         self.eye_case.addItems([cr.case.label for cr in res.cases])
         self.eye_rx.blockSignals(False)
         self.eye_case.blockSignals(False)
+        self._pdn_case(self.eye_case.currentIndex())
         self._fill_table()
         self.redraw()
         self.draw_eye()
+
+    def _pdn_case(self, index: int) -> None:
+        cases = self.result.cases if self.result is not None else []
+        available = any(cr.pdns and not cr.error for cr in cases)
+        tab = self.tabs.indexOf(self.pdn_panel)
+        if available and tab < 0:
+            self.tabs.addTab(self.pdn_panel, "PDN")
+        elif not available and tab >= 0:
+            self.tabs.removeTab(tab)
+        self.pdn_panel.set_case(cases[index] if available and 0 <= index < len(cases) else None)
 
     def set_follow(self, probes: list[str]) -> None:
         """Add selected probes to manual traces, unless a focus overrides them."""
@@ -630,6 +666,9 @@ class ResultsPanel(QWidget):
     def draw_eye(self) -> None:
         res = self.result
         self.eye_plot.clear()
+        self.ideal_eye_plot.hide()
+        self.eye_change.hide()
+        self.compare_ideal.hide()
         self.mask_bar.show_result(None)
         if res is None:
             return
@@ -663,9 +702,44 @@ class ResultsPanel(QWidget):
         if mask is not None:
             metrics.append(f"Mask {mask.margin_text}")
         self.mask_bar.show_result(mask)
-        self.eye_plot.set_eye(f"{rx} · {cr.case.label}", ed, differential=pr.diff,
-                               thresholds=thresholds[:2] if thresholds else (), metrics=metrics,
+        available = rx in cr.ideal_probes
+        self.compare_ideal.setVisible(available)
+        compare = available and self.compare_ideal.isChecked()
+        title = f"{rx} · " + ("Coupled" if compare else cr.case.label)
+        self.eye_plot.set_eye(title, ed, differential=pr.diff,
+                              thresholds=thresholds[:2] if thresholds else (), metrics=metrics,
                               mask=mask)
+        if compare:
+            self.ideal_eye_plot.show()
+            try:
+                ideal = eye_of(res, replace(cr, probes=cr.ideal_probes), rx, max_traces=400)
+            except ValueError as e:
+                self.ideal_eye_plot.clear(str(e))
+                return
+            assert ideal is not None
+            reference = cr.ideal_metrics.get(rx)
+            stats = []
+            if reference is not None:
+                stats = [f"Height {quantity(reference.eye_height_v, 'V')}",
+                         f"Width {quantity(reference.eye_width_ui, 'UI')}"]
+            if m is not None and reference is not None and np.isfinite([
+                m.eye_height_v, m.eye_width_ui, reference.eye_height_v, reference.eye_width_ui
+            ]).all():
+                self.eye_change.setText(
+                    f"Coupled {1e3 * m.eye_height_v:.4g} mV, {m.eye_width_ui:.4g} UI   ·   "
+                    f"Ideal {1e3 * reference.eye_height_v:.4g} mV, {reference.eye_width_ui:.4g} UI"
+                    f"   ·   Change {1e3 * (m.eye_height_v-reference.eye_height_v):+.3g} mV, "
+                    f"{m.eye_width_ui-reference.eye_width_ui:+.3g} UI")
+                self.eye_change.show()
+            self.ideal_eye_plot.set_eye(f"{rx} · Ideal supplies", ideal,
+                                        differential=pr.diff, metrics=stats,
+                                        thresholds=thresholds[:2] if thresholds else ())
+            # Make a loss of amplitude visible despite each eye's automatic limits.
+            charts = (self.eye_plot, self.ideal_eye_plot)
+            limits = [plot.axes().get_ylim() for plot in charts]
+            for plot in charts:
+                plot.axes().set_ylim(min(lo for lo, hi in limits), max(hi for lo, hi in limits))
+                plot.canvas.draw_idle()
 
     def masks_changed(self) -> None:
         """The eyes were held to another mask."""
@@ -731,8 +805,11 @@ class ResultsPanel(QWidget):
             self.eye_case.setCurrentIndex(ci)
             cr = self.result.cases[ci]
             if not cr.error:
-                metric = cr.metrics[row - self._row_case.index(ci)]
-                self.eye_rx.setCurrentText(metric.probe)
+                local = row - self._row_case.index(ci)
+                if local < len(cr.metrics):
+                    self.eye_rx.setCurrentText(cr.metrics[local].probe)
+                else:
+                    self.pdn_panel.select_rail(cr.rails[local - len(cr.metrics)].block)
             self.case_picked.emit(ci)
             self.redraw()
         else:

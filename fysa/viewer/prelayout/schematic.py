@@ -73,7 +73,7 @@ BLOCK_MIME = "application/x-fysa-block"
 # One entry per block type. A pair is the same block with Differential ticked.
 PALETTE = {kind: BLOCK_LABELS[kind] for kind in
            ("driver", "receiver", "tline", "via", "coupled", "termination", "resistor",
-            "capacitor", "inductor", "nport", "rail", "ground")}
+            "capacitor", "inductor", "nport", "pdn", "rail", "ground")}
 #: Blocks that can go into both wires of a pair at once: a line or via dropped
 #: with Shift held (as Shift-drag wires both legs), and coupled lines always.
 BOTH_LEGS = {"tline": "diff_tline", "via": "diff_via"}
@@ -125,6 +125,8 @@ def body_rect(block_type: str, n_ports: int = 1) -> QRectF:
     if block_type == "nport":
         rows = max(1, math.ceil(n_ports / 2))
         return QRectF(0, 0, 80, 40 * rows)
+    if block_type == "pdn":
+        return QRectF(0, 0, 100, 80)
     if block_type == "rail":
         return QRectF(0, 0, 60, 80)
     return QRectF(0, 20, 40, 30)          # ground
@@ -167,6 +169,8 @@ def pin_points(block_type: str, pins: list[tuple[str, int]]) -> dict[str, tuple[
                 j = i - half
                 out[name] = (QPointF(100, 20 + 40 * j), QPointF(80, 20 + 40 * j))
         return out
+    if block_type == "pdn":
+        return {}
     if block_type == "rail":
         return {"vdd": (QPointF(80, 20), QPointF(60, 20)),
                 "vss": (QPointF(80, 60), QPointF(60, 60))}
@@ -384,6 +388,18 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
         p.setFont(f)
         p.setPen(QPen(col["code"]))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, f"S{n_ports}P")
+    elif block_type == "pdn":
+        p.drawRoundedRect(r, 6, 6)
+        p.setPen(QPen(col["code"], 2.4))
+        p.drawLine(QPointF(20, 20), QPointF(80, 20))
+        for x in (20, 50, 80):
+            p.drawLine(QPointF(x, 20), QPointF(x, 32))
+            p.drawEllipse(QPointF(x, 36), 4, 4)
+        f = QFont(p.font())
+        f.setPixelSize(16)
+        f.setBold(True)
+        p.setFont(f)
+        p.drawText(QRectF(0, 45, 100, 28), Qt.AlignmentFlag.AlignCenter, "PDN")
     elif block_type == "rail":
         # A supply: a box with its power and ground nodes named at their pins.
         p.drawRect(r)

@@ -1,0 +1,194 @@
+{
+  "format": "fysa-whatif",
+  "version": 1,
+  "name": "PDN 2 - Simultaneous switching",
+  "notes": "Run Accurate and compare VR3 with U2 delayed by 0 and 1000 ps. See README.md beside this circuit for the tutorial.",
+  "settings": {
+    "corner": "typ",
+    "engine": "accurate",
+    "stimulus": {
+      "kind": "prbs",
+      "bit_rate_mbps": 500.0,
+      "prbs_order": 7,
+      "n_bits": 127
+    },
+    "samples_per_edge": 12,
+    "ami_enabled": false
+  },
+  "blocks": [
+    {
+      "id": "PDN1",
+      "type": "pdn",
+      "params": {
+        "pdn_file": "shared.s3p",
+        "voltage_v": 1.8
+      },
+      "pos": [
+        0,
+        180
+      ]
+    },
+    {
+      "id": "VR1",
+      "type": "rail",
+      "params": {
+        "pdn_group": "PDN1",
+        "pdn_port": 1,
+        "compare_ideal": true,
+        "limit_mv": 25.0
+      },
+      "pos": [
+        220,
+        0
+      ]
+    },
+    {
+      "id": "G1",
+      "type": "ground",
+      "params": {},
+      "pos": [
+        340,
+        60
+      ]
+    },
+    {
+      "id": "U1",
+      "type": "driver",
+      "params": {
+        "source": "ibis",
+        "ibis_file": "switch.ibs",
+        "ibis_model": "drv_pa",
+        "package": "none",
+        "rail": "VR1",
+        "delay_ps": 0.0,
+        "data": "main"
+      },
+      "pos": [
+        460,
+        0
+      ]
+    },
+    {
+      "id": "RX1",
+      "type": "receiver",
+      "params": {
+        "c_in_pf": 2.0,
+        "r_in_ohm": 50.0,
+        "vinl_v": 0.35,
+        "vinh_v": 0.65
+      },
+      "pos": [
+        680,
+        0
+      ]
+    },
+    {
+      "id": "VR2",
+      "type": "rail",
+      "params": {
+        "pdn_group": "PDN1",
+        "pdn_port": 2,
+        "compare_ideal": true,
+        "limit_mv": 25.0
+      },
+      "pos": [
+        220,
+        180
+      ]
+    },
+    {
+      "id": "G2",
+      "type": "ground",
+      "params": {},
+      "pos": [
+        340,
+        240
+      ]
+    },
+    {
+      "id": "U2",
+      "type": "driver",
+      "params": {
+        "source": "ibis",
+        "ibis_file": "switch.ibs",
+        "ibis_model": "drv_pa",
+        "package": "none",
+        "rail": "VR2",
+        "delay_ps": 0.0,
+        "data": "main"
+      },
+      "pos": [
+        460,
+        180
+      ]
+    },
+    {
+      "id": "RX2",
+      "type": "receiver",
+      "params": {
+        "c_in_pf": 2.0,
+        "r_in_ohm": 50.0,
+        "vinl_v": 0.35,
+        "vinh_v": 0.65
+      },
+      "pos": [
+        680,
+        180
+      ]
+    },
+    {
+      "id": "VR3",
+      "type": "rail",
+      "params": {
+        "pdn_group": "PDN1",
+        "pdn_port": 3,
+        "compare_ideal": true,
+        "limit_mv": 25.0
+      },
+      "pos": [
+        220,
+        360
+      ]
+    },
+    {
+      "id": "G3",
+      "type": "ground",
+      "params": {},
+      "pos": [
+        340,
+        420
+      ]
+    }
+  ],
+  "wires": [
+    [
+      "VR1.vss",
+      "G1.g"
+    ],
+    [
+      "U1.out",
+      "RX1.in"
+    ],
+    [
+      "VR2.vss",
+      "G2.g"
+    ],
+    [
+      "U2.out",
+      "RX2.in"
+    ],
+    [
+      "VR3.vss",
+      "G3.g"
+    ]
+  ],
+  "sweeps": [
+    {
+      "target": "U2.delay_ps",
+      "values": [
+        0.0,
+        1000.0
+      ]
+    }
+  ]
+}

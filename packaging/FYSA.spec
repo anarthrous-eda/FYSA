@@ -60,6 +60,12 @@ _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
     (p, os.path.join('ExampleDesigns', 'KiCad_Sandbox'))
     for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'KiCad_Sandbox', '*.kicad_*'))
 ] + [
+    # Both PDN lessons share one folder. Keep all model references relative.
+    (os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Multiport_PDN', name),
+     os.path.join('ExampleDesigns', 'Multiport_PDN'))
+    for name in ('01_Quiet_Victim.whatif', '02_Simultaneous_Switching.whatif',
+                 'shared.s3p', 'shared.ports.json', 'switch.ibs', 'README.md')
+] + [
     (p, os.path.join('ExampleDesigns', 'Via_Transition'))
     for ext in ('kicad_pcb', 'example.fysa', 'whatif')
     for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Via_Transition', '*.' + ext))

@@ -27,6 +27,7 @@ import numpy as np
 from fysa.prelayout.engine_linear import run_live
 from fysa.prelayout.engine_nonlinear import run_accurate
 from fysa.prelayout.metrics import Launch, ReceiverMetrics, check_input_limits, receiver_metrics
+from fysa.prelayout.multiport import PdnResult
 from fysa.prelayout.netlist import build
 from fysa.prelayout.stimulus import bits_for, make_pattern, time_step
 from fysa.prelayout.supply import RailMetrics, edge_delays, rail_metrics
@@ -92,6 +93,9 @@ class CaseResult:
     #: supply rail blocks' noise (Accurate engine)
     rails: list[RailMetrics] = field(default_factory=list)
     pdn_summaries: dict[str, str] = field(default_factory=dict)
+    pdns: dict[str, PdnResult] = field(default_factory=dict)
+    ideal_probes: dict[str, Probe] = field(default_factory=dict)
+    ideal_metrics: dict[str, ReceiverMetrics] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool | None:
@@ -158,7 +162,14 @@ class RunResult:
                     **mask, **limits,
                     "Notes": "; ".join(notes),
                 })
-            out += [_rail_row(cr.case.label, r) for r in cr.rails]
+            shared = {rail: (pdn, i) for pdn in cr.pdns.values()
+                      for i, rail in enumerate(pdn.rails)}
+            for rail in cr.rails:
+                row = _rail_row(cr.case.label, rail)
+                if rail.block in shared:
+                    pdn, k = shared[rail.block]
+                    row.update(_pdn_row(pdn, k))
+                out.append(row)
         return out
 
     def masks(self) -> list[tuple[CaseResult, ReceiverMetrics]]:
@@ -176,6 +187,17 @@ class RunResult:
         for r in rows:
             w.writerow(r)
         return buf.getvalue()
+
+
+def _pdn_row(pdn: PdnResult, k: int) -> dict:
+    return {
+        "PDN": pdn.group, "PDN port": str(pdn.ports[k]),
+        "Reference point": pdn.references[k],
+        "Switching IBIS driver": "No" if pdn.quiet[k] else "Yes",
+        "Minimum VDD-VSS V": f"{np.min(pdn.supply_v[k]):.6g}",
+        "Maximum VDD-VSS V": f"{np.max(pdn.supply_v[k]):.6g}",
+        "Peak absolute port current mA": f"{np.max(abs(pdn.currents_a[k])) * 1e3:.5g}",
+    }
 
 
 def _rail_row(case: str, r: RailMetrics) -> dict:
@@ -441,12 +463,22 @@ def _rail_results(cr: CaseResult, topo: Topology, case: Case, net, pattern, dt: 
         cr.notes.append(f"Live: the buffers on {names} keep ideal rails, so there is no "
                         "supply noise - run Accurate for supply droop and ground bounce")
         return
+    cr.pdns = {key: pdn.result(v, net.probes, dt) for key, pdn in net.pdns.items()}
+    shared = {rail: (pdn, i) for pdn in cr.pdns.values() for i, rail in enumerate(pdn.rails)}
     ideal = None
     if any(r.compare_ideal for r in net.rails):
         ideal = run_accurate(build(topo, case.corner, ideal_rails=True), pattern, dt,
                              progress=sub)[1]
+        if net.pdns:
+            cr.ideal_probes = _waveforms(net.probes, ideal)
     for rail in net.rails:
         m = rail_metrics(rail, v)
+        if rail.block in shared:
+            pdn, k = shared[rail.block]
+            tag = "quiet" if pdn.quiet[k] else "switching"
+            m.notes.append(f"{pdn.group} port {pdn.ports[k]} ({tag}). "
+                           f"Minimum VDD-VSS {np.min(pdn.supply_v[k]):.6g} V. "
+                           f"Peak |I| {np.max(abs(pdn.currents_a[k])) * 1e3:.4g} mA.")
         for bid in rail.drivers:
             b = topo.block(bid)
             a, n = net.probes[f"{bid}.out"]
@@ -462,6 +494,16 @@ def _rail_results(cr: CaseResult, topo: Topology, case: Case, net, pattern, dt: 
             cr.notes.append(f"{rail.block}: {case.label}, rail noise {m.worst_v * 1e3:.1f} mV "
                             f"exceeds the {m.limit_v * 1e3:g} mV limit")
         cr.rails.append(m)
+
+
+def _waveforms(probes, values) -> dict[str, Probe]:
+    out = {}
+    for label, (a, b) in probes.items():
+        if b is None:
+            out[label] = Probe(label, values[a])
+        else:
+            out[label] = Probe(label, values[a] - values[b], True, values[a], values[b])
+    return out
 
 
 def run_case(topo: Topology, case: Case, engine: str,
@@ -489,14 +531,12 @@ def run_case(topo: Topology, case: Case, engine: str,
         if engine != "accurate":
             cr.notes += _clamp_warnings(net, v)
         cr.t, cr.spu, cr.ui_s = t, spu, pattern.ui_s
-        for label, (a, b) in net.probes.items():
-            if b is None:
-                cr.probes[label] = Probe(label, v[a])
-            else:
-                cr.probes[label] = Probe(label, v[a] - v[b], True, v[a], v[b])
+        cr.probes = _waveforms(net.probes, v)
         if net.rails:
             _rail_results(cr, topo, case, net, pattern, dt, v, engine, sub)
         drv = _launch(net, cr.probes, pattern, engine)
+        ideal_drv = (_launch(net, cr.ideal_probes, pattern, engine)
+                     if cr.ideal_probes else None)
         skip = 0 if engine == "live" else int(math.ceil(net.delay_total_s / pattern.ui_s)) + 4
         for r in net.receivers:
             p = cr.probes[r.probe]
@@ -510,6 +550,13 @@ def run_case(topo: Topology, case: Case, engine: str,
                 r.block, r.diff, t, p.v, kind=pattern.kind, spu=spu, ui=pattern.ui_s,
                 vinh=vinh, vinl=vinl, drv=drv, skip_ui=skip, vcm=p.vcm)
             m.probe = r.probe
+            if r.probe in cr.ideal_probes:
+                ip = cr.ideal_probes[r.probe]
+                im = receiver_metrics(
+                    r.block, r.diff, t, ip.v, kind=pattern.kind, spu=spu, ui=pattern.ui_s,
+                    vinh=vinh, vinl=vinl, drv=ideal_drv, skip_ui=skip, vcm=ip.vcm)
+                im.probe = r.probe
+                cr.ideal_metrics[r.probe] = im
             block = topo.block(r.block)
             if block.type == "receiver":
                 minimum, maximum = block.p("vin_min_v"), block.p("vin_max_v")

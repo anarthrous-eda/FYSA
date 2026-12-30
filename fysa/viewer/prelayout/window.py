@@ -56,6 +56,7 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.viewer.title_bar import TitledWindow
+from fysa.prelayout.pdn_examples import pdn_examples
 from fysa.prelayout.report import block_summary
 from fysa.prelayout.run import (
     Cancelled,
@@ -413,7 +414,15 @@ figure), <i>stackup</i> (a microstrip or stripline cross-section, field
 solved), <i>RLGC</i>, or a <i>Touchstone</i> file with its ports mapped.</li>
 <li><b>Termination</b> - to ground, to Vtt, Thevenin, RC, across a pair, or
 split with a centre-tap capacitor. <b>S-parameter block</b> - any N-port.</li>
-<li><b>Supply rail</b> - a PDN file adds the selected port's self impedance.
+<li><b>Multiport PDN</b> shares a network across supply rails. Choose the PDN
+Touchstone file and set the nominal voltage. Leave unused ports open or enter
+terminations in ohms, for example <i>2=50, 3=short</i>. Click <b>Create supply rails</b>
+to add a rail per open port, or choose <b>Shared PDN</b> and <b>PDN port</b> on
+existing rails. The assignment connects each rail to the model. Select that
+<b>Supply rail</b> on each IBIS driver at the same port. A rail without a driver
+can serve as a quiet observation point. Run <b>Accurate</b> for supply noise.
+See <b>File &gt; Multiport PDN examples</b> for the two tutorials.</li>
+<li><b>Supply rail</b> - on an independent rail a PDN file adds the selected port's self impedance.
 Keep FYPA's .ports.json beside it. After running, select the rail to check
 the reference plane and included elements. Enter only additional R, L and C.
 Run Accurate for switching noise.</li>
@@ -582,6 +591,8 @@ class PrelayoutWindow(TitledWindow):
         self.inspector.rename_requested.connect(self._on_rename, q)
         self.inspector.sweep_requested.connect(self.edit_sweeps, q)
         self.inspector.choose_ibis.connect(self.choose_ibis, q)
+        self.inspector.create_rails.connect(self._create_pdn_rails, q)
+        self.inspector.show_rail.connect(self._open_inspector, q)
         self.inspector.setMinimumWidth(280)
         self.results = ResultsPanel()
 
@@ -658,7 +669,8 @@ class PrelayoutWindow(TitledWindow):
         self.settings_tab = WhatIfSettingsTab()
         self.settings_tab.settings_changed.connect(self._on_settings)
         self.settings_tab.editing_changed.connect(self._on_run_preference)
-        for plot in (self.results.wave_plot, self.results.eye_plot):
+        for plot in (self.results.wave_plot, self.results.eye_plot,
+                     self.results.ideal_eye_plot, self.results.pdn_panel.plot):
             self.settings_tab.readout_changed.connect(plot.set_readout_format)
             plot.set_readout_format(self.settings_tab.readout_digits.value(),
                                     self.settings_tab.voltage_unit.currentData())
@@ -701,6 +713,14 @@ class PrelayoutWindow(TitledWindow):
             a.setToolTip(plain(desc))
             a.triggered.connect(lambda _c=False, k=key: self.new_from_template(k))
             new.addAction(a)
+        examples = pdn_examples()
+        if examples:
+            pdn = f.addMenu("Multiport PDN examples")
+            for example in examples:
+                self._act(pdn, example.label, lambda path=example.path: self._open_pdn(path),
+                          tip=example.desc)
+            pdn.addSeparator()
+            self._act(pdn, "Open tutorials", lambda: self._open_pdn(examples[0].path, guide=True))
         self._act(f, "&Open…", self.open_dialog, QKeySequence.StandardKey.Open)
         self._act(f, "Open &Recent…", self._open_recent,
                   tip="Recent boards, projects and SI Lab designs")
@@ -1159,9 +1179,46 @@ class PrelayoutWindow(TitledWindow):
         c = self.view.mapToScene(self.view.viewport().rect().center())
         self._on_add(t, snap(c.x()), snap(c.y()))
 
+    def _create_pdn_rails(self, group: str) -> None:
+        from fysa.viewer.prelayout.pdn_editor import create_rails
+        if not self.topo.has_block(group):
+            return
+        added = []
+
+        def create(t: Topology) -> None:
+            added.extend(create_rails(t, group))
+
+        if self.commit("Create PDN supply rails", create) and added:
+            self.scene.select_block(group)
+            self.view.fit()
+            self.statusBar().showMessage(
+                f"Added {len(added)} supply rails. Select a rail on each IBIS driver.", 6000)
+
     def _on_param(self, block_id: str, key: str, value) -> None:
+        if not self.topo.has_block(block_id):
+            return
+        if key == "pdn_group" and value and self.topo.block(block_id).p("pdn_file"):
+            answer = QMessageBox.question(
+                self, "Use shared PDN?",
+                plain(f"Clear the independent PDN file on {block_id} and use {value}? "
+                      "This keeps the rail's extra R, L and C."))
+            if answer != QMessageBox.StandardButton.Yes:
+                self._on_selection()
+                return
+
         def fn(t: Topology) -> None:
-            t.block(block_id).params[key] = value
+            b = t.block(block_id)
+            if key == "pdn_group" and value:
+                from fysa.viewer.prelayout.pdn_editor import port_choices
+                b.params.pop("pdn_file", None)
+                ports, _ = port_choices(t, t.block(value))
+                free = [pt.index for pt in ports if pt.available or pt.rail == block_id]
+                if ports and not free:
+                    raise ValueError(f"{value} has no free port. Share an existing rail or "
+                                     "release an unused port first.")
+                if free and b.p("pdn_port") not in free:
+                    b.params["pdn_port"] = free[0]
+            b.params[key] = value
         self.commit(f"{block_id} {key}", fn)
         if self.inspector.is_structural(key) or key in ("ibis_model", "ibis_file"):
             self._on_selection()
@@ -1336,6 +1393,14 @@ class PrelayoutWindow(TitledWindow):
     def _body_pressed(self, bid: str) -> None:
         if self._pins:
             self._selection_changed()
+        if self.mode != "Draft" and bid and self.topo.has_block(bid):
+            b = self.topo.block(bid)
+            panel = self.results.pdn_panel
+            if b.type == "pdn" and panel.group.findText(bid) >= 0:
+                panel.group.setCurrentText(bid)
+                self.results.tabs.setCurrentWidget(panel)
+            elif b.type == "rail" and b.p("pdn_group"):
+                panel.select_rail(bid)
 
     def _probe_pin(self, ref: str, additive: bool) -> None:
         """Pin clicks never select deletable items. Dragging from a pin stays wire mode."""
@@ -1409,7 +1474,11 @@ class PrelayoutWindow(TitledWindow):
         if block and not (block.type == "tline" and block.p("definition") == "stackup"):
             if block.type == "receiver":
                 summary = vin_readout(self.receiver_panel.latest.get(block.id))
-            elif block.type == "rail" and block.p("pdn_file"):
+            elif block.type == "pdn":
+                summary = (case.pdn_summaries.get(block.id) if case else None) or (
+                    "Assign ports using Supply rail properties. Run Accurate (F5) "
+                    "for switching noise.")
+            elif block.type == "rail" and (block.p("pdn_file") or block.p("pdn_group")):
                 summary = (case.pdn_summaries.get(block.id) if case else None) or (
                     "Run (F5) to check the PDN port. Enter only additional R, L and C.")
             elif case and block.id in case.lines:
@@ -1561,6 +1630,13 @@ class PrelayoutWindow(TitledWindow):
                 if "geometry" in b.origin:
                     copy.origin["geometry"] = b.origin["geometry"]
                 new_ids.append(nid)
+            # Supply links are logical associations, separate from schematic wires.
+            # Resolve after every new id is known, including forward references.
+            for nid in new_ids:
+                copied = t.block(nid)
+                key = {"driver": "rail", "rail": "pdn_group"}.get(copied.type)
+                if key and copied.p(key) in rename:
+                    copied.params[key] = rename[copied.p(key)]
             for a, c in src.wires:
                 ra = rename[a.split(".")[0]] + a[len(a.split(".")[0]):]
                 rc = rename[c.split(".")[0]] + c[len(c.split(".")[0]):]
@@ -1842,6 +1918,21 @@ class PrelayoutWindow(TitledWindow):
             return
         self.set_topology(make_template(key), path=None)
         self.setWindowModified(False)
+
+    def _open_pdn(self, path: Path, *, guide: bool = False) -> None:
+        from fysa.examples import working_copy
+        from fysa.viewer.prelayout.pdn_editor import show_tutorials
+
+        if not guide and not self._confirm_discard():
+            return
+        try:
+            workspace = working_copy(path)
+            if guide:
+                show_tutorials(self, workspace.parent)
+            else:
+                self.open_file(workspace)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Multiport PDN examples", plain(str(exc)))
 
     def open_dialog(self) -> None:
         if not self._confirm_discard():
