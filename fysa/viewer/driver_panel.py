@@ -2,11 +2,11 @@
 Simulation > Drivers and receivers: what it sends, a clock or data at its own
 frequency (:mod:`fysa.sim.stimulus`), the IBIS model it uses where its file
 offers several, and, in place of an IBIS model, the pin or the pair it is a leg
-of described as a What-if ideal driver (:mod:`fysa.sim.driver_setup`).
+of described as an SI Lab ideal driver (:mod:`fysa.sim.driver_setup`).
 
 On the Board tab it shows the pin clicked on the board, else the driver of the
 signal picked in a list. All of it is kept in the project's models and used by
-the Noise, SI and Channels tabs and by Send to What-if."""
+the Noise and Signal Integrity tabs, the All pairs page and SI Lab."""
 from __future__ import annotations
 
 import logging
@@ -41,7 +41,7 @@ FIELDS: tuple[tuple[str, str, bool | None, str], ...] = (
      "|Vp - Vn| with no load. Into a load R across the pair it is this times R / (R + 2 Rout): "
      "0.7 V and 50 ohm per leg into 100 ohm gives 0.35 V."),
     ("vcm_v", "Common mode (V)", True,
-     "The voltage both legs swing about. SI and Create What-if Schematic use it. Channels and "
+     "The voltage both legs swing about. Signal Integrity and SI Lab use it. All pairs and "
      "Noise work with the swing alone, so it does not change their results."),
     ("r_out_ohm", "Resistance (Ω)", None, "Output resistance; of each leg of a pair."),
     ("rise_ps", "Rise time (ps)", None, "10-90 %."),
@@ -51,8 +51,8 @@ FIELDS: tuple[tuple[str, str, bool | None, str], ...] = (
 
 PATTERN_NAMES = (("", "As in the settings"), (CLOCK, "Clock"), (DATA, "Random data"))
 PATTERN_TIP = (
-    "As in the settings: Noise uses the Activity setting and the SI eye is random data at one "
-    "bit per clock cycle. Clock: this driver toggles all the time, and the SI eye is that "
+    "As in the settings: Noise uses the Activity setting and the Signal Integrity eye is random data at one "
+    "bit per clock cycle. Clock: this driver toggles all the time, and the Signal Integrity eye is that "
     "clock. Random data: at the bit rate typed below.")
 RATE_TIP = ("This driver's own frequency. Blank: the Clock frequency setting (Simulation > "
             "Settings > Aggressor drive). For random data it is the bit rate.")

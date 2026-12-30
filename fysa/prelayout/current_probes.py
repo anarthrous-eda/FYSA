@@ -1,4 +1,4 @@
-"""Current monitors on existing What-if elements. No sense resistors are added.
+"""Current monitors on existing SI Lab elements. No sense resistors are added.
 
 For a multiport, take I = Y V at the actual solved frequencies, before the
 transfer functions are interpolated. Near half-wave points Y becomes very

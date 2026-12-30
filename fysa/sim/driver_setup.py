@@ -1,10 +1,10 @@
-"""A driver described on the board as a What-if ideal driver is: single-ended
+"""A driver described on the board as an SI Lab ideal driver is: single-ended
 by its low and high levels, or differential by its open-circuit swing and
 common mode, with an output resistance and separate rise and fall times.
 
 Setups are kept in the project (``models.drivers``), keyed by the driving pin
 (a pair: its positive pin, with the other leg in ``n_pin``). The keys and
-units are those of the What-if driver block (:mod:`fysa.prelayout.topology`),
+units are those of the SI Lab driver block (:mod:`fysa.prelayout.topology`),
 so :meth:`DriverSetup.block_params` is that block's parameters.
 
 A pin's :class:`LegDrive` is what one leg does into an open circuit: a
@@ -104,7 +104,7 @@ class DriverSetup:
         return LegDrive(lo, hi, r, rise, fall, -1 if negative else 1, delay)
 
     def block_params(self) -> dict[str, Any]:
-        """The parameters of the same driver as a What-if block."""
+        """The parameters of the same driver as an SI Lab block."""
         d = self.to_dict()
         d.pop("n_pin", None)
         return {"source": "ideal", **d}

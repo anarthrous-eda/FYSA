@@ -349,7 +349,7 @@ def simulate_net(board, project, xnets, net: str, *, settings: SimSettings | Non
     found = mset.driver_setup(*drv)
     if found is not None and found[1].diff:
         out.notes.append(f"{out.driver} is one leg of a differential driver; this is the leg by "
-                         "itself. The Channels tab runs the pair.")
+                         "itself. The Interfaces tab's All pairs page runs the pair.")
     bad = out.worst_overshoot > s.overshoot_limit or any(not r.monotonic for r in results)
     out.flagged = bad
     r_drv = (m.r_ohm if m and m.r_ohm else s.driver_r_ohm)

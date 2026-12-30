@@ -1,4 +1,4 @@
-"""Native What-if rectangle zoom gestures and Matplotlib navigation state."""
+"""Native SI Lab rectangle zoom gestures and Matplotlib navigation state."""
 from __future__ import annotations
 
 import os

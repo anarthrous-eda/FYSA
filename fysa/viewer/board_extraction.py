@@ -115,7 +115,7 @@ class ExtractionDialog(QDialog):
         self.segments = list(segments)
         self.topology: Topology | None = None
         self.runner = BackgroundRun(self)
-        self.setWindowTitle("Create What-if Schematic")
+        self.setWindowTitle("Open in SI Lab")
         self.resize(610, 555)
         self.by_name = {x.name: x for x in self.xnets.xnets}
         self.by_net = {n: x.name for x in self.xnets.xnets for n in x.nets}
@@ -356,7 +356,7 @@ class ExtractionDialog(QDialog):
         self.status.setText("Check the endpoints and assumptions before opening this "
                             "independent copy. The PCB will stay unchanged.")
         self.back.show()
-        self.next.setText("Open in What-if")
+        self.next.setText("Open in SI Lab")
 
     def _on_failed(self, message):
         self.status.setText(message.removeprefix("ValueError: "))

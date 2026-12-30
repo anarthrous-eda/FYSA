@@ -184,10 +184,10 @@ def channel_section(ch) -> tuple[SimSection, list[Finding]]:
                      else f"{c.mode_conv_db_nyquist:.0f} dB",
                      *([_mask_cell(c.mask)] if masked else []),
                      c.profile_label or "-", c.reasons or "-"])
-        statuses.append(c.verdict)
+        statuses.append(WARN if c.standing == "UNCHECKED" else c.standing)
     findings = []
-    fails = [c for c in ch.channels if c.verdict == "FAIL"]
-    warns = [c for c in ch.channels if c.verdict == "WARN"]
+    fails = [c for c in ch.channels if c.standing == "FAIL"]
+    warns = [c for c in ch.channels if c.standing == "WARN"]
     if fails:
         findings.append(Finding(WARN, f"{len(fails)} channels fail their checks",
                                 f"Worst: {fails[0].name} ({fails[0].reasons})."))

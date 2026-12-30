@@ -1,4 +1,4 @@
-"""Single-shot What-if/board sweeps with physical node and current probes."""
+"""Single-shot SI Lab/board sweeps with physical node and current probes."""
 from __future__ import annotations
 
 from dataclasses import replace

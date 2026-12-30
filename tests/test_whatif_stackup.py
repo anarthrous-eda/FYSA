@@ -1,4 +1,4 @@
-"""Selected-run stackup values in the What-if inspector."""
+"""Selected-run stackup values in the SI Lab inspector."""
 from __future__ import annotations
 
 import os

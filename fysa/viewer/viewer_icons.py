@@ -71,13 +71,12 @@ TAB_ICONS = {
     "Impedance": "imp",
     "Coupling": "coupling",
     "Noise": "noise",
-    "SI": "eye_diagram",
-    "Channels": "channel",
-    "I2C": "i2c",
+    "Signal Integrity": "eye_diagram",
+    "Interfaces": "i2c",
     "Messages": "chat",
     "Settings": "tune",
     "Help": "help",
-    # The What-if window's and the start window's.
+    # The SI Lab window's and the start window's.
     "Schematic": "junction",
     "Home": "home",
 }

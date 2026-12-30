@@ -186,7 +186,7 @@ class Board:
 
     @cached_property
     def routing_key(self) -> str:
-        """Identify the ordered copper and pins behind saved What-if segment indices.
+        """Identify the ordered copper and pins behind saved SI Lab segment indices.
 
         A re-routed board can have the same file name and net names but refer to
         different copper. Use the imported records, without storing a local path.

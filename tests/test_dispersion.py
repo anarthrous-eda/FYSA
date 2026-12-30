@@ -178,7 +178,7 @@ def test_coupled_traces_are_unchanged_and_say_so():
     assert not any("dispersion" in t for t in b.notes)
 
 
-# --- What-if --------------------------------------------------------------------------
+# --- SI Lab --------------------------------------------------------------------------
 
 def _line(**params) -> Topology:
     """A 50 ohm driver, one line and a 50 ohm load."""

@@ -1,5 +1,5 @@
 """Back-drilled via stubs: the resonance formula, the stub in the net graph,
-the signal-integrity check, the circuit and the What-if export, and reading
+the signal-integrity check, the circuit and the SI Lab export, and reading
 a KiCad 10 via's back-drill."""
 from __future__ import annotations
 

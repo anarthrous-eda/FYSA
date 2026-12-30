@@ -42,13 +42,19 @@ class ReportDialog(QDialog):
         self.whatifs.setChecked(settings.include_whatifs)
         self.noise = QCheckBox("Include crosstalk and supply noise (Noise tab)")
         self.noise.setChecked(settings.include_noise)
-        self.si = QCheckBox("Include reflections, timing and via stubs (SI tab)")
+        self.si = QCheckBox("Include reflections, timing and via stubs (Signal Integrity tab)")
         self.si.setChecked(settings.include_si)
-        self.channels = QCheckBox("Include differential pairs and channels (Channels tab)")
+        self.channels = QCheckBox("Include every differential pair and channel (Interfaces tab)")
         self.channels.setChecked(settings.include_channels)
-        self.i2c = QCheckBox("Include I2C buses: margins, clock limit and pull-ups (I2C tab)")
+        self.i2c = QCheckBox("Include I2C buses: margins, clock limit and pull-ups"
+                             " (Interfaces tab)")
         self.i2c.setChecked(settings.include_i2c)
-        for cb in (self.noise, self.si, self.channels, self.i2c):
+        self.ddr = QCheckBox("Include DDR memory timing (Interfaces tab)")
+        self.ddr.setChecked(settings.include_ddr)
+        self.pcie = QCheckBox("Include PCIe links: loss, skew and highest generation"
+                              " (Interfaces tab)")
+        self.pcie.setChecked(settings.include_pcie)
+        for cb in (self.noise, self.si, self.channels, self.i2c, self.ddr, self.pcie):
             cb.setToolTip("Uses the tab's results when it has been run; otherwise the "
                           "report runs it (this can take a while).")
         self.author = QLineEdit(settings.author)
@@ -62,6 +68,8 @@ class ReportDialog(QDialog):
         f.addRow("", self.si)
         f.addRow("", self.channels)
         f.addRow("", self.i2c)
+        f.addRow("", self.ddr)
+        f.addRow("", self.pcie)
         f.addRow("Prepared by", self.author)
         f.addRow("Revision", self.revision)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
@@ -88,7 +96,8 @@ class ReportDialog(QDialog):
             include_whatifs=self.whatifs.isChecked(),
             include_noise=self.noise.isChecked(), include_si=self.si.isChecked(),
             include_channels=self.channels.isChecked(),
-            include_i2c=self.i2c.isChecked(),
+            include_i2c=self.i2c.isChecked(), include_ddr=self.ddr.isChecked(),
+            include_pcie=self.pcie.isChecked(),
             author=self.author.text().strip(), revision=self.revision.text().strip())
         self.accept()
 
@@ -172,8 +181,12 @@ def generate_report(window, path: str | None = None, settings: ReportSettings | 
         sims["si"] = si
     if settings.include_channels and (channels := window.current_result(window.channel_tab)):
         sims["channels"] = channels
-    if settings.include_i2c and (i2c := window.current_result(window.i2c_tab)):
-        sims["i2c"] = i2c
+    pages = window.interfaces_tab.pages
+    for name, key, want in (("I2C", "i2c", settings.include_i2c),
+                            ("DDR", "ddr", settings.include_ddr),
+                            ("PCIe", "pcie", settings.include_pcie)):
+        if want and (res := window.current_result(pages[name])):
+            sims[key] = res
     worker = _Worker(window.board, window.project, settings, rows,
                      window.whatif_tab.current_results(), Path(path),
                      window.current_result(window.coupling_tab), sims)

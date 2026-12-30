@@ -1,7 +1,7 @@
 """Ask before a design's files make Windows sign in to a server.
 
 Opening a path on another computer sends the user's account name and a
-password hash to it, so a project or What-if file from someone else must not
+password hash to it, so a project or SI Lab file from someone else must not
 name such a path unnoticed (:mod:`fysa.safe_paths`). FYTA's main window asks
 the same way (fyta/viewer/window.py).
 """

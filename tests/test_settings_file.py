@@ -70,8 +70,8 @@ def test_unknown_names_and_bad_values_are_skipped(store, tmp_path):
         ("colours.victim", "#abcdef")]
     notes = "\n".join(parsed.notes)
     assert "newer FYSA" in notes
-    for label in ("Theme", "Colours: aggressor", "What-if: Live re-runs after each edit",
-                  "What-if: re-run after"):
+    for label in ("Theme", "Colours: aggressor", "SI Lab: Live re-runs after each edit",
+                  "SI Lab: re-run after"):
         assert f"Skipped {label}:" in notes
     assert "'solver.magic'" in notes and "'loose'" in notes
 

@@ -1,13 +1,13 @@
-"""``FYSA whatif ...``: What-if topologies from the command line.
+"""``FYSA silab ...`` (or its earlier name, ``whatif``): SI Lab topologies from the command line.
 
-    python FYSA.py whatif new  LINK.whatif [--template lvds|split|cmos|multidrop|crosstalk|blank]
-    python FYSA.py whatif check LINK.whatif
-    python FYSA.py whatif run  LINK.whatif [--engine live|accurate] [--corner typ|min|max|all]
+    python FYSA.py silab new  LINK.whatif [--template lvds|split|cmos|multidrop|crosstalk|blank]
+    python FYSA.py silab check LINK.whatif
+    python FYSA.py silab run  LINK.whatif [--engine live|accurate] [--corner typ|min|max|all]
                                [--set BLOCK.key=VALUE ...] [--csv OUT.csv] [--plot OUT.png]
                                [--mask NAME] [--mask-set NAME=VALUE ...]
-    python FYSA.py whatif masks
-    python FYSA.py whatif ibis FILE.ibs [--search TEXT] [--drivers | --receivers]
-    python FYSA.py whatif from-board DESIGN OUT.whatif (--net NET | --pair POS NEG)
+    python FYSA.py silab masks
+    python FYSA.py silab ibis FILE.ibs [--search TEXT] [--drivers | --receivers]
+    python FYSA.py silab from-board DESIGN OUT.whatif (--net NET | --pair POS NEG)
     python FYSA.py gui LINK.whatif                     the schematic editor
 
 ``run`` exits with status 1 when a receiver fails a margin, or a supply
@@ -24,7 +24,7 @@ from fysa.prelayout.topology import CORNERS, ENGINES, EXTENSION, Topology, coerc
 
 
 def add_parser(sub) -> None:
-    w = sub.add_parser("whatif", help="What-if mode: pre-layout SI with no board "
+    w = sub.add_parser("silab", aliases=["whatif"], help="SI Lab: pre-layout SI with no board "
                        "(drivers, lines, receivers; ideal or IBIS)")
     ws = w.add_subparsers(dest="whatif_command", required=True)
     sp = ws.add_parser("new", help="Write a new topology from a template")
@@ -43,7 +43,7 @@ def add_parser(sub) -> None:
                          "--save keeps the changes")
     sp.add_argument("--save", action="store_true", help="Save --set and --mask changes into the file")
     sp.add_argument("--mask", metavar="NAME", help="Hold the eyes to this eye mask (see "
-                    "whatif masks), or: custom, off. Default: the file's setting")
+                    "silab masks), or: custom, off. Default: the file's setting")
     sp.add_argument("--mask-set", action="append", default=[], metavar="NAME=VALUE",
                     help="A value of the eye mask (repeatable): mask_x1_ui, mask_x2_ui, "
                          "mask_inner_v, mask_outer_v, mask_centre_v, mask_jitter_ui, mask_shift, "
@@ -159,7 +159,7 @@ def _set_mask(topo: Topology, mask: str | None, values: list[str]) -> None:
     d = MaskChoice.from_dict(topo.setting("eye_mask")).to_dict()
     if mask:
         if mask not in mask_names(auto=False):
-            raise ValueError(f"no eye mask {mask!r}; whatif masks lists them")
+            raise ValueError(f"no eye mask {mask!r}; silab masks lists them")
         d["eye_mask"] = mask
     for item in values:
         key, _, text = item.partition("=")

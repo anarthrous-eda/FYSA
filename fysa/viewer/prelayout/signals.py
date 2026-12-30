@@ -1,4 +1,4 @@
-"""Grouped What-if probe browser. The leaves retain the simulator's pin names."""
+"""Grouped SI Lab probe browser. The leaves retain the simulator's pin names."""
 from __future__ import annotations
 
 from PySide6.QtCore import QModelIndex, QPointF, QSignalBlocker, QSize, Qt, Signal

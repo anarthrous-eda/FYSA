@@ -1,5 +1,5 @@
-"""Driver setups: a board driver described as a What-if ideal driver, its use
-in Channels, Noise and Send to What-if, and the Board tab's section for it."""
+"""Driver setups: a board driver described as an SI Lab ideal driver, its use
+in Channels, Noise and Open in SI Lab, and the Board tab's section for it."""
 from __future__ import annotations
 
 import numpy as np

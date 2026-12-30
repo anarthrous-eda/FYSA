@@ -1,4 +1,4 @@
-"""Edit the appearance of a What-if waveform without changing the simulation."""
+"""Edit the appearance of an SI Lab waveform without changing the simulation."""
 from __future__ import annotations
 
 from dataclasses import dataclass

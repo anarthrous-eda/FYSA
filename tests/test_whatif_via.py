@@ -1,4 +1,4 @@
-"""What-if's via block: the barrel and stubs of board mode's via model."""
+"""SI Lab's via block: the barrel and stubs of board mode's via model."""
 from __future__ import annotations
 
 import math

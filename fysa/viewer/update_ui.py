@@ -217,7 +217,7 @@ def _window_work(window: QWidget) -> str:
     """What *window* is busy with, or ``""``."""
     if getattr(window, "_thread", None) is None:
         return ""
-    # A board window's own thread reads the design; a What-if window's runs it.
+    # A board window's own thread reads the design; an SI Lab window's runs it.
     return "opening a design" if hasattr(window, "open_design") else "a run"
 
 
@@ -251,7 +251,7 @@ def _own_work() -> str:
 
 
 def _main_windows() -> list[Any]:
-    """The board and What-if windows and the launchers on screen."""
+    """The board and SI Lab windows and the launchers on screen."""
     from fysa.viewer import launcher
     app = QApplication.instance()
     return launcher._main_windows(app) if isinstance(app, QApplication) else []
@@ -515,7 +515,7 @@ class UpdateSession(QObject):
 
     def _save_work(self) -> bool:
         """Save each board window's setup; ``False`` when a save fails. A
-        What-if window asks about its own changes when it is closed."""
+        SI Lab window asks about its own changes when it is closed."""
         for window in _main_windows():
             if (getattr(window, "project", None) is not None
                     and not window._save_project()):

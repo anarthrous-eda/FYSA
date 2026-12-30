@@ -1,6 +1,6 @@
 # Transient Simulator
 
-Open **Simulate → Transient Simulator** (`Ctrl+Shift+T`) in Board or What-if.
+Open **Simulate → Transient Simulator** (`Ctrl+Shift+T`) in Board or SI Lab.
 The simulator works on a copy. You can experiment without changing the board.
 
 ## Follow a pulse through a via
@@ -37,7 +37,7 @@ peaks. Both meshes show the same reduction in plane noise with local returns.
 
 The example recreates the experiment in [the via return-path video](https://www.youtube.com/watch?v=2UKfWowTvOs).
 It uses an original layout and estimated dimensions. The KiCad board and
-[What-if circuit](../ExampleDesigns/Via_Transition/Via_Transition.whatif) are
+[SI Lab circuit](../ExampleDesigns/Via_Transition/Via_Transition.whatif) are
 available separately in Examples as **Via transition** and **Via transition
 circuit**. On the board, select `VIA_TEST`. The built-in demo is also available
 with no board open.
@@ -73,10 +73,10 @@ a local rectangular approximation of their overlap, up to 16 nearby return
 elements and up to eight neighbouring signal vias. Board reference net names
 are fixed. A missing or ambiguous plane pair leaves circuit analysis available.
 
-In What-if, select a via or choose one in the dialog. A hand-drawn via starts
+In SI Lab, select a via or choose one in the dialog. A hand-drawn via starts
 with estimated outer and inner gaps. Review the dimensions on **Via**. Drag
 green posts in the geometry preview or enter local X,Y positions in mm.
-**Apply via to What-if** writes the edited geometry into the schematic and
+**Apply via to SI Lab** writes the edited geometry into the schematic and
 can be undone. Save the schematic to retain the change.
 
 **Use finite via in circuit** substitutes a short single-ended barrel with

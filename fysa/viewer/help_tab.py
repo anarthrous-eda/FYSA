@@ -50,7 +50,7 @@ with a default, most important first, each with a button to the tab that sets it
 signals): tag them on the board or in the Nets tab, or set rules by net class and
 name pattern on the <i>Simulation</i> tab.</li>
 <li>Press <b>Run</b>, at the right of the tabs: it runs <b>Impedance</b>, <b>Coupling</b>,
-<b>Noise</b>, <b>SI</b> and <b>Channels</b> in turn, skipping any that are up to date. It is
+<b>Noise</b>, <b>Signal Integrity</b> and <b>Interfaces</b> in turn, skipping any that are up to date. It is
 grey when they all are; <kbd>Ctrl</kbd>+click then runs them again. Each tab also has a
 button to run it by itself, and says what it assumed.</li>
 <li>Pick from the list at the top left of the board to paint a result onto the copper.</li>
@@ -386,17 +386,17 @@ under <b>Driver setup</b>, for the pad you click.</p>
 <li><b>Pattern</b> and <b>Frequency</b> are this driver's own, with an IBIS model or without,
 so clocks at different speeds can be run together. Left alone, a driver follows the
 Clock frequency and Activity settings.</li>
-<li><b>Clock</b> toggles all the time, and the SI tab's eye is that clock. <b>Random data</b>
-runs at the bit rate you type, on the SI and Channels tabs too.</li>
+<li><b>Clock</b> toggles all the time, and the Signal Integrity tab's eye is that clock. <b>Random data</b>
+runs at the bit rate you type, on the Signal Integrity tab and the All pairs page too.</li>
 <li><b>Noise</b> runs each aggressor at its own frequency. Aggressors on one clock switch
 together. Those at different frequencies line up only now and then, and the peak is for
 the moment they do.</li>
 <li><b>IBIS model</b> is there when the file offers the pin several, such as drive
 strengths. The first is the file's default.</li>
-<li>A What-if schematic has one stimulus, so it takes the main signal's.</li>
+<li>An SI Lab schematic has one stimulus, so it takes the main signal's.</li>
 </ul>
 <h3>Driver setup</h3>
-<p>To describe one driver as in What-if, click its pad on the <b>Board</b> tab, or pick its signal
+<p>To describe one driver as in SI Lab, click its pad on the <b>Board</b> tab, or pick its signal
 under <b>Drivers and receivers</b>, and tick <b>Set up this driver</b>. A single-ended driver has a low and a
 high level; tick <b>Differential</b> on a leg of a pair for one driver on both legs, with
 its open-circuit swing, common mode and the N leg's skew. Both have an output resistance
@@ -405,12 +405,12 @@ and separate rise and fall times. The pin becomes its signal's driver.</p>
 <li>A setup comes before the part's IBIS model, the pin's resistance and edge under
 Models, the settings, and an interface profile's swing, edge and impedance. The frequency
 and pattern are separate: the driver's own, else the settings' or the profile's.</li>
-<li><b>Channels</b> and <b>Noise</b> use the swing, resistance, both edges and the skew.
+<li><b>All pairs</b> and <b>Noise</b> use the swing, resistance, both edges and the skew.
 They work with changes in voltage, so the common mode does not alter them.</li>
-<li><b>SI</b> uses the levels, resistance and both edges, and reports the worse edge. It
+<li><b>Signal Integrity</b> uses the levels, resistance and both edges, and reports the worse edge. It
 runs each net by itself, so a pair's legs separately. <b>Run Accurate</b> takes the setup
 too, but needs an IBIS model on another pin of the net, such as the receiver.</li>
-<li><b>Create What-if Schematic</b> takes the whole setup along.</li>
+<li><b>Open in SI Lab</b> takes the whole setup along.</li>
 </ul>
 """),
     ("Scenarios", """
@@ -545,23 +545,90 @@ aggressor changing layer, crossing a void or a split) are warnings unless
 cavity between its two reference planes.</p>
 <p>Scenarios: wider spacing, guard traces, a series resistor, slower edges.</p>
 """),
-    ("SI", """
+    ("Signal Integrity", """
 <p>Each signal from its driver to every receiver: overshoot, ringing, monotonic edges,
 a suggested series resistor, bus skew and SPI round-trip timing, via stubs and eye
 diagrams. This check uses a linear version of each buffer, so it is quick on many nets.</p>
 <h3>Full IBIS tables</h3>
 <p><b>Run Accurate</b>, under the nets table, runs nets again with their full IBIS
-curves, clamps and switching waveforms, as What-if's Accurate engine does. Pick
+curves, clamps and switching waveforms, as SI Lab's Accurate engine does. Pick
 <i>Selected nets</i> (Ctrl or Shift for several) or <i>Flagged nets</i>, and the IBIS
 corner. Both results stay in the table and on the plots; the Accurate one decides the
 verdict. A net needs an IBIS file on its driver or a receiver (Simulation &gt; Models).
 Overshoot is the worse of the rising and falling edges. Point at an Accurate cell for
 what the run assumed.</p>
 """),
-    ("Channels", """
-<p>Differential pairs and channels: impedance and skew, loss, mode conversion and PRBS
+    ("Interfaces", """
+<p>A page for each kind of interface FYSA checks against its own limits: <b>I2C</b>,
+<b>DDR</b> and <b>PCIe</b>, and <b>All pairs</b> for every differential pair. FYSA finds them from the net names and shows the pages of those on
+the board, with how many it found.</p>
+<ul>
+<li><b>Check interfaces</b> runs every page on show. <b>Run</b> does the same.</li>
+<li><b>Show interfaces not found</b> brings up the other pages, to set one up by hand when its
+nets have unusual names.</li>
+</ul>
+<p class='muted'>The results are guidance, not a compliance test. Each page has a Notes tab that
+says what was left out.</p>
+"""),
+    ("Interfaces: I2C", """
+<p>Checks every I2C, SMBus and PMBus bus it finds by net name (SCL and SDA, and the like)
+against the I2C specification at <b>100 kHz, 400 kHz and 1 MHz</b>. The upper table has a
+row for each bus and speed: the verdict, the rise time and its limit, the pull-up fitted,
+the <b>range of pull-up</b> that works at that speed, what to change it to, and the highest
+clock to expect.</p>
+<ul>
+<li><b>Waveform</b>: SCL and SDA at that speed, with 0.3 and 0.7 of the supply dashed.</li>
+<li><b>Checks</b>: every limit, with the room left as a share of it.</li>
+<li><b>Devices</b>: the leakage and capacitance of each device and where the figure is from.
+<i>assumed</i> means the I2C limit (10 µA, 10 pF) stands in for a figure FYSA does not have:
+double-click it and type in the datasheet's.</li>
+<li><b>Notes</b>: what was left out or could not be read.</li>
+</ul>
+<p>The boxes above them set the bus's supply, pull-up and off-board capacitance (a cable, or
+devices on another board). A bus with no pull-up on this board is not judged until you type
+one in; its range is still given.</p>
+"""),
+    ("Interfaces: DDR", """
+<p>Checks the timing of each memory interface. The upper table has a row for each byte lane,
+and one for the clock and address nets at each memory, with the skew and the margin left.</p>
+<ol>
+<li>On <b>Nets</b>, check that each net has the right role. Double-click a role to correct it:
+<kbd>dq:1</kbd> is data in byte lane 1.</li>
+<li>On <b>Setup</b>, choose the standard and speed, type in the termination at each end, and
+tick <b>I have checked the grouping</b>.</li>
+<li>On <b>Timing parameters</b>, type in the figures FYSA does not have. Those of DDR3 are
+built in; DDR4's are in the memory's datasheet, and the controller's in its own.</li>
+</ol>
+<p><b>Eyes</b> shows the write and read eye of the worst net or the one you choose.
+<b>Checks</b> lists every limit and where it is from. A group is <i>unchecked</i> until the
+device's timing is known.</p>
+"""),
+    ("Interfaces: PCIe", """
+<p>Checks each PCI Express link at every generation from 2.5 to 32 GT/s. The upper table shows
+the <b>highest generation</b> the routing supports and <b>what stops the next one</b>.</p>
+<ul>
+<li><b>Lanes</b>: each pair's loss, return loss, skew, impedance and AC coupling capacitors, at
+the generation chosen above the tabs. Double-click a role to correct it: <kbd>tx:1</kbd> is the
+transmit pair of lane 1.</li>
+<li><b>Loss</b>: each pair against frequency, with what is allowed.</li>
+<li><b>Generations</b> and <b>Checks</b>: the verdict at each generation and every limit behind
+it.</li>
+<li><b>Setup</b>: whether this board is the whole link, the system board or the add-in card,
+its share of the loss, and the generation it has to run at.</li>
+</ul>
+<p>A link that ends at a connector is taken as the system board's part, and only one direction
+of each lane needs capacitors here. No published share was found for Gen 1 and Gen 2, so their
+loss is not judged until you type a share in.</p>
+<p class='muted'>Crosstalk, the eye and the receiver's equaliser are not simulated. From Gen 3
+the equaliser decides much of the result.</p>
+"""),
+    ("Interfaces: All pairs", """
+<p>Every differential pair of the design by itself, and any single-ended nets you type in:
+impedance and skew, loss, mode conversion and PRBS
 eyes with optional transmit FFE, receive CTLE and DFE, and the eye for random data at a bit error ratio (with the jitter and noise set in Settings). <i>sparams</i> (command line) exports
 a net's or pair's S-parameters.</p>
+<p>A pair that another page checks (a PCIe lane, say) has <b>that page's verdict</b> here, once that
+page has run. The line under the plots still lists how it does against the general guide.</p>
 <h3>Profiles and verdicts</h3>
 <p>A channel whose net class has an <b>interface profile</b> (set under Impedance &gt;
 Class targets, or taken from the class name) runs at that interface's data rate, edge,
@@ -583,27 +650,9 @@ and up, HDMI 2.0) the eye is listed and not judged. Edit them in
 common mode through the pair: skew and asymmetry raise it. It is plotted and listed at
 Nyquist as information, and is not judged.</p>
 """),
-    ("I2C", """
-<p>Checks every I2C, SMBus and PMBus bus it finds by net name (SCL and SDA, and the like)
-against the I2C specification at <b>100 kHz, 400 kHz and 1 MHz</b>. The upper table has a
-row for each bus and speed: the verdict, the rise time and its limit, the pull-up fitted,
-the <b>range of pull-up</b> that works at that speed, what to change it to, and the highest
-clock to expect.</p>
-<ul>
-<li><b>Waveform</b>: SCL and SDA at that speed, with 0.3 and 0.7 of the supply dashed.</li>
-<li><b>Checks</b>: every limit, with the room left as a share of it.</li>
-<li><b>Devices</b>: the leakage and capacitance of each device and where the figure is from.
-<i>assumed</i> means the I2C limit (10 µA, 10 pF) stands in for a figure FYSA does not have:
-double-click it and type in the datasheet's.</li>
-<li><b>Notes</b>: what was left out or could not be read.</li>
-</ul>
-<p>The boxes above them set the bus's supply, pull-up and off-board capacitance (a cable, or
-devices on another board). A bus with no pull-up on this board is not judged until you type
-one in; its range is still given.</p>
-"""),
     ("Transient Simulator", """
 <p><b>Simulate &gt; Transient Simulator</b> (<kbd>Ctrl+Shift+T</kbd>) opens a copy of the
-selected Board signals or the current What-if schematic. Use <b>Circuit</b> to measure
+selected Board signals or the current SI Lab schematic. Use <b>Circuit</b> to measure
 voltages and currents. Select a single-ended via with two reference planes for a plane
 voltage map, a return-path comparison or animated 3D fields.</p>
 <ol>
@@ -615,7 +664,7 @@ Both views share a scale and a cursor. Keep the same solver and time grid.</li>
 </ol>
 <p>The built-in model uses a finite rectangular four-layer coupon and straight feeds.
 Check the finer mesh before relying on amplitudes. The optional openEMS board cutout
-uses the original local copper. <b>Apply via to What-if</b> saves geometry in the
+uses the original local copper. <b>Apply via to SI Lab</b> saves geometry in the
 schematic only. See <kbd>docs/transient-simulator.md</kbd> for assumptions.</p>
 """),
     ("Solve in 3D", """
@@ -636,7 +685,7 @@ cannot be solved yet. <kbd>docs/solver-3d.md</kbd> lists what is left out.</p>
 """),
     ("Eye masks", """
 <p>An eye mask is a shape in the middle of the eye that the signal must stay out of, with
-outer limits it must not pass. Pick one above any eye (SI, Channels, and What-if's Eye
+outer limits it must not pass. Pick one above any eye (Signal Integrity, All pairs, and SI Lab's Eye
 tab). The choice is saved with the project, and both board tabs share it. Changing it
 judges the eyes again without a new simulation.</p>
 <ul>
@@ -649,16 +698,16 @@ Equal times give a rectangle, full height at 0.5 UI a diamond, anything between 
 <p>Every simulated bit is tested. The margin is how far the shape can grow before a bit
 touches it (negative: how far it must shrink), with the smallest distance in mV and in UI.
 A cross marks the tightest place, and the <i>Mask</i> button above the plot shows or hides
-the shape. On a channel the mask is one of the checks behind its verdict; on the SI tab it
+the shape. On a channel the mask is one of the checks behind its verdict; on the Signal Integrity tab it
 is shown beside the net's verdict, which stays the one on its edges.</p>
 <p>A built-in mask applies at one test point and bit rate. On any other eye it is drawn
 dashed and <b>not judged</b>. FYSA's board eyes are at the receiver's pins; if your net ends
 at a connector, set <i>The eye is at</i>.</p>
-<p><b>USB 3 and HDMI 2.0</b> masks are judged on the Channels tab only, against the eye at a
+<p><b>USB 3 and HDMI 2.0</b> masks are judged on the All pairs page only, against the eye at a
 bit error ratio (the dotted outline). Set a receive equaliser (CTLE or DFE) and the random
 jitter in the simulation settings first. FYSA cannot check your equaliser against the
 standard's. <b>LPDDR4</b> masks, and a <b>DDR4</b> one you type in, are judged around the data
-strobe by the <kbd>ddr</kbd> command and the report's DDR section.</p>
+strobe on the Interfaces tab's DDR page, by the <kbd>ddr</kbd> command and in the report.</p>
 <p class='muted'>The eyes have no random jitter or noise, so clearing a mask is not a
 compliance result. <i>Transmitter jitter</i> widens the mask by half of the figure on each
 side. <i>Best position</i> moves it in time to where it fits best, and says by how much.</p>
@@ -677,7 +726,7 @@ colours, and how extended nets are joined (the largest series resistor and small
 series capacitor that still join two nets into one signal).</p>
 <p><b>File &gt; Export Settings…</b> (or <i>Share settings</i> on the Settings tab)
 saves the theme, colour scheme, aggressor / victim colours, the table export choices and how
-What-if's Live engine re-runs to a file, to use on another computer or across a team;
+SI Lab's Live engine re-runs to a file, to use on another computer or across a team;
 recent designs and what is saved with a design stay out. <b>Import Settings…</b> reads
 one back: it lists the settings that differ from yours, untick any to keep, and nothing
 changes before OK. A file from another tool (FYTA, FYPA) is imported in that tool.</p>
@@ -698,22 +747,22 @@ front: a <b>DESIGN CHANGED &middot; Reload</b> chip appears at the right of the 
 bar. Click it (or <b>File &gt; Reload Design</b>) to read the design again; results
 are cleared, because they were for the old board.</p>
 """),
-    ("What-if mode (no board)", """
-<p>From the launcher's <b>What-if</b> card (or <b>File &gt; New What-if</b> there):
+    ("SI Lab (no board)", """
+<p>From the launcher's <b>SI Lab</b> card (or <b>File &gt; New SI Lab Design</b> there):
 a schematic of drivers, transmission lines, vias and receivers to try a link before
 there is a board. Buffers are ideal or IBIS (large FPGA files are indexed once and
 searched); lines are typed in, field-solved from a cross-section, RLGC or Touchstone.
 <b>Live</b> re-runs as you edit (IBIS linearised); <b>Accurate</b> runs the full
 nonlinear IBIS. Run at one corner or all three, and sweep any number. Saved as a
-<kbd>.whatif</kbd> JSON file; <kbd>FYSA.py whatif run file.whatif</kbd> runs it from
+<kbd>.whatif</kbd> JSON file; <kbd>FYSA.py silab run file.whatif</kbd> runs it from
 the command line. F1 in its window has the details.</p>
-<p><b>Signals &gt; Create What-if Schematic</b> (Ctrl+Shift+W) opens an editable copy
+<p><b>Signals &gt; Open in SI Lab</b> (Ctrl+Shift+W) opens an editable copy
 of the selected signals. Ctrl+click to add a signal, or Shift+click the tracks to
 experiment on. The default keeps the whole circuit with picked tracks marked and
 separately editable. You can also isolate a continuous section or a path between pins.
 Choose neighbours and differential pairs, then review the endpoints and assumptions.</p>
 <p>Click a symbol to highlight its original copper or click the board to locate the
-symbol. <b>Compare</b> uses the original circuit saved in the What-if file.</p>
+symbol. <b>Compare</b> uses the original circuit saved in the SI Lab file.</p>
 <p class='muted'>The <b>Scenarios</b> tab here is the board-mode counterpart: it changes
 the stackup and widths of the loaded board.</p>
 """),
@@ -740,7 +789,7 @@ the stackup and widths of the loaded board.</p>
   <td>List, or solve in 3D, a net's vias and plane crossings</td></tr>
   <tr><td><kbd>FYSA.py report &lt;design&gt; out.pdf --noise --si --channels</kbd></td>
   <td>The report</td></tr>
-  <tr><td><kbd>FYSA.py whatif new|check|run|ibis ...</kbd></td><td>What-if mode: no
+  <tr><td><kbd>FYSA.py silab new|check|run|ibis ...</kbd></td><td>SI Lab: no
   board</td></tr>
 </table>
 <p class='muted'><kbd>--set name=value</kbd> overrides a simulation setting for one run;
@@ -776,7 +825,7 @@ def help_html(expanded: set[str], sections=None) -> str:
 
 class HelpTab(QWidget):
     """Collapsible help sections: board mode's, or *sections* given as
-    ``(title, html)`` (What-if mode's); *expanded* opens to start."""
+    ``(title, html)`` (SI Lab's); *expanded* opens to start."""
 
     def __init__(self, parent=None, *, sections=None, expanded: set[str] | None = None) -> None:
         super().__init__(parent)

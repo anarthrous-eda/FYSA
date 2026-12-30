@@ -30,7 +30,7 @@ mega and ``m`` milli) with any trailing unit ignored, e.g. ``1.2nH`` or
 typ, as the spec says.
 
 Power-aware keywords (IBIS 5.0 and later) are read as data and left to the
-What-if Accurate engine (:mod:`fysa.prelayout.supply`): the
+SI Lab Accurate engine (:mod:`fysa.prelayout.supply`): the
 ``[Composite Current]`` I-t table under a V-t waveform (BIRD95), the
 ``[ISSO PU]`` / ``[ISSO PD]`` tables (BIRD98), the ``C_comp_pullup`` ...
 split of ``C_comp`` and the component's ``[Pin Mapping]``.

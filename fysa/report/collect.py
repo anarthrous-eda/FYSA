@@ -103,7 +103,7 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
                  whatif_results: dict[str, WhatIfResult] | None = None,
                  run_missing_whatifs: bool = True,
                  phase1=None, noise=None, supply=None, si=None, channels=None,
-                 i2c=None, progress: Callable[[str], None] | None = None) -> Report:
+                 i2c=None, ddr=None, pcie=None, progress: Callable[[str], None] | None = None) -> Report:
     s = settings or ReportSettings.from_dict(project.report_settings)
     say = progress or (lambda _m: None)
     r = project.xnet_rules
@@ -264,7 +264,8 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
                 ", ".join(f"{n} {k}" for k, n in kinds.most_common())))
 
     sim_sections, sim_assumptions = _simulation(board, project, s, xnets, phase1, noise,
-                                                supply, si, channels, i2c, findings, say)
+                                                supply, si, channels, i2c, ddr, pcie,
+                                               findings, say)
 
     gaps: list[dict] = []
     try:
@@ -302,7 +303,7 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
 
 
 def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply, si,
-                channels, i2c, findings: list[Finding], say):
+                channels, i2c, ddr, pcie, findings: list[Finding], say):
     """The simulation sections: from results passed in, else run when the
     report settings ask for them."""
     from fysa.report import sim_sections as ss
@@ -332,21 +333,33 @@ def _simulation(board, project, s: ReportSettings, xnets, phase1, noise, supply,
         secs, f = ss.si_sections(si)
         sections += secs
         findings += f
+    if ddr is None and s.include_ddr:
+        from fysa.sim.ddr import run_ddr
+        ddr = run_ddr(board, project, xnets, progress=say)
+    if pcie is None and s.include_pcie:
+        from fysa.sim.pcie import run_pcie
+        pcie = run_pcie(board, project, xnets, progress=say)
     if channels is None and s.include_channels:
         from fysa.sim.channel import run_channels
         channels = run_channels(board, project, progress=say)
     if channels is not None:
+        from fysa.sim.channel import defer
+        # A pair in a section of its own has that section's verdict here too.
+        defer(channels.channels, {k: r.net_verdicts() for k, r in
+                                  (("DDR", ddr), ("PCIe", pcie)) if r is not None})
         sec, f = ss.channel_section(channels)
         sections.append(sec)
         findings += f
-    if s.include_ddr:
+    if ddr is not None and ddr.interfaces:
         from fysa.report.ddr_section import ddr_sections
-        from fysa.sim.ddr import run_ddr
-        ddr = run_ddr(board, project, xnets, progress=say)
-        if ddr.interfaces:
-            secs, f = ddr_sections(ddr)
-            sections += secs
-            findings += f
+        secs, f = ddr_sections(ddr)
+        sections += secs
+        findings += f
+    if pcie is not None and pcie.links:
+        from fysa.report.pcie_section import pcie_sections
+        secs, f = pcie_sections(pcie)
+        sections += secs
+        findings += f
     if i2c is None and s.include_i2c:
         from fysa.sim.i2c import run_i2c
         i2c = run_i2c(board, project, xnets, progress=say)

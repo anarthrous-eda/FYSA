@@ -20,7 +20,7 @@ from fysa.viewer.fypa_copies.widgets import HelpBadge
 DK_DF_URL = f"{WEBSITE_URL}docs/guide/dk-and-df/"
 DK_DF_LINK = "More about Dk, Df and frequency"
 
-# The board and What-if lines take fysa.sim.loss.djordjevic_sarkar's default
+# The board and SI Lab lines take fysa.sim.loss.djordjevic_sarkar's default
 # f_ref; tests/test_header_badge.py checks these figures against it.
 DK_HELP = ("<b>Dk at 1 GHz.</b> FYSA works out the other frequencies from Dk and Df. "
            "Dk falls slowly as the frequency rises: by about 3 % from 1 to 10 GHz "

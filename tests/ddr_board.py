@@ -86,16 +86,22 @@ def ddr_design(extra_mm: dict[str, float] | None = None, pitch_mm: float = 1.0,
     """The board in memory. *rename* gives nets other names (to try other
     naming styles on the same copper)."""
     parts, tracks = layout(extra_mm, pitch_mm)
+    return build(parts, tracks, VALUES, rename=rename)
+
+
+def build(parts, tracks, values: dict[str, str], *, pad_mm: float = 0.3,
+          rename: dict[str, str] | None = None) -> DesignBuilder:
+    """A board in memory from a :func:`layout`."""
     name = (lambda n: (rename or {}).get(n, n))
     b = DesignBuilder(stackup=four_layer_stackup())
     for des, pads in parts.items():
         ci = len(b.components)
         b.components.append(RawPcbComponent(
             designator=des, center=Pt2D(pads[0][2], pads[0][3]), rotation_deg=0.0,
-            layer_name="TOP", footprint="TEST", parameters={"Value": VALUES[des]}))
+            layer_name="TOP", footprint="TEST", parameters={"Value": values[des]}))
         for pin, net, x, y in pads:
             b.pads.append(RawPad(
-                center=Pt2D(x, y), width_mm=0.3, height_mm=0.3, hole_mm=0.0, shape=2,
+                center=Pt2D(x, y), width_mm=pad_mm, height_mm=pad_mm, hole_mm=0.0, shape=2,
                 rotation_deg=0.0, layer_id=1, net_index=b.net(name(net)), designator=pin,
                 component_index=ci, is_through_hole=False, is_smt=True))
     for net, a, c in tracks:
@@ -113,6 +119,15 @@ def write_kicad(folder: Path, extra_mm: dict[str, float] | None = None,
     net classes DDR3_BYTE0, DDR3_BYTE1, DDR3_ADDR and DDR3_CLK) in *folder*;
     returns the board's path."""
     parts, tracks = layout(extra_mm)
+    return write_board(folder, name, parts, tracks, VALUES, {
+        "DDR3_BYTE0": ["DDR3_DQ[0-7]", "DDR3_DM0", "DDR3_DQS0_*"],
+        "DDR3_BYTE1": ["DDR3_DQ[89]", "DDR3_DQ1[0-5]", "DDR3_DM1", "DDR3_DQS1_*"],
+        "DDR3_CLK": ["DDR3_CK_*"], "DDR3_ADDR": list(ACA)})
+
+
+def write_board(folder: Path, name: str, parts, tracks, values: dict[str, str],
+                classes: dict[str, list[str]], pad_mm: float = 0.3) -> Path:
+    """Write a :func:`layout` as a KiCad board and its project file."""
     nets = [n for pads in parts.values() for _p, n, _x, _y in pads]
     nets = ["GND", *dict.fromkeys(nets)]
     no = {n: i for i, n in enumerate(nets, 1)}
@@ -137,11 +152,11 @@ def write_kicad(folder: Path, extra_mm: dict[str, float] | None = None,
         px, py = pads[0][2], pads[0][3]
         out.append(f'  (footprint "ddr:{des}" (layer "F.Cu") (at {_n(x0 + px)} {_n(y0 + py)})')
         out.append(f'    (property "Reference" "{des}" (at 0 -1 0) (layer "F.Fab"))')
-        out.append(f'    (property "Value" "{VALUES[des]}" (at 0 1 0) (layer "F.Fab"))')
+        out.append(f'    (property "Value" "{values[des]}" (at 0 1 0) (layer "F.Fab"))')
         out.append("    (attr smd)")
         for pin, net, x, y in pads:
             out.append(f'    (pad "{pin}" smd rect (at {_n(x - px)} {_n(y - py)}) '
-                       f'(size 0.3 0.3) (layers "F.Cu") (net {no[net]} "{net}"))')
+                       f'(size {pad_mm} {pad_mm}) (layers "F.Cu") (net {no[net]} "{net}"))')
         out.append("  )")
     w = max(x for pads in parts.values() for _p, _n2, x, _y in pads) + 5
     out.append(f"  (gr_rect (start {_n(x0 - 5)} {_n(y0 - 5)}) (end {_n(x0 + w)} {_n(y0 + 70)}) "
@@ -151,9 +166,6 @@ def write_kicad(folder: Path, extra_mm: dict[str, float] | None = None,
                    f'{_n(y0 + c[1])}) (width {WIDTH_MM}) (layer "F.Cu") (net {no[net]}))')
     board = Path(folder) / f"{name}.kicad_pcb"
     board.write_text("\n".join([*out, ")", ""]), encoding="utf-8")
-    classes = {"DDR3_BYTE0": ["DDR3_DQ[0-7]", "DDR3_DM0", "DDR3_DQS0_*"],
-               "DDR3_BYTE1": ["DDR3_DQ[89]", "DDR3_DQ1[0-5]", "DDR3_DM1", "DDR3_DQS1_*"],
-               "DDR3_CLK": ["DDR3_CK_*"], "DDR3_ADDR": list(ACA)}
     pro = {"net_settings": {
         "classes": [{"name": "Default"}, *({"name": c} for c in classes)],
         "netclass_patterns": [{"netclass": c, "pattern": p}

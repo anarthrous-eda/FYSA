@@ -8,4 +8,4 @@ if not exist "%PYTHONW%" (
     pause
     exit /b 1
 )
-start "" /D "%~dp0." "%PYTHONW%" "%~dp0FYSA.py" gui --whatif multidrop
+start "" /D "%~dp0." "%PYTHONW%" "%~dp0FYSA.py" gui --silab multidrop

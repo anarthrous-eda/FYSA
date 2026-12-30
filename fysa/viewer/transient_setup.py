@@ -1,4 +1,4 @@
-"""Editable test geometry and stimulus, shared by Board and What-if."""
+"""Editable test geometry and stimulus, shared by Board and SI Lab."""
 
 from __future__ import annotations
 

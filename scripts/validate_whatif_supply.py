@@ -2,7 +2,7 @@
 
     uv run python scripts/validate_whatif_supply.py
 
-Runs the What-if Accurate engine on the synthetic power-aware IBIS models
+Runs the SI Lab Accurate engine on the synthetic power-aware IBIS models
 of tests/prelayout_ibis.py (known answers) and prints a Markdown table:
 supply droop against N L dI/dt of the [Composite Current] table, the ISSO
 levels against their closed forms, the charge balance of an edge, and

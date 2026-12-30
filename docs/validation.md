@@ -282,9 +282,9 @@ The other modules are checked the same way:
   the part (Simulation > Models), else the IBIS ramp, else the global edge
   rate; a scenario's edge, when set, replaces them all.
 - Drivers are **linear** (an output resistance and an edge rate, from IBIS
-  where given); the nonlinear I-V curve is not simulated, except by the SI
-  tab's *Run Accurate*, which runs chosen nets through What-if's Accurate
-  engine (`tests/test_si_accurate.py`: the same peak as *Send to What-if*
+  where given); the nonlinear I-V curve is not simulated, except by the
+  Signal Integrity tab's *Run Accurate*, which runs chosen nets through SI Lab's Accurate
+  engine (`tests/test_si_accurate.py`: the same peak as *Open in SI Lab*
   within 10 mV, and the same waveform as the linear run where the buffer is
   linear and nothing clamps). **Receiver
   clamps** are an estimate (*Receiver clamp estimate*, on by default): each
@@ -593,7 +593,7 @@ stored in `tests/data/crosscheck/steps_3d.json`):
   (L, 5 %). Below 1.5 C goes to 0 at equal widths; above 5 L is held.
 
 **What it leaves out**: coupled traces, junctions of three traces, inner layers,
-a trace's end at a via, traces with ground copper beside them, bends, and What-if.
+a trace's end at a via, traces with ground copper beside them, bends, and SI Lab.
 
 ## Ground copper beside a trace (`fysa/sim/netgraph.py`)
 
@@ -731,7 +731,7 @@ optimistic one. The eye at BER is tested to lie between the two.
 - **RJ, DJ, SJ and noise are numbers the user gives** (Simulation > Settings,
   *Channel equalisation and BER*; all 0 by default, so the eye then holds
   inter-symbol interference only and is optimistic). Nothing is read from an
-  IBIS-AMI model; What-if mode's AMI support is separate and unchanged.
+  IBIS-AMI model; SI Lab's AMI support is separate and unchanged.
 - **Crosstalk is in the method, not in the channel run**: `statistical_eye`
   takes aggressor pulse responses, but a board's channel is simulated alone,
   so its BER eye has none.
@@ -760,9 +760,9 @@ optimistic one. The eye at BER is tested to lie between the two.
   package, a vendor's statistical simulator). An export to PyBERT was
   planned and is not built.
 
-## What-if mode (`fysa/prelayout`)
+## SI Lab (`fysa/prelayout`)
 
-What-if mode simulates a topology drawn on its schematic (no board) with two
+SI Lab simulates a topology drawn on its schematic (no board) with two
 engines. The interconnect is the same circuit solver as above; what is new is
 the IBIS buffer handling. Each check below is a test in
 `tests/test_prelayout.py`, against a synthetic IBIS file
@@ -780,7 +780,7 @@ the IBIS buffer handling. Each check below is a test in
 | Coupled lines, homogeneous, Kb = 3 %, every end matched, 1 V aggressor into 50 Ω | near-end crosstalk Kb x 0.5 V = 15 mV; far-end none | within 8 %; far end under a tenth of it; Live and Accurate within 2 mV |
 | IBIS driver held low through a short lossless line, via or inductor into 50 Ω (Accurate) | 0 V at both ends | within 0.02 mV; the edges within 3 mV of a run with 8 times the samples |
 | A quiet IBIS driver held high | its receiver sits at Vcc in both engines | within 10 mV |
-| A board signal sent to What-if (`P1V_TRACE` on the Sandbox) | the line's C per mm and length as board mode solves them | exact; 30 mm |
+| A board signal sent to SI Lab (`P1V_TRACE` on the Sandbox) | the line's C per mm and length as board mode solves them | exact; 30 mm |
 | IBIS-AMI flow with a stand-in library | AMI_Init gets the impulse and the parameter string; AMI_GetWave runs past Ignore_Bits; the equalised probe and row appear | as expected (`tests/test_prelayout_extras.py`) |
 | A transmitter model that changes nothing | the signal the AMI chain rebuilds (stimulus through the model and the channel's impulse response) equals the Live pad waveform | within 1 % of the swing |
 | An aggressor on coupled lines into an AMI receiver | AMI_Init gets two impulse rows (channel, aggressor) | 2 |
@@ -792,7 +792,7 @@ pair into `tds13_in_e0t100`, 1.25 Gb/s PRBS7), the two engines agree on the eye
 on (Live 239 mV, Accurate 163 mV). That run is the optional test
 `test_agilex_lvds_link` (set `FYSA_AGILEX_IBIS` to the file).
 
-### What What-if mode leaves out
+### What SI Lab leaves out
 
 - **IBIS-AMI**: a receiver's algorithmic library runs after its pad (in
   FYSA's process, through ctypes) when the file has one for this platform.
@@ -813,7 +813,7 @@ on (Live 239 mV, Accurate 163 mV). That run is the optional test
 - **Vias** are the barrel model below ([Via barrels](#via-barrels-fysasimnetgraphpy)),
   with everything that model leaves out, and lossless. A pair is two barrels
   with no coupling between them. The block is checked against the same barrel
-  and stubs drawn as lines, and a board's via sent to What-if against board
+  and stubs drawn as lines, and a board's via sent to SI Lab against board
   mode's own barrel (`tests/test_whatif_via.py`).
 - **Coupled lines** are uniform along their length; a *simple* block is
   homogeneous (no far-end crosstalk) - use a cross-section or matrices for
@@ -930,7 +930,7 @@ droop and ground bounce (worst excursion of each node from its supply
 value), a pass / fail against the block's *Rail noise limit*, the
 peak-to-peak noise on each quiet output that shares the rail, and how much
 later the switching outputs cross mid-swing than in a second run with ideal
-rails (`whatif run` prints the row and exits 1 on a failed limit; the PDF /
+rails (`silab run` prints the row and exits 1 on a failed limit; the PDF /
 HTML report has a *Supply rails* table and plot).
 
 Each check is a test in `tests/test_prelayout_supply.py` on the synthetic
@@ -1122,7 +1122,7 @@ not judged), and every return-loss figure, none of which is a standard's.
   compares it, and the distances in volts and UI, with a search over 40,000
   points a line; `test_margin_against_an_edge_by_hand` has a margin worked out
   on paper.
-- **Every bit is tested**, not the traces drawn. A Live What-if waveform is one
+- **Every bit is tested**, not the traces drawn. A Live SI Lab waveform is one
   period of a repeating pattern, so it is carried on to use each bit once.
 - **Placement** is midway between the crossings. *Best position* moves the mask
   up to a quarter of a UI and reports the move, because it can hide a timing error.
@@ -1208,7 +1208,7 @@ does not simulate training.
   dismissed) is listed; a board with no memory interface has none.
 - **Flight times** are the shortest path from the controller's pin to each
   memory's pin, with the field-solved delay of each section and the via
-  barrels: the same `path_delays` the SI tab's bus skew uses. On the
+  barrels: the same `path_delays` the Signal Integrity tab's bus skew uses. On the
   synthetic board (`tests/ddr_board.py`, straight traces of known length)
   every skew equals the constructed length difference times the solved delay
   to 0.1 % (`test_skews_are_the_length_differences_times_the_solved_delay`).
@@ -1416,15 +1416,15 @@ judged.
   line's), none from other lanes or the address bus. The data eye is a
   PRBS7's, with the rising edge's rate both ways.
 - **Flight times are of single lines**: coupling between neighbours does not
-  change them, and pad and via models are the SI tab's.
+  change them, and pad and via models are the Signal Integrity tab's.
 - **Package delay only where supplied.** An IBIS pin's L is also in the
   simulated circuit as a lumped inductor, so its package delay is added to
   the flight times but not to the simulated strobe position (a pin delay
   table's is added to both).
 - **The mask team's eye masks** are not here: `StrobePosition` is what this
   module gives them.
-- **No results tab in the viewer**: the command line and the report
-  (`report --ddr`) only.
+- **On screen** it is the DDR page of the *Interfaces* tab: the same results as
+  the command, with the setup and the timing parameters to type in.
 
 ## Impedance along the path and TDR (`fysa/sim/tdr.py`)
 
@@ -1481,12 +1481,12 @@ line of that width. The two have the pad's area.
 - Where a trace is coupled to another net inside the pad, the coupled section
   keeps its width and the pad's extra area hangs at the pad.
 - Through-hole pads, the part's body and its solder are not modelled. Nor are
-  pads in a signal sent to What-if.
+  pads in a signal sent to SI Lab.
 - The impedance table and the targets judge the trace alone, not its pads.
 
 ## I2C buses (`fysa/sim/i2c.py`, `fysa/i2c_bus.py`)
 
-The *I2C* tab and `FYSA.py i2c` hold each I2C bus to NXP's UM10204 Rev. 7.0
+The *Interfaces* tab's I2C page and `FYSA.py i2c` hold each I2C bus to NXP's UM10204 Rev. 7.0
 (Tables 10 and 11) at 100 kHz, 400 kHz and 1 MHz. It is **guidance, not
 compliance**.
 
@@ -1526,6 +1526,51 @@ falling edge is no faster than the device's own; tolerance of the pull-up and
 the supply; clock stretching; and whatever is past a connector, unless you
 type its capacitance in. A bus switch's channels are separate buses: a note
 says what joining them adds.
+
+## PCI Express links (`fysa/sim/pcie.py`, `fysa/pcie_links.py`)
+
+The *Interfaces* tab's PCIe page and `FYSA.py pcie` judge each link at 2.5, 5, 8,
+16 and 32 GT/s. It is **guidance, not compliance**.
+
+**What is a lane.** A differential pair whose net or net class name says PCIe and
+whose net name has a direction, or a connector's lane name (`PETp0`). It is
+followed through its AC coupling capacitors, so both sides are one pair. A pair
+that reaches only one part is left out and listed. Any of it can be corrected.
+
+**How it is solved.** Each pair once, from the pads of one end to those of the
+other, 50 MHz to 20 GHz, with 100 Ω differential ports: coupled traces with loss,
+vias, planes crossed and the capacitors. The pins' own capacitance is left out.
+Loss (Sdd21) and return loss (Sdd11 or Sdd22, the worse) are read at each
+generation's Nyquist frequency.
+
+| Check | Limit | From |
+|---|---|---|
+| Loss, both ends on the board | 13.2 / 13.2 / 22 / 28 / 36 dB, less 3.5 / 5 / 9 dB from Gen 3 for the root's package | The profiles above; package: TI SNLA426 (June 2023), table 2-1 |
+| Loss, system board | 13 / 13.5 / 16 dB, Gen 3 to 5 | SNLA426 for Gen 3 and 5 (it gives 14 dB for Gen 4); Astera Labs, "PCI Express 5.0 Architecture Channel Insertion Loss Budget", for Gen 4 |
+| Loss, add-in card | 6.5 / 8 / 9.5 dB, Gen 3 to 5 | The same (SNLA426 gives 8.5 dB for Gen 4) |
+| Return loss | 8 dB | FYSA's own guide |
+| Skew in the pair | 25 / 15 / 10 / 5 / 3 ps | FYSA's own guide |
+| Impedance | 85 or 100 Ω ±15 % to Gen 2, then 85 Ω ±15 %; your own class target first | The profiles above. Outside is a warning |
+| AC coupling | 75 to 265 nF for Gen 1 and 2; 176 to 265 nF from Gen 3 | Second-hand: answers on the TI E2E and NXP community forums. No source was found for Gen 4 and 5, which use Gen 3's range. Outside is a warning |
+
+SNLA426 also gives 23.5 dB for the whole Gen 3 channel, against the 22 dB used.
+No split of the budget was found for Gen 1 and 2, so a link that ends at a
+connector has its loss *unchecked* there until you type in this board's share.
+
+**Capacitors.** With both ends on the board, a pair without one in each leg fails.
+With a connector at one end, one direction of each lane should have them here:
+none or both is a warning, since a module can carry its own.
+
+**Highest generation**: the last one, from Gen 1 up, at which nothing fails.
+
+**Checked by** `tests/test_pcie.py`: names that are and are not lanes; a link of
+known length; loss that doubles with length; the skew of 2 mm of added trace;
+capacitors missing, of the wrong value and in one direction only.
+
+**Left out**: crosstalk between lanes, the eye, jitter, transmitter and receiver
+equalisation, the far board and its connector, and the device's package beyond
+the root's allowance. From Gen 3 equalisation decides much of the result.
+Skew between lanes and the reference clock are listed, not judged.
 
 ## Vias from their fields (`fysa/sim/viafields.py`)
 
@@ -1576,7 +1621,7 @@ error to 20 GHz (`scripts/validate_via_fields.py`, runs stored in
 **What it leaves out**: the planes' edges (no plane resonances), planes of
 different nets (no path between them unless the design's vias make one), loss in
 the via, capacitance between two barrels, anything not round, and any measured
-via. What-if gets one line with the same impedance and delay at 1 GHz.
+via. SI Lab gets one line with the same impedance and delay at 1 GHz.
 
 ## Via barrels (`fysa/sim/netgraph.py`)
 
@@ -1634,8 +1679,8 @@ A setting, *Via pad capacitance*, **off by default** (the reason is under
 "What the checks show"). It applies only with *Vias from their fields* off:
 that model has the pads in it. With it on, each pad of a via is a capacitor to
 ground on the barrel at that pad's layer: in the circuit (reflections, eyes,
-channels, TDR, exported S-parameters), as a capacitor block in *Send to
-What-if*, and in the path's impedance and delay, where each piece of barrel
+channels, TDR, exported S-parameters), as a capacitor block in *Open in
+SI Lab*, and in the path's impedance and delay, where each piece of barrel
 is shown as one short line carrying its pads, sqrt(L / (C + C pads)) and
 sqrt(L (C + C pads)).
 
@@ -1764,7 +1809,7 @@ frequency. Back-drilling shortens it:
   line.
 
 The shortened stub is what the stub check, the circuit (eyes, channels,
-TDR, S-parameters) and *Send to What-if* get. With *Via pad capacitance*
+TDR, S-parameters) and *Open in SI Lab* get. With *Via pad capacitance*
 on, the pads left on a stub load it and its resonance is found from the
 line equations section by section instead (a capacitance on the open end:
 cot(2 pi f delay) = 2 pi f C Z0).
@@ -1798,7 +1843,7 @@ cot(2 pi f delay) = 2 pi f C Z0).
 With *Model plane gaps* on (the default) and the board's copper read, a trace
 that crosses an opening in its reference plane gets the opening's impedance in
 series at the crossing. It reaches reflections, channels and eyes, S-parameter
-export, the TDR and a signal sent to What-if (as an inductor), and the
+export, the TDR and a signal sent to SI Lab (as an inductor), and the
 return-path issue list shows the value ("modelled as 1.23 nH in series,
 +12.5 ps at low frequency, and a resonant slot near 9.1 GHz"). The geometry
 comes from the copper polygons (`fysa/return_path.py`, `plane_gaps`): the
@@ -1941,7 +1986,7 @@ split with nothing beyond and no capacitor, 49 + j14 ohm.
   in any direction is taken as a split.
 - The stripline case and the case with no plane beyond are solved by the same
   code but were not run in 3D.
-- **What-if** gets a closed opening as its low-frequency inductance and a split as
+- **SI Lab** gets a closed opening as its low-frequency inductance and a split as
   its resistance and reactance at 1 GHz, without the coupling between traces.
 - **Solve in 3D** solves one net's crossing at a time, so a pair's coupling
   through the opening is in the fast model only.

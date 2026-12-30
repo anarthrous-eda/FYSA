@@ -1,7 +1,7 @@
-"""One-shot transient simulation of a What-if schematic, including extracted boards.
+"""One-shot transient simulation of an SI Lab schematic, including extracted boards.
 
 Use the same stamped multiport, transmission lines, packages and nonlinear
-IBIS compilers as What-if. The Accurate time-stepper accepts independent
+IBIS compilers as SI Lab. The Accurate time-stepper accepts independent
 sampled source waveforms and returns current monitors in the same solve.
 No temporary project files or changes to the source topology are required.
 """
@@ -64,7 +64,7 @@ def _board_via(b: Block) -> FreqFn | None:
     def y(f: np.ndarray) -> np.ndarray:
         jw = 2j * np.pi * np.maximum(f, F_FLOOR_HZ)
         a, d = np.ones_like(jw), np.ones_like(jw)
-        # The same minute contact resistance as the What-if DC path.
+        # The same minute contact resistance as the SI Lab DC path.
         z, g = np.full_like(jw, R_SHORT_OHM), np.zeros_like(jw)
         for lh, cf, cavity, share in sections:
             yp = jw * cf

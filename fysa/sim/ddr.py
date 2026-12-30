@@ -5,7 +5,7 @@ For each interface that :mod:`fysa.ddr_roles` recognises:
 * **Flight times.** Every net's delay from its controller pin to each
   memory pin: the shortest path through its sections, with the field-solved
   delay per layer and width and the via barrels (:func:`fysa.sim.si.
-  path_delays`, as the SI tab's bus skew), through its series parts. A
+  path_delays`, as the Signal Integrity tab's bus skew), through its series parts. A
   package delay is added per pin where one is given (a pin-delay table in
   the project, else an IBIS file's per-pin ``L_pin`` and ``C_pin`` as
   ``sqrt(L C)``, the delay of a lossless line with that total inductance
@@ -54,6 +54,7 @@ from __future__ import annotations
 import heapq
 import logging
 import math
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -75,6 +76,7 @@ from fysa.sim.si import path_delays
 log = logging.getLogger(__name__)
 
 WRITE, READ = "write", "read"
+UNCHECKED = "UNCHECKED"
 DIRECTIONS = (WRITE, READ)
 P2P, FLYBY, TREE = "point-to-point", "fly-by", "tree"
 #: Samples per unit interval of the eye simulation (at least).
@@ -389,6 +391,32 @@ class InterfaceResult:
         return None if q is None else q.strobe
 
 
+def group_checks(r: InterfaceResult) -> tuple[dict[int, list[DdrCheck]],
+                                              dict[str, list[DdrCheck]]]:
+    """The interface's checks by byte lane, and those of the clock and address
+    group by memory."""
+    lanes: dict[int, list[DdrCheck]] = {ln.index: [] for ln in r.interface.lanes}
+    clock: dict[str, list[DdrCheck]] = {c.memory: [] for c in r.clock}
+    for c in r.checks:
+        lane = re.match(r"lane (\d+) ", c.name)
+        mem = re.search(r" at (\S+)(?: \[.*)?$", c.name)
+        if lane:
+            lanes.setdefault(int(lane[1]), []).append(c)
+        elif mem:
+            clock.setdefault(mem[1], []).append(c)
+    return lanes, clock
+
+
+def group_verdict(checks: Sequence[DdrCheck], judged: bool) -> str:
+    """The worst status of a group. With no timing margin to judge (*judged*
+    false: a device parameter is missing) skews within FYSA's guides are not
+    a pass."""
+    for status in (FAIL, WARN):
+        if any(c.status == status for c in checks):
+            return status
+    return PASS if judged else UNCHECKED
+
+
 @dataclass
 class DdrResult:
     interfaces: list[InterfaceResult]
@@ -403,6 +431,23 @@ class DdrResult:
     @property
     def flagged(self) -> bool:
         return any(r.verdict != PASS for r in self.interfaces)
+
+    def net_verdicts(self) -> dict[str, str]:
+        """Net -> the verdict of its byte lane or clock group; nets of a group
+        that was not judged are left out."""
+        out: dict[str, str] = {}
+        for r in self.interfaces:
+            lanes, clock = group_checks(r)
+            for ln in r.interface.lanes:
+                q = r.lane_quality(ln.index, WRITE)
+                v = group_verdict(lanes[ln.index], q is not None and q.margin is not None)
+                out.update(dict.fromkeys(ln.nets, v))
+            vs = [group_verdict(clock[c.memory], c.margin is not None) for c in r.clock]
+            if vs:
+                v = next((s for s in ("FAIL", "WARN", "UNCHECKED") if s in vs), PASS)
+                out.update({n: v for n in (r.interface.ck_p, r.interface.ck_n,
+                                           *r.interface.aca) if n})
+        return {n: v for n, v in out.items() if v != "UNCHECKED"}
 
 
 def _ps(v: float | None) -> float | None:
@@ -512,7 +557,6 @@ def read_pin_delays(path, designator: str) -> dict[str, float]:
     column names another unit (``ns`` or ``s``); where a row has a minimum
     and a maximum (three columns) their mean is used, as AMD's UG863 asks.
     Returns ``{"U1.A3": seconds}``."""
-    import re
     from pathlib import Path
     scale = 1e-12
     out: dict[str, float] = {}

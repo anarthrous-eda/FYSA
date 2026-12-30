@@ -35,8 +35,8 @@ SI = "si"
 CHANNELS = "channels"
 DDR = "ddr"
 ANALYSES = (IMPEDANCE, COUPLING, NOISE, SI, CHANNELS, DDR)
-ANALYSIS_LABEL = {IMPEDANCE: "Impedance", COUPLING: "Coupling", NOISE: "Noise", SI: "SI",
-                  CHANNELS: "Channels", DDR: "DDR"}
+ANALYSIS_LABEL = {IMPEDANCE: "Impedance", COUPLING: "Coupling", NOISE: "Noise", SI: "Signal Integrity",
+                  CHANNELS: "All pairs", DDR: "DDR"}
 
 #: Where to fix a gap: a tab of the main window.
 TAB_BOARD = "Board"
@@ -44,6 +44,7 @@ TAB_STACKUP = "Stackup"
 TAB_SIMULATION = "Simulation"
 TAB_IMPEDANCE = "Impedance"
 TAB_SETTINGS = "Settings"
+TAB_INTERFACES = "Interfaces"
 
 
 @dataclass(frozen=True)
@@ -173,7 +174,7 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
         gaps.append(Gap(
             "no-aggressors", HIGH, "No aggressors chosen",
             "No signal is tagged as an aggressor and no rule picks any. The coupling scan "
-            "then treats every routed signal as a possible aggressor, and the noise and SI "
+            "then treats every routed signal as a possible aggressor, and the noise and signal integrity "
             "runs have nothing to drive.",
             (COUPLING, NOISE, SI), TAB_BOARD, "Click a fast switching signal and press A, "
             "use Signals > Suggest Aggressors, or set a rule by net class or name on "
@@ -247,9 +248,9 @@ def find_gaps(board, project, xnets=None) -> list[Gap]:
         gaps.append(Gap(
             "no-pairs", LOW, "No differential pairs found",
             "The design declares no differential pairs and no nets are named X_P / X_N or "
-            "X+ / X-. The Channels tab has nothing to run unless single-ended nets are "
-            "typed in.", (CHANNELS,), "Channels",
-            "Name single-ended nets on the Channels tab, or declare the pairs in the "
+            "X+ / X-. The Interfaces tab's All pairs page has nothing to run unless "
+            "single-ended nets are typed in.", (CHANNELS,), "All pairs",
+            "Name single-ended nets on the All pairs page, or declare the pairs in the "
             "design."))
 
     # --- drivers and receivers ---------------------------------------------------------

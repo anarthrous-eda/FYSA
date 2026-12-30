@@ -1,4 +1,4 @@
-"""Shared transient simulator. Only Apply edits the What-if circuit."""
+"""Shared transient simulator. Only Apply edits the SI Lab circuit."""
 
 from __future__ import annotations
 
@@ -119,7 +119,7 @@ class TransientDialog(QDialog):
         side.setContentsMargins(0, 0, 0, 0)
         self.setup = Setup()
         side.addWidget(self.setup)
-        self.apply = QPushButton("Apply via to What-if")
+        self.apply = QPushButton("Apply via to SI Lab")
         self.apply.clicked.connect(self._apply)
         side.addWidget(self.apply)
         self.sidebar.setMinimumWidth(255)
@@ -550,7 +550,7 @@ class TransientDialog(QDialog):
         if self.owner.commit("Edit via transition", edit):
             self._select()
             self.status.setText(
-                "Via geometry saved in the What-if circuit. "
+                "Via geometry saved in the SI Lab circuit. "
                 "Use the finite via option here to include its return path."
             )
 

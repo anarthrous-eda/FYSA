@@ -13,16 +13,18 @@
                             (:mod:`fysa.cli_ddr`)
     python FYSA.py i2c      DESIGN [--json]   I2C margins, clock limit and pull-ups
                             (:mod:`fysa.cli_i2c`)
+    python FYSA.py pcie     DESIGN [--json]   PCI Express links: loss, skew, highest generation
+                            (:mod:`fysa.cli_pcie`)
     python FYSA.py gui      [DESIGN]          the board viewer (or a .whatif file)
-    python FYSA.py whatif   new|check|run|ibis ...   What-if mode, no board
+    python FYSA.py silab    new|check|run|ibis ...   SI Lab, no board
                             (:mod:`fysa.prelayout.cli`)
 
 The project file beside the design (``<design>.fysa``) supplies the variant,
 stackup overrides, extended-net rules and tags; options override it. Only
 ``tags --accept`` / ``--set`` write it.
 
-``impedance``, ``coupling``, ``noise``, ``si``, ``channel``, ``ddr``, ``i2c``, ``gaps`` and
-``path`` take ``--json``: the full result on stdout as one JSON document
+``impedance``, ``coupling``, ``noise``, ``si``, ``channel``, ``ddr``, ``i2c``, ``pcie``,
+``gaps`` and ``path`` take ``--json``: the full result on stdout as one JSON document
 (:mod:`fysa.cli_json`), with progress on stderr. With ``--fail-exit`` they
 exit with status 1 when something fails or is flagged; a missing design or
 bad arguments exit with 2. ``report --json`` without an output file prints the
@@ -248,7 +250,7 @@ def cmd_gaps(board: Board, project: ProjectFile, only: str | None,
     for a, (ok, n) in ready.items():
         if only and a != only:
             continue
-        lines.append(f"  {rd.ANALYSIS_LABEL[a]:<10} {'ready' if ok else 'not ready'}"
+        lines.append(f"  {rd.ANALYSIS_LABEL[a]:<16} {'ready' if ok else 'not ready'}"
                      + (f" ({n} open)" if n else ""))
     for g in gaps:
         lines.append("")
@@ -432,11 +434,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help=f"Exit with status 1 when {when}")
 
     from fysa.prelayout.templates import TEMPLATES
-    sp = sub.add_parser("gui", help="Open a board or What-if workspace")
+    sp = sub.add_parser("gui", help="Open a board or SI Lab workspace")
     source = sp.add_mutually_exclusive_group()
     source.add_argument("design", type=Path, nargs="?", default=None, help=_DESIGN_HELP)
-    source.add_argument("--whatif", choices=sorted(TEMPLATES),
-                        help="Open a fresh What-if topology from a template")
+    source.add_argument("--silab", "--whatif", dest="whatif", choices=sorted(TEMPLATES),
+                        help="Open a fresh SI Lab topology from a template")
     design_cmd("summary", "Summarise nets, layers, stackup and parts")
     design_cmd("stackup", "Show the ply-by-ply stack and the gap per layer")
     sp = design_cmd("traces", "Routed trace length and widths per net and layer")
@@ -500,6 +502,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Include the DDR memory interface timing")
     sp.add_argument("--i2c", action="store_true",
                     help="Include the I2C buses: margins, clock limit and pull-ups")
+    sp.add_argument("--pcie", action="store_true",
+                    help="Include the PCIe links: loss, skew and highest generation")
     sp.add_argument("--fail-exit", action="store_true",
                     help="Exit with status 1 when the report has a failure")
     sp = design_cmd("tags", "Aggressor / victim tags, and aggressor suggestions")
@@ -517,6 +521,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_ddr(design_cmd)
     from fysa.cli_i2c import add_parser as add_i2c
     add_i2c(design_cmd)
+    from fysa.cli_pcie import add_parser as add_pcie
+    add_pcie(design_cmd)
     from fysa.cli_3d import add_parser as add_3d
     add_3d(design_cmd)
     from fysa.prelayout.cli import add_parser as add_whatif
@@ -552,7 +558,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "gui":
         from fysa.viewer.app import main as gui_main
         return gui_main(args.design, template=args.whatif)
-    if args.command == "whatif":
+    if args.command in ("silab", "whatif"):
         from fysa.prelayout.cli import run as run_whatif
         return run_whatif(args)
     if not args.design.exists():
@@ -602,7 +608,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                            ("include_si", args.si or None),
                            ("include_channels", args.channels or None),
                            ("include_ddr", args.ddr or None),
-                           ("include_i2c", args.i2c or None)):
+                           ("include_i2c", args.i2c or None),
+                           ("include_pcie", args.pcie or None)):
             if value is not None:
                 setattr(settings, key, value)
         report = build_report(board, project, settings)
@@ -625,10 +632,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"Saved {where}", file=sys.stderr)
             else:
                 out += f"\nSaved {where}"
-    elif args.command in ("ddr", "i2c"):
+    elif args.command in ("ddr", "i2c", "pcie"):
         from fysa.cli_ddr import cmd_ddr
         from fysa.cli_i2c import cmd_i2c
-        cmd = cmd_ddr if args.command == "ddr" else cmd_i2c
+        from fysa.cli_pcie import cmd_pcie
+        cmd = {"ddr": cmd_ddr, "i2c": cmd_i2c, "pcie": cmd_pcie}[args.command]
         out, changed, failed = cmd(board, project, args)
         if changed:
             where = save_beside(project, args.design)

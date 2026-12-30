@@ -195,7 +195,7 @@ setting a performance target.
    trace controls, A/B cursors and readout. Prove path-to-board highlighting,
    unequal vertical scales, zoom history and responsiveness. Review these
    two screens before converting the rest.
-2. **Other line plots.** Migrate Spectrum, What-if, SI, S-parameters and
+2. **Other line plots.** Migrate Spectrum, SI Lab, Signal Integrity, S-parameters and
    pre-layout sweeps. Test signed dB, discrete bins, thresholds, unequal
    sampling, hidden traces, multiple probes, and sweeps above 16 traces.
 3. **Field and eye plots.** Share the frame and controls. Keep the existing

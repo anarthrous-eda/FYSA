@@ -1,4 +1,4 @@
-"""Editable sections carried from a board to What-if."""
+"""Editable sections carried from a board to SI Lab."""
 from __future__ import annotations
 
 import numpy as np

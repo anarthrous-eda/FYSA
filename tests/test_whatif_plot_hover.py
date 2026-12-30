@@ -1,4 +1,4 @@
-"""Pin/trace interactions specific to the What-if waveform workbench."""
+"""Pin/trace interactions specific to the SI Lab waveform workbench."""
 from __future__ import annotations
 
 import os

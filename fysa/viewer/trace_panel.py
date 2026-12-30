@@ -509,7 +509,7 @@ class TracePanel(_ClickAbsorbingPanel):
         self.pair_btn = QPushButton()
         self.pair_btn.clicked.connect(self._on_pair_btn)
         box.addWidget(self.pair_btn)
-        self.whatif_btn = QPushButton("Create What-if Schematic…")
+        self.whatif_btn = QPushButton("Open in SI Lab…")
         self.whatif_btn.setToolTip(
             "Keep the whole signal with picked segments individually editable, "
             "or extract just a section (Ctrl+Shift+W)")

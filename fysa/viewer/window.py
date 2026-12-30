@@ -107,8 +107,8 @@ from fysa.viewer.about import add_website_actions
 from fysa.viewer.assets import apply_window_icon
 from fysa.viewer.coupling_tab import CouplingTab
 from fysa.viewer.sim_setup_tab import SimSetupTab
-from fysa.viewer.i2c_tab import I2cTab
-from fysa.viewer.sim_tabs import ChannelTab, NoiseTab, SITab
+from fysa.viewer.interfaces_tab import ALL_PAIRS, InterfacesTab
+from fysa.viewer.sim_tabs import NoiseTab, SITab
 from fysa.viewer.fypa_copies.tab_strip import GroupedTabWidget, TabGroup, TabStrip
 from fysa.viewer.fypa_copies.widgets import SidebarToggleButton
 from fysa.viewer.recent_panel import RecentDialog
@@ -509,9 +509,9 @@ class FysaWindow(TitledWindow):
         act.triggered.connect(self._on_clear_tags)
         s.addAction(act)
         s.addSeparator()
-        act = self.create_whatif_action = QAction("Create &What-if Schematic…", self)
+        act = self.create_whatif_action = QAction("Open in SI &Lab…", self)
         act.setShortcut("Ctrl+Shift+W")
-        act.setToolTip("Send selected signals, pairs or trace segments to What-if")
+        act.setToolTip("Send selected signals, pairs or trace segments to SI Lab")
         act.triggered.connect(self.send_to_whatif)
         s.addAction(act)
 
@@ -705,15 +705,13 @@ class FysaWindow(TitledWindow):
         self.si_tab = SITab(self, *tab_args)
         self.si_tab.netPicked.connect(self._on_impedance_pick)
         self.si_tab.maskChanged.connect(self._on_mask)
-        self._tab_si = self.tabs.addTab(self.si_tab, "SI")
-        self.channel_tab = ChannelTab(self, *tab_args)
-        self.channel_tab.netPicked.connect(self._on_impedance_pick)
+        self._tab_si = self.tabs.addTab(self.si_tab, "Signal Integrity")
+        self.interfaces_tab = InterfacesTab(self, *tab_args)
+        self.channel_tab = self.interfaces_tab.pages[ALL_PAIRS]
         self.channel_tab.maskChanged.connect(self._on_mask)
-        self._tab_channels = self.tabs.addTab(self.channel_tab, "Channels")
-        self.i2c_tab = I2cTab(self, *tab_args)
-        self.i2c_tab.netPicked.connect(self._on_impedance_pick)
-        self.i2c_tab.setupChanged.connect(self._save_project)
-        self._tab_i2c = self.tabs.addTab(self.i2c_tab, "I2C")
+        self.interfaces_tab.netPicked.connect(self._on_impedance_pick)
+        self.interfaces_tab.setupChanged.connect(self._on_interface_setup)
+        self._tab_interfaces = self.tabs.addTab(self.interfaces_tab, "Interfaces")
         from fysa.viewer.messages_tab import MessagesTab
         self.messages = MessagesTab(
             self, live=True, notify=lambda m: self.statusBar().showMessage(m, 6000),
@@ -733,7 +731,7 @@ class FysaWindow(TitledWindow):
             TabGroup([self._tab_checklist, self._tab_nets, self._tab_stackup,
                       self._tab_simsetup], caption="SETUP", key="setup", tone="accent"),
             TabGroup([self._tab_whatif, self._tab_impedance, self._tab_coupling,
-                      self._tab_noise, self._tab_si, self._tab_channels, self._tab_i2c],
+                      self._tab_noise, self._tab_si, self._tab_interfaces],
                      caption="RESULTS", key="results", tone="dim"),
             TabGroup([self._tab_messages, self._tab_settings, self._tab_help], caption="APP", key="app",
                      tone="neutral"),
@@ -743,11 +741,10 @@ class FysaWindow(TitledWindow):
         self.whatif_tab.computed.connect(lambda: self._mark_result(self._tab_whatif))
         self.noise_tab.computed.connect(lambda: self._mark_result(self._tab_noise))
         self.si_tab.computed.connect(lambda: self._mark_result(self._tab_si))
-        self.channel_tab.computed.connect(lambda: self._mark_result(self._tab_channels))
-        self.i2c_tab.computed.connect(lambda: self._mark_result(self._tab_i2c))
+        self.interfaces_tab.computed.connect(self._on_interfaces)
         # A fresh result repaints the board when a colour mode shows it.
         for tab in (self.imp_tab, self.coupling_tab, self.noise_tab, self.si_tab,
-                    self.channel_tab, self.i2c_tab):
+                    self.interfaces_tab):
             tab.computed.connect(self._refresh_canvas)
         self.whatif_tab.resultsChanged.connect(self._on_scenario_shown)
         self.run_btn = RunButton()
@@ -916,10 +913,10 @@ class FysaWindow(TitledWindow):
         self.driver_panel = DriverPanel(self)
         self.driver_section = add_section(
             side, "driver_setup", "Driver setup", "pins",
-            "Describe the selected driver as in What-if: single-ended with its low and "
+            "Describe the selected driver as in SI Lab: single-ended with its low and "
             "high levels, or differential with its open-circuit swing and common mode, "
             "and its resistance, rise and fall times. Click the driver's pad, then tick "
-            "Set up this driver. It is used by Noise, SI, Channels and Create What-if Schematic, "
+            "Set up this driver. It is used by Noise, Signal Integrity, All pairs and SI Lab, "
             "before an IBIS model or the simulation settings. Pattern and Frequency give any "
             "driver its own clock or data, with an IBIS model too. Every signal's driver is "
             "listed in Simulation > Drivers and receivers.",
@@ -947,7 +944,7 @@ class FysaWindow(TitledWindow):
         self.signal_list.addAction(self.create_whatif_action)
         self.signal_list.addAction(self.transient_act)
         lay.addWidget(self.signal_list, 1)
-        self.signal_whatif_btn = QPushButton("Create What-if Schematic…")
+        self.signal_whatif_btn = QPushButton("Open in SI Lab…")
         self.signal_whatif_btn.clicked.connect(self.create_whatif_action.trigger)
         lay.addWidget(self.signal_whatif_btn)
         self.show_tags_box = QCheckBox("Show tags on board")
@@ -1087,8 +1084,23 @@ class FysaWindow(TitledWindow):
         self._results_state[tab] = ""
         self._refresh_tab_strip_state()
 
+    def _on_interfaces(self) -> None:
+        """A page of the Interfaces tab has run. The tab holds several results,
+        so it says itself whether they are all there and current."""
+        state = self.interfaces_tab.state()
+        if state is None:
+            self._results_state.pop(self._tab_interfaces, None)
+        else:
+            self._results_state[self._tab_interfaces] = state
+        self._refresh_tab_strip_state()
+
+    def _on_interface_setup(self) -> None:
+        self._save_project()
+        self._queue_checklist()
+
     def _mark_results_stale(self) -> None:
         """The setup changed: results already shown pre-date it."""
+        self.interfaces_tab.mark_stale()
         for k in self._results_state:
             self._results_state[k] = "stale"
         self._refresh_tab_strip_state()
@@ -1100,7 +1112,8 @@ class FysaWindow(TitledWindow):
     def current_result(self, tab):
         """An analysis tab's result, or None when it has none or the setup
         has changed since: for a report, which runs what is missing."""
-        stale = self._results_state.get(self.tabs.indexOf(tab)) == "stale"
+        stale = tab.stale if tab in self.interfaces_tab.pages.values() else (
+            self._results_state.get(self.tabs.indexOf(tab)) == "stale")
         return None if stale else tab.result
 
     def open_transient(self):
@@ -1132,10 +1145,10 @@ class FysaWindow(TitledWindow):
         out = [(self._tab_impedance, Step("Impedance", imp.compute, lambda: imp.busy)),
                (self._tab_coupling, Step("Coupling", coup.run, lambda: coup.busy))]
         for index, name, tab in ((self._tab_noise, "Noise", self.noise_tab),
-                                 (self._tab_si, "SI", self.si_tab),
-                                 (self._tab_channels, "Channels", self.channel_tab),
-                                 (self._tab_i2c, "I2C", self.i2c_tab)):
+                                 (self._tab_si, "Signal Integrity", self.si_tab)):
             out.append((index, Step(name, tab.run, lambda t=tab: t.runner.busy)))
+        out.append((self._tab_interfaces, Step("Interfaces", self.interfaces_tab.run,
+                                               lambda: self.interfaces_tab.busy)))
         return out
 
     def run_analyses(self, again: bool = False) -> None:
@@ -1169,16 +1182,14 @@ class FysaWindow(TitledWindow):
 
     def _nothing_to_check(self) -> list[str]:
         """The analyses that ran and found nothing in the design to work on.
-        I2C is left out: a board with no such bus lacks nothing."""
+        Interfaces are left out: a board without them lacks nothing."""
         out = []
         if self.coupling_tab.result is not None and not self.coupling_tab.result.coupling.pairs:
             out.append("Coupling")
         if self.noise_tab.result is not None and not self.noise_tab.result[1].victims:
             out.append("Noise")
         if self.si_tab.result is not None and not self.si_tab.result.nets:
-            out.append("SI")
-        if self.channel_tab.result is not None and not self.channel_tab.result.channels:
-            out.append("Channels")
+            out.append("Signal Integrity")
         return out
 
     def _refresh_run_button(self) -> None:
@@ -1190,7 +1201,7 @@ class FysaWindow(TitledWindow):
             "Open a design first." if self.board is None else
             "Running…" if running else
             "The results are up to date. Ctrl+click runs every analysis again." if fresh else
-            "Run Impedance, Coupling, Noise, SI, Channels and I2C, one after another. Results "
+            "Run Impedance, Coupling, Noise, Signal Integrity and Interfaces, one after another. Results "
             "that are up to date are kept. Scenarios are run from their own tab.")
 
     # --- checklist ------------------------------------------------------------------
@@ -1214,18 +1225,19 @@ class FysaWindow(TitledWindow):
         pages = {"Board": self.board_page, "Stackup": self.stackup_tab,
                  "Simulation": self.sim_setup, "Impedance": self.imp_tab,
                  "Settings": self.tabs.widget(self._tab_settings),
-                 "Channels": self.channel_tab, "Nets": self.tabs.widget(self._tab_nets)}
+                 "Interfaces": self.interfaces_tab, "Nets": self.tabs.widget(self._tab_nets)}
+        if name in self.interfaces_tab.pages:
+            self.interfaces_tab.show_page(name)
+            name = "Interfaces"
         page = pages.get(name)
         if page is not None:
             self.tabs.setCurrentWidget(page)
 
     def _on_targets_changed(self) -> None:
         self._save_project()
-        # Channels are judged against the targets; the impedance rows are
+        # Pairs are judged against the targets; the impedance rows are
         # re-judged by their own tab without a new solve.
-        for tab in (self._tab_channels,):
-            if tab in self._results_state:
-                self._results_state[tab] = "stale"
+        self.interfaces_tab.targets_changed()
         self._refresh_tab_strip_state()
         self._queue_checklist()
         self._refresh_canvas()
@@ -1268,7 +1280,7 @@ class FysaWindow(TitledWindow):
             return
         self._refresh_run_button()
         tabs = (self._tab_whatif, self._tab_impedance, self._tab_coupling, self._tab_noise,
-                self._tab_si, self._tab_channels, self._tab_i2c)
+                self._tab_si, self._tab_interfaces)
         has = bool(self._results_state)
         stale = any(v == "stale" for v in self._results_state.values())
         if not has:
@@ -1282,8 +1294,7 @@ class FysaWindow(TitledWindow):
         for t in tabs:
             state = self._results_state.get(t)
             page = self.tabs.widget(t)
-            if isinstance(page, (ImpedanceTab, CouplingTab, NoiseTab, SITab, ChannelTab,
-                                 I2cTab)):
+            if isinstance(page, (ImpedanceTab, CouplingTab, NoiseTab, SITab)):
                 page.set_stale(state == "stale")
             strip.set_tab_pending(t, state is None)
             if state is None:
@@ -1322,7 +1333,7 @@ class FysaWindow(TitledWindow):
         self.nets_table.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         self.nets_table.addAction(self.create_whatif_action)
         self.nets_table.addAction(self.transient_act)
-        self.nets_whatif_btn = QPushButton("Create What-if Schematic…")
+        self.nets_whatif_btn = QPushButton("Open in SI Lab…")
         self.nets_whatif_btn.clicked.connect(self.create_whatif_action.trigger)
         bar.addWidget(self.nets_whatif_btn)
         self.nets_filter = TableColumnFilter(self.nets_table, numeric_cols=(5,))
@@ -1438,7 +1449,7 @@ class FysaWindow(TitledWindow):
         another computer or user (also on the File menu)."""
         note = QLabel("Save FYSA's settings to a file, or read them from one, to use the same "
                       "settings on another computer or across a team. Theme, colour scheme, aggressor and "
-                      "victim colours, the scale bar, table export and What-if's Live re-runs; not recent "
+                      "victim colours, the scale bar, table export and SI Lab's Live re-runs; not recent "
                       "designs, nor what is saved with a design. You see what an import "
                       "changes before it does.")
         note.setWordWrap(True)
@@ -1475,7 +1486,7 @@ class FysaWindow(TitledWindow):
 
     def apply_saved_prefs(self) -> None:
         """Show the saved preferences again after they changed underneath
-        (Import Settings). Table export and What-if's Live re-runs read
+        (Import Settings). Table export and SI Lab's Live re-runs read
         theirs each time they are used."""
         from fysa.viewer.prefs import (
             load_colour_scheme,
@@ -1566,7 +1577,7 @@ class FysaWindow(TitledWindow):
         menu.deleteLater()
 
     def send_to_whatif(self, *, ask: bool = True, aggressors: int = 0):
-        """Review the selected copper and open a separate, editable What-if circuit."""
+        """Review the selected copper and open a separate, editable SI Lab circuit."""
         if self.board is None or self.project is None or self.xnets is None:
             return None
         names = self.selection_names()
@@ -1574,7 +1585,7 @@ class FysaWindow(TitledWindow):
         if not names and segments:
             names = [segments[0].net]
         if not names:
-            QMessageBox.information(self, "Create What-if Schematic",
+            QMessageBox.information(self, "Open in SI Lab",
                                     "Select signals in a list or pick a trace on the board first.")
             return None
         from fysa.viewer.board_extraction import ExtractionDialog, _extract
@@ -1588,13 +1599,13 @@ class FysaWindow(TitledWindow):
                 topo = _extract(board=self.board, project=self.project, copper=self.copper,
                                 progress=lambda _: None, **dialog.options())
         except (ValueError, KeyError) as e:
-            QMessageBox.warning(self, "Create What-if Schematic", plain(str(e).strip("'\"")))
+            QMessageBox.warning(self, "Open in SI Lab", plain(str(e).strip("'\"")))
             return None
         finally:
             dialog.deleteLater()
         from fysa.viewer.prelayout.window import open_whatif_window
         win = open_whatif_window(topology=topo)
-        self.statusBar().showMessage(f"Sent {topo.name} to What-if ({len(topo.blocks)} blocks)",
+        self.statusBar().showMessage(f"Sent {topo.name} to SI Lab ({len(topo.blocks)} blocks)",
                                      8000)
         return win
 
@@ -1604,7 +1615,7 @@ class FysaWindow(TitledWindow):
         its design, with that file as the project file. *project_path*: a
         project file for *path* other than the one beside it."""
         if path.suffix.lower() == ".whatif":
-            # A What-if topology (from the Recent list): its own window.
+            # An SI Lab topology (from the Recent list): its own window.
             from fysa.viewer.prelayout.window import open_whatif_window
             open_whatif_window(path)
             return
@@ -1797,7 +1808,7 @@ class FysaWindow(TitledWindow):
         self.imp_tab.set_board(board, project)
         self.whatif_tab.set_board(board, project.what_ifs)
         self.coupling_tab.clear()
-        for tab in (self.noise_tab, self.si_tab, self.channel_tab, self.i2c_tab):
+        for tab in (self.noise_tab, self.si_tab, self.interfaces_tab):
             tab.clear()
         self.sim_setup.set_board(board, project)
         self.show_mask_choice()
@@ -2180,7 +2191,7 @@ class FysaWindow(TitledWindow):
         for net, n in self.imp_tab.net_status().items():
             if n.status != "UNCHECKED":
                 add(net, n.status)
-        for tab in (self.noise_tab, self.si_tab, self.channel_tab, self.i2c_tab):
+        for tab in (self.noise_tab, self.si_tab, self.interfaces_tab):
             for name, status in tab.statuses().items():
                 add(name, status)
         lim = self.coupling_tab.limit_pct()
@@ -2212,7 +2223,7 @@ class FysaWindow(TitledWindow):
             verdicts = self.net_verdicts()
             if not verdicts:
                 return [], [(bc.GREY, "Run an analysis first (Impedance, Coupling, Noise, "
-                                      "SI or Channels)")], "Worst verdict of the analyses run"
+                                      "Signal Integrity or Interfaces)")], "Worst verdict of the analyses run"
             return bc.verdict_groups(verdicts)
         if mode == bc.MODE_SCENARIO:
             shown = self.whatif_tab.shown_result()

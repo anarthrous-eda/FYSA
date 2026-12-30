@@ -37,7 +37,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -114,6 +114,9 @@ class ChannelResult:
     z_tol_pct: float = 10.0
     #: PASS / WARN / FAIL, each check behind it, and what to keep in mind.
     verdict: str = "PASS"
+    #: ``(page, verdict)`` of the Interfaces page that checks this pair against
+    #: its own interface's limits (:func:`defer`).
+    own: tuple[str, str] | None = None
     checks: list = field(default_factory=list)
     verdict_notes: list[str] = field(default_factory=list)
     #: The eye against its eye mask, if it has one (:func:`judge_mask`).
@@ -135,7 +138,14 @@ class ChannelResult:
     equaliser: str = ""
 
     @property
+    def standing(self) -> str:
+        """The verdict that counts: its own page's, where it has one."""
+        return self.own[1] if self.own is not None else self.verdict
+
+    @property
     def reasons(self) -> str:
+        if self.own is not None:
+            return f"From the {self.own[0]} page"
         return "; ".join(f"{c.name} {c.value} (guide {c.limit})" for c in self.checks
                          if c.status in ("WARN", "FAIL"))
 
@@ -408,7 +418,7 @@ def simulate_channel(board, project, nets: Sequence[str], *, name: str = "",
                              f"({ui * 1e12:.4g} ps): the driver never reaches its levels.")
     if act.clock_eye:
         res.notes.append(f"The driver is set to a {act.describe()}. A channel is run with random "
-                         "data, so this is not that clock; the SI tab runs it.")
+                         "data, so this is not that clock; the Signal Integrity tab runs it.")
     if is_pair and any(drives) and not all(drives):
         res.notes.append("Only one leg has a driver setup; the other uses the channel settings.")
     if is_pair and scd21.size:
@@ -565,9 +575,18 @@ def run_channels(board, project, *, pairs: Sequence | None = None,
     return ChannelSetResult(worst_first(out), s, skipped)
 
 
+def defer(channels: Sequence[ChannelResult], pages: Mapping[str, Mapping[str, str]]) -> None:
+    """Give each pair that an interface's own page checks that page's verdict,
+    so that the two cannot disagree. *pages* is net -> verdict by page name."""
+    rank = {"FAIL": 0, "WARN": 1, "UNCHECKED": 2, "PASS": 3}
+    for c in channels:
+        c.own = next(((page, min((got[n] for n in c.nets), key=lambda v: rank.get(v, 4)))
+                      for page, got in pages.items() if all(n in got for n in c.nets)), None)
+
+
 def worst_first(channels: Sequence[ChannelResult]) -> list[ChannelResult]:
     rank = {"FAIL": 0, "WARN": 1, "PASS": 2}
-    return sorted(channels, key=lambda r: (rank.get(r.verdict, 3),
+    return sorted(channels, key=lambda r: (rank.get(r.standing, 3),
                                            r.eye.height_v if r.eye else 0.0))
 
 

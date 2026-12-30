@@ -116,3 +116,15 @@ def test_report_has_the_simulation_sections(tmp_path):
     assert "Crosstalk and supply noise" in text and "Reflections and termination" in text
     pdf_path, = write_report(rep, tmp_path / "r.pdf")
     assert pdf_path.stat().st_size > 1000
+
+
+def test_a_pair_takes_the_verdict_of_its_own_page():
+    from types import SimpleNamespace
+
+    from fysa.sim.channel import ChannelResult, defer
+    a, b = (SimpleNamespace(nets=(f"{n}_P", f"{n}_N"), own=None, verdict="FAIL")
+            for n in ("PCIE_TX0", "OTHER"))
+    defer([a, b], {"PCIe": {"PCIE_TX0_P": "PASS", "PCIE_TX0_N": "WARN", "OTHER_P": "PASS"}})
+    assert a.own == ("PCIe", "WARN") and b.own is None
+    assert ChannelResult.standing.fget(a) == "WARN" and ChannelResult.standing.fget(b) == "FAIL"
+    assert ChannelResult.reasons.fget(a) == "From the PCIe page"

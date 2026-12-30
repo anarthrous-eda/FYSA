@@ -1,4 +1,4 @@
-"""Starting points for a new What-if topology.
+"""Starting points for a new SI Lab topology.
 
 Each uses ideal drivers and receivers, so it runs before any IBIS file is
 chosen; set a block's *Model* to IBIS to use a vendor's buffer.

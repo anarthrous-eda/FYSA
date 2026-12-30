@@ -72,7 +72,7 @@ def coupled_transitions(topo: Topology, via: str, t: Transition) -> dict[str, tu
 def coupled_admittance(members: Mapping[str, tuple[Transition, int]]) -> FreqFn:
     """Return an admittance function in order V1.a, V1.b, V2.a, V2.b, ...
     One plane pair is shared by all members, with returns from the selected
-    transition, including any what-if edits to their count or position.
+    transition, including any SI Lab edits to their count or position.
     """
     first, _ = next(iter(members.values()))
     c = _geometry(cavity_for(first))

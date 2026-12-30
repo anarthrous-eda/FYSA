@@ -120,6 +120,9 @@ class ProjectFile:
     # I2C buses (fysa.i2c_bus.I2cSetup.to_dict): buses named by hand, supplies,
     # pull-ups and device figures typed in; additive.
     i2c: dict[str, Any] = field(default_factory=dict)
+    # PCI Express links (fysa.pcie_links.PcieSetup.to_dict): what the board is to
+    # each, its share of the loss, the generation wanted, corrected pairs.
+    pcie: dict[str, Any] = field(default_factory=dict)
 
     # --- tags ----------------------------------------------------------------
 
@@ -173,6 +176,8 @@ class ProjectFile:
             doc["ddr"] = dict(self.ddr)
         if self.i2c:                      # written only when something was typed in
             doc["i2c"] = dict(self.i2c)
+        if self.pcie:
+            doc["pcie"] = dict(self.pcie)
         return doc
 
     def save(self, path: str | Path) -> None:
@@ -219,6 +224,7 @@ class ProjectFile:
                             if isinstance(g, str)],
             ddr=dict(doc.get("ddr") or {}) if isinstance(doc.get("ddr"), dict) else {},
             i2c=dict(doc.get("i2c") or {}) if isinstance(doc.get("i2c"), dict) else {},
+            pcie=dict(doc.get("pcie") or {}) if isinstance(doc.get("pcie"), dict) else {},
         )
 
 

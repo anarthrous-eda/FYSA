@@ -1,4 +1,4 @@
-"""A synthetic IBIS file for the What-if tests, with known answers.
+"""A synthetic IBIS file for the SI Lab tests, with known answers.
 
 The driver's transistors are linear resistors (``r_on`` each), its clamps
 diodes with a 0.3 V knee and 5 ohm slope, and its switching a linear ramp of
