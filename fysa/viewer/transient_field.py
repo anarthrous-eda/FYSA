@@ -16,9 +16,16 @@ from PySide6.QtGui import (
     QPolygonF,
     QTransform,
 )
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QMenu, QWidget
 
 from fysa.transient import Transition
+from fysa.viewer.orbit_camera import (
+    CLICK_SLOP_PX,
+    MIDDLE_ZOOM_PIXELS_PER_DOUBLING,
+    ROTATE_PIXELS_PER_DEG,
+    WHEEL_ZOOM_STEP,
+    camera_basis,
+)
 
 COMBINED = "E + surface current"
 FIELD_UNITS = {
@@ -31,6 +38,8 @@ FIELD_UNITS = {
     "Power flow": "W/m²",
     "Plane voltage": "mV",
 }
+#: How long the arrows are. The names and meanings of the first three are FYTA's.
+ARROW_LENGTHS = ("Uniform", "Proportional", "Square root", "Hidden")
 _MAG = ["#081b37", "#154576", "#008fbc", "#28dec4", "#ebed62", "#ff9549", "#fff3e3"]
 _SIGN = ["#3ce9ee", "#1371c6", "#0a1d39", "#db4e57", "#ffe478"]
 
@@ -50,20 +59,30 @@ _TABLES = [_palette(c) for c in (_MAG, _SIGN)]
 
 
 class FieldView(QWidget):
-    """Drag to orbit, wheel to zoom, double-click the horizontal slice to probe."""
+    """The 3D coupon, moved with the mouse as the 3D board is.
+
+    Drag pans, Shift + drag orbits, the wheel and middle drag zoom, all about the
+    point under the cursor. Double-click the horizontal slice to add a probe.
+    The first *editable* probes can be selected, dragged and removed.
+    """
 
     probe = Signal(float, float)
     stitch = Signal(int, float, float)
-    pose_changed = Signal(float, float, float)
+    probe_picked = Signal(int)  # -1 when empty space is clicked
+    probe_moved = Signal(int, float, float)
+    probe_removed = Signal(list)
+    pose_changed = Signal(float, float, float, float, float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(320, 180)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.caption = ""
         self.t = Transition()
         self.field = "Electric field"
         self.plane = "XY + XZ"
+        self.arrows = "Uniform"
         self.level = 0.5
         self.gain = 1.0
         self.explode = 1.0
@@ -71,8 +90,14 @@ class FieldView(QWidget):
         self.geometry_on = True
         self.frame = 0
         self.probes = {}
+        self.editable = 0
+        self.selected = set()
         self._drag = None
-        self._point = None
+        self._probe_drag = None
+        self._press = None
+        self._press_button = Qt.MouseButton.NoButton
+        self._press_shift = self._dragging = False
+        self.home_pose = (-0.36, 0.62)
         self._scale = {}
         self.locked = {}
         self.lock_scale = False
@@ -84,11 +109,13 @@ class FieldView(QWidget):
         self._mapped = False
 
     def home(self):
-        self.set_pose(-0.36, 0.62, 1.0)
-        self.pose_changed.emit(self.angle, self.elevation, self.zoom)
+        self.set_pose(*self.home_pose, 1.0)
+        self.pose_changed.emit(self.angle, self.elevation, self.zoom, 0.0, 0.0)
 
-    def set_pose(self, angle, elevation, zoom):
+    def set_pose(self, angle, elevation, zoom, pan_x=0.0, pan_y=0.0):
+        """*pan_x* and *pan_y* move the picture right and down, in mm at the coupon."""
         self.angle, self.elevation, self.zoom = angle, elevation, zoom
+        self.pan = QPointF(pan_x, pan_y)
         self.update()
 
     def set_data(self, t, probes, *, movie=None, cavity=None, model=None):
@@ -97,9 +124,15 @@ class FieldView(QWidget):
         self.frame = 0
         if self._drag is not None and self._drag >= len(t.stitches):
             self._drag = None
+        if self._probe_drag is not None and self._probe_drag >= self.editable:
+            self._probe_drag = None
         self._scale.clear()
         self._surface_mask.clear()
         self.transfer = None
+        self.update()
+
+    def select_probes(self, rows):
+        self.selected = set(rows)
         self.update()
 
     def _axes(self):
@@ -151,6 +184,31 @@ class FieldView(QWidget):
             vector = -vector
         vector *= self._surface_coverage()[..., None]
         return vector
+
+    def _set_projection(self):
+        """Work out where the coupon is on screen from the size and the pose."""
+        x, y, z = self._axes()
+        w, h = self.width(), self.height()
+        sx, sy, sz = float(x[-1] - x[0]), float(y[-1] - y[0]), float(z[-1] - z[0])
+        if min(sx, sy, sz) <= 0:
+            return False
+        lift = max(sz, min(sx, sy) * 0.23) * self.explode
+        # Fitted in the home view, so turning the coupon does not resize it.
+        c, s = (abs(f(self.home_pose[0])) for f in (math.cos, math.sin))
+        tilt = self.home_pose[1]
+        k = self._k = self.zoom * min(
+            (w - 48) / (c * sx + s * sy),
+            (h - 70) / ((s * sx + c * sy) * math.sin(tilt) + lift * math.cos(tilt)),
+        )
+        a, b = self.angle, self.elevation
+        c, s, sb = math.cos(a), math.sin(a), math.sin(b)
+        self._centre = QPointF(w * 0.5, h * 0.5) + self.pan * k
+        self._ux = QPointF(c, s * sb) * k
+        self._uy = QPointF(s, -c * sb) * k
+        self._uz = QPointF(0, -math.cos(b) * lift / sz) * k
+        self._mid = [(axis[0] + axis[-1]) / 2 for axis in (x, y, z)]
+        self._half = (sx / 2, sy / 2, lift / 2)
+        return True
 
     def _project(self, x, y, z):
         return self._centre + (
@@ -229,25 +287,51 @@ class FieldView(QWidget):
         p.drawImage(QRectF(0, 0, u[-1] - u[0], v[-1] - v[0]), img)
         p.restore()
         if vectors is not None and self.field in ("Surface current", "Power flow"):
-            self._arrows(p, vectors, data, scale, u, v, origin, du, dv, indices)
+            self._draw_arrows(p, vectors, data, scale, u, v, origin, du, dv, indices)
         return scale
 
-    @staticmethod
-    def _arrows(p, vectors, data, scale, u, v, origin, du, dv, indices):
+    def _draw_arrows(self, p, vectors, data, scale, u, v, origin, du, dv, indices):
+        if self.arrows == "Hidden":
+            return
         p.setPen(QPen(QColor("#e7ffff"), 1.2))
-        for j in range(0, len(v), max(1, len(v) // 12)):
-            for i in range(0, len(u), max(1, len(u) // 25)):
-                if data[j, i] < 0.08 * scale:
+        uniform = self.arrows == "Uniform"
+        rows, cols = max(1, len(v) // 12), max(1, len(u) // 25)
+        # The longest arrow, in spaces of the grid. By the root most are near it.
+        reach = 1.25 if self.arrows == "Square root" else 2.0
+        space = self._k * float(u[-1] - u[0]) * cols / (len(u) - 1)
+        longest = max(14.0, min(60.0, reach * space))
+        for j in range(0, len(v), rows):
+            for i in range(0, len(u), cols):
+                if data[j, i] < (0.08 if uniform else 0.005) * scale:
                     continue
                 a = origin + du * (u[i] - u[0]) + dv * (v[j] - v[0])
                 d = du * float(vectors[j, i, indices[0]]) + dv * float(vectors[j, i, indices[1]])
                 if d.manhattanLength() < 1e-12:
                     continue
-                d *= 12.0 / d.manhattanLength()
+                if uniform:
+                    d *= 12.0 / d.manhattanLength()
+                else:
+                    size = min(1.0, float(data[j, i]) / scale)
+                    if self.arrows == "Square root":
+                        size = math.sqrt(size)
+                    # As long on screen as its tilt leaves it.
+                    drawn = math.hypot(d.x(), d.y())
+                    length = longest * size * min(1.0, drawn / (float(data[j, i]) * self._k))
+                    if length < 1.5:
+                        continue
+                    d *= length / drawn
                 tip = a + d
                 p.drawLine(a, tip)
+                # The head of a long arrow stays small.
+                d *= min(1.0, 14.0 / math.hypot(d.x(), d.y()))
                 for sign in (-1, 1):
                     p.drawLine(tip, tip - d * 0.32 + QPointF(-d.y(), d.x()) * (0.23 * sign))
+
+    def has_arrows(self):
+        """Whether the chosen field and section are drawn with arrows."""
+        on_face = self.plane.startswith("L")
+        return self.field == "Power flow" or (
+            on_face and self.field in (COMBINED, "Surface current"))
 
     def paintEvent(self, event):  # noqa: N802
         p = QPainter(self)
@@ -255,24 +339,12 @@ class FieldView(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         p.fillRect(self.rect(), QColor("#0c1725"))
         w, h = self.width(), self.height()
-        x, y, z = self._axes()
-        sx, sy, sz = float(x[-1] - x[0]), float(y[-1] - y[0]), float(z[-1] - z[0])
-        if min(sx, sy, sz) <= 0:
+        if not self._set_projection():
             p.end()
             return
+        x, y, z = self._axes()
         t = self.t
-        a, b = self.angle, self.elevation
-        c, s, sb = math.cos(a), math.sin(a), math.sin(b)
-        lift = max(sz, min(sx, sy) * 0.23) * self.explode
-        k = self.zoom * min(
-            (w - 48) / (abs(c) * sx + abs(s) * sy),
-            (h - 70) / ((abs(s) * sx + abs(c) * sy) * sb + lift * math.cos(b)),
-        )
-        self._centre = QPointF(w * 0.5, h * 0.5)
-        self._ux = QPointF(c, s * sb) * k
-        self._uy = QPointF(s, -c * sb) * k
-        self._uz = QPointF(0, -math.cos(b) * lift / sz) * k
-        self._mid = [(axis[0] + axis[-1]) / 2 for axis in (x, y, z)]
+        k = self._k
         P = self._project
         movie = self.movie
         zlo, zhi = self._faces()
@@ -359,7 +431,7 @@ class FieldView(QWidget):
             limit = self._scale[key]
             if self.lock_scale:
                 limit = self.locked.setdefault(key[:2], limit)
-            self._arrows(
+            self._draw_arrows(
                 p,
                 current,
                 magnitude,
@@ -409,11 +481,7 @@ class FieldView(QWidget):
                 p.setPen(QPen(QColor("#e99eff"), 3.0))
                 for u, v, *_ in t.caps:
                     p.drawLine(P(u, v, zlo), P(u, v, zhi))
-                for name, (u, v) in self.probes.items():
-                    pt = P(u, v, height)
-                    p.setPen(QPen(QColor("#eefdff"), 1.4))
-                    p.drawEllipse(pt, 4.0, 4.0)
-                    p.drawText(pt + QPointF(6, -5), str(name)[:16])
+                self._draw_probes(p, height)
         p.setPen(QColor("#d8e9fa"))
         p.drawText(
             12,
@@ -434,47 +502,198 @@ class FieldView(QWidget):
                 f"{'±' if signed else '0 – '}{scale:.3g} {FIELD_UNITS.get(self.field, 'Ω')}",
             )
         if w > 540:
+            tips = "Drag to pan   •   Shift+drag to orbit   •   Scroll to zoom"
+            if self.editable and w > 860:
+                tips = "Double-click to add a probe   •   " + tips
             p.setPen(QColor("#99b2ca"))
-            p.drawText(w - 255, h - 12, "Drag to orbit   •   Scroll to zoom")
+            p.drawText(w - 16 - p.fontMetrics().horizontalAdvance(tips), h - 12, tips)
         p.end()
+
+    def _draw_probes(self, p, height):
+        """Draw the probes, moving a name to another corner if it would cover one."""
+        metrics = p.fontMetrics()
+        spots = [self._project(u, v, height) for u, v in self.probes.values()]
+        used = [QRectF(s.x() - 5, s.y() - 5, 10, 10) for s in spots]
+        for i, (name, spot) in enumerate(zip(self.probes, spots, strict=True)):
+            chosen = i < self.editable and i in self.selected
+            text = str(name)[:16]
+            wide, tall = metrics.horizontalAdvance(text), metrics.ascent()
+            corners = [
+                QPointF(spot.x() + dx, spot.y() + dy)
+                for dy in (-5, tall + 4, -5 - tall, 2 * tall + 4)
+                for dx in (6, -6 - wide)
+            ]
+            boxes = [QRectF(c.x(), c.y() - tall, wide, tall) for c in corners]
+            best = next(
+                (k for k, box in enumerate(boxes) if not any(box.intersects(o) for o in used)), 0
+            )
+            used.append(boxes[best])
+            p.setPen(QPen(QColor("#ffe066" if chosen else "#eefdff"), 2.2 if chosen else 1.4))
+            p.setBrush(QColor("#7a5c00" if chosen else "#112033"))
+            size = 6.0 if chosen else 4.0
+            p.drawEllipse(spot, size, size)
+            p.drawText(corners[best], text)
 
     def _locate(self, event):
         p = self._xy.inverted()[0].map(event.position())
         return (max(0.0, min(p.x(), self.t.width_mm)), max(0.0, min(p.y(), self.t.height_mm)))
 
-    def mouseDoubleClickEvent(self, event):  # noqa: N802
+    def _probe_at(self, point):
+        if not (self._mapped and self.geometry_on):
+            return None
+        near = [
+            ((self._xy.map(QPointF(*xy)) - point).manhattanLength(), i)
+            for i, xy in enumerate(list(self.probes.values())[: self.editable])
+        ]
+        distance, i = min(near, default=(math.inf, 0))
+        return i if distance < 12 else None
+
+    def _stitch_at(self, point):
         if self._mapped:
+            for i, (x, y) in enumerate(self.t.stitches):
+                top = self._project(x, y, self.t.bottom_mm + self.t.gap_mm)
+                if (top - point).manhattanLength() < 12:
+                    return i
+        return None
+
+    # --- the mouse moves the view as it does the 3D board (BoardCanvas) -------------
+
+    def _pivot(self, pos):
+        """Where the cursor's ray enters the box of the coupon, from its middle
+        and with the drawn height. Off the coupon, the point at mid depth."""
+        right, up, back = camera_basis(math.degrees(self.angle), math.degrees(self.elevation))
+        offset = (pos - self._centre) / self._k
+        start = offset.x() * right - offset.y() * up
+        half = self._half
+        near, far = -math.inf, math.inf
+        for i in range(3):
+            if abs(back[i]) < 1e-9:
+                if abs(start[i]) > half[i]:
+                    return start
+                continue
+            a, b = sorted(((-half[i] - start[i]) / back[i], (half[i] - start[i]) / back[i]))
+            near, far = max(near, a), min(far, b)
+        return start + far * back if near <= far else start
+
+    def _orbit(self, pos):
+        """Turn about the point first pressed, which stays under the cursor's start."""
+        start, pivot, (yaw, pitch, pan) = self._press, self._press_pivot, self._press_pose
+        delta = pos - start
+        new_yaw = yaw - delta.x() / ROTATE_PIXELS_PER_DEG
+        new_pitch = max(-90.0, min(90.0, pitch + delta.y() / ROTATE_PIXELS_PER_DEG))
+        old, new = camera_basis(yaw, pitch), camera_basis(new_yaw, new_pitch)
+        x = float(pivot @ (old[0] - new[0]))
+        y = -float(pivot @ (old[1] - new[1]))
+        self._move_view(math.radians(new_yaw), math.radians(new_pitch), self.zoom,
+                        pan + QPointF(x, y))
+
+    def _zoom_about(self, pos, zoom, pan, new_zoom):
+        """Zoom from (*zoom*, *pan*) with the point under *pos* held still."""
+        new_zoom = max(0.1, min(40.0, new_zoom))
+        fit = self._k / self.zoom
+        offset = pos - QPointF(self.width() * 0.5, self.height() * 0.5)
+        self._move_view(self.angle, self.elevation, new_zoom,
+                        pan + offset / (fit * new_zoom) - offset / (fit * zoom))
+
+    def _move_view(self, angle, elevation, zoom, pan):
+        self.set_pose(angle, elevation, zoom, pan.x(), pan.y())
+        self._set_projection()
+        self.pose_changed.emit(angle, elevation, zoom, pan.x(), pan.y())
+
+    def mouseDoubleClickEvent(self, event):  # noqa: N802
+        self._set_projection()
+        # A second probe on top of the first is never wanted.
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self._mapped
+            and self._probe_at(event.position()) is None
+        ):
             self.probe.emit(*self._locate(event))
 
     def mousePressEvent(self, event):  # noqa: N802
-        self._point = event.position()
-        if self._mapped and self.movie is None and self.cavity is None:
-            for i, (x, y) in enumerate(self.t.stitches):
-                point = self._project(x, y, self.t.bottom_mm + self.t.gap_mm)
-                if (point - self._point).manhattanLength() < 12:
-                    self._drag = i
-                    break
+        self._set_projection()
+        pos = event.position()
+        self._press, self._press_button = pos, event.button()
+        self._press_pose = (
+            math.degrees(self.angle), math.degrees(self.elevation), QPointF(self.pan))
+        self._press_zoom = self.zoom
+        self._press_pivot = self._pivot(pos)
+        self._dragging = False
+        self._press_shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        self._drag = self._probe_drag = None
+        if event.button() != Qt.MouseButton.LeftButton or self._press_shift:
+            return
+        # Probes and return vias move only until there is a result to lose.
+        movable = self.movie is None and self.cavity is None
+        picked = self._probe_at(pos)
+        if picked is not None:
+            self.probe_picked.emit(picked)
+            self._probe_drag = picked if movable else None
+        elif movable:
+            self._drag = self._stitch_at(pos)
 
     def mouseMoveEvent(self, event):  # noqa: N802
-        if self._point is None:
+        pos = event.position()
+        if self._press is not None and not event.buttons() & self._press_button:
+            self._press = self._drag = self._probe_drag = None
+        if self._press is None:
+            over = self._probe_at(pos) is not None
+            self.setCursor(
+                Qt.CursorShape.PointingHandCursor if over else Qt.CursorShape.ArrowCursor
+            )
             return
-        delta = event.position() - self._point
-        self._point = event.position()
-        if self._drag is not None:
-            x, y = self.t.stitches[self._drag]
-            pt = self._xy.map(QPointF(x, y)) + delta
-            loc = self._xy.inverted()[0].map(pt)
+        delta = pos - self._press
+        if not self._dragging and math.hypot(delta.x(), delta.y()) <= CLICK_SLOP_PX:
+            return
+        self._dragging = True
+        if self._probe_drag is not None:
+            self.probe_moved.emit(self._probe_drag, *self._locate(event))
+        elif self._drag is not None:
+            loc = self._xy.inverted()[0].map(pos)
             self.stitch.emit(self._drag, loc.x(), loc.y())
+        elif self._press_button == Qt.MouseButton.MiddleButton:
+            self._zoom_about(
+                self._press, self._press_zoom, self._press_pose[2],
+                self._press_zoom * 2.0 ** (-delta.y() / MIDDLE_ZOOM_PIXELS_PER_DOUBLING))
+        elif self._press_shift:
+            self._orbit(pos)
         else:
-            self.angle += delta.x() * 0.012
-            self.elevation = max(0.065, min(math.pi / 2, self.elevation + delta.y() * 0.012))
-            self.pose_changed.emit(self.angle, self.elevation, self.zoom)
-            self.update()
+            self._move_view(
+                self.angle, self.elevation, self.zoom, self._press_pose[2] + delta / self._k)
 
     def mouseReleaseEvent(self, event):  # noqa: N802
-        self._point = self._drag = None
+        click = self._press is not None and not self._dragging and not self._press_shift
+        self._press = self._drag = self._probe_drag = None
+        self._dragging = False
+        if not click:
+            return
+        probe = self._probe_at(event.position())
+        if event.button() == Qt.MouseButton.RightButton and probe is not None:
+            self._probe_menu(probe, event.globalPosition().toPoint())
+        elif event.button() == Qt.MouseButton.LeftButton and probe is None and self.selected:
+            self.probe_picked.emit(-1)
+
+    def _probe_menu(self, i, at):
+        if i not in self.selected:
+            self.probe_picked.emit(i)
+        rows = sorted(self.selected | {i})
+        menu = QMenu(self)
+        remove = menu.addAction(
+            f"Remove P{i + 1}" if len(rows) == 1 else f"Remove {len(rows)} probes")
+        remove.triggered.connect(lambda: self.probe_removed.emit(rows))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(at)
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.selected:
+            self.probe_removed.emit(sorted(self.selected))
+        else:
+            super().keyPressEvent(event)
 
     def wheelEvent(self, event):  # noqa: N802
-        self.zoom = max(0.25, min(5.0, self.zoom * 1.12 ** (event.angleDelta().y() / 120.0)))
-        self.pose_changed.emit(self.angle, self.elevation, self.zoom)
-        self.update()
+        delta = event.angleDelta().y()
+        if delta:
+            self._set_projection()
+            self._zoom_about(event.position(), self.zoom, QPointF(self.pan),
+                             self.zoom * WHEEL_ZOOM_STEP ** (delta / 120.0))
+        event.accept()

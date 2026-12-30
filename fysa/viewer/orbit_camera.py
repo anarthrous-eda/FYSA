@@ -24,6 +24,11 @@ CAM_DEFAULT_PITCH_DEG = 89.0
 CAM_FOV_DEG = 35.0
 #: The closest a zoom takes the camera to the board point it zooms towards, mm.
 CAM_MIN_CLEARANCE_MM = 2.0
+#: How the mouse moves a 3D view, for every 3D view in FYSA.
+CLICK_SLOP_PX = 4.0
+MIDDLE_ZOOM_PIXELS_PER_DOUBLING = 150.0   # as FYPA
+ROTATE_PIXELS_PER_DEG = 4.0
+WHEEL_ZOOM_STEP = 1.2
 _FIT_PADDING = 1.1
 _TURN_MS = 350
 _HOME_MS = 500

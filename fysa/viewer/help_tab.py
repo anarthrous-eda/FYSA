@@ -731,9 +731,14 @@ selected Board signals or the current SI Lab schematic. Use <b>Circuit</b> to me
 voltages and currents. Select a single-ended via with two reference planes for a plane
 voltage map, a return-path comparison or animated 3D fields.</p>
 <ol>
-<li>Choose <b>Demo • four-layer via</b>, <b>3D fields • built-in</b> and <b>Run transient</b>.</li>
-<li>Watch the pulse with <b>E + surface current</b>. Drag to orbit or drag the waveform
-cursor to inspect a frame. Double-click in the horizontal view to add a probe and rerun.</li>
+<li>Set <b>Circuit</b> to <b>Demo • four-layer via</b> and <b>Solver</b> to <b>3D fields •
+built-in</b>, then choose <b>Run transient</b>.</li>
+<li>Watch the pulse with <b>E + surface current</b>. The mouse moves the view as it does
+the 3D board: drag to pan, <kbd>Shift</kbd>+drag to orbit and scroll to zoom. Drag the
+waveform cursor to inspect a frame.</li>
+<li>Double-click the horizontal view to add a probe, drag a probe to move it and press
+<kbd>Delete</kbd> to remove the selected ones. The <b>Probes</b> tab lists them. Run again
+to measure at the new positions.</li>
 <li>Check <b>Pin A</b>, change <b>Via &gt; Stitching</b> to <b>4 vias</b> and run again.
 Both views share a scale and a cursor. Keep the same solver and time grid.</li>
 </ol>
