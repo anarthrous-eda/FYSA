@@ -121,7 +121,7 @@ class DdrTab(InterfacePage):
                     "side of the centred strobe.")):
             head = self.groups.table.horizontalHeaderItem(col)
             if head is not None:
-                head.setToolTip(tip)
+                head.setToolTip(plain(tip))
         self.groups.table.itemSelectionChanged.connect(self._on_pick)
         split.addWidget(self._pane(self.groups, "Byte lanes, and the address group at each "
                                                 "memory"))
