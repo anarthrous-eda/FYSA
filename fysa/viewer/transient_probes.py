@@ -122,7 +122,7 @@ class ProbeList(QWidget):
     def add(self, x, y):
         self._set([*self._points, (x, y)], [len(self._points)])
 
-    def move(self, row, x, y):
+    def move_probe(self, row, x, y):
         points = list(self._points)
         points[row] = (x, y)
         self._set(points, [row])

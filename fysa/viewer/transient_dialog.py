@@ -585,7 +585,7 @@ class TransientDialog(QDialog):
 
     def _move_probe(self, i, x, y):
         if not self.runner.busy:
-            self.setup.probes.move(i, x, y)
+            self.setup.probes.move_probe(i, x, y)
 
     def _remove_probes(self, rows):
         if not self.runner.busy:
