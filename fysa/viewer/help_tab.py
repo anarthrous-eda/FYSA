@@ -560,8 +560,9 @@ what the run assumed.</p>
 """),
     ("Interfaces", """
 <p>A page for each kind of interface FYSA checks against its own limits: <b>I2C</b>,
-<b>DDR</b> and <b>PCIe</b>, and <b>All pairs</b> for every differential pair. FYSA finds them from the net names and shows the pages of those on
-the board, with how many it found.</p>
+<b>SPI</b>, <b>SD/eMMC</b>, <b>DDR</b>, <b>PCIe</b>, <b>USB</b>, <b>LVDS</b> and <b>MIPI</b>, and
+<b>All pairs</b> for every differential pair. FYSA finds them from the net names and shows the
+pages of those on the board, with how many it found.</p>
 <ul>
 <li><b>Check interfaces</b> runs every page on show. <b>Run</b> does the same.</li>
 <li><b>Show interfaces not found</b> brings up the other pages, to set one up by hand when its
@@ -621,6 +622,39 @@ of each lane needs capacitors here. No published share was found for Gen 1 and G
 loss is not judged until you type a share in.</p>
 <p class='muted'>Crosstalk, the eye and the receiver's equaliser are not simulated. From Gen 3
 the equaliser decides much of the result.</p>
+"""),
+    ("Interfaces: USB, LVDS and MIPI", """
+<p>Each page has a row for every link: what it runs between, the <b>highest speed</b> its routing
+supports and what stops the next one.</p>
+<ul>
+<li><b>USB</b>: loss, skew and impedance for USB 2.0 and USB 3.2 Gen 1 and 2, the USB 2.0 eye, the
+capacitance of protection parts, and the AC coupling capacitors of USB 3.</li>
+<li><b>LVDS</b>: the skew of each data pair to the clock pair, and one 100 Ω resistor close to the
+receiver. If the receiver has its own, say so on <b>Setup</b>. Type in the data rate there too.</li>
+<li><b>MIPI</b>: the skew of each D-PHY data lane to the clock lane at 1 to 4.5 Gb/s.</li>
+</ul>
+<p>A pair is followed through chokes, capacitors and protection parts. Double-click a role on
+<b>Pairs</b> to correct it: <kbd>d:1</kbd> is data lane 1. On <b>Setup</b>, type in what the board
+does not say, such as a protection part's capacitance, or a pair FYSA did not find.</p>
+<p class='muted'>Crosstalk, cables and the far board are not simulated. The eye is the board's part
+alone.</p>
+"""),
+    ("Interfaces: SPI and SD/eMMC", """
+<p>FYSA simulates every line from each part that drives it, for the time it takes to reach the
+others and how much it rings. It then adds the parts' own timing at each clock or speed mode.</p>
+<ul>
+<li><b>Checks</b>: setup and hold for data sent and read. Read data has to fit the clock's way out,
+the device's delay and the data's way back. That usually sets the highest SPI clock.</li>
+<li><b>Lines</b>: when each line arrives, its overshoot, and a series resistor to try.</li>
+<li><b>Parts</b>: double-click a figure to type it in from the datasheet. A check that needs a figure
+FYSA does not have is <i>unchecked</i>: it shows the time left before that figure is taken off.
+SD and eMMC devices have the times of the standard's speed modes, so only the host's are needed.</li>
+<li><b>Setup</b>: which part is the host, the speed the bus has to run at, and whether an SPI host
+reads data half a clock later.</li>
+</ul>
+<p>SD and eMMC pages also check the pull-ups on the command and data lines. In the modes where the
+host tunes its read point (SDR104, HS200, HS400) read data is judged on how far its lines are apart.</p>
+<p class='muted'>Crosstalk, clock jitter and the host's own output skew are not included.</p>
 """),
     ("Interfaces: All pairs", """
 <p>Every differential pair of the design by itself, and any single-ended nets you type in:

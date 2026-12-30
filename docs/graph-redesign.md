@@ -103,12 +103,12 @@ above 16 lines, including threshold lines. The report has a different cutoff.
 | Noise | What-if | Keep base and proposed receiver waveforms on a common scale. Compare the same time and distinguish peak change from instantaneous change. |
 | SI | Waveform | Match each receiver's colour across the original and terminated runs. Use a dashed termination trace and show the resistor value, overshoot and clamp setting. |
 | SI | Eye | Use the clock-rate eye, labelled density scale, voltage, UI and measured opening. Keep the existing unavailable-eye explanation. |
-| Channels | Eye | Retain pair polarity, bit rate and the existing distinction between eye measurements, worst-case estimates and interface checks. |
-| Channels | S-parameters | Mark Nyquist. Distinguish S21/S11 from Sdd21/Sdd11/Scd21. Keep signed dB and separate insertion loss as a positive quantity. |
+| All pairs | Eye | Retain pair polarity, bit rate and the existing distinction between eye measurements, worst-case estimates and interface checks. |
+| All pairs | S-parameters | Mark Nyquist. Distinguish S21/S11 from Sdd21/Sdd11/Scd21. Keep signed dB and separate insertion loss as a positive quantity. |
 | [Pre-layout](../fysa/viewer/prelayout/results.py) | Waveforms | Preserve case highlighting, probe selection, pair legs, Vdiff, Vcm and thresholds. Use a searchable trace list for large sweeps so every curve stays identifiable. |
 | Pre-layout | Eye | Keep receiver and case selectors. Use the receiver's thresholds and the run's eye metrics. Display density counts independently of the colour ramp. |
 
-Keep SI and Channels able to show both existing plots together. Each should
+Keep Signal Integrity and All pairs able to show both existing plots together. Each should
 also expand independently. Link cursors only between compatible axes.
 Frequency in GHz and time in UI have no shared cursor coordinate.
 
@@ -219,7 +219,7 @@ The synthetic CLK route uses the four-layer stack from
 
 Noise uses [the synthetic AIN circuit](../tests/test_sim_noise.py).
 SI uses [the 150 mm bus fixture](../tests/test_sim_si.py) with a 15 Ω driver
-at 50 MHz. Channels uses [the differential pair](../tests/test_sim_channel.py)
+at 50 MHz. All pairs uses [the differential pair](../tests/test_sim_channel.py)
 at 5 Gb/s with a 42 ps edge. The pre-layout examples use
 [the test link](../tests/test_prelayout.py) with a 110 mm, 50 Ω line, a 3 pF
 load, a 900 Mb/s pattern and a driver sweep from 15 to 55 Ω.

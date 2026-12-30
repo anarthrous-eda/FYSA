@@ -82,6 +82,7 @@ class PcieTab(InterfacePage):
         row = QHBoxLayout()
         row.addWidget(QLabel("Lanes and checks at"))
         self.gen = QComboBox()
+        self.gen.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         for g in GENERATIONS:
             self.gen.addItem(g.full, g.number)
         self.gen.currentIndexChanged.connect(self._fill_at)
