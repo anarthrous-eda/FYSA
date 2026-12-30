@@ -867,6 +867,8 @@ part per million. A match is advisory. Intentional extra components remain
 active. Different values and separate wired components require manual
 review. The rail block uses one self impedance, so independent blocks
 do not exchange current through the other file ports.
+The transient simulator includes these model details and warnings in
+the run notes under *Measurements & model*.
 
 An IBIS driver whose *Supply rail* property names the block takes its
 pull-up and pull-down references from those nodes; several drivers can share

@@ -61,6 +61,8 @@ def port_model_export(folder: Path, *, board_only: bool = False) -> Path:
     doc = json.loads(sidecar.read_text(encoding="utf-8"))
     doc.update(model_version=2, model="board_only" if board_only else "joint",
                reference_plane="pad" if board_only else "selected")
+    header = f"! FYPA model v2: {doc['model']}, reference: {doc['reference_plane']}\n"
+    path.write_text(header + path.read_text(encoding="utf-8"), encoding="utf-8")
     package = {"via_l_h": 0.1e-9, "package_r_ohm": 0.002,
                "package_l_h": 0.35e-9, "package_c_f": 200e-9}
     doc["ports"][0].update(reference_plane="pad" if board_only else "die", **package,
@@ -112,6 +114,21 @@ def test_legacy_package_transfer_remains_readable_with_warning(tmp_path):
     z, src = pdn.transfer("3V3", ["U1"], ("U5", "1"), None, F)
     assert z is not None and np.allclose(z, 0.02)
     assert "self impedance only" in src and "Re-export" in src
+
+
+def test_v2_header_catches_swapped_or_missing_sidecar(tmp_path):
+    path = port_model_export(tmp_path)
+    sidecar = path.with_suffix(".ports.json")
+    joint = sidecar.read_bytes()
+    port_model_export(tmp_path, board_only=True)
+    sidecar.write_bytes(joint)
+    pdn = load_pdn({"touchstone": str(path)})
+    assert "model does not match" in pdn.problems[0]
+    assert not pdn.files[0].ports[0].included_elements
+    sidecar.unlink()
+    pdn = load_pdn({"touchstone": str(path)})
+    assert "Missing FYPA" in pdn.problems[0]
+    assert len(pdn.files[0].ports) == 2
 
 
 @pytest.mark.parametrize("bad", [{"name": "U7"}, {"included_elements": ["bad_key"]},

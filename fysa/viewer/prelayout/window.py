@@ -1969,7 +1969,7 @@ class PrelayoutWindow(TitledWindow):
         super().closeEvent(event)
 
 
-_CAUTION = ("possible double counting", "legacy fypa file", "ibis not used", "inferred",
+_CAUTION = ("possible double counting", "legacy fypa file", "missing fypa", "ibis not used", "inferred",
             "omitted", "no value", "no voltage", "unavailable",
             "vin fail", "not run", "would conduct", "fewer than", "not found", "left out", "skew",
             "not modelled", "is not", "held", "scaled", "limited", "cannot", "no library")

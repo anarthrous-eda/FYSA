@@ -559,7 +559,7 @@ def _rail(topo: Topology, b: Block, corner: str, pin_nodes, c: Circuit, net: Net
         port = int(b.p("pdn_port"))
         if not 1 <= port <= nw.n_ports:
             raise ValueError(f"{fp.name} has {nw.n_ports} port(s); there is no port {port}")
-        info = pdn_map(fp, nw.ports)
+        info = pdn_map(fp, nw)
         note = _pdn_note(b, info.ports[port - 1], info.warning)
         net.pdn_summaries[b.id] = note
         net.notes.append(f"{b.id}: {note}")

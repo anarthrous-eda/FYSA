@@ -469,10 +469,10 @@ class SimSetupTab(QWidget):
     def _pdn_info(path: str) -> PdnMap:
         from fysa.sim.touchstone import read_touchstone
         try:
-            names = list(read_touchstone(path).ports)
+            network = read_touchstone(path)
         except Exception as e:  # noqa: BLE001 - shown in the table
             return PdnMap(warning=f"File not read: {e}")
-        info = pdn_map(path, names)
+        info = pdn_map(path, network)
         if not ports_json_path(path).is_file():
             info.warning = "No .ports.json. Map the ports manually and check package loading."
         return info

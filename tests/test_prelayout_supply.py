@@ -507,6 +507,14 @@ def test_pdn_extra_components_and_board_only(synth, tmp_path):
     assert "Power path L" in build(topo, "typ").pdn_summaries["VR1"]
 
 
+def test_transient_pdn_model_notes(synth, tmp_path):
+    from fysa.prelayout.transient import Stimulus, simulate_transient
+    from .test_pdn import port_model_export
+    topo = _topo(synth, pdn_file=str(port_model_export(tmp_path)), l_vdd_nh=0.35)
+    result = simulate_transient(topo, Stimulus(), duration_s=3e-9, dt_s=4e-12)
+    assert any("IC die" in n and "Possible double counting" in n for n in result.notes)
+
+
 def test_cli_and_report(synth, tmp_path, capsys):
     from fysa.prelayout import cli
     from fysa.prelayout.report import write_html

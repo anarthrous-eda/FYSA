@@ -42,6 +42,8 @@ from typing import Any
 
 import numpy as np
 
+from fysa.sim.touchstone import Network, read_touchstone
+
 log = logging.getLogger(__name__)
 
 
@@ -129,6 +131,8 @@ def _port_details(p: PdnPort, row: dict, doc: dict) -> None:
         if ref not in ("plane", "pad", "die") or model not in ("joint", "board_only") \
                 or not isinstance(keys, list) or any(k not in _ELEMENTS for k in keys):
             raise ValueError("invalid port description")
+        if doc.get("reference_plane") not in ("selected", ref):
+            raise ValueError("inconsistent reference plane")
         if model == "board_only" and (ref == "die" or any(k != "via_l_h" for k in keys)):
             raise ValueError("inconsistent board-only model")
         p.reference_plane, p.model = ref, model
@@ -145,7 +149,7 @@ def _port_details(p: PdnPort, row: dict, doc: dict) -> None:
             p.included_elements[key] = v
 
 
-def pdn_map(path: str | Path, names: list[str], overrides: dict | None = None) -> PdnMap:
+def pdn_map(path: str | Path, network: Network, overrides: dict | None = None) -> PdnMap:
     """Read the port metadata once for Board, SI Lab and the models editor.
 
     An unrelated or malformed sidecar must not silently assign the wrong
@@ -153,6 +157,9 @@ def pdn_map(path: str | Path, names: list[str], overrides: dict | None = None) -
     """
     doc = read_port_map(path)
     overrides = overrides or {}
+    names = network.ports
+    header = next((s for s in network.comments if s.startswith("FYPA model v2:")), "")
+
     def from_override(name: str) -> PdnPort:
         target = str(overrides.get(name) or "").strip()
         return PdnPort(name, target, "override" if target else "")
@@ -163,6 +170,8 @@ def pdn_map(path: str | Path, names: list[str], overrides: dict | None = None) -
     if doc is None:
         if ports_json_path(path).is_file():
             return fallback("Cannot read .ports.json. Verify port mapping and package loading.")
+        if header:
+            return fallback("Missing FYPA .ports.json. Verify port mapping and package loading.")
         return fallback()
     try:
         rows = doc.get("ports", [])
@@ -171,6 +180,11 @@ def pdn_map(path: str | Path, names: list[str], overrides: dict | None = None) -
         if doc.get("model_version", 1) not in (1, 2):
             raise ValueError("unknown model version")
         v2 = doc.get("model_version") == 2
+        if header:
+            model = doc.get("model")
+            ref = doc.get("reference_plane")
+            if not v2 or header != f"FYPA model v2: {model}, reference: {ref}":
+                raise ValueError("model does not match the Touchstone file")
         by_number = {r.get("port"): r for r in rows}
         by_name = {r.get("name"): r for r in rows}
         if v2 and (len(rows) != len(names) or len(by_number) != len(names)):
@@ -307,8 +321,6 @@ class PdnLookup:
 
 def load_pdn(pdn: dict[str, Any] | None) -> PdnLookup:
     """Read every configured PDN file with its port map."""
-    from fysa.sim.touchstone import read_touchstone
-
     out = PdnLookup()
     for entry in pdn_entries(pdn):
         path = str(entry["touchstone"])
@@ -317,7 +329,7 @@ def load_pdn(pdn: dict[str, Any] | None) -> PdnLookup:
         except Exception as e:  # noqa: BLE001 - reported, the estimate is used
             out.problems.append(f"PDN file {Path(path).name} not read: {e}")
             continue
-        info = pdn_map(path, net.ports, entry.get("ports"))
+        info = pdn_map(path, net, entry.get("ports"))
         if info.warning:
             out.problems.append(f"PDN file {Path(path).name}: {info.warning}")
         unmapped = [p.name for p in info.ports if not p.target]
