@@ -486,3 +486,33 @@ def test_arrow_lengths(app, style):
     assert shafts == pytest.approx({
         "Uniform": [12, 12], "Proportional": [20, 5], "Square root": [14, 7, 2.8], "Hidden": [],
     }[style])
+
+
+def test_coupon_copper_is_flat_and_to_scale(app, dialog):
+    import math
+
+    from PySide6.QtCore import QPointF
+
+    view, t = dialog.view, dialog.view.t
+    # From above, the feed is the trace's width and the pad its diameter.
+    view.set_pose(0.0, math.pi / 2, 1.0)
+    view._set_projection()
+    track = view._track(0.0, t.x_mm, t.length_mm)
+    assert track.boundingRect().height() == pytest.approx(t.pad_mm * view._k, rel=0.01)
+    centre = view._project(4.0, t.y_mm, t.length_mm)
+    for off, inside in ((0.45, True), (0.55, False)):
+        edge = QPointF(0, off * t.trace_mm * view._k)
+        assert track.contains(centre + edge) is track.contains(centre - edge) is inside
+    # The end is square: nothing is drawn past the edge of the coupon.
+    assert track.boundingRect().left() == pytest.approx(
+        view._project(0.0, t.y_mm, t.length_mm).x())
+    # Edge on, it has no thickness.
+    view.set_pose(-0.36, 0.0, 1.0)
+    view._set_projection()
+    assert view._track(0.0, t.x_mm, t.length_mm).boundingRect().height() < 1e-6
+    # The via is a round barrel of the drill's diameter.
+    assert view._disc(t.x_mm, t.y_mm, 0.0, t.drill_mm / 2).boundingRect().width() == (
+        pytest.approx(t.drill_mm * view._k, rel=0.01))
+    for elevation in (-math.pi / 2, -0.6, 0.0, 0.6, math.pi / 2):
+        view.set_pose(-0.36, elevation, 1.0)
+        assert not view.grab().isNull()

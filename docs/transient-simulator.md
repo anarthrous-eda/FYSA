@@ -122,6 +122,16 @@ shows direction alone. **Proportional** follows the magnitude, relative to its
 peak over the run. **Square root** brings out the weaker arrows. **Gain**
 lengthens both. Arrows near the peak are drawn at one longest size.
 
+The view draws the coupon as it is solved: flat traces, pads and planes with
+no copper thickness, and round vias. The built-in solver puts this copper on a
+square mesh, so a feature narrower than a cell acts as one line of the mesh. A
+standard cell is the smallest of the drill, the trace width and a third of the
+antipad, 0.3 mm in the demo, and a finer cell is two thirds of that. In the
+demo the trace and the signal via are each one mesh line wide on both meshes.
+Trace widths from 0.38 to 0.59 mm then give identical results on the standard
+mesh. Every return via is one line whatever its drill. Do not use this solver
+to compare trace widths or trace impedance.
+
 The built-in solver uses perfect conductors, a uniform dielectric with loss
 approximated at 5 GHz and a graded absorbing region outside the board. Its
 internal time step follows the mesh. The input sampling interval controls

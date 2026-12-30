@@ -12,6 +12,7 @@ from PySide6.QtGui import (
     QImage,
     QLinearGradient,
     QPainter,
+    QPainterPath,
     QPen,
     QPolygonF,
     QTransform,
@@ -56,6 +57,27 @@ def _palette(stops):
 
 
 _TABLES = [_palette(c) for c in (_MAG, _SIGN)]
+
+
+def _hull(points):
+    """The convex outline of *points*, closed."""
+    pts = sorted({(q.x(), q.y()) for q in points})
+    if len(pts) < 3:
+        return QPolygonF([QPointF(*q) for q in pts])
+
+    def half(run):
+        out = []
+        for q in run:
+            while len(out) > 1 and (
+                (out[-1][0] - out[-2][0]) * (q[1] - out[-2][1])
+                <= (out[-1][1] - out[-2][1]) * (q[0] - out[-2][0])
+            ):
+                out.pop()
+            out.append(q)
+        return out[:-1]
+
+    ring = half(pts) + half(pts[::-1])
+    return QPolygonF([QPointF(*q) for q in [*ring, ring[0]]])
 
 
 class FieldView(QWidget):
@@ -344,7 +366,6 @@ class FieldView(QWidget):
             return
         x, y, z = self._axes()
         t = self.t
-        k = self._k
         P = self._project
         movie = self.movie
         zlo, zhi = self._faces()
@@ -382,10 +403,15 @@ class FieldView(QWidget):
         self._mapped = self.model is None and self._xy.isInvertible()
 
         def outline(val, alpha):
-            poly = QPolygonF([P(i, j, val) for i, j in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
+            path = QPainterPath()
+            path.addPolygon(QPolygonF([
+                P(i, j, val) for i, j in ((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0))]))
+            if self.model is None and val in (zlo, zhi):
+                # The signal via's antipad, the only opening in the coupon's planes.
+                path.addPolygon(self._disc(t.x_mm, t.y_mm, val, t.antipad_mm / 2))
             p.setBrush(QColor(46, 138, 189, alpha))
             p.setPen(QPen(QColor(98, 174, 218, 135), 1.0))
-            p.drawPolygon(poly)
+            p.drawPath(path)
 
         if self.geometry_on:
             outline(z0, 20)
@@ -446,37 +472,7 @@ class FieldView(QWidget):
         if self.geometry_on:
             outline(zhi, 15)
             outline(z1, 4)
-            if self.model is None:
-                p.setPen(
-                    QPen(
-                        QColor("#faad58"),
-                        max(2.0, k * t.trace_mm),
-                        Qt.PenStyle.SolidLine,
-                        Qt.PenCapStyle.RoundCap,
-                    )
-                )
-                p.drawLine(P(x0, t.y_mm, z1), P(t.x_mm, t.y_mm, z1))
-                p.drawLine(P(t.x_mm, t.y_mm, z0), P(x1, t.y_mm, z0))
-                posts = [
-                    (t.x_mm, t.y_mm, z0, z1, True),
-                    *((u, v, zlo, zhi, False) for u, v in t.stitches),
-                ]
-            else:
-                posts = [(q.x, q.y, q.z0, q.z1, q.signal) for q in self.model.barrels]
-            for u, v, lo, hi, signal in posts:
-                col = QColor("#ffb557" if signal else "#72f3c4")
-                p.setPen(
-                    QPen(
-                        col,
-                        max(3.0, k * t.drill_mm),
-                        Qt.PenStyle.SolidLine,
-                        Qt.PenCapStyle.RoundCap,
-                    )
-                )
-                p.drawLine(P(u, v, lo), P(u, v, hi))
-                p.setPen(QPen(col.lighter(130), 1.5))
-                p.setBrush(QColor("#112033"))
-                p.drawEllipse(P(u, v, hi), 3.0, 3.0)
+            self._draw_copper(p, zlo, zhi, z0, z1)
             if self.model is None:
                 p.setPen(QPen(QColor("#e99eff"), 3.0))
                 for u, v, *_ in t.caps:
@@ -508,6 +504,69 @@ class FieldView(QWidget):
             p.setPen(QColor("#99b2ca"))
             p.drawText(w - 16 - p.fontMetrics().horizontalAdvance(tips), h - 12, tips)
         p.end()
+
+    def _disc(self, x, y, z, radius):
+        """A closed circle on a layer, as seen from here."""
+        turn = np.linspace(0, 2 * math.pi, 41)
+        return QPolygonF([
+            self._project(x + radius * math.cos(a), y + radius * math.sin(a), z) for a in turn])
+
+    def _track(self, x0, x1, z):
+        """The feed from *x0* to *x1* and the via's pad: one flat shape with no thickness,
+        as it is solved."""
+        t, half = self.t, self.t.trace_mm / 2
+        strip, pad = QPainterPath(), QPainterPath()
+        strip.addPolygon(QPolygonF([
+            self._project(x, y, z) for x, y in (
+                (x0, t.y_mm - half), (x1, t.y_mm - half), (x1, t.y_mm + half),
+                (x0, t.y_mm + half), (x0, t.y_mm - half))]))
+        pad.addPolygon(self._disc(t.x_mm, t.y_mm, z, t.pad_mm / 2))
+        strip.setFillRule(Qt.FillRule.WindingFill)
+        pad.setFillRule(Qt.FillRule.WindingFill)
+        return strip.united(pad)
+
+    def _draw_copper(self, p, zlo, zhi, z0, z1):
+        """The feeds, pads and vias over the field, the far ones first."""
+        t, above = self.t, self.elevation >= 0
+        copper, green = QColor("#faad58"), QColor("#72f3c4")
+
+        def paint(path, colour):
+            # The outline keeps copper seen edge on, or from far away, in sight.
+            p.setPen(QPen(colour.darker(125), 1.2))
+            p.setBrush(colour)
+            p.drawPath(path)
+
+        tracks = []
+        if self.model is None:
+            tracks = [self._track(t.x_mm, t.width_mm, z0), self._track(0.0, t.x_mm, z1)]
+            posts = [
+                (t.x_mm, t.y_mm, z0, z1, t.drill_mm / 2, True),
+                *((u, v, zlo, zhi, t.drill_mm / 2, False) for u, v in t.stitches),
+            ]
+        else:
+            posts = [(q.x, q.y, q.z0, q.z1, q.radius, q.signal) for q in self.model.barrels]
+        if not above:
+            tracks.reverse()
+        # Into the screen, x and y count only by the turn of the view.
+        side = math.cos(self.elevation)
+        posts.sort(key=lambda q: side * (
+            q[0] * math.sin(self.angle) - q[1] * math.cos(self.angle)))
+        if tracks:
+            paint(tracks[0], copper.darker(112))
+        for u, v, lo, hi, radius, signal in posts:
+            colour = copper if signal else green
+            near, far = (hi, lo) if above else (lo, hi)
+            # At least 3 px wide, to be seen and dragged on a large board.
+            radius = max(radius, 1.5 / self._k)
+            rims = [self._disc(u, v, z, radius) for z in (far, near)]
+            barrel = QPainterPath()
+            barrel.addPolygon(_hull([q for rim in rims for q in rim.toList()]))
+            paint(barrel, colour.darker(118))
+            cap = QPainterPath()
+            cap.addPolygon(rims[1])
+            paint(cap, colour)
+        if tracks:
+            paint(tracks[1], copper)
 
     def _draw_probes(self, p, height):
         """Draw the probes, moving a name to another corner if it would cover one."""
