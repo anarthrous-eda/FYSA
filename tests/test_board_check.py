@@ -17,6 +17,7 @@ from fysa.boardcheck import (
     run_board_check,
 )
 from fysa.boardcheck.parts import part_kind
+from fysa.boardcheck.rules import rule
 from fysa.boardcheck.run import CHECKS
 from fysa.importers.altium.extract import Pt2D, RawRegion
 from fysa.project_file import ProjectFile
@@ -716,3 +717,22 @@ def test_one_of_a_thing_is_not_plural():
     from fysa.boardcheck.run import _one
     assert _one("1 pairs, 11 nets, 1 chip supplies") == "1 pair, 11 nets, 1 chip supply"
     assert _one("1 pairs are judged on 1 pages") == "1 pair is judged on 1 page"
+
+
+def test_a_check_that_was_not_made_says_only_why():
+    r = CheckResult(rule("P5"), UNCHECKED, looked_at="1 pair", missing=["No series part."])
+    assert r.remarks == "No series part."
+    r = CheckResult(rule("P1"), PASS, looked_at="2 pairs", notes=["1 pair is on its page."])
+    assert r.remarks == "2 pairs. 1 pair is on its page."
+
+
+def test_a_usb_pair_is_left_to_its_page():
+    from fysa.boardcheck.groups import sort_nets
+    from fysa.boardcheck.parts import part_kinds
+    from fysa.xnets import build_extended_nets
+
+    from .pair_board import LVDS, USB2, pair_design
+    board = pair_design(USB2 | LVDS).board()
+    g = sort_nets(board, ProjectFile(), build_extended_nets(board), part_kinds(board))
+    assert {p.page for p in g.pairs if "USB" in p.p} == {"USB"}
+    assert {p.page for p in g.pairs if "LVDS" in p.p} == {""}, "LVDS has no skew budget"

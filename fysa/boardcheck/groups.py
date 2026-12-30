@@ -182,7 +182,7 @@ def sort_nets(board: Board, project, xnets: XnetResult, kinds: dict[str, str],
     reach: dict[str, set[str]] = {}
     for c in board.components:
         if kinds.get(c.designator) == pk.CONNECTOR:
-            for n in c.nets:
+            for n in sorted(c.nets):
                 if n in of and board.net_role(n) == NET_SIGNAL:
                     reach.setdefault(of[n].name, set()).add(c.designator)
     g.connectors = {k: tuple(sorted(v)) for k, v in reach.items()}

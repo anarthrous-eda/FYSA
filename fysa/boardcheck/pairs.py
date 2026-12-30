@@ -63,7 +63,7 @@ def p1(c: Context, out: CheckResult) -> None:
             f"{paged} pairs are judged on their Interfaces page.")
     if unknown:
         (out.notes if rest else out.missing).append(
-            f"{len(unknown)} pairs are not checked, as no limit is known for them: "
+            f"{len(unknown)} pairs with no limit known: "
             f"{', '.join(unknown[:5])}{' …' if len(unknown) > 5 else ''}. Type a limit for other "
             "pairs to check them.")
 

@@ -84,6 +84,13 @@ class CheckResult:
     def open(self) -> list[Finding]:
         return [f for f in self.findings if f.accepted is None]
 
+    @property
+    def remarks(self) -> str:
+        """Why it was not checked, or what was looked at and left out."""
+        if self.missing:
+            return " ".join([*self.missing, *self.notes])
+        return ". ".join(x for x in (self.looked_at, " ".join(self.notes)) if x)
+
 
 @dataclass
 class BoardCheckResult:

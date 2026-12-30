@@ -104,7 +104,7 @@ def result_text(res, every: bool = False) -> str:
     if every:
         out.append("")
         for c in res.checks:
-            text = " ".join([c.looked_at, *c.missing, *c.notes]).strip()
+            text = c.remarks
             out.append(f"{c.status:<10}{c.rule.id:<4}{c.rule.title}" + (f": {text}" if text else ""))
         out += [f"{'OFF':<10}{r.id:<4}{r.title}" for r in res.off]
     out.append("")

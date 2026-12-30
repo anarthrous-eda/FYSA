@@ -423,7 +423,7 @@ class BoardCheckTab(_SimTab):
         elif c is not None:
             verdict = f"{STATUS_GLYPH[c.status]} {STATUS_TEXT[c.status]}"
             found = str(len(c.open)) if c.status != UNCHECKED else ""
-            looked = " ".join([c.looked_at, *c.missing[:1]]).strip()
+            looked = c.missing[0] if c.missing else c.looked_at
             for page in c.elsewhere:
                 s = pages.get(page, "")
                 looked += f" {page} page: {STATUS_TEXT[s] if s else 'not run'}."

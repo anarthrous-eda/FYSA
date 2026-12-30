@@ -32,7 +32,7 @@ def board_check_sections(res) -> tuple[list[SimSection], list[Finding]]:
         columns=["Check", "Verdict", "Looked at"],
         rows=[[f"{c.rule.id} {c.rule.title}",
                "not checked" if c.status == UNCHECKED else c.status,
-               " ".join([c.looked_at, *c.missing, *c.notes]).strip() or "-"]
+               c.remarks or "-"]
               for c in res.checks],
         # Not judged is neither good nor bad.
         statuses=[PASS if c.status == UNCHECKED else _STATUS[c.status] for c in res.checks]))

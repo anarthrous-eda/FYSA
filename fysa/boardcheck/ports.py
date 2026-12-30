@@ -24,7 +24,7 @@ def e1(c: Context, out: CheckResult) -> None:
     far = c.limit("E1", "far")
     by: dict[tuple[str, str], list[tuple[float, str, XY]]] = defaultdict(list)
     n = 0
-    for x, jacks in c.groups.connectors.items():
+    for x, jacks in sorted(c.groups.connectors.items()):
         if c.groups.of.get(x, ("",))[0] not in (PAIR, CRITICAL):
             continue
         nets = set(c.by_xnet[x].nets)
