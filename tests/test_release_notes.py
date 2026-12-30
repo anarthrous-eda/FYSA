@@ -76,8 +76,10 @@ def test_cli_uses_numbered_evidence_and_produces_distinct_outputs(notes, tmp_pat
     summary = (tmp_path / "summary").read_text("utf-8")
     assert "https://github.com/owner/FYSA/compare/v1.4.0...v1.5.0" in page
     assert "### Examples and tutorials" in page and "Open the example." in page
+    assert "- **Board check**: Check the layout for errors." in page.splitlines()
     assert page.index("Before you upgrade") < page.index("New features") < page.index("Fixes")
-    assert "Regenerate old files" in prompt and "I²C margins" in prompt
+    assert "- Multiport PDN: Regenerate old files before using transfer terms." in prompt.splitlines()
+    assert "- Timing: Inspect I²C margins." in prompt.splitlines()
     assert prompt.index("Regenerate") < prompt.index("Highlights") < prompt.index("Board check")
     assert all(s not in prompt for s in ("Open the example.", "#", "**", "https://"))
     assert "Update prompt" in summary and page in summary and "secret" not in summary
