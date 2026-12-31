@@ -8,6 +8,7 @@ from functools import partial
 import numpy as np
 from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
 from matplotlib.figure import Figure
+from matplotlib.layout_engine import ConstrainedLayoutEngine
 from matplotlib.lines import Line2D
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QPen
@@ -27,6 +28,36 @@ from fysa.viewer.plot_controls import (
     swatch, tool_icon,
 )
 from fysa.viewer.plot_data import Grid, Point, Trace, quantity
+
+
+class LaneLayout(ConstrainedLayoutEngine):
+    """Constrained layout that is only worked out again when it can change.
+
+    Measuring every tick label takes about half of a redraw. Hiding or showing a
+    trace usually leaves the margins alone: same size, limits and labels."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lanes = False           # only plain line plots, never images or colour bars
+        self._key: tuple | None = None
+        self._boxes: list = []
+
+    def execute(self, fig) -> None:
+        if not self.lanes:
+            self._key = None
+            super().execute(fig)
+            return
+        key = (*fig.bbox.size, fig.dpi, *(
+            (ax.get_xscale(), ax.get_yscale(), ax.get_xlim(), ax.get_ylim(), ax.get_xlabel(),
+             ax.get_ylabel(), bool(ax.get_title(loc="left"))) for ax in fig.axes))
+        if key == self._key:
+            for ax, box in zip(fig.axes, self._boxes, strict=True):
+                # set_position() would take the axes out of the layout for good.
+                ax._set_position(box, which="original")
+            return
+        super().execute(fig)
+        self._key = key
+        self._boxes = [ax.get_position(original=True).frozen() for ax in fig.axes]
 
 
 class PlotCanvas(QWidget):
@@ -49,7 +80,8 @@ class PlotCanvas(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumSize(255, 175)
-        self.figure = Figure(figsize=(6, 4), layout="constrained")
+        self._layout = LaneLayout()
+        self.figure = Figure(figsize=(6, 4), layout=self._layout)
         self.canvas = GraphCanvas(self.figure, self._paint)
         self.nav = NavigationToolbar2QT(self.canvas, self, coordinates=False)
         self.nav.hide()
@@ -60,6 +92,7 @@ class PlotCanvas(QWidget):
         self._field_limits = None
         self._options: dict[str, bool] = {}
         self._axes: list = []
+        self._key_traces: list[Trace] = []
         self._setup()
         self._style()
         self.clear()
@@ -114,7 +147,8 @@ class PlotCanvas(QWidget):
         self._gestures = TraceGestures(self.key) if self._whatif else None
         if self._gestures:
             self._gestures.hovered.connect(self._hover)
-            self._gestures.solo.connect(self.solo_trace)
+            self._gestures.clicking.connect(self._remember_click)
+            self._gestures.solo.connect(self._solo_click)
             self._gestures.style_requested.connect(self.trace_style_requested)
         for bar in (self.tools, self.key):
             bar.setIconSize(QSize(17, 17))
@@ -315,12 +349,25 @@ class PlotCanvas(QWidget):
             self.nav.zoom()
         self._nav_mode()
 
-    def _new_axes(self, n: int = 1) -> None:
+    def _new_axes(self, n: int = 1, *, lanes: bool = False) -> None:
+        """Start again with *n* empty axes. Those of the last line plot are
+        emptied rather than replaced, which is several times faster."""
         self._stop_nav()
-        self.figure.clear()
+        if (lanes and self._layout.lanes and n == len(self._axes)
+                and all(ax.get_xscale() == ax.get_yscale() == "linear" for ax in self._axes)):
+            for ax in self._axes:
+                for artist in (*ax.lines, *ax.patches, *ax.collections, *ax.texts):
+                    artist.remove()
+                ax.set_title("", loc="left")
+                ax.relim()
+            for ax in self._axes:
+                ax.autoscale(True)
+        else:
+            self.figure.clear()
+            axes = self.figure.subplots(n, 1, sharex=True, squeeze=False)
+            self._axes = list(axes[:, 0])
+        self._layout.lanes = lanes
         self.nav.update()
-        axes = self.figure.subplots(n, 1, sharex=True, squeeze=False)
-        self._axes = list(axes[:, 0])
         self.canvas.setMinimumHeight(n * 110 + 30 if n > 1 else 124)
         self.area.verticalScrollBar().setValue(0)
 
@@ -337,6 +384,7 @@ class PlotCanvas(QWidget):
         self.traces: list[Trace] = []
         self.hidden: set[int] = set()
         self._solo: tuple[int, set[int], int] | None = None
+        self._before_click: tuple | None = None
         self._trace_lines: dict[int, Line2D] = {}
         self._highlighted: set[int] = set()
         self._hover(-1)
@@ -362,13 +410,14 @@ class PlotCanvas(QWidget):
         self.pin.setChecked(False)
         self.strip.hide()
 
-    def _clear_key(self) -> None:
-        if self._gestures:
-            self._gestures.cancel()
-        for action in self.key.actions():
+    def _clear_key(self, keep: int = 0) -> None:
+        """Empty the legend, apart from its first *keep* buttons."""
+        for action in self.key.actions()[keep:]:
+            self.key.removeAction(action)
             action.deleteLater()
-        self.key.clear()
         self._more_traces = None
+        if not keep:
+            self._key_traces = []
 
     def clear(self, message: str = "") -> None:
         self._reset()
@@ -440,6 +489,7 @@ class PlotCanvas(QWidget):
         self.traces = traces
         self.hidden = hidden if len(hidden) < len(traces) else set()
         self._solo = None
+        self._before_click = None
         self._jumps.clear()
         self.split.setVisible(len(traces) > 1)
         self._lines(keep=True)
@@ -453,10 +503,10 @@ class PlotCanvas(QWidget):
         groups = [[s] for s in shown[start:start + self.PAGE]] if split else [shown]
         self._groups = groups
         self._hover(-1)
-        self._highlighted.clear()
+        self.set_hovered_traces([])
         self._trace_lines.clear()
         indices = {tr: i for i, tr in enumerate(self.traces)} if self._whatif else {}
-        self._new_axes(len(groups))
+        self._new_axes(len(groups), lanes=not self._spectrum)
         palette = self.colours
         for ax, traces in zip(self._axes, groups, strict=True):
             if self.band and self._options.get("target", True):
@@ -605,6 +655,16 @@ class PlotCanvas(QWidget):
                 button.style().polish(button)
                 button.update()
 
+    def _remember_click(self, index: int) -> None:
+        self._before_click = (index, set(self.hidden), self._page, self._solo, dict(self._jumps))
+
+    def _solo_click(self, index: int) -> None:
+        """A double click's first click has already hidden or shown the trace. Undo that."""
+        if self._before_click and self._before_click[0] == index:
+            _, self.hidden, self._page, self._solo, self._jumps = self._before_click
+        self._before_click = None
+        self.solo_trace(index)
+
     def solo_trace(self, index: int) -> None:
         """Solo or restore without losing the previous split page or hidden traces."""
         if not 0 <= index < len(self.traces):
@@ -723,28 +783,40 @@ class PlotCanvas(QWidget):
                 spine.set_edgecolor(p.grid)
         self.canvas.draw_idle()
 
+    def _add_trace_button(self, i: int, tr: Trace) -> None:
+        label = tr.name if len(tr.name) <= 30 else tr.name[:14] + "…" + tr.name[-12:]
+        a = self.key.addAction(label.replace("&", "&&"))
+        tip = f"Show or hide {tr.name}"
+        if self._gestures:
+            tip += "\nDouble-click to solo or restore. Right-click to change colour or line style."
+            button = self.key.widgetForAction(a)
+            if isinstance(button, QToolButton):
+                self._gestures.watch(button, i)
+                button.setProperty("traceHovered", i in self._highlighted)
+        a.setToolTip(plain(tip))
+        a.setCheckable(True)
+        # Not toggled: _build_key() also sets the check mark.
+        a.triggered.connect(lambda show: self._toggle(i, show))
+
     def _build_key(self) -> None:
-        self._clear_key()
-        for i, tr in enumerate(self.traces[:5]):
-            label = tr.name if len(tr.name) <= 30 else tr.name[:14] + "…" + tr.name[-12:]
-            colour = self.colours.grid if i in self.hidden else self._colour(tr)
-            icon = swatch(colour, tr.style, tr.width, tr.alpha if self._whatif else 1)
-            a = self.key.addAction(icon, label.replace("&", "&&"))
-            tip = f"Show or hide {tr.name}"
-            if self._gestures:
-                tip += "\nDouble-click to solo or restore. Right-click to change colour or line style."
-                button = self.key.widgetForAction(a)
-                if isinstance(button, QToolButton):
-                    self._gestures.watch(button, i)
-                    button.setProperty("traceHovered", i in self._highlighted)
-            a.setToolTip(plain(tip))
-            a.setCheckable(True)
-            a.setChecked(i not in self.hidden)
-            if i in self.hidden:
-                font = a.font()
-                font.setStrikeOut(True)
-                a.setFont(font)
-            a.toggled.connect(partial(self._toggle, i))
+        # Keep the buttons while the traces are the same. The second press of a
+        # double click must land on the button that took the first.
+        named = self.traces[:5]
+        same = (len(named) == len(self._key_traces)
+                and all(a is b for a, b in zip(named, self._key_traces, strict=True)))
+        self._clear_key(keep=len(named) if same else 0)
+        if not same:
+            for i, tr in enumerate(named):
+                self._add_trace_button(i, tr)
+            self._key_traces = list(named)
+        for i, (a, tr) in enumerate(zip(self.key.actions(), named, strict=False)):
+            shown = i not in self.hidden
+            colour = self._colour(tr) if shown else self.colours.grid
+            a.setIcon(swatch(colour, tr.style, tr.width, tr.alpha if self._whatif else 1))
+            a.setChecked(shown)
+            font = a.font()
+            font.setStrikeOut(not shown)
+            a.setFont(font)
         if len(self.traces) > 5:
             self._more_traces = self.key.addAction(f"{len(self.traces) - 5} more…", self._list)
             self._more_traces.setToolTip("List every trace in the side panel")
@@ -839,6 +911,11 @@ class PlotCanvas(QWidget):
             return
         self._solo = None
         self._lines(keep=True)
+        # The legend button is still under the pointer, so no new enter event follows.
+        for action in self.key.actions()[:len(self._key_traces)]:
+            button = self.key.widgetForAction(action)
+            if self._gestures and button is not None and button.underMouse():
+                self._hover(button.property("traceIndex"))
 
     def _split(self, checked: bool) -> None:
         self._split_choice = checked
