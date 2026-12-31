@@ -369,7 +369,8 @@ modelled, its frequency and pattern, and its receivers. See below.</li>
 <li><b>Settings</b>: clock, edge rate, activity, losses, supply path, timing and
 channel settings, each with its unit and help. Pick a group in the list on the left; the
 word beside it says whether the group is at its defaults or how many settings are
-changed.</li>
+changed. The Aggressor drive values are themselves defaults: a pin's own values, under
+Drivers and receivers, or its part's, under Parts and power, replace them.</li>
 <li><b>Parts and power</b>: per part, an IBIS file, PSRR, EMIRR, a regulator flag and an
 edge rate; and the PDN files exported from FYPA, one per rail. What belongs to one pin is
 under Drivers and receivers.</li>
