@@ -55,6 +55,7 @@ from fysa.viewer.plotting import PlotCanvas
 from fysa.viewer.prelayout.pdn_results import PdnPanel
 from fysa.viewer.prelayout.signals import SignalTree
 from fysa.viewer.prelayout.trace_style import TraceStyle, TraceStyleDialog
+from fysa.viewer.snug_combo import GROUP_GAP, SnugCombo
 
 
 @dataclass(frozen=True)
@@ -370,13 +371,14 @@ class ResultsPanel(QWidget):
         v.setContentsMargins(2, 2, 2, 2)
         row = QHBoxLayout()
         row.addWidget(QLabel("Receiver"))
-        self.eye_rx = QComboBox()
+        self.eye_rx = SnugCombo()
         self.eye_rx.currentIndexChanged.connect(lambda _i: self.draw_eye())
         row.addWidget(self.eye_rx)
+        row.addSpacing(GROUP_GAP)
         row.addWidget(QLabel("Run"))
-        self.eye_case = QComboBox()
+        self.eye_case = SnugCombo()
         self.eye_case.currentIndexChanged.connect(lambda _i: self.draw_eye())
-        row.addWidget(self.eye_case, 1)
+        row.addWidget(self.eye_case)
         self.compare_ideal = QCheckBox("Compare ideal")
         self.compare_ideal.setToolTip(
             "Show the same receiver with ideal driver supplies. The mask applies to the "
@@ -384,6 +386,7 @@ class ResultsPanel(QWidget):
         self.compare_ideal.toggled.connect(self.draw_eye)
         self.compare_ideal.hide()
         row.addWidget(self.compare_ideal)
+        row.addSpacing(GROUP_GAP)
         self.mask_bar = MaskBar(auto=False, inline=True)
         row.addWidget(self.mask_bar, 1)
         v.addLayout(row)

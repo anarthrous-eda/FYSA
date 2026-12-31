@@ -38,10 +38,11 @@ from fysa.sim.eye_mask import (
 )
 from fysa.viewer.kpi import status_colour
 from fysa.viewer.plain_text import plain
+from fysa.viewer.snug_combo import SnugCombo
 
 
 def _mask_combo(auto: bool) -> QComboBox:
-    combo = QComboBox()
+    combo = SnugCombo(min_chars=14)
     for key, name in mask_names(auto=auto).items():
         combo.addItem(name, key)
         m = builtin_masks().get(key)
@@ -189,17 +190,17 @@ class MaskBar(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(2)
         row = QHBoxLayout()
+        row.setSpacing(6)
         row.addWidget(QLabel("Eye mask"))
         self.combo = _mask_combo(auto)
         self.combo.setAccessibleName("Eye mask")
-        self.combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.combo.setMinimumContentsLength(18)
         self.combo.currentIndexChanged.connect(self._picked)
-        row.addWidget(self.combo, 1)
+        row.addWidget(self.combo)
         self.edit = QPushButton("Mask settings…")
         self.edit.setToolTip("Type in a mask, and set the test point and a jitter allowance")
         self.edit.clicked.connect(self._open)
         row.addWidget(self.edit)
+        row.addStretch(1)
         lay.addLayout(row)
         self.verdict = QLabel()
         self.verdict.setTextFormat(Qt.TextFormat.PlainText)
