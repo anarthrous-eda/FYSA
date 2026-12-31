@@ -401,14 +401,29 @@ def test_examples_dialog_opens_the_chosen_one(qapp, monkeypatch, whatif):
     from fysa.examples import TAGS, example_designs
     from fysa.viewer import example_open
     dlg = example_open.ExamplesDialog(whatif=whatif)
-    rows = [dlg.list.item(i) for i in range(dlg.list.count())]
-    paths = [r.data(Qt.ItemDataRole.UserRole) for r in rows]
     examples = {str(e.path): e for e in example_designs()}
-    assert sorted(p for p in paths if p) == sorted(examples)
-    for row, path in zip(rows, paths, strict=True):
-        if path:
-            shown = {x.text() for x in dlg.list.itemWidget(row).findChildren(QLabel)}
+    pages = [dlg.tabs.widget(i) for i in range(dlg.tabs.count())]
+    assert len(pages) == 2
+    # Boards on the first tab and SI Lab designs on the second, whichever opens.
+    for i, page in enumerate(pages):
+        rows = [page.item(k) for k in range(page.count())]
+        paths = [r.data(Qt.ItemDataRole.UserRole) for r in rows]
+        assert paths == [p for p, e in examples.items() if e.is_whatif == bool(i)]
+        assert dlg.tabs.tabText(i) == f"{('Boards', 'SI Lab designs')[i]} ({len(rows)})"
+        for row, path in zip(rows, paths, strict=True):
+            shown = {x.text() for x in page.itemWidget(row).findChildren(QLabel)}
             assert {TAGS[tag][0] for tag in examples[path].tags} <= shown
+    # Open takes the choice on the tab that shows; each tab keeps its own.
+    pages[whatif].setCurrentRow(1)
+    dlg.tabs.setCurrentIndex(not whatif)
+    other = dlg.chosen()
+    assert other is not None and (other.suffix == ".whatif") != whatif
+    dlg.tabs.setCurrentIndex(whatif)
+    assert str(dlg.chosen()) == pages[whatif].item(1).data(Qt.ItemDataRole.UserRole)
+    # So does a double-click.
+    pages[whatif].itemDoubleClicked.emit(pages[whatif].item(1))
+    assert dlg.result() == QDialog.DialogCode.Accepted
+    pages[whatif].setCurrentRow(0)
     # The first example is ready to open, of the kind asked for.
     first = dlg.chosen()
     assert first is not None and (first.suffix == ".whatif") == whatif
@@ -436,10 +451,11 @@ def test_examples_dialog_rows_fit_beside_the_scroll_bar(qapp, laid_out_first):
 
     from fysa.viewer.example_open import ExamplesDialog
     dlg = ExamplesDialog()
+    page = dlg.tabs.currentWidget()
     dlg.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
     if laid_out_first:
         # Laid out at the list's default size, wider than the dialog gives it.
-        dlg.list.visualItemRect(dlg.list.item(1))
+        page.visualItemRect(page.item(1))
     dlg.show()
     try:
         # As it opens, then wider, narrower, and tall enough for no scroll bar.
@@ -447,9 +463,9 @@ def test_examples_dialog_rows_fit_beside_the_scroll_bar(qapp, laid_out_first):
             if size is not None:
                 dlg.resize(*size)
             qapp.processEvents()
-            shown = dlg.list.viewport().width()
-            widths = {dlg.list.itemWidget(dlg.list.item(i)).width()
-                      for i in range(dlg.list.count())}
+            shown = page.viewport().width()
+            widths = {page.itemWidget(page.item(i)).width()
+                      for i in range(page.count())}
             assert widths == {shown}, size
     finally:
         dlg.close()
