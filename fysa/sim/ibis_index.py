@@ -145,6 +145,16 @@ class IbisLibrary:
         self._models[name] = model
         return model
 
+    def summary(self, name: str) -> ModelSummary | None:
+        """The summary of what :meth:`model` gives for *name*, None where the
+        file has no such model. Reads nothing."""
+        if self.selectors.get(name):
+            name = self.selectors[name][0][0]
+        hit = self.summaries.get(name)
+        if hit is None:
+            hit = next((s for k, s in self.summaries.items() if k.lower() == name.lower()), None)
+        return hit
+
     def model_names(self) -> list[str]:
         return list(self.summaries)
 
@@ -220,6 +230,18 @@ def open_library(path: str | Path, *, cache_dir: Path | None = None,
         lib = _open_indexed(p, st, cache_dir, progress)
     _libraries[p] = (st.st_mtime_ns, st.st_size, lib)
     return lib
+
+
+def loaded_library(path: str | Path) -> IbisLibrary | None:
+    """The library of *path* if this session has already read the file as it
+    is now, else None. Never reads the file, so the interface may call it."""
+    try:
+        p = Path(path).resolve()
+        st = p.stat()
+    except OSError:
+        return None
+    hit = _libraries.get(p)
+    return hit[2] if hit is not None and hit[:2] == (st.st_mtime_ns, st.st_size) else None
 
 
 def _summaries_from(ibis: IbisFile) -> dict[str, ModelSummary]:

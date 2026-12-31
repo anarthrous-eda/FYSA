@@ -379,7 +379,8 @@ More to try:
   in the table - judged about its own mid level after a receiver model (its
   output is in the model's units), against the receiver's thresholds after
   a transmitter model alone. *AMI parameters* overrides the `.ami` defaults
-  (`CTLE.Mode=2`). The library runs inside FYSA: use models from vendors
+  (`CTLE.Mode=2`); the Inspector hides the AMI settings once it knows the
+  model has no such part. The library runs inside FYSA: use models from vendors
   you trust.
 - **From a board.** Choose one or several signals, or Shift-click the tracks
   you want to edit. Choose **Signals > Open in SI Lab** (Ctrl+Shift+W).

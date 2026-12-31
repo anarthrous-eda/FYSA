@@ -205,6 +205,87 @@ def test_ibis_model_row_opens_the_picker(win, qapp, synth, monkeypatch, bid):
     assert asked == [bid, bid] and opened == ["", name]
 
 
+def _labels(win) -> dict:
+    """The inspector's row labels that are shown, by their text."""
+    from PySide6.QtWidgets import QFormLayout, QLabel
+    form = win.inspector._scroll.widget().layout()
+    out = {}
+    for r in range(form.rowCount()):
+        item = form.itemAt(r, QFormLayout.ItemRole.LabelRole)
+        if item is not None and isinstance(item.widget(), QLabel) and form.isRowVisible(r):
+            out[item.widget().text()] = item.widget()
+    return out
+
+
+@pytest.mark.parametrize(("bid", "expected"), [
+    ("TX", {"Package": "bond wires", "Package of pin": "first pin that has the chosen model",
+            "AMI parameters": "CTLE.Mode=2", "Data": "quiet low, quiet high: hold"}),
+    ("RX", {"Package": "bond wires", "Package of pin": "first pin that has the chosen model",
+            "AMI parameters": "CTLE.Mode=2"})])
+def test_info_badges(win, qapp, bid, expected):
+    """An (i) beside the labels that need explaining, and labels still in line."""
+    from fysa.viewer.fypa_copies.widgets import HelpBadge
+    win.scene.select_block(bid)
+    win._on_param(bid, "source", "ibis")
+    qapp.processEvents()
+    labels = _labels(win)
+    found = {text: w.findChildren(HelpBadge) for text, w in labels.items()}
+    found = {text: badges for text, badges in found.items() if badges}
+    assert set(found) == set(expected)
+    for text, (badge,) in found.items():
+        assert expected[text] in badge._popup.text()
+    assert len({w.contentsMargins().right() for w in labels.values()}) == 1
+
+
+@pytest.mark.parametrize(("bid", "plain_model", "ami_model"), [
+    ("TX", "drv", "lvds_out"), ("RX", "drv", "rcv")])
+def test_ami_rows_follow_the_model(win, qapp, synth, tmp_path, monkeypatch, bid, plain_model,
+                                   ami_model):
+    """The AMI settings go once the model is known to have no AMI part, but
+    never one that holds a value."""
+    from fysa.sim import ibis_index
+    monkeypatch.setattr(ibis_index, "_libraries", {})
+    rows = {"IBIS-AMI equaliser", "AMI parameters"}
+
+    def shown():
+        qapp.processEvents()
+        return rows & set(_labels(win))
+
+    def use(**params):
+        win.commit("ibis", lambda t: t.block(bid).params.update(params))
+        win._on_selection()
+        return shown()
+
+    monkeypatch.setattr(win, "run", lambda **_kw: None)     # a run would read the file
+    win.scene.select_block(bid)
+    # Not read yet: both stay, and selecting the block does not read the file.
+    assert use(source="ibis", ibis_file=str(synth), ibis_model=plain_model, diff=False) == rows
+    assert not ibis_index._libraries
+    ibis_index.open_library(synth)
+    win.inspector.update_ami_rows(win.topo)
+    assert shown() == set()
+    assert use(ibis_model=ami_model) == rows
+    assert use(ibis_model=plain_model) == set()
+    assert use(ami_params="a=1") == {"AMI parameters"}
+    assert use(ami="off") == rows
+    assert win.topo.block(bid).p("ami_params") == "a=1"
+    assert use(ami="auto", ami_params="") == set()
+    assert use(ibis_model="not in the file") == rows
+    assert use(ibis_model=plain_model, ibis_file=str(tmp_path / "missing.ibs")) == rows
+
+
+def test_a_run_updates_the_ami_rows(win, qapp, synth, monkeypatch):
+    from fysa.sim import ibis_index
+    monkeypatch.setattr(ibis_index, "_libraries", {})
+    win.scene.select_block("TX")
+    win.commit("ibis", lambda t: t.block("TX").params.update(
+        source="ibis", ibis_file=str(synth), ibis_model="drv", package="none"))
+    win._on_selection()
+    assert "AMI parameters" in _labels(win)
+    assert win.wait_idle(60000)
+    assert "AMI parameters" not in _labels(win)
+
+
 def test_sweeps_and_corners(win):
     from fysa.prelayout.topology import Sweep
     from fysa.viewer.prelayout.window import parse_values

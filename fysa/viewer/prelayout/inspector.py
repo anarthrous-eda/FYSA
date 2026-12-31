@@ -49,8 +49,10 @@ from fysa.prelayout.topology import (
     default_params,
     param_specs,
 )
+from fysa.sim.ibis_index import loaded_library
 from fysa.solver2d.lines import LineParams
 from fysa.viewer.fypa_copies.theme import _T
+from fysa.viewer.fypa_copies.widgets import HelpBadge
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.material_menu import add_library
 from fysa.viewer.plain_text import plain
@@ -76,6 +78,36 @@ def _fmt(v) -> str:
     if isinstance(v, float):
         return f"{v:.6g}"
     return str(v)
+
+
+class _RowLabel(QLabel):
+    """A row's label, with an (i) after it that shows *info*. With *gutter*
+    the (i)'s space is left empty where there is none, so that the labels of a
+    form still end at one line."""
+
+    #: The (i) and the space before it (px).
+    GUTTER = int(HelpBadge._DIAM) + 2 + 4
+
+    def __init__(self, text: str, info: str = "", *, gutter: bool = False) -> None:
+        super().__init__(text)
+        self.badge = HelpBadge(plain(info), self) if info else None
+        if self.badge is not None or gutter:
+            self.setContentsMargins(0, 0, self.GUTTER, 0)
+
+    def resizeEvent(self, e) -> None:  # noqa: N802 (Qt override)
+        super().resizeEvent(e)
+        if self.badge is not None:
+            self.badge.move(self.width() - self.badge.width(),
+                            (self.height() - self.badge.height()) // 2)
+
+
+def _has_no_ami(topo: Topology, b: Block) -> bool:
+    """Whether *b*'s IBIS model is known to have no AMI part. False while the
+    file has not been read, or can't be."""
+    path = topo.resolve(str(b.p("ibis_file")))
+    lib = loaded_library(path) if path is not None else None
+    model = lib.summary(str(b.p("ibis_model"))) if lib is not None else None
+    return model is not None and not model.ami
 
 
 class StackupReadout(QFrame):
@@ -167,6 +199,7 @@ class Inspector(QWidget):
         self.topo: Topology | None = None
         self.block_id: str | None = None
         self._edits: dict[str, QWidget] = {}
+        self._ami_rows: list[tuple[QFormLayout, QWidget, Param]] = []
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self._scroll = QScrollArea(self)
@@ -194,6 +227,7 @@ class Inspector(QWidget):
         themed_style(w, lambda t: f"color: {t['fg_dim']};")
         self._scroll.setWidget(w)
         self._edits = {}
+        self._ami_rows = []
 
     def show_summary(self, text: str) -> None:
         self.summary.setText(plain(text))
@@ -215,11 +249,15 @@ class Inspector(QWidget):
         name = QLineEdit(b.id)
         name.setToolTip("The block's name (letters, digits and _)")
         name.editingFinished.connect(lambda e=name, bid=b.id: self._rename(bid, e))
-        form.addRow("Name", name)
+        params = {**default_params(b.type), **b.params}
+        gutter = any(p.info and p.applies(params) for p in param_specs(b.type))
+        name_label = _RowLabel("Name", gutter=gutter)
+        name_label.setBuddy(name)
+        form.addRow(name_label, name)
         self._edits = {"__name__": name}
+        self._ami_rows = []
         if b.type in ("tline", "coupled", "via") and b.origin.get("geometry"):
             self._geometry(form, b)
-        params = {**default_params(b.type), **b.params}
         swept = {s.key for s in topo.sweeps if s.block == b.id}
         ratings = []
         ports: list[PortChoice] = []
@@ -263,7 +301,11 @@ class Inspector(QWidget):
                 label = {"width_mm": "Line 1 width", "spacing_mm": "Gap 1"}.get(p.key, label)
             if p.unit and p.kind in ("float", "int"):
                 label += f" ({p.unit})"
-            form.addRow(label, row)
+            text = _RowLabel(label, p.help if p.info else "", gutter=gutter)
+            text.setBuddy(row)
+            form.addRow(text, row)
+            if p.ami:
+                self._ami_rows.append((form, row, p))
             if p.key == "voltage_v" and b.type == "rail" and source.type == "pdn":
                 if not b.p("voltage_v"):
                     self._note(form, f"Zero inherits {source.p('voltage_v'):g} V from {source.id}.")
@@ -291,7 +333,18 @@ class Inspector(QWidget):
             themed_style(hint, lambda t: f"color: {t['fg_muted']};")
             limits.addRow(hint)
             form.addRow(group)
+        self.update_ami_rows(topo)
         self._scroll.setWidget(host)
+
+    def update_ami_rows(self, topo: Topology) -> None:
+        """Hide the AMI settings while they are at their defaults and the
+        chosen IBIS model is known to have no AMI part."""
+        if not self._ami_rows or self.block_id is None or not topo.has_block(self.block_id):
+            return
+        b = topo.block(self.block_id)
+        none = _has_no_ami(topo, b)
+        for form, row, p in self._ami_rows:
+            form.setRowVisible(row, not none or b.p(p.key) != p.default)
 
     def _selector(self, b: Block, p: Param, choices: list[tuple], swept: bool) -> QWidget:
         combo = QComboBox()

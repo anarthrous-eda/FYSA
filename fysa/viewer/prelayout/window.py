@@ -1834,6 +1834,7 @@ class PrelayoutWindow(TitledWindow):
         thresholds, defaults = result_probes(self.topo, res)
         self.results.set_result(res, thresholds, defaults)
         self.summaries = {b.id: block_summary(b, res) for b in self.topo.blocks}
+        self.inspector.update_ami_rows(self.topo)      # the run has read the IBIS files
         with QSignalBlocker(self.workspace.case):
             self.workspace.case.clear()
             for cr in res.cases:

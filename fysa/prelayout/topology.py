@@ -80,6 +80,8 @@ class Param:
     help: str = ""
     minimum: float | None = 0.0
     rating: bool = False          # a receiver limit, independent of the sweep
+    info: bool = False            # an (i) beside the label shows the help
+    ami: bool = False             # does nothing unless the IBIS model has an AMI part
 
     @property
     def sweepable(self) -> bool:
@@ -132,10 +134,19 @@ def _separate_dimensions() -> tuple[Param, ...]:
 
 _PACKAGE = (
     Param("package", "Package", "ibis", "choice", choices=("ibis", "none", "touchstone"),
-          when=_ibis, help="ibis: the file's [Package] R/L/C (per pin where given); "
-          "touchstone: a package S-parameter file (die ports first)"),
+          when=_ibis, info=True,
+          help="The chip's leads and bond wires, between the silicon and your board.\n"
+          "ibis: the resistance, inductance and capacitance in the IBIS file, the pin's own "
+          "where it gives them.\n"
+          "touchstone: a separate S-parameter file, die ports first unless Package port "
+          "order says otherwise.\n"
+          "none: leaves the package out."),
     Param("ibis_pin", "Package of pin", "", "text", when=_all(_ibis, _is("package", "ibis")),
-          help="The [Pin] whose R/L/C to use. Blank: the first pin that uses the model"),
+          info=True,
+          help="Which pin's package values to use, because they can differ from pin to pin.\n"
+          "Blank uses the first pin that has the chosen model. If you know the real pin, "
+          "enter it as the file's [Pin] list gives it. A pin the file does not list counts "
+          "as blank."),
     Param("pkg_file", "Package Touchstone", "", "file",
           when=_all(_ibis, _is("package", "touchstone")),
           help="Typical-corner package model (.s2p single-ended, .s4p a pair)"),
@@ -148,6 +159,13 @@ _PACKAGE = (
           help="Touchstone port numbers for die, then pin: 'die,pin' single-ended or "
           "'die_p,die_n,pin_p,pin_n' for a pair. Blank: 1,2 / 1,2,3,4"),
 )
+
+_AMI_PARAMS = Param(
+    "ami_params", "AMI parameters", "", "text", when=_ibis, info=True, ami=True,
+    help="Overrides for the equaliser settings that some fast serial parts supply, such as "
+    "CTLE.Mode=2. Separate several with semicolons.\n"
+    "Only matters if the IBIS file includes an AMI model. Leave blank for an ordinary I/O "
+    "pin, or to keep the defaults of the part's .ami file.")
 
 _SPECS: dict[str, tuple[Param, ...]] = {
     "driver": (
@@ -170,18 +188,21 @@ _SPECS: dict[str, tuple[Param, ...]] = {
               "pull-up and pull-down, so its supply current makes rail noise (Accurate "
               "engine). Blank: ideal rails"),
         Param("ami", "IBIS-AMI equaliser", "auto", "choice", choices=("auto", "off"),
-              when=_ibis, help="auto: run the model's algorithmic part (its transmit "
+              when=_ibis, ami=True, help="auto: run the model's algorithmic part (its transmit "
               "equaliser, FFE) when the file has a library for this platform. It runs inside "
               "FYSA: load models from vendors you trust"),
-        Param("ami_params", "AMI parameters", "", "text", when=_ibis,
-              help="Overrides of the .ami defaults: name=value; name=value"),
+        _AMI_PARAMS,
         Param("enabled", "Driving", True, "bool",
               help="Off: the driver sits in receive mode (an I/O on a multi-drop bus)"),
         Param("invert", "Invert pattern", False, "bool"),
         Param("data", "Data", "main", "choice", choices=("main", "other", "quiet low",
                                                          "quiet high"),
-              help="main: the stimulus pattern; other: an uncorrelated pattern of the same "
-              "kind (an aggressor); quiet: held low or high (a victim)"),
+              info=True,
+              help="What this driver sends.\n"
+              "main: the pattern set for the whole link.\n"
+              "other: an unrelated pattern, for a noisy neighbour (aggressor) in a crosstalk "
+              "test. Unless the pattern is a PRBS, this is the same one shifted in time.\n"
+              "quiet low, quiet high: hold the output still, for a victim."),
         Param("delay_ps", "Start delay", 0.0, unit="ps", scale=1e-12, minimum=None),
         Param("skew_ps", "Skew of N after P", 0.0, unit="ps", scale=1e-12, when=_diff,
               minimum=None, help="Intra-pair skew: the N leg switches this much later. An "
@@ -206,12 +227,10 @@ _SPECS: dict[str, tuple[Param, ...]] = {
         Param("odt_ohm", "Termination across the pair", 100.0, unit="ohm",
               when=_all(_ibis, _diff, _is("odt", "custom"))),
         Param("ami", "IBIS-AMI equaliser", "auto", "choice", choices=("auto", "off"),
-              when=_ibis, help="auto: run the model's algorithmic part (its DLL / shared "
+              when=_ibis, ami=True, help="auto: run the model's algorithmic part (its DLL / shared "
               "library) after the pad, when the file has one for this platform. It runs "
               "inside FYSA: load models from vendors you trust"),
-        Param("ami_params", "AMI parameters", "", "text", when=_ibis,
-              help="Overrides of the .ami defaults: name=value; name=value (a name may be "
-              "a dotted path, e.g. CTLE.Mode=2)"),
+        _AMI_PARAMS,
         *_PACKAGE,
         Param("vin_max_v", "VIN max", None, unit="V", minimum=None, rating=True,
               help="Highest permitted input voltage at the external pin. Clear to disable."),
