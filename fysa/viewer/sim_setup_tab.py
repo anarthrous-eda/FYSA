@@ -2,10 +2,11 @@
 
 Four pages:
 
-* **Signals** - aggressors and victims, by net class, single net or
-  differential pair (:mod:`fysa.viewer.signal_picker`), and name patterns
-  (wildcards with ranges, or ``re:`` regular expressions), with a live
-  count of the nets they match. Tags set on the board still apply too.
+* **Signals** - every signal in a table with buttons that tag the selected
+  ones (:meth:`fysa.viewer.window.FysaWindow.build_signal_table`), and beside
+  it aggressors and victims by net class or differential pair
+  (:mod:`fysa.viewer.signal_picker`) and by name pattern (wildcards with
+  ranges, or ``re:`` regular expressions). The tags are the Board tab's.
 * **Drivers and receivers** - every signal with the pin that drives it, what
   that sends and how it is modelled, and its receivers, with the values set
   for a single pin (:mod:`fysa.viewer.drivers_page`).
@@ -38,6 +39,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -104,24 +106,29 @@ class SimSetupTab(QWidget):
     def _build_signals(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
-        intro = QLabel(
-            "Choose the aggressors and the victims by net class, single net or differential "
-            "pair; each list keeps what was chosen in the others. Name patterns are wildcards "
-            "with ranges, e.g. <code>SIG_[0-3]?_*</code>, or regular expressions written "
-            "<code>re:...</code>; separate several with commas. Single nets and pairs are the "
-            "tags the Board tab sets, and come before a net class or a pattern.")
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+        table = self.main.build_signal_table()
+        split.addWidget(table)
+        side = QWidget()
+        col = QVBoxLayout(side)
+        col.setContentsMargins(0, 0, 0, 0)
+        intro = QLabel("Choose many signals at once by net class, differential pair or name "
+                       "pattern. A tag set in the table or on the Board tab comes before a net "
+                       "class or a pattern.")
         intro.setWordWrap(True)
-        intro.setTextFormat(Qt.TextFormat.RichText)
-        lay.addWidget(intro)
-        row = QHBoxLayout()
+        col.addWidget(intro)
         self.agg_picker = SignalPicker(self.main, TAG_AGGRESSOR, "Aggressors",
                                        self._on_rules_changed)
         self.vic_picker = SignalPicker(self.main, TAG_VICTIM, "Victims", self._on_rules_changed)
         self.agg_patterns = self.agg_picker.patterns
         self.vic_patterns = self.vic_picker.patterns
-        row.addWidget(self.agg_picker, 1)
-        row.addWidget(self.vic_picker, 1)
-        lay.addLayout(row, 1)
+        col.addWidget(self.agg_picker, 1)
+        col.addWidget(self.vic_picker, 1)
+        split.addWidget(side)
+        split.setStretchFactor(0, 1)
+        split.setSizes([1010, 330])
+        lay.addWidget(split, 1)
         self.rules_count = QLabel("")
         lay.addWidget(self.rules_count)
         return w

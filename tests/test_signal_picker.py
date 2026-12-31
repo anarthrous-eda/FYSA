@@ -60,45 +60,75 @@ def _tick(picker, mode, text, on=True):
     it.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
 
 
-def _chosen(picker):
-    return [picker.chosen.item(i).text() for i in range(picker.chosen.count())]
+def _ticked(picker, mode):
+    from PySide6.QtCore import Qt
+    picker.mode.setCurrentIndex(picker.mode.findData(mode))
+    items = [picker.list.item(i) for i in range(picker.list.count())]
+    return [it.text() for it in items if it.checkState() == Qt.CheckState.Checked]
+
+
+def _tag_in_table(win, tag, *names):
+    from PySide6.QtCore import QItemSelectionModel
+    t = win.nets_table
+    t.clearSelection()
+    for i in range(t.rowCount()):
+        if t.item(i, 0).text() in names:
+            t.selectionModel().select(t.model().index(i, 0),
+                                      QItemSelectionModel.SelectionFlag.Select
+                                      | QItemSelectionModel.SelectionFlag.Rows)
+    win.nets_tag_btns[tag].click()
 
 
 def test_picking_by_class_net_and_pair(win):
     agg, vic = win.sim_setup.agg_picker, win.sim_setup.vic_picker
     _tick(agg, "class", "SPI_50Z")
     assert win.project.signal_rules["aggressor_classes"] == ["SPI_50Z"]
-    # Marked on the Board and Nets tabs too.
+    # Marked on the Board tab and in the table too.
     assert win.tags.of("SPI_MISO") == TAG_AGGRESSOR
     assert any("SPI_MISO" in nets for nets, _ in win.canvas.highlights)
     rows = {win.nets_table.item(i, 0).text(): win.nets_table.item(i, 1).text()
             for i in range(win.nets_table.rowCount())}
     assert rows["SPI_MISO"] == "Aggressor (rule)"
     # One net of the class on the other side, and a pair.
-    _tick(vic, "net", "SPI_MISO")
+    _tag_in_table(win, TAG_VICTIM, "SPI_MISO")
     _tick(vic, "pair", "LINK")
     assert win.project.net_tags == {"SPI_MISO": TAG_VICTIM, "LINK_P": TAG_VICTIM,
                                     "LINK_N": TAG_VICTIM}
-    assert _chosen(agg) == ["SPI_50Z  –  net class, 3 of 4 signals"]
-    assert _chosen(vic) == ["LINK  –  differential pair", "SPI_MISO  –  single net"]
-    vic.chosen.selectAll()
-    vic.remove_selected()
-    assert not win.project.net_tags and _chosen(vic) == ["(nothing chosen)"]
-    agg.chosen.selectAll()
-    agg.remove_selected()
+    assert _ticked(agg, "class") == ["SPI_50Z  –  3 of 4 signals"]
+    assert _ticked(vic, "pair") == ["LINK"]
+    _tag_in_table(win, None, "SPI_MISO", "LINK_P", "LINK_N")
+    assert not win.project.net_tags and not _ticked(vic, "pair")
+    _tick(agg, "class", "SPI_50Z", on=False)
     assert not win.project.signal_rules["aggressor_classes"] and not win.tags.by_xnet
 
 
+def test_a_pattern_says_how_many_signals_it_picks(win):
+    agg = win.sim_setup.agg_picker
+    assert agg.pattern_use.isHidden()
+    agg.patterns.setText("SPI_*, NOPE*")
+    win.sim_setup._on_rules_changed()
+    assert agg.pattern_use.text() == "SPI_*: 4 signals\nNOPE*: 0 signals"
+    assert not agg.pattern_use.isHidden()
+
+
 def test_the_page_follows_the_board_buttons(win):
-    from PySide6.QtCore import Qt
     vic = win.sim_setup.vic_picker
-    vic.mode.setCurrentIndex(vic.mode.findData("net"))
-    win.select("SENSE")
+    win.select_many(["LINK_P", "LINK_N"])
+    assert win.nets_selected.text().startswith("2 signals selected")
     win.tag_selected(TAG_VICTIM)
-    ticked = [vic.list.item(i).text() for i in range(vic.list.count())
-              if vic.list.item(i).checkState() == Qt.CheckState.Checked]
-    assert len(ticked) == 1 and "single net" in _chosen(vic)[0]
+    assert _ticked(vic, "pair") == ["LINK"]
     vic.filter.setText("spi")
-    shown = [vic.list.item(i).text() for i in range(vic.list.count())
-             if not vic.list.item(i).isHidden()]
-    assert shown and all("SPI" in s for s in shown)
+    assert all(vic.list.item(i).isHidden() for i in range(vic.list.count()))
+
+
+def test_the_table_does_not_tag_rows_a_filter_hides(win):
+    assert not any(b.isEnabled() for b in win.nets_tag_btns.values())
+    win.nets_text.setText("spi")
+    win.nets_table.selectAll()
+    assert win.nets_selected.text().startswith("4 signals selected")
+    win.nets_tag_btns[TAG_AGGRESSOR].click()
+    assert set(win.project.net_tags.values()) == {TAG_AGGRESSOR}
+    assert all(n.startswith("SPI") for n in win.tags.by_xnet)
+    # Selected first, then hidden.
+    win.select("AIN")
+    assert not any(b.isEnabled() for b in win.nets_tag_btns.values())

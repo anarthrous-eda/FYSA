@@ -1,12 +1,12 @@
 """One side of Simulation > Signals: the aggressors, or the victims.
 
-A dropdown picks what the list shows: the design's net classes, single nets
-(as extended nets, like the Board tab's Signals list) or differential pairs.
-Classes and name patterns are kept as the project's signal rules
-(:mod:`fysa.signals`). A single net or a pair is kept as a tag
-(:mod:`fysa.tags`), the same one the Board tab's Aggressor and Victim buttons
-set, so the two always agree. *Chosen* lists every choice, whichever way it
-was made, since the dropdown shows only one kind at a time.
+A dropdown picks what the list shows: the design's net classes or its
+differential pairs. Single signals are tagged in the table beside it. Classes
+and name patterns are kept as the project's signal rules
+(:mod:`fysa.signals`). A pair is kept as a tag (:mod:`fysa.tags`), the same
+one the table's and the Board tab's Aggressor and Victim buttons set, so they
+always agree. A class that is ticked and a pattern say how many signals they
+put on this side.
 """
 from __future__ import annotations
 
@@ -14,25 +14,22 @@ from collections.abc import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QComboBox,
     QGroupBox,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QPushButton,
     QVBoxLayout,
 )
 
 from fysa.project_file import TAG_AGGRESSOR
 from fysa.signals import SignalRules, rule_xnets
+from fysa.viewer.plain_text import plain
 
-CLASSES, NETS, PAIRS = "class", "net", "pair"
-PATTERN = "pattern"
-_MODES = ((CLASSES, "Net classes"), (NETS, "Single nets"), (PAIRS, "Differential pairs"))
-_EMPTY = {CLASSES: "(the design has no net classes)", NETS: "(the design has no signals)",
+CLASSES, PAIRS = "class", "pair"
+_MODES = ((CLASSES, "Net classes"), (PAIRS, "Differential pairs"))
+_EMPTY = {CLASSES: "(the design has no net classes)",
           PAIRS: "(the design has no differential pairs)"}
 _KEY = Qt.ItemDataRole.UserRole
 _SEARCH = Qt.ItemDataRole.UserRole + 1
@@ -69,24 +66,20 @@ class SignalPicker(QGroupBox):
         lay.addWidget(self.filter)
         self.list = QListWidget()
         self.list.itemChanged.connect(self._on_item)
-        lay.addWidget(self.list, 3)
+        lay.addWidget(self.list, 1)
         lay.addWidget(QLabel("Name patterns"))
         self.patterns = QLineEdit()
         self.patterns.setPlaceholderText("e.g. SCLK*, re:CS\\d+")
+        self.patterns.setToolTip(plain(
+            "Wildcards with ranges, e.g. SIG_[0-3]?_*, or regular expressions written re:...; "
+            "separate several with commas"))
         self.patterns.editingFinished.connect(changed)
         lay.addWidget(self.patterns)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Chosen"), 1)
-        self.remove_btn = QPushButton("Remove")
-        self.remove_btn.setToolTip("Take the selected choices out")
-        self.remove_btn.clicked.connect(self.remove_selected)
-        row.addWidget(self.remove_btn)
-        lay.addLayout(row)
-        self.chosen = QListWidget()
-        self.chosen.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.chosen.itemSelectionChanged.connect(self._on_chosen_selection)
-        lay.addWidget(self.chosen, 2)
-        self._on_chosen_selection()
+        self.pattern_use = QLabel("")
+        self.pattern_use.setWordWrap(True)
+        self.pattern_use.setToolTip("How many signals each pattern puts on this side")
+        self.pattern_use.hide()
+        lay.addWidget(self.pattern_use)
 
     # --- the rules this side holds ----------------------------------------------------
 
@@ -95,7 +88,7 @@ class SignalPicker(QGroupBox):
         something in it."""
         self.load_rules(rules)
         self.filter.clear()
-        self.mode.setCurrentIndex(self.mode.findData(CLASSES if has_classes else NETS))
+        self.mode.setCurrentIndex(self.mode.findData(CLASSES if has_classes else PAIRS))
 
     def load_rules(self, rules: SignalRules) -> None:
         own = self.tag == TAG_AGGRESSOR
@@ -120,7 +113,10 @@ class SignalPicker(QGroupBox):
                        for p in design_classes(w.board).diff_pairs
                        if p.positive in of and p.negative in of}
         self._fill_list()
-        self._fill_chosen()
+        self.pattern_use.setText(plain("\n".join(
+            f"{p}: {self._in_use(SignalRules(aggressor_patterns=(p,)))}"
+            for p in self.rule()[1])))
+        self.pattern_use.setVisible(bool(self.pattern_use.text()))
 
     def _own_tag(self, xnet: str) -> str | None:
         """The tag set on the signal itself, not by a class or pattern."""
@@ -136,19 +132,15 @@ class SignalPicker(QGroupBox):
         if mode == CLASSES:
             names = dict.fromkeys([*sorted(design_classes(w.board).net_classes),
                                    *self._classes])
-            return [(n, n, n, on if n in self._classes else off) for n in names]
-        if mode == PAIRS:
-            rows = []
-            for name, legs in sorted(self._pairs.items()):
-                n = sum(self._own_tag(x) == self.tag for x in legs)
-                rows.append((name, name + self._note(legs), " ".join((name, *legs)),
-                             on if n == len(legs) else
-                             Qt.CheckState.PartiallyChecked if n else off))
-            return rows
-        return [(x.name, x.name + (f"  (+{len(x.nets) - 1})" if x.is_extended else "")
-                 + self._note((x.name,)), " ".join((x.name, *x.nets)),
-                 on if self._own_tag(x.name) == self.tag else off)
-                for x in w.xnets.xnets]
+            return [(n, f"{n}  –  {self._in_use(SignalRules(aggressor_classes=(n,)))}", n, on)
+                    if n in self._classes else (n, n, n, off) for n in names]
+        rows = []
+        for name, legs in sorted(self._pairs.items()):
+            n = sum(self._own_tag(x) == self.tag for x in legs)
+            rows.append((name, name + self._note(legs), " ".join((name, *legs)),
+                         on if n == len(legs) else
+                         Qt.CheckState.PartiallyChecked if n else off))
+        return rows
 
     def _note(self, xnets: tuple[str, ...]) -> str:
         """What else already decides these signals, for an unticked row."""
@@ -212,37 +204,6 @@ class SignalPicker(QGroupBox):
         count = str(used) if used == len(got) else f"{used} of {len(got)}"
         return f"{count} signal{'' if len(got) == 1 else 's'}"
 
-    def _fill_chosen(self) -> None:
-        w = self.main
-        rows: list[tuple[str, str, str]] = []
-        classes, patterns = self.rule()
-        for c in classes:
-            rows.append((CLASSES, c, "net class, "
-                         + self._in_use(SignalRules(aggressor_classes=(c,)))))
-        for p in patterns:
-            rows.append((PATTERN, p, "name pattern, "
-                         + self._in_use(SignalRules(aggressor_patterns=(p,)))))
-        paired: set[str] = set()
-        for name, legs in sorted(self._pairs.items()):
-            if all(self._own_tag(x) == self.tag for x in legs):
-                rows.append((PAIRS, name, "differential pair"))
-                paired.update(legs)
-        rows += [(NETS, x.name, "single net") for x in w.xnets.xnets
-                 if self._own_tag(x.name) == self.tag and x.name not in paired]
-        self.chosen.clear()
-        for kind, key, what in rows:
-            it = QListWidgetItem(f"{key}  –  {what}")
-            it.setData(_KEY, (kind, key))
-            self.chosen.addItem(it)
-        if not rows:
-            it = QListWidgetItem("(nothing chosen)")
-            it.setFlags(Qt.ItemFlag.NoItemFlags)
-            self.chosen.addItem(it)
-        self._on_chosen_selection()
-
-    def _on_chosen_selection(self) -> None:
-        self.remove_btn.setEnabled(bool(self.chosen.selectedItems()))
-
     # --- choosing ---------------------------------------------------------------------
 
     def _on_item(self, it: QListWidgetItem) -> None:
@@ -252,26 +213,10 @@ class SignalPicker(QGroupBox):
         self.choose(kind, key, it.checkState() == Qt.CheckState.Checked)
 
     def choose(self, kind: str, key: str, on: bool) -> None:
-        """Put a class, a net or a pair on this side, or take it off."""
+        """Put a class or a pair on this side, or take it off."""
         if kind == CLASSES:
             rest = tuple(c for c in self._classes if c != key)
             self._classes = (*rest, key) if on else rest
             self._changed()
             return
-        self._tag(self._pairs[key] if kind == PAIRS else (key,), on)
-
-    def _tag(self, xnets: tuple[str, ...], on: bool) -> None:
-        self.main.retag(list(xnets), self.tag if on else None)
-
-    def remove_selected(self) -> None:
-        picked = [it.data(_KEY) for it in self.chosen.selectedItems()]
-        gone = {kind: [k for q, k in picked if q == kind]
-                for kind in (CLASSES, PATTERN, PAIRS, NETS)}
-        if gone[CLASSES] or gone[PATTERN]:
-            classes, patterns = self.rule()
-            self._classes = tuple(c for c in classes if c not in gone[CLASSES])
-            self.patterns.setText(", ".join(p for p in patterns if p not in gone[PATTERN]))
-            self._changed()
-        nets = [*(x for p in gone[PAIRS] for x in self._pairs[p]), *gone[NETS]]
-        if nets:
-            self._tag(tuple(dict.fromkeys(nets)), False)
+        self.main.retag(list(self._pairs[key]), self.tag if on else None)
