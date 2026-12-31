@@ -138,6 +138,11 @@ the detailed Markdown with a full comparison link. The installer carries a
 plain-text version for the update dialog. The separate `latest-commit`
 workflow keeps its short build notice.
 
+GitHub and the update window use the same emoji headings. The generator
+asks for British English, short labels and a single warning for each shared
+limitation. The update window shows every upgrade step, then up to four
+highlights from different areas. It omits empty sections and Markdown.
+
 **Preview without publishing.** On GitHub, open **Actions → Release →
 Run workflow**. Enter an existing target tag such as `v1.5.0`. Optionally
 enter a starting tag such as `v1.4.0`. Open the run summary to read both
@@ -206,7 +211,7 @@ the notes embedded in existing installers alone.
    `all`, leave both blank. Only published stable versions count. Drafts,
    pre-releases and `latest-commit` are excluded.
 2. For a preview, choose `reviewed` to use [checked-in Markdown](release-notes/)
-   for each selected tag. The six files from v1.0.0 through v1.5.0 work
+   for each selected tag. The seven files from v1.0.0 through v1.6.0 work
    without an API key. For new versions add the corresponding file or choose
    `ai` to generate fresh text with the release notes secret. Each AI summary
    uses the tag's own history and incurs a separate API request. A missing

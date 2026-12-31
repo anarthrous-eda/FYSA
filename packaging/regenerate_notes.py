@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from release_history import collect
-from release_notes import generate
+from release_notes import SECTIONS, generate, page_title, section_heading
 from release_version import REPO, sort_key, tag_version
 
 START = "<!-- FYSA release notes -->"
@@ -82,7 +82,7 @@ def splice(before: str, notes: str, tag: str, repository: str) -> str:
     link = re.compile(rf"(?m)^\*\*Full Changelog\*\*: {base}/"
                       rf"(?:commits/{version}/?|compare/v[\w.-]+\.\.\.{version})(?=\r?$)")
     matches = list(link.finditer(before))
-    if len(matches) != 1 or "## What's new in " in before:
+    if len(matches) != 1 or re.search(r"## (?:🚀 )?What's new in ", before):
         raise ValueError(f"Unrecognised description for {tag}. Mark the notes to replace first.")
     match = matches[0]
     return before[:match.start()] + block + before[match.end():]
@@ -98,13 +98,17 @@ def summary(tag: str, repository: str, source: str, key: str) -> str:
     file = REVIEWED / f"{tag}.md"
     if not file.is_file():
         raise ValueError(f"No reviewed notes for {tag}. Add the file or select AI.")
-    page = file.read_text(encoding="utf-8")
+    title, _, body = file.read_text(encoding="utf-8").partition("\n")
+    expected = page_title("FYSA", tag)
     previous = history["previous"]
     suffix = f"compare/{previous}...{tag}" if previous else f"commits/{tag}/"
-    if (not page.startswith(f"## What's new in FYSA {tag}\n")
-            or not page.rstrip().endswith(f"](https://github.com/{repository}/{suffix})")):
+    if (title not in (expected, f"## What's new in FYSA {tag}")
+            or not body.rstrip().endswith(f"](https://github.com/{repository}/{suffix})")):
         raise ValueError(f"Reviewed title or comparison does not match {tag}")
-    return page
+    # Upgrade the original plain headings without rewriting reviewed prose.
+    headings = {f"### {name}": section_heading(name) for name in SECTIONS}
+    body = "\n".join(headings.get(line, line) for line in body.split("\n"))
+    return f"{expected}\n{body}"
 
 
 def prepare(releases: list[dict], repository: str, operation: str, source: str,

@@ -9,7 +9,7 @@ import pytest
 
 REPO = "anarthrous-eda/FYSA"
 BASE = f"https://github.com/{REPO}"
-TAGS = [f"v1.{i}.0" for i in range(6)]
+TAGS = [f"v1.{i}.0" for i in range(7)]
 HEADER = f"## Download\r\n\r\n[Installer]({BASE}/releases/download/v1.1.0/setup.exe)\r\n\r\n"
 LINK = f"**Full Changelog**: {BASE}/compare/v1.0.0...v1.1.0"
 FOOTER = "\r\n\r\nHand-written note about I²C.  \r\n"
@@ -72,7 +72,7 @@ def test_backup_never_needs_recognised_notes_or_history(notes, monkeypatch, tmp_
         notes.prepare([], REPO, "backup", "ai", "", out)
 
 
-def test_preview_all_six_reviewed_pages(notes, monkeypatch, tmp_path):
+def test_preview_all_reviewed_pages(notes, monkeypatch, tmp_path):
     rows = []
     for i, tag in enumerate(TAGS):
         url = f"compare/{TAGS[i-1]}...{tag}" if i else f"commits/{tag}/"
@@ -87,11 +87,13 @@ def test_preview_all_six_reviewed_pages(notes, monkeypatch, tmp_path):
     plan = json.loads((out / "plan.json").read_bytes())
     assert plan["operation"] == "preview" and plan["repository"] == REPO
     summary = (tmp_path / "summary").read_text(encoding="utf-8")
-    assert "Proposed changes to 6" in summary and "unused" not in summary
+    assert f"Proposed changes to {len(TAGS)}" in summary and "unused" not in summary
     for record, row in zip(plan["releases"], rows, strict=True):
         tag, body = row["tag_name"], row["body"]
         page = (notes.REVIEWED / f"{tag}.md").read_text(encoding="utf-8").strip()
-        assert page.startswith(f"## What's new in FYSA {tag}\n") and "\n### " in page
+        assert page.startswith(f"## 🚀 What's new in FYSA {tag}\n")
+        headings = {line for line in page.splitlines() if line.startswith("### ")}
+        assert headings and headings <= {notes.section_heading(name) for name in notes.SECTIONS}
         bullets = [line for line in page.splitlines() if line.startswith("- ")]
         assert bullets and all(re.match(r"- \*\*[^*]+\*\*: \S", line) for line in bullets), tag
         assert page.endswith(f"]({body.split()[-1]})") and page in summary
@@ -99,6 +101,25 @@ def test_preview_all_six_reviewed_pages(notes, monkeypatch, tmp_path):
         assert record == {"id": row["id"], "tag": tag, "before": body, "after": expected}
         assert (out / "backup" / f"{tag}.md").read_bytes() == body.encode()
         assert (out / "preview" / f"{tag}.md").read_bytes() == expected.encode()
+        assert notes.splice(expected, page, tag, REPO) == expected
+
+
+def test_legacy_reviewed_headings_are_upgraded_once(notes, monkeypatch, tmp_path):
+    tag = "v1.1.0"
+    title = f"## What's new in FYSA {tag}"
+    text = f"- **Downloads**: Use the installer.\n\n[Full changelog]({BASE}/compare/v1.0.0...{tag})\n"
+    legacy = f"{title}\n\n### Improvements\n\n{text}"
+    updated = f"## 🚀 What's new in FYSA {tag}\n\n### 🔧 Improvements\n\n{text}"
+    monkeypatch.setattr(notes, "REVIEWED", tmp_path)
+    for page in (legacy, updated):
+        (tmp_path / f"{tag}.md").write_text(page, encoding="utf-8")
+        assert notes.summary(tag, REPO, "reviewed", "") == updated
+    credits = f"\r\n\r\n## New Contributors\r\n* @user in {BASE}/pull/9"
+    original = HEADER + LINK + credits + FOOTER
+    marked = notes.splice(original, legacy, tag, REPO)
+    after = notes.splice(marked, updated, tag, REPO)
+    assert after == notes.splice(original, updated, tag, REPO)
+    assert after.startswith(HEADER) and after.endswith(credits + FOOTER)
 
 
 def test_only_the_changelog_changes_and_repeated_edits_are_stable(notes):
@@ -113,6 +134,7 @@ def test_ambiguous_or_unsafe_descriptions_are_rejected(notes):
     start, end = notes.START, notes.END
     for old in ("Custom release", LINK + "\n" + LINK, LINK.replace(REPO, "other/FYSA"),
                 LINK.replace("v1.1.0", "v1.2.0"), "## What's new in FYSA v1.1.0\n" + LINK,
+                "## 🚀 What's new in FYSA v1.1.0\n" + LINK,
                 start + LINK, end + LINK, end + start, start + start + end, start + end + end,
                 start + HEADER + end, start + "/releases/download/v1.1.0/file" + end):
         with pytest.raises(ValueError):
