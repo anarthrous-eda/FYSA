@@ -179,7 +179,8 @@ class Setup(QTabWidget):
             [
                 ("As drawn", -1),
                 ("None", 0),
-                ("1 via", 1),
+                ("1 via (+Y)", "across"),
+                ("1 via (+X)", 1),
                 ("2 vias", 2),
                 ("4 vias", 4),
                 ("Custom", -2),
@@ -235,8 +236,8 @@ class Setup(QTabWidget):
         f.addRow(self.reset)
         f.addRow(
             hint(
-                "Positions use the plane rectangle’s lower left corner. Drag green "
-                "posts in the preview to customise their positions."
+                "Positions use the plane rectangle's lower left corner. Drag return "
+                "vias in the preview to customise their positions."
             )
         )
         self.probe_form = f = self._page("Probes")
@@ -402,7 +403,7 @@ class Setup(QTabWidget):
         same = self.ref_a.text().strip() == self.ref_b.text().strip()
         self.via_form.setRowVisible(self.mode, same)
         self.via_form.setRowVisible(
-            self.radius, same and (self.mode.currentData() > 0 or engine == COMPARE)
+            self.radius, same and (self.mode.currentData() in ("across", 1, 2, 4) or engine == COMPARE)
         )
         self.via_form.setRowVisible(self.points, same and self.mode.currentData() == -2)
         self.via_form.setRowVisible(self.ignore_caps, not same and bool(self.base.caps))
@@ -425,7 +426,10 @@ class Setup(QTabWidget):
         t, cap, custom = base, None, None
         if a == b:
             count = self.mode.currentData()
-            if count >= 0:
+            if count == "across":
+                custom = ((base.x_mm, base.y_mm + self.radius.value()),)
+                t = replace(base, stitches=custom)
+            elif count >= 0:
                 t = base.ring(count, self.radius.value())
             elif count == -2:
                 custom = _points(self.points.toPlainText())

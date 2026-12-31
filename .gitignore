@@ -76,6 +76,11 @@ ExampleDesigns/Via_Transition_One_Return/*
 !ExampleDesigns/Via_Transition_One_Return/Via_Transition_One_Return.kicad_pcb
 !ExampleDesigns/Via_Transition_One_Return/Via_Transition_One_Return.whatif
 !ExampleDesigns/Via_Transition_One_Return/Via_Transition_One_Return.example.fysa
+!ExampleDesigns/Via_Transition_Four_Returns/
+ExampleDesigns/Via_Transition_Four_Returns/*
+!ExampleDesigns/Via_Transition_Four_Returns/Via_Transition_Four_Returns.kicad_pcb
+!ExampleDesigns/Via_Transition_Four_Returns/Via_Transition_Four_Returns.whatif
+!ExampleDesigns/Via_Transition_Four_Returns/Via_Transition_Four_Returns.example.fysa
 !ExampleDesigns/Validation_FR4_Microstrip/
 ExampleDesigns/Validation_FR4_Microstrip/*
 !ExampleDesigns/Validation_FR4_Microstrip/*.example.fysa

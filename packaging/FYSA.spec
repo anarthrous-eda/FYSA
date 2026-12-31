@@ -68,7 +68,7 @@ _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
 ] + [
     (os.path.join(_REPO_ROOT, 'ExampleDesigns', name, name + '.' + ext),
      os.path.join('ExampleDesigns', name))
-    for name in ('Via_Transition', 'Via_Transition_One_Return')
+    for name in ('Via_Transition', 'Via_Transition_One_Return', 'Via_Transition_Four_Returns')
     for ext in ('kicad_pcb', 'example.fysa', 'whatif')
 ] + [
     (p, os.path.join('ExampleDesigns', 'Demo_Board'))

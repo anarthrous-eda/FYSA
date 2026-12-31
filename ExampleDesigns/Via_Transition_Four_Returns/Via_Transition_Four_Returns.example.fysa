@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "design_path": "Via_Transition_Four_Returns.kicad_pcb",
+  "source_kind": "kicad",
+  "variant": null,
+  "net_tags": {"VIA_TEST": "aggressor"},
+  "pin_roles": [
+    {"designator": "U1", "pin": "1", "role": "driver"},
+    {"designator": "U2", "pin": "1", "role": "receiver"}
+  ],
+  "sim_settings": {"v_io": 2.0, "rise_s": 4e-11, "driver_r_ohm": 50.0},
+  "models": {"pins": {"U2.1": {"role": "receiver", "r": 50.0, "c": 0.0}}}
+}

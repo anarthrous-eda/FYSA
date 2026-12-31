@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from functools import partial
 from threading import Event
 from typing import Any
 
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.transient import Transition, demo_topology, from_block
+from fysa.solver3d.transient_validation import Comparison, check_video, matches_preset
 from fysa.transient_run import (
     CIRCUIT,
     COMPARE,
@@ -39,12 +41,15 @@ from fysa.transient_run import (
     PLANES,
     Result,
     run_experiment,
+    video_experiment,
 )
 from fysa.viewer.plain_text import plain
 from fysa.viewer.sim_worker import BackgroundRun
 from fysa.viewer.transient_field import ARROW_LENGTHS, COMBINED, DUAL, FIELD_UNITS, FieldView
 from fysa.viewer.transient_plot import TransientPlot
 from fysa.viewer.transient_setup import Setup, _coords, choice, hint, number, row
+
+_DEMO_COUNTS = {"demo": 0, "demo-return": 1, "demo-four": 4}
 
 
 def _extract_board(board, project, copper, names, *, progress):
@@ -105,6 +110,7 @@ class TransientDialog(QDialog):
         self.topo = None
         self.output: Result | None = None
         self.ran = None
+        self._restore_video = []
         self._close_after = False
         self._updating = True
         self._times = np.array([])
@@ -130,6 +136,8 @@ class TransientDialog(QDialog):
             self.subject.addItem(parent.topo.name or "Current circuit", "circuit")
         self.subject.addItem("Demo • no return via", "demo")
         self.subject.addItem("Demo • one return via", "demo-return")
+        self.subject.addItem("Demo • four return vias", "demo-four")
+        self.subject.addItem("Video demo • via transition", "video")
         self.via = QComboBox()
         self.engine = QComboBox()
         self.run_button = QPushButton("Run transient")
@@ -169,6 +177,15 @@ class TransientDialog(QDialog):
         self.apply = QPushButton("Apply via to SI Lab")
         self.apply.clicked.connect(self._apply)
         side.addWidget(self.apply)
+        self.validate = QPushButton("Check against openEMS")
+        self.validate.setToolTip(
+            "Run the same pulse in openEMS and compare the recorded peaks. "
+            "Use the video preset with None, 1 via (+Y) or 4 vias at 1.2 mm. "
+            "Either mesh is supported."
+        )
+        self.validate.clicked.connect(self._validate_video)
+        self.validate.hide()
+        side.addWidget(self.validate)
         self.sidebar.setMinimumWidth(255)
         self.sidebar.setMaximumWidth(430)
         self.tabs = QTabWidget()
@@ -238,7 +255,13 @@ class TransientDialog(QDialog):
         j_label, e_label = QLabel("Jsurf max"), QLabel("E max")
         j_label.setBuddy(self.jsurf_max)
         e_label.setBuddy(self.edge_max)
-        self.dual_options = row(j_label, self.jsurf_max, e_label, self.edge_max)
+        self.video_style = QCheckBox("Video style")
+        self.video_style.setToolTip(
+            "Use ten colour bands, a light background and a low viewing angle. "
+            "Only the presentation changes."
+        )
+        self.video_style.toggled.connect(self._display)
+        self.dual_options = row(j_label, self.jsurf_max, e_label, self.edge_max, self.video_style)
         self.dual_options.layout().setStretch(1, 1)
         self.dual_options.layout().setStretch(3, 1)
         self.dual_options.hide()
@@ -353,8 +376,16 @@ class TransientDialog(QDialog):
         self._clear()
         self.topo = None
         value = self.subject.currentData()
-        if value in ("demo", "demo-return"):
-            self._use_topology(demo_topology(with_return=value == "demo-return"))
+        if self._restore_video:
+            self.pin.setChecked(False)
+            for restore in self._restore_video:
+                restore()
+            self._restore_video.clear()
+        if value == "video":
+            self._video_job = video_experiment()
+            self._use_topology(self._video_job.topo)
+        elif isinstance(value, str) and value in _DEMO_COUNTS:
+            self._use_topology(demo_topology(return_count=_DEMO_COUNTS[value]))
         elif value == "circuit":
             self._use_topology(self.owner.topo.copy())
         else:
@@ -423,7 +454,10 @@ class TransientDialog(QDialog):
         if not t:
             self.setup.finite.setChecked(False)
         self.apply.setVisible(bool(t and self.subject.currentData() == "circuit"))
-        if self.subject.currentData() in ("demo", "demo-return"):
+        subject = self.subject.currentData()
+        if subject == "video":
+            self._video_preset()
+        elif isinstance(subject, str) and subject in _DEMO_COUNTS:
             self.setup.source.setCurrentIndex(0)
             self.setup.high.setValue(2.0)
             self.setup.duration.setValue(1.0)
@@ -441,6 +475,54 @@ class TransientDialog(QDialog):
         if issue:
             self.status.setText(f"{issue}   Circuit probes are available.")
         self.run_button.setEnabled(True)
+
+    def _video_preset(self):
+        """Apply the complete editable preset even after a different solver or circuit."""
+        job = self._video_job
+        s = self.setup
+        self.engine.setCurrentText(job.engine)
+        # A visit to the demonstration must not replace the user's drive or
+        # display limits when they go back to their circuit or board.
+        for combo, index in ((s.source, s.source.findData(job.source.kind)), (s, 1)):
+            self._restore_video.append(partial(combo.setCurrentIndex, combo.currentIndex()))
+            combo.setCurrentIndex(index)
+        for spin, value in (
+            (s.low, job.source.low_v), (s.high, job.source.high_v),
+            (s.delay, job.source.delay_s * 1e12), (s.rise, job.source.rise_s * 1e12),
+            (s.fall, job.source.fall_s * 1e12), (s.pulse_width, job.source.width_s * 1e12),
+            (s.ohm, job.source.source_ohm), (s.load, job.load),
+            (s.duration, job.duration_s * 1e9), (s.dt, job.dt_s * 1e12), (s.radius, job.radius),
+            (self.explode, 14), (self.alpha, 88),
+            (self.jsurf_max, 59), (self.edge_max, 500),
+        ):
+            self._restore_video.append(partial(spin.setValue, spin.value()))
+            spin.setValue(value)
+        for check, on in (
+            (s.override, False), (s.replay, False), (s.fine, job.fine),
+            (self.overlay, True), (self.lock_scale, False), (self.video_style, True),
+        ):
+            self._restore_video.append(partial(check.setChecked, check.isChecked()))
+            check.setChecked(on)
+        s.mode.setCurrentIndex(s.mode.findData(0))
+        self._restore_video.append(partial(
+            self._preview_field, self.channel.currentText(), self.section.currentText()
+        ))
+        self._preview_field(DUAL, "L2 outer")
+
+    def _preview_field(self, field, plane):
+        with QSignalBlocker(self.channel):
+            self.channel.clear()
+            self.channel.addItems(
+                ["Plane voltage"] if field == "Plane voltage" else list(FIELD_UNITS)[:-1]
+            )
+            self.channel.setCurrentText(field)
+        self.section.setCurrentText(plane)
+        self.view.field = field
+        self.view.plane = plane
+        self.slice_options.setVisible(field != DUAL)
+        self.dual_options.setVisible(field == DUAL)
+        self._display()
+        self.view.home()
 
     def _changed(self):
         if self._updating or self.topo is None:
@@ -588,6 +670,7 @@ class TransientDialog(QDialog):
         self.sweep.set_cursor(hz)
 
     def _clear(self):
+        self.validate.hide()
         self.pin.setEnabled(self.baseline is not None)
         self.reference.hide()
         self.view.caption = ""
@@ -662,6 +745,15 @@ class TransientDialog(QDialog):
                 "Use the finite via option here to include its return path."
             )
 
+    def _validate_video(self):
+        if self.runner.busy or self.ran is None or self.output is None:
+            return
+        self._pause()
+        self.stop.clear()
+        self._busy(True)
+        self.status.setText("Preparing the openEMS comparison…")
+        self.runner.start(check_video, job=self.ran, movie=self.output.movie, stop=self.stop)
+
     def _start_or_stop(self):
         if self.runner.busy:
             self.stop.set()
@@ -706,11 +798,20 @@ class TransientDialog(QDialog):
         if self.stop.is_set():
             self.status.setText("Stopped.")
             return
+        if isinstance(result, Comparison):
+            assert self.output is not None and self.topo is not None
+            self.notes.setPlainText("\n\n".join([result.report, *self.output.notes, self.topo.notes]))
+            self.tabs.setCurrentIndex(3)
+            self.status.setText("openEMS check complete. Select Field view to resume playback.")
+            return
         if not isinstance(result, Result):
             self._use_topology(result)
             return
         assert self.topo is not None and self.ran is not None
         self.output = result
+        if self.subject.currentData() == "video" and self.ran.engine == FDTD:
+            self.validate.setEnabled(matches_preset(self.ran))
+            self.validate.show()
         self.plot.set_curves(result.time, result.volts, result.amps)
         self.notes.setPlainText("\n\n".join([*result.notes, self.topo.notes]))
         self.tabs.setTabVisible(1, result.freq is not None)
@@ -772,6 +873,10 @@ class TransientDialog(QDialog):
             self.field_bar.setEnabled(True)
             self.channel.setEnabled(result.movie is not None)
             previous = self.channel.currentText()
+            restore_video = (
+                self.subject.currentData() == "video" and self.ran.engine == FDTD
+                and self.channel.findText(DUAL) < 0
+            )
             with QSignalBlocker(self.channel):
                 self.channel.clear()
                 fields = list(FIELD_UNITS)[:-1] if result.movie is not None else ["Plane voltage"]
@@ -779,10 +884,14 @@ class TransientDialog(QDialog):
                 if self.ran.engine != FDTD and DUAL in fields:
                     fields.remove(DUAL)
                 self.channel.addItems(fields)
-                if previous in fields:
+                if restore_video:
+                    self.channel.setCurrentText(DUAL)
+                elif previous in fields:
                     self.channel.setCurrentText(previous)
             with QSignalBlocker(self.section):
-                if result.movie is None:
+                if restore_video:
+                    self.section.setCurrentText("L2 outer")
+                elif result.movie is None:
                     self.section.setCurrentText("XY")
                 elif previous == "Plane voltage":
                     self.section.setCurrentText("XY + XZ")
@@ -834,8 +943,11 @@ class TransientDialog(QDialog):
             on_face = v.field in ("Surface current", COMBINED, DUAL)
             if on_face and self.section.currentIndex() < 4:
                 with QSignalBlocker(self.section):
-                    face = "L2 outer" if v.field == "Surface current" else "L2 inner"
+                    face = "L2 inner" if v.field == COMBINED else "L2 outer"
                     self.section.setCurrentText(face)
+            elif v.field == DUAL and self.sender() == self.channel:
+                with QSignalBlocker(self.section):
+                    self.section.setCurrentText("L2 outer")
             elif not on_face and self.sender() == self.channel:
                 with QSignalBlocker(self.section):
                     self.section.setCurrentText("XY + XZ")
@@ -853,6 +965,11 @@ class TransientDialog(QDialog):
         v.edge_max = self.edge_max.value()
         v.opacity = self.alpha.value() / 100
         v.geometry_on = self.overlay.isChecked()
+        style = v.field == DUAL and self.video_style.isChecked()
+        if v.video_style != style:
+            v.set_video_style(style)
+            self.reference.set_video_style(style)
+            v.home()
         if not self.reference.isHidden():
             for attr in (
                 "field",

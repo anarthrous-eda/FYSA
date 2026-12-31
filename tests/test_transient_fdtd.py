@@ -7,8 +7,11 @@ import numpy as np
 import pytest
 
 from fysa.sim import transient_fdtd
-from fysa.sim.transient_fdtd import _cell_centres, _make_step, _post_scale, simulate_fields
+from fysa.sim.transient_fdtd import (
+    _cell_centres, _make_step, _post_scale, _surface_weights, simulate_fields, surface_current,
+)
 from fysa.solver2d.closed_form import microstrip_z0
+from fysa.solver3d.transient import FieldMovie
 from fysa.transient import Transition
 
 
@@ -62,6 +65,46 @@ def test_collocate_six_linear_fields_at_the_same_point():
         np.testing.assert_array_equal(a, base[:-1, :-1, :-1] + 55.5)
 
 
+@pytest.mark.parametrize("index, normal", [(1, -1), (2, 1), (4, -1), (5, 1)])
+def test_pec_face_current_from_one_side_of_a_graded_grid(index, normal):
+    lines = np.array([0., .12, .2, .35, .7, 1.2, 1.28, 1.4])
+    z = (lines[1:] + lines[:-1]) / 2
+    face = lines[index if normal > 0 else index + 1]
+    x, y = np.arange(2), np.arange(1)
+    mask = np.array([[True, False]])
+    h = np.full((1, len(z), 1, 2, 3), 1e4)
+    # H = a + b*d² with a known surface limit. Leave a large normal component
+    # and unrelated fields on the far side of the copper.
+    for i in (index, index + normal):
+        h[0, i, ..., :2] = [3 + 8 * (z[i] - face)**2, 4 - (z[i] - face)**2]
+    movie = FieldMovie(np.array([0.]), x, y, z, np.zeros_like(h), h, {},
+                       surface_weights=_surface_weights(lines, 2, 5))
+    current = surface_current(movie, 0, index, normal, mask)
+    np.testing.assert_allclose(current, [[[-4 * normal, 3 * normal, 0], [0, 0, 0]]])
+    # Node-interpolated movies have no cell geometry. Use the nearest exterior H.
+    raw = surface_current(replace(movie, surface_weights={}), 0, index, normal, mask)
+    np.testing.assert_allclose(raw[0, 0], np.cross([0, 0, normal], h[0, index, 0, 0]))
+
+
+def test_surface_current_convergence_and_single_cell_fallback():
+    # Even quartic H near a PEC. Halving both distances should reduce the
+    # reconstruction error by 16. The adjacent centre alone would give 4.
+    errors = []
+    for step in (.1, .05):
+        lines = np.array([0., .2, 1.2, 1.2 + step, 1.2 + 2 * step])
+        weights = _surface_weights(lines, 1, 2)
+        assert set(weights) == {(2, 1)}  # Never reach through either plane.
+        z = (lines[1:] + lines[:-1]) / 2
+        h = np.zeros((1, len(z), 1, 1, 3))
+        h[0, :, 0, 0, 0] = 1 + (z - 1.2)**2 + (z - 1.2)**4
+        point = np.array([0.])
+        movie = FieldMovie(point, point, point, z, np.zeros_like(h), h, {},
+                           surface_weights=weights)
+        k = surface_current(movie, 0, 2, 1, np.ones((1, 1), bool))
+        errors.append(abs(k[0, 0, 1] - 1))
+    assert errors[0] / errors[1] == pytest.approx(16)
+
+
 def test_probe_currents_and_voltages_share_the_half_step():
     t = Transition(width_mm=7.2, height_mm=4.8, x_mm=3.6, y_mm=2.4,
                    stitches=((3.6, 3.6),), caps=((4.8, 2.4, 1e-12, .05, 1e-10),))
@@ -69,6 +112,7 @@ def test_probe_currents_and_voltages_share_the_half_step():
     source = np.exp(-((ts - 42e-12) / 13e-12)**2)
     m = simulate_fields(t, ts, source, frames=71, resistance=40., load=70.)
     assert m.history is not None and len(m.history.times_s) > len(m.times_s)
+    assert len(m.surface_weights) == 4
     idx = np.searchsorted(m.history.times_s, m.times_s)
     np.testing.assert_allclose(m.history.amps["Via"][idx], m.currents["Via"])
     np.testing.assert_allclose(m.history.volts["Port 1"][idx], m.probes["Port 1"])

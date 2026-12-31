@@ -56,6 +56,9 @@ class FieldMovie:
     notes: tuple[str, ...] = ()
     currents: dict[str, np.ndarray] = field(default_factory=dict)
     history: ProbeHistory | None = None
+    # One-sided PEC reconstruction coefficients keyed by (adjacent z index,
+    # outward normal). Nodal dumps have no such cell-centre stencil.
+    surface_weights: dict[tuple[int, int], float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
