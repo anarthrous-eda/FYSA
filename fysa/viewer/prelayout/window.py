@@ -165,6 +165,7 @@ class _IbisRead:
     path: Path
     model: str
     command: _Snapshot              # the undo step of the change
+    signal: tuple[str, str] | None  # the package pin's, and the file it is from
     thread: threading.Thread | None = None
     library: list[IbisLibrary] = field(default_factory=list)
 
@@ -556,6 +557,7 @@ class PrelayoutWindow(TitledWindow):
         self._live_timer.setSingleShot(True)
         self._live_timer.timeout.connect(lambda: self.run(auto=True))
         self._ibis_reads: dict[str, _IbisRead] = {}         # by block id
+        self._ibis_said = ""
         self._ibis_timer = QTimer(self)
         self._ibis_timer.setInterval(50)
         self._ibis_timer.timeout.connect(self._ibis_read_done)
@@ -961,6 +963,7 @@ class PrelayoutWindow(TitledWindow):
         if rerun:
             self._cancel_obsolete()
             self.statusBar().clearMessage()
+            self._ibis_said = ""
             if self.result is not None or blocked != bool(probs):
                 self.result = None
                 message = ("Resolve the design problems in Messages before running." if probs else
@@ -971,6 +974,7 @@ class PrelayoutWindow(TitledWindow):
         with QSignalBlocker(self.scene):
             self.scene.sync(self.topo, self.summaries)
         self._update_workspace()
+        self.inspector.update_ibis(self.topo)
         self._show_state(probs)
         if rerun and not probs and self.auto_run.isChecked():
             self._live_timer.start(self.settings_tab.delay.value())
@@ -1240,10 +1244,11 @@ class PrelayoutWindow(TitledWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 self._on_selection()
                 return
-        model, path = "", None
+        model, path, signal = "", None, None
         if key == "ibis_file" and value != self.topo.block(block_id).p(key):
             model = str(self.topo.block(block_id).p("ibis_model"))
             path = self.topo.resolve(str(value)) if model else None
+            signal = self._pin_signal(block_id)
         lib = loaded_library(path) if path is not None else None
         lacks = lib is not None and _lacks(lib, model)
 
@@ -1268,20 +1273,54 @@ class PrelayoutWindow(TitledWindow):
             self._ibis_reads.pop(block_id, None)            # it was for the last file
             if done and lacks and path is not None:
                 self._say_model_cleared(block_id, model, path)
+            elif done and lib is not None:
+                self._say_pin_moved(block_id, signal)
             elif done and lib is None and path is not None and path.is_file():
                 step = self.undo.command(self.undo.index() - 1)
                 if isinstance(step, _Snapshot) and step is not last:
-                    read = self._ibis_reads[block_id] = _IbisRead(block_id, path, model, step)
+                    read = self._ibis_reads[block_id] = _IbisRead(
+                        block_id, path, model, step, signal)
                     self._live_timer.stop()     # a run now could fail on the old model
                     read.start()
                     self._ibis_timer.start()
-            self.inspector.update_ibis(self.topo)
         if self.inspector.is_structural(key) or key in ("ibis_model", "ibis_file"):
             self._on_selection()
 
     def _say_model_cleared(self, block_id: str, model: str, path: Path) -> None:
-        self.statusBar().showMessage(
-            f"{block_id}: {path.name} has no model {model}. Choose another.", 12000)
+        self._say_ibis(f"{block_id}: {path.name} has no model {model}. Choose another.")
+
+    def _say_ibis(self, text: str) -> None:
+        """Say *text* in the status bar, and again after the run the file
+        change starts, whose own messages would hide it at once."""
+        self._ibis_said = text
+        self.statusBar().showMessage(text, 12000)
+
+    def _pin_signal(self, block_id: str) -> tuple[str, str] | None:
+        """The signal on the block's *Package of pin* and the name of its IBIS
+        file, None where the pin is not used or the file is not known."""
+        b = self.topo.block(block_id)
+        pin = str(b.p("ibis_pin")).strip()
+        path = self.topo.resolve(str(b.p("ibis_file")))
+        if not pin or b.p("source") != "ibis" or b.p("package") != "ibis" or path is None:
+            return None
+        lib = loaded_library(path)
+        found = lib.find_pin(pin) if lib is not None else None
+        return (found[0].pins[pin].signal_name, path.name) if found is not None else None
+
+    def _say_pin_moved(self, block_id: str, old: tuple[str, str] | None) -> None:
+        """Say so if a new IBIS file has another signal on the package pin. A
+        pin with the wrong model has a warning in the Inspector instead."""
+        new = self._pin_signal(block_id) if old is not None else None
+        if old is None or new is None or old[0] == new[0]:
+            return
+        b = self.topo.block(block_id)
+        path = self.topo.resolve(str(b.p("ibis_file")))
+        lib = loaded_library(path) if path is not None else None
+        pin = str(b.p("ibis_pin")).strip()
+        if lib is None or lib.pin_warning(pin, str(b.p("ibis_model")), pair=b.is_diff):
+            return
+        self._say_ibis(f"{block_id}: pin {pin} is {new[0]} in {new[1]}. "
+                       f"It was {old[0]} in {old[1]}.")
 
     def _ibis_read_done(self) -> None:
         """Clear the model of each block whose new IBIS file, now read, lacks
@@ -1291,12 +1330,23 @@ class PrelayoutWindow(TitledWindow):
             del self._ibis_reads[read.block_id]
             if read.library and _lacks(read.library[0], read.model):
                 self._clear_model(read)
+            elif read.library and self._is_current(read):
+                self._say_pin_moved(read.block_id, read.signal)
         self.inspector.update_ibis(self.topo)
         if not self._ibis_reads:
             self._ibis_timer.stop()
             if (self.auto_run.isChecked() and self.result is None and self._thread is None
                     and not self._run_blocker):
                 self._live_timer.start(self.settings_tab.delay.value())
+
+    def _is_current(self, read: _IbisRead) -> bool:
+        """Whether the block still has the file and the model of *read*."""
+        if not self.topo.has_block(read.block_id):
+            return False
+        b = self.topo.block(read.block_id)
+        path = self.topo.resolve(str(b.p("ibis_file")))
+        return (b.p("ibis_model") == read.model and path is not None
+                and path.resolve() == read.path.resolve())
 
     def _clear_model(self, read: _IbisRead) -> None:
         bid, step = read.block_id, read.command
@@ -1322,13 +1372,9 @@ class PrelayoutWindow(TitledWindow):
                 break
         if self.undo.cleanIndex() > at:
             self.undo.resetClean()              # it was saved with the old name
-        now = self.topo.block(bid) if self.topo.has_block(bid) else None
-        if now is None or now.p("ibis_model") != read.model:
+        if not self._is_current(read):
             return
-        path = self.topo.resolve(str(now.p("ibis_file")))
-        if path is None or path.resolve() != read.path.resolve():
-            return                              # another file by now
-        now.params["ibis_model"] = ""
+        self.topo.block(bid).params["ibis_model"] = ""
         self.refresh(rerun=True)
         self._say_model_cleared(bid, read.model, read.path)
 
@@ -1943,7 +1989,7 @@ class PrelayoutWindow(TitledWindow):
         thresholds, defaults = result_probes(self.topo, res)
         self.results.set_result(res, thresholds, defaults)
         self.summaries = {b.id: block_summary(b, res) for b in self.topo.blocks}
-        self.inspector.update_ami_rows(self.topo)      # the run has read the IBIS files
+        self.inspector.update_ibis(self.topo)          # the run has read the IBIS files
         with QSignalBlocker(self.workspace.case):
             self.workspace.case.clear()
             for cr in res.cases:
@@ -1975,6 +2021,9 @@ class PrelayoutWindow(TitledWindow):
         engine_label = self.engine_combo.currentText()
         self.statusBar().showMessage(f"{engine_label} · {len(res.cases)} run(s) in "
                                      f"{res.elapsed_s:.2f} s", 6000)
+        if self._ibis_said:
+            self._say_ibis(self._ibis_said)
+            self._ibis_said = ""
         self.run_finished.emit()
 
     def _on_failed(self, msg: str, gen: int) -> None:
@@ -2176,7 +2225,7 @@ class PrelayoutWindow(TitledWindow):
 _CAUTION = ("possible double counting", "legacy fypa file", "missing fypa", "ibis not used", "inferred",
             "omitted", "no value", "no voltage", "unavailable",
             "vin fail", "not run", "would conduct", "fewer than", "not found", "left out", "skew",
-            "not modelled", "is not", "held", "scaled", "limited", "cannot", "no library")
+            "not modelled", "is not", "its model is", "held", "scaled", "limited", "cannot", "no library")
 
 
 def _note_level(note: str) -> int:

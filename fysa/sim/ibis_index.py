@@ -187,6 +187,49 @@ class IbisLibrary:
                     out.append((comp, pin))
         return out
 
+    def find_pin(self, pin: str) -> tuple[Component, str] | None:
+        """The first (component, pin) with the number *pin*."""
+        return next(((c, pin) for c in self.components.values() if pin in c.pins), None)
+
+    def package_pin(self, pin: str, model_name: str) -> tuple[Component, str] | None:
+        """The pin whose package values a buffer gets: *pin* if the file lists
+        it, else the first one that uses *model_name*."""
+        return (self.find_pin(pin) if pin else None) or next(iter(self.pins_of(model_name)), None)
+
+    def uses_model(self, pin: str, model_name: str, *, pair: bool = False) -> bool:
+        """Whether *pin* uses *model_name*, directly or through a [Model
+        Selector]. With *pair* its partner in a [Diff Pin] pair counts too."""
+        found = self.find_pin(pin)
+        if found is None:
+            return False
+        comp = found[0]
+        pins = {pin}
+        if pair:
+            pins |= {i for p, d in comp.diff_pins.items() for i in (p, d.inv_pin)
+                     if pin in (p, d.inv_pin)}
+        return any(c is comp and p in pins for c, p in self.pins_of(model_name))
+
+    def pin_warning(self, pin: str, model_name: str, *, pair: bool = False) -> str:
+        """What is wrong with taking the package of *pin* for *model_name*, ""
+        where nothing is. An empty *model_name* is one not chosen yet."""
+        if not pin or not self.components:
+            return ""
+        model = self.summary(model_name) if model_name else None
+        name = model.name if model is not None else ""
+        found = self.find_pin(pin)
+        if found is None:
+            text = f"Pin {pin} is not in {self.path.name}."
+            if name:
+                used = self.package_pin("", name)
+                text += (f" The package of pin {used[1]} is used instead." if used is not None
+                         else " No package is used.")
+            return text
+        if not name or self.uses_model(pin, name, pair=pair):
+            return ""
+        entry = found[0].pins[pin]
+        return (f"Pin {pin} is {entry.signal_name} in {self.path.name}. Its model is "
+                f"{entry.model_name}, not {name}.")
+
     def pair_info(self, model_name: str) -> PairInfo | None:
         """How the file pairs *model_name*'s pins, when it does."""
         for comp, pin in self.pins_of(model_name):
