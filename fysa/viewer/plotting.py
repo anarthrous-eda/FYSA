@@ -183,6 +183,7 @@ class PlotCanvas(QWidget):
         header.setContentsMargins(8, 0, 4, 0)
         header.setSpacing(3)
         header.addWidget(self.title, 1)
+        self._header = header
         header.addWidget(self.tools)
         header.addWidget(self.panel)
         header.addWidget(self.more)
@@ -423,6 +424,25 @@ class PlotCanvas(QWidget):
         self.split.setVisible(len(traces) > 1)
         self.split.setChecked(split if self._split_choice is None else self._split_choice)
         self._lines()
+
+    def follow_title(self, button: QWidget) -> None:
+        """Put *button* straight after the title instead of leaving a gap between them."""
+        self.title.hug = True
+        self.title.display(self.title._full)
+        self._header.setStretchFactor(self.title, 1000)      # the title gets its width first
+        self._header.insertWidget(1, button)
+        self._header.insertStretch(2, 1)
+
+    def swap_traces(self, title: str, traces: list[Trace], hidden: set[int]) -> None:
+        """Plot another choice of the same traces, keeping the zoom and cursors."""
+        self.title.display(title)
+        self._axes_title = title
+        self.traces = traces
+        self.hidden = hidden if len(hidden) < len(traces) else set()
+        self._solo = None
+        self._jumps.clear()
+        self.split.setVisible(len(traces) > 1)
+        self._lines(keep=True)
 
     def _lines(self, keep: bool = False) -> None:
         xlim = self.axes().get_xlim() if keep else None

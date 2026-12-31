@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -111,6 +111,26 @@ def _waves(probe: Probe, legs: bool) -> dict[str, np.ndarray]:
     return {" (Vdiff)" if probe.diff else "": probe.v}
 
 
+class _TickMenu(QMenu):
+    """Stays open while its items are ticked. Clicking elsewhere or Esc closes it."""
+
+    @staticmethod
+    def _tick(action) -> bool:
+        if action is None or not action.isEnabled() or not action.isCheckable():
+            return False
+        action.trigger()
+        return True
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if not self._tick(self.actionAt(event.position().toPoint())):
+            super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        keys = (Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter)
+        if event.key() not in keys or not self._tick(self.activeAction()):
+            super().keyPressEvent(event)
+
+
 class ResultsPanel(QWidget):
     case_picked = Signal(int)
     probe_hovered = Signal(str)
@@ -126,6 +146,7 @@ class ResultsPanel(QWidget):
         # One entry per plotted trace. Preserve the physical probe identity
         # through comparisons, sweep labels and P/N/common mode expansion.
         self._runs: list[tuple[Case, int]] = []
+        self._hidden_runs: set[tuple[Case, int]] = set()
         self._trace_keys: list[_TraceKey] = []
         self._colour_slots: dict[_TraceKey, int] = {}
         self._styles: dict[_TraceKey, TraceStyle] = {}
@@ -190,6 +211,20 @@ class ResultsPanel(QWidget):
         self.wave_plot.trace_hovered.connect(self._trace_hover)
         self.wave_plot.trace_style_requested.connect(self._edit_trace)
         self.wave_plot.traces_changed.connect(self._sync_colours)
+        self.runs_button = QToolButton()
+        self.runs_button.setToolTip("Choose which runs to plot")
+        self.runs_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.runs_button.setMenu(_TickMenu(self.runs_button))
+        self.runs_button.setStyleSheet(
+            "QToolButton { padding-right: 17px; }"
+            "QToolButton::menu-indicator { subcontrol-position: right center; right: 4px; }")
+        self.runs_button.hide()
+        self.wave_plot.follow_title(self.runs_button)
+        # Let the tick show at once and draw several quick ticks together.
+        self._runs_timer = QTimer(self)
+        self._runs_timer.setSingleShot(True)
+        self._runs_timer.setInterval(120)
+        self._runs_timer.timeout.connect(lambda: self.redraw(keep=True))
         split.addWidget(self.wave_plot)
         split.setStretchFactor(1, 1)
         split.setSizes([222, 900])
@@ -261,6 +296,62 @@ class ResultsPanel(QWidget):
         for tree in (self.probe_list, self.focus_list):
             tree.set_pins(self.pinned)
         self.redraw()
+
+    def _fill_runs(self) -> None:
+        """List the sweep's runs, all ticked but those already hidden."""
+        cases = self.result.cases if self.result is not None else []
+        self._hidden_runs.intersection_update(self._runs)
+        drawable = {run for run, cr in zip(self._runs, cases, strict=True)
+                    if not cr.error and len(cr.t)}
+        if drawable <= self._hidden_runs:
+            self._hidden_runs.clear()
+        menu = self.runs_button.menu()
+        menu.clear()
+        self._all_runs = menu.addAction("All runs")
+        self._all_runs.setCheckable(True)
+        self._all_runs.triggered.connect(self._tick_all_runs)
+        menu.addSeparator()
+        self._run_actions = {}
+        for run in self._runs:
+            case, count = run
+            name = case.label + (f" (#{count})" if count > 1 else "")
+            action = menu.addAction(name.replace("&", "&&"))
+            action.setCheckable(True)
+            if run in drawable:
+                self._run_actions[run] = action
+                action.triggered.connect(lambda on, run=run: self._tick_run(run, on))
+            else:
+                action.setText(action.text() + " (no waveform)")
+                action.setEnabled(False)
+        self._sync_runs()
+        self.runs_button.setVisible(len(self._runs) > 1)
+
+    def _sync_runs(self) -> None:
+        for run, action in self._run_actions.items():
+            action.setChecked(run not in self._hidden_runs)
+        self._all_runs.setChecked(not self._hidden_runs)
+        total = len(self._runs)
+        shown = total - len(self._hidden_runs)
+        self.runs_button.setText(f"{total} runs" if shown == total else f"{shown} of {total} runs")
+
+    def _tick_run(self, run: tuple[Case, int], on: bool) -> None:
+        if on:
+            self._hidden_runs.discard(run)
+        else:
+            self._hidden_runs.add(run)
+        self._sync_runs()
+        self._runs_timer.start()
+
+    def _tick_all_runs(self, on: bool) -> None:
+        self._hidden_runs = set() if on else set(self._run_actions)
+        self._sync_runs()
+        self._runs_timer.start()
+
+    def _reveal_run(self, index: int) -> None:
+        """A run picked in the table or run selector has to be on the plot."""
+        if self._runs[index] in self._hidden_runs:
+            self._hidden_runs.remove(self._runs[index])
+            self._sync_runs()
 
     def _trace_hover(self, index: int) -> None:
         label = self._trace_keys[index].probe if 0 <= index < len(self._trace_keys) else ""
@@ -431,6 +522,7 @@ class ResultsPanel(QWidget):
             self._styles.clear()
             self._colour_slots.clear()
             self.pinned.clear()
+            self._hidden_runs.clear()
             self.search.clear()
         elif self.probe_list.count():
             self._saved_checks = self.probe_list.manual_checks()
@@ -448,6 +540,9 @@ class ResultsPanel(QWidget):
             self.eye_case.clear()
         self._trace_keys.clear()
         self._runs.clear()
+        self._runs_timer.stop()
+        self.runs_button.menu().close()
+        self.runs_button.hide()
         self._sync_browser()
         self.wave_plot.clear(message)
         self.eye_plot.clear(message)
@@ -481,6 +576,7 @@ class ResultsPanel(QWidget):
             for k in cr.probes:
                 if k not in labels:
                     labels.append(k)
+        self._fill_runs()
         # Each pair is followed by its physical pins in schematic order, P then N.
         labels.sort(key=lambda s: (s.partition(".")[0], port_ref(s), s.endswith(".n"), s))
         # Allocate before filtering. Default traces keep their familiar palette,
@@ -583,20 +679,30 @@ class ResultsPanel(QWidget):
     def _colour_slot(self, key: _TraceKey) -> int:
         return self._colour_slots.setdefault(key, len(self._colour_slots))
 
-    def redraw(self) -> None:
+    def redraw(self, *, keep: bool = False) -> None:
+        """Plot the ticked probes of the ticked runs. *keep*: with the same zoom, cursors
+        and hidden traces."""
         res = self.result
         if res is None:
             return
+        self._runs_timer.stop()
+        plot = self.wave_plot
+        was_hidden = {self._trace_keys[i] for i in plot.hidden if i < len(self._trace_keys)}
+        keep = keep and bool(plot.traces)
+        # Mute the other runs only while the highlighted one is there to stand out.
+        highlight = self.highlight
+        if highlight is not None and self._runs[highlight] in self._hidden_runs:
+            highlight = None
         probes = self._checked()
         legs = self.pair_mode.currentIndex() == 1
-        traces = []
+        traces: list[Trace] = []
         keys: list[_TraceKey] = []
         comparing = self.baseline is not None
         unmatched = 0
         for ci, cr in enumerate(res.cases):
-            if cr.error or not len(cr.t):
+            if cr.error or not len(cr.t) or self._runs[ci] in self._hidden_runs:
                 continue
-            alpha = 0.25 if self.highlight is not None and ci != self.highlight else 1.0
+            alpha = 0.25 if highlight is not None and ci != highlight else 1.0
             t = cr.t * 1e9
             ref = matching_case(self.baseline, cr)
             ref_t = ref.t * 1e9 if ref is not None else None
@@ -642,15 +748,18 @@ class ResultsPanel(QWidget):
                         name = "B · " + name
                     keys.append(key)
                     traces.append(_Waveform(
-                        name, t, wave, colour, alpha=alpha, emphasis=self.highlight == ci,
+                        name, t, wave, colour, alpha=alpha, emphasis=highlight == ci,
                         voltage_limits=b_limits if pin_voltage else ()))
         self._trace_keys = keys
         for key, trace in zip(keys, traces, strict=True):
             if key in self._styles:
                 self._apply_style(trace, self._styles[key])
         if not traces:
-            self.wave_plot.clear("No waveform for this selection" if probes else
-                                 "Tick probes on the left to plot them")
+            self.wave_plot.clear(
+                "Tick a run in the runs list above to plot it"
+                if self._run_actions and self._hidden_runs.issuperset(self._run_actions) else
+                "No waveform for this selection" if probes else
+                "Tick probes on the left to plot them")
             return
         levels = set()
         if self.thr_box.isChecked():
@@ -658,11 +767,14 @@ class ResultsPanel(QWidget):
                 thr = self.thresholds.get(label)
                 if thr is not None and not (thr[2] and legs):
                     levels.update(y for y in thr[:2] if np.isfinite(y))
-        title = f"{res.name} · {len(res.cases)} run" + ("s" if len(res.cases) != 1 else "")
+        title = res.name if len(res.cases) > 1 else f"{res.name} · 1 run"
         if comparing:
             title = "A muted · B current"
             if unmatched:
                 title += f" · {unmatched} without A"
+        if keep:
+            plot.swap_traces(title, traces, {i for i, key in enumerate(keys) if key in was_hidden})
+            return
         self.wave_plot.set_traces(title, traces,
                                   y_label="Voltage", unit="V", levels=sorted(levels))
 
@@ -794,6 +906,8 @@ class ResultsPanel(QWidget):
         if index is not None:
             self.eye_case.setCurrentIndex(index)
         if self.highlight != index:
+            if index is not None and self.highlight is not None:   # not just a new result
+                self._reveal_run(index)
             self.highlight = index
             with QSignalBlocker(self.table):
                 self.table.clearSelection()
@@ -805,6 +919,7 @@ class ResultsPanel(QWidget):
             row = rows[0].row()
             ci = self._row_case[row]
             self.highlight = ci
+            self._reveal_run(ci)
             self.eye_case.setCurrentIndex(ci)
             cr = self.result.cases[ci]
             if not cr.error:

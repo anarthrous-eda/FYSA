@@ -8,7 +8,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from fysa.prelayout.metrics import ReceiverMetrics
@@ -132,3 +133,67 @@ def test_table_and_comparison_do_not_match_by_rounded_case_label(panel):
     panel.set_case(0)
     assert panel.highlight == panel.eye_case.currentIndex() == 0
     assert picked == [1]
+
+
+def _plotted(panel) -> list[float]:
+    return sorted({key.run[0].values[0][1] for key in panel._trace_keys})
+
+
+def test_runs_menu_stays_open_and_filters_the_sweep(panel):
+    panel.resize(1000, 500)
+    panel.show()
+    res = _run(_case(10.0), _case(100.0), _case(1000.0))
+    panel.set_result(res, {}, ["TX.out", "RX.in"])
+    button, menu = panel.runs_button, panel.runs_button.menu()
+    assert button.isVisible() and button.text() == "3 runs"
+    panel.wave_plot._toggle(1, False)                       # RX.in or TX.out of the first run
+    hidden = panel._trace_keys[1]
+    panel.wave_plot.axes().set_xlim(0.2, 0.6)
+    menu.popup(QPoint(0, 0))
+    all_runs, _line, first, second, third = menu.actions()
+
+    def click(action):
+        QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(action).center())
+        assert menu.isVisible()
+
+    click(second)
+    assert not second.isChecked() and not all_runs.isChecked()
+    assert button.text() == "2 of 3 runs"
+    QTest.qWait(200)
+    assert _plotted(panel) == [10.0, 1000.0]
+    assert panel.wave_plot.axes().get_xlim() == pytest.approx((0.2, 0.6))
+    assert [panel._trace_keys[i] for i in panel.wave_plot.hidden] == [hidden]
+
+    click(all_runs)
+    assert button.text() == "3 runs"
+    click(all_runs)
+    QTest.qWait(200)
+    assert button.text() == "0 of 3 runs" and not panel.wave_plot.traces
+    click(third)
+    QTest.qWait(200)
+    assert _plotted(panel) == [1000.0]
+    QTest.keyClick(menu, Qt.Key.Key_Escape)
+    assert not menu.isVisible()
+
+    # The same sweep again keeps the choice. A different topology does not.
+    panel.clear(keep_checks=True)
+    panel.set_result(res, {}, ["TX.out"])
+    assert _plotted(panel) == [1000.0] and button.text() == "1 of 3 runs"
+    panel.clear()
+    assert not button.isVisible()
+    panel.set_result(res, {}, ["TX.out"])
+    assert len(_plotted(panel)) == 3
+    panel.set_result(_run(_case(10.0)), {}, ["TX.out"])
+    assert not button.isVisible() and len(panel.wave_plot.traces) == 1
+
+
+def test_highlighting_a_hidden_run(panel):
+    panel.set_result(_run(_case(10.0), _case(100.0), _case(1000.0)), {}, ["TX.out"])
+    panel.set_case(0)
+    assert [tr.alpha for tr in panel.wave_plot.traces] == [1.0, 0.25, 0.25]
+    panel._tick_run(panel._runs[0], False)
+    panel.redraw(keep=True)
+    assert [tr.alpha for tr in panel.wave_plot.traces] == [1.0, 1.0]     # nothing left to mute for
+    panel._tick_run(panel._runs[1], False)
+    panel.set_case(1)                                                 # picking a run shows it
+    assert _plotted(panel) == [100.0, 1000.0]

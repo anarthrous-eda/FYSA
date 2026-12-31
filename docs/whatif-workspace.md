@@ -185,6 +185,14 @@ failures across all runs. The **Table** includes separate AMI results.
 
 ![T3 with matching pin labels, waveform traces and measurement columns](whatif-workspace/probe.png)
 
+### Choose which runs to plot
+
+After a sweep, click **3 runs** beside the plot title and tick the runs you
+want to see. The list stays open while you tick. Click elsewhere to close it.
+**All runs** shows or hides every run. Your choice applies to the waveforms,
+not to the **Eye** or **Table** tabs. FYSA remembers it when you run the same
+sweep again.
+
 ### Zoom and read a waveform
 
 Hold **Ctrl** and drag a rectangle with the left mouse button. The selected

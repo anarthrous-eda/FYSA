@@ -87,10 +87,13 @@ class ElidedLabel(QLabel):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._full = ""
         self._parts = []
+        self.hug = False         # take no more width than the text, so a button can follow it
 
     def display(self, text: str) -> None:
         self._parts = []
         self._full = text
+        if self.hug:
+            self.setMaximumWidth(self.fontMetrics().horizontalAdvance(text) + 2)
         short = self.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, self.width())
         self.setText(short)
         self.setToolTip(plain(text if short != text else ""))
