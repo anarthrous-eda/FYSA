@@ -664,7 +664,6 @@ class FysaWindow(TitledWindow):
         self.checklist.dismissedChanged.connect(self._save_project)
         self.checklist.counted.connect(self._on_checklist_count)
         self._tab_checklist = self.tabs.addTab(self.checklist, "Checklist")
-        self._tab_nets = self.tabs.addTab(self._build_nets_tab(), "Nets")
         self.stackup_tab = StackupTab(self, lambda m: self.statusBar().showMessage(m, 6000))
         self.stackup_tab.edited.connect(self._apply_stackup)
         self._tab_stackup = self.tabs.addTab(self.stackup_tab, "Stackup")
@@ -736,8 +735,8 @@ class FysaWindow(TitledWindow):
             # are drawn: its bracket shades from setup into the results tone.
             TabGroup([self._tab_board], caption="VIEWS", key="views", tone="accent",
                      tone_end="dim"),
-            TabGroup([self._tab_checklist, self._tab_nets, self._tab_stackup,
-                      self._tab_simsetup], caption="SETUP", key="setup", tone="accent"),
+            TabGroup([self._tab_checklist, self._tab_stackup, self._tab_simsetup],
+                     caption="SETUP", key="setup", tone="accent"),
             TabGroup([self._tab_whatif, self._tab_check, self._tab_impedance,
                       self._tab_coupling, self._tab_noise, self._tab_si, self._tab_interfaces],
                      caption="RESULTS", key="results", tone="dim"),
@@ -1231,7 +1230,7 @@ class FysaWindow(TitledWindow):
                  "Settings": self.tabs.widget(self._tab_settings),
                  "Board check": self.check_tab, "Coupling": self.coupling_tab,
                  "Signal Integrity": self.si_tab,
-                 "Interfaces": self.interfaces_tab, "Nets": self.tabs.widget(self._tab_nets)}
+                 "Interfaces": self.interfaces_tab}
         if name in self.interfaces_tab.pages:
             self.interfaces_tab.show_page(name)
             name = "Interfaces"
@@ -1312,9 +1311,12 @@ class FysaWindow(TitledWindow):
             else:
                 strip.set_tab_state(t, "")
 
-    def _build_nets_tab(self) -> QWidget:
+    def build_signal_table(self) -> QWidget:
+        """Every signal as a table, with buttons that tag the selected ones:
+        the left of Simulation > Signals."""
         w = QWidget()
         lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
         bar = QHBoxLayout()
         self.nets_text = QLineEdit()
         self.nets_text.setPlaceholderText("Filter by net name…")
@@ -1355,6 +1357,21 @@ class FysaWindow(TitledWindow):
         bar.addWidget(self.nets_export.make_button())
         lay.addLayout(bar)
         lay.addWidget(self.nets_table)
+        row = QHBoxLayout()
+        self.nets_selected = QLabel("")
+        row.addWidget(self.nets_selected)
+        self.nets_tag_btns: dict[str | None, QPushButton] = {}
+        for text, tag, tip in (
+                ("Aggressor", TAG_AGGRESSOR, "Tag the selected signals as aggressors"),
+                ("Victim", TAG_VICTIM, "Tag the selected signals as victims"),
+                ("Clear", None, "Remove the selected signals' tags")):
+            b = self.nets_tag_btns[tag] = QPushButton(text)
+            b.setToolTip(plain(tip))
+            b.clicked.connect(lambda _=False, t=tag: self._tag_table_selection(t))
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self._show_table_selection()
         return w
 
     def _build_settings_tab(self) -> QWidget:
@@ -2579,7 +2596,7 @@ class FysaWindow(TitledWindow):
             t.setItem(i, 0, name)
             tag = _item(TAG_LABEL[r.tag] + (" (rule)" if r.by_rule else ""))
             if r.by_rule:
-                tag.setToolTip("Chosen by a net class or a name pattern on Simulation > Signals")
+                tag.setToolTip("Chosen by a net class or a name pattern, beside this table")
             if r.tag:
                 tag.setForeground(QColor(self._tag_colour(r.tag)))
             t.setItem(i, 1, tag)
@@ -2621,21 +2638,34 @@ class FysaWindow(TitledWindow):
                 show = show and bool(sugg_item.text())
             show = show and self.nets_filter.accepts(row)
             t.setRowHidden(row, not show)
+        self._show_table_selection()
 
     def _table_selected_xnets(self) -> list[str]:
+        """The selected signals on show: Ctrl+A and Shift+click also select
+        the rows a filter hides, which nobody meant to tag."""
         out = []
         for idx in sorted(self.nets_table.selectionModel().selectedRows(),
                           key=lambda i: i.row()):
             it = self.nets_table.item(idx.row(), 0)
-            if it is not None:
+            if it is not None and not self.nets_table.isRowHidden(idx.row()):
                 out.append(it.data(Qt.ItemDataRole.UserRole + 1))
         return out
 
-    def _table_selected_xnet(self) -> str | None:
+    def _show_table_selection(self) -> None:
+        """What the tag buttons under the table would tag."""
         names = self._table_selected_xnets()
-        return names[0] if names else None
+        self.nets_selected.setText(plain(
+            "Select signals in the table to tag them." if not names else
+            f"{names[0] if len(names) == 1 else f'{len(names)} signals'} selected. Tag as:"))
+        for b in self.nets_tag_btns.values():
+            b.setEnabled(bool(names))
+
+    def _tag_table_selection(self, tag: str | None) -> None:
+        if names := self._table_selected_xnets():
+            self.retag(names, tag)
 
     def _on_nets_table_pick(self) -> None:
+        self._show_table_selection()
         names = self._table_selected_xnets()
         if len(names) > 1:
             self.select_many(names, sync_lists=False)
@@ -2745,6 +2775,7 @@ class FysaWindow(TitledWindow):
                     t.scrollToItem(it)
         t.setSelectionMode(mode)
         t.blockSignals(False)
+        self._show_table_selection()
 
     def _zoom_to_selected(self) -> None:
         x = self._xnet(self.selected)

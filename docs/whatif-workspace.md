@@ -26,7 +26,7 @@ Open **Demo Board** in Board mode and select **SPI_CS**. Ctrl-click **SPI_MISO**
 to include that specific neighbour. Alternatively select just **SPI_CS** and
 ask for the three strongest aggressors. Choose **Signals > Open in
 SI Lab** (Ctrl+Shift+W). The same command is on the board's right-click
-menu, the Signals list, the Nets table and Trace Properties.
+menu, the Signals list, the table on **Simulation > Signals** and Trace Properties.
 
 ![SPI_CS and SPI_MISO on the demo board, with two coupled sections and two vias](whatif-workspace/spi-cs.png)
 

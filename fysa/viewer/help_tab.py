@@ -47,8 +47,8 @@ Example</b> opens one that ships with FYSA: the demo board gives every results t
 <li>Read the <b>Checklist</b> tab: what the design does not say and FYSA has filled
 with a default, most important first, each with a button to the tab that sets it.</li>
 <li>Pick the <b>aggressors</b> (fast switching signals) and <b>victims</b> (sensitive
-signals): tag them on the board or in the Nets tab, or set rules by net class and
-name pattern on the <i>Simulation</i> tab.</li>
+signals): tag them on the board or in the table on <b>Simulation &gt; Signals</b>, or set rules
+by net class and name pattern beside that table.</li>
 <li>Press <b>Run</b>, at the right of the tabs: it runs <b>Impedance</b>, <b>Coupling</b>,
 <b>Board check</b>, <b>Noise</b>, <b>Signal Integrity</b> and <b>Interfaces</b> in turn, skipping any that are up to date. It is
 grey when they all are; <kbd>Ctrl</kbd>+click then runs them again. Each tab also has a
@@ -248,14 +248,6 @@ dismissed</i> brings them back.</p>
 <p class='muted'>The Checklist reports defaults in force. It cannot tell whether a
 value you typed is right.</p>
 """),
-    ("Nets", """
-<p>Every signal as a table: its nets (a signal spans nets joined by series parts),
-tag, series parts and shunts, routed length and layers, and whether FYSA suggests it
-as an aggressor. Filter by name or tag, or with each column's filter; export to CSV.
-A tag marked <i>(rule)</i> comes from a net class or a name pattern.
-<kbd>Ctrl</kbd>/<kbd>Shift</kbd>+click selects several rows to tag together;
-double-click shows a signal on the board.</p>
-"""),
     ("Stackup", """
 <p>The layers and dielectrics read from the design, tinted by kind: copper, dielectric,
 soldermask. The cross-section beside the table draws them to scale (too-thin ones at a
@@ -357,13 +349,8 @@ ODB++ is a trademark of Siemens.</p>
     ("Simulation", """
 <p>The setup every simulation uses, on four pages:</p>
 <ul>
-<li><b>Signals</b>: the aggressors and the victims. The list at the top of each side picks
-from the design's net classes, its single nets or its differential pairs; <i>Chosen</i>
-shows everything picked, whichever list it came from. Name patterns take wildcards and
-ranges (<kbd>SCLK*</kbd>, <kbd>AIN_[0-7]</kbd>) or <kbd>re:</kbd> regular expressions.
-A single net or a pair picked here is the same tag the Board tab's buttons set, and it
-comes before a net class or a pattern: to take one net out of an aggressor class, make
-it a victim.</li>
+<li><b>Signals</b>: every signal in a table, and which are aggressors and victims.
+See below.</li>
 <li><b>Drivers and receivers</b>: every signal with the pin that drives it, how that is
 modelled, its frequency and pattern, and its receivers. See below.</li>
 <li><b>Settings</b>: clock, edge rate, activity, losses, supply path, timing and
@@ -377,6 +364,19 @@ under Drivers and receivers.</li>
 </ul>
 <p>An aggressor switches with its own driver's edges: set on the pin, else the part,
 else its IBIS ramp, else the global edge rate.</p>
+<h3>Signals</h3>
+<p>The table has each signal's nets (a signal spans nets joined by series parts), tag,
+series parts and shunts, routed length and layers, and whether FYSA suggests it as an
+aggressor. Filter by name or tag, or with each column's filter; export to CSV. Double-click
+shows a signal on the board.</p>
+<p><b>Tagging.</b> Select signals (<kbd>Ctrl</kbd>/<kbd>Shift</kbd>+click for several) and
+press <b>Aggressor</b>, <b>Victim</b> or <b>Clear</b> under the table. These are the same
+tags the Board tab's buttons set. Rows hidden by a filter are never tagged.</p>
+<p><b>Many at once.</b> On the right, tick the design's net classes or differential pairs, or
+type name patterns: wildcards and ranges (<kbd>SCLK*</kbd>, <kbd>AIN_[0-7]</kbd>) or
+<kbd>re:</kbd> regular expressions. A tag marked <i>(rule)</i> comes from a net class or a
+pattern. A signal's own tag comes before those: to take one net out of an aggressor class,
+make it a victim.</p>
 <h3>Drivers and receivers</h3>
 <p>Every driver and receiver is set up here. Pick a signal in the list. On the right, choose
 its driving pin (<i>Automatic</i> shows the pin the simulations would assume), what the driver

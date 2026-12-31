@@ -65,7 +65,6 @@ PATHS = {
 TAB_ICONS = {
     "Board": "board",
     "Checklist": "check",
-    "Nets": "rails",
     "Stackup": "stack",
     "Simulation": "signal",
     "Scenarios": "compare",
