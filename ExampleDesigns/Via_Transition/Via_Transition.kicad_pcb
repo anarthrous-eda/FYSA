@@ -1,7 +1,7 @@
 (kicad_pcb (version 20240108) (generator "pcbnew") (generator_version "8.0")
   (general (thickness 1.56) (legacy_teardrops no))
   (paper "A4")
-  (title_block (title "FYSA via transition") (comment 1 "FYSA teaching example with estimated dimensions"))
+  (title_block (title "FYSA via transition without a return via") (comment 1 "FYSA teaching example with estimated dimensions"))
   (layers
     (0 "F.Cu" signal)
     (1 "In1.Cu" power)

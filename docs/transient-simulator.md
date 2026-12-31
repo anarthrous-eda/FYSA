@@ -3,9 +3,119 @@
 Open **Simulate → Transient Simulator** (`Ctrl+Shift+T`) in Board or SI Lab.
 The simulator works on a copy. You can experiment without changing the board.
 
-## Follow a pulse through a via
+## Watch the via transition
 
-1. Set **Circuit** to **Demo • four-layer via** and **Solver** to
+![The first 400 ps with no return via, one return via and four return vias](transient-video.gif)
+
+The animation above shows three FYSA runs at the same scale. It pauses
+briefly at 115 ps and 350 ps. To compare two runs interactively, follow
+these steps.
+
+1. In **Circuit**, select **Video demo • via transition**. Click **Run transient**.
+   This works in either mode, even with no design open. The preset selects
+   **3D fields • built-in**, **Jsurf + E field**, **L2 outer** and **Video style**.
+2. Pause near **115 ps**. The pulse arrives from the upper right. Follow the
+   return current directly under the trace, then look at the electric field
+   spreading between the reference planes. Scrub to **350 ps** to see the
+   later reflections. The time labels show the closest recorded frames.
+3. Tick **Pin A**. On **Via**, change **Stitching** from **None** to **4 vias**
+   and run again. The two views share a cursor, camera and colour limits.
+   Try **1 via (+Y)** for the intermediate case. Keep the radius at 1.2 mm.
+4. Choose **Check against openEMS** below the setup panel to run the same
+   pulse independently. Set up openEMS in Board under **Simulate → Solve in 3D**
+   first. The **Measurements & model** tab shows the two solvers' peak values
+   per volt at the driven port and their percentage differences. Return to
+   **Field view** to resume the animation. Repeat with **Finer 3D mesh** on
+   the **Stimulus** tab to check sensitivity to the mesh.
+
+![Video preset at 115 ps with no return via](transient-video-preset.png)
+
+The [original demonstration](https://www.youtube.com/watch?v=2UKfWowTvOs)
+shows a signal via alone and then [four nearby ground vias](https://www.youtube.com/watch?v=2UKfWowTvOs&t=704s).
+The FYSA preset estimates the board proportions and pulse from that demonstration.
+It uses a 14 × 4 mm plane pair, 7 mm feeds, a 1 mm gap, 0.1 mm outer dielectrics
+and 0.19 mm traces. A 2 V open-circuit pulse drives the 50 Ω source and load.
+The 10–90% edges take 32 ps, with 80 ps between the ramp starts and no initial
+delay. The recording lasts 600 ps. Exact Ansys geometry and timing are unknown.
+
+**Video style** uses a low viewing angle and ten colour bands. **Opacity**
+controls field transparency. The orange signal and blue return barrels depict
+metal. Their shading is independent of the two field legends. The legend maxima
+on a wide view are the peaks at the displayed time across the selected face
+and all four edges. The colour limits stay fixed at 59 A/m and 500 V/m by
+default, including when a field exceeds its scale.
+
+![No returns and four returns at the same time with P1 traces](transient-video-comparison.png)
+
+For this preset, the standard mesh gives peak absolute P1 voltages of
+527 mV, 313 mV and 59 mV for zero, one and four returns. P1 is at
+(9.8, 2) mm. The scope reads the instantaneous voltage. See the
+[openEMS comparison](transient-validation.md) for the measurement positions,
+mesh results and reproducible command. **Check against openEMS** applies
+to the original three preset cases. Reselect the preset to restore the inputs.
+The separate **3D fields • openEMS coupon** solver uses a Gaussian source.
+
+## Open the three packaged examples
+
+These examples use the same four-layer board, stackup, signal via and pulse.
+The two reference planes both carry the name GND. The first design leaves them
+isolated. The second connects them with one buried L2 to L3 via perpendicular
+to the tracks. The third has four buried returns around the signal via.
+Each return is 1.2 mm from the signal via. These 30 × 15 mm examples have
+longer feeds and a later pulse than the video preset.
+
+| Example | Board mode | SI Lab |
+| --- | --- | --- |
+| Via transition without a return via | [KiCad board](../ExampleDesigns/Via_Transition/Via_Transition.kicad_pcb) | [Circuit](../ExampleDesigns/Via_Transition/Via_Transition.whatif) |
+| Via transition with one return via | [KiCad board](../ExampleDesigns/Via_Transition_One_Return/Via_Transition_One_Return.kicad_pcb) | [Circuit](../ExampleDesigns/Via_Transition_One_Return/Via_Transition_One_Return.whatif) |
+| Via transition with four return vias | [KiCad board](../ExampleDesigns/Via_Transition_Four_Returns/Via_Transition_Four_Returns.kicad_pcb) | [Circuit](../ExampleDesigns/Via_Transition_Four_Returns/Via_Transition_Four_Returns.whatif) |
+
+Choose **As drawn** to run any example on its own. To compare zero and one in
+one window, start with **Via transition with one return via**. For the
+same comparison without opening a design, press **Ctrl+Shift+T**, choose
+**Demo • one return via** in **Circuit** and continue from the solver
+selection in step 2.
+
+1. In **Board** choose **Try an example board…**, open the example and select
+   `VIA_TEST`. In **SI Lab** choose **Try an SI Lab example…**, open the
+   matching circuit and select `V1`.
+2. Press **Ctrl+Shift+T**. Leave the selected route or circuit in **Circuit**.
+   Select **3D fields • built-in**. On **Via** set **Stitching** to **None**
+   and click **Run transient**.
+3. In **Field view** choose **Jsurf + E field** and **L2 outer**. Tick
+   **Pin A**, change **Stitching** to **As drawn** and run again. This
+   restores the example's exact via position. **1 via (+Y)** places the return
+   across the feed and **1 via (+X)** places it along the feed.
+4. Pause and drag the time cursor. Around **195 ps**, look at the sheet
+   current around the hole in the upper plane. Around **350 ps**, compare
+   the electric field at the edges. Raise **Z scale** to spread the layers
+   apart and use **Shift + drag** to orbit.
+
+![SI Lab at 350 ps. A has no return via. B has one green return via. The two legends have the same limits in both panels.](transient-return-via.png)
+
+**Jsurf** is the sheet current magnitude in A/m on the selected copper face.
+**L2 outer** faces the incoming trace and **L2 inner** faces the gap.
+**E field** is
+the electric field magnitude in V/m at the outermost sampled cells between
+the two planes. Orbit to see the other edges. Use **E + surface current**
+for current direction and the field inside the gap.
+
+**Jsurf max** and **E max** set independent display limits. Enter **59 A/m**
+and **500 V/m** to use the ranges in the reference video, or enter zero in
+either box for **Auto**. Values above a limit share the top colour.
+**Pin A** links both scales across runs. The colour ranges do not change
+the solver results.
+
+For the default 1 ns record on the standard mesh, the peak absolute voltage
+between the planes at P1 falls from 146.9 to 72.1 mV in SI Lab and from
+147.0 to 72.3 mV in Board mode. The imported copper gives a slightly smaller
+plane outline. These are maxima over the full run. The cursor gives the
+instantaneous voltage. The local connection lets return current change
+planes beside the signal via, reducing the disturbance across the plane pair.
+
+## Compare the built-in demo with four return vias
+
+1. Set **Circuit** to **Demo • no return via** and **Solver** to
    **3D fields • built-in**, then click **Run transient**. No external solver
    is required.
 2. Select **E + surface current** and **L2 inner**. Colour shows the magnitude
@@ -26,7 +136,7 @@ The simulator works on a copy. You can experiment without changing the board.
 
 ![The same pulse at 265 ps with no return vias on the left and four on the right](transient-simulator.png)
 
-In the built-in demo, the default probe P1 lies 6 mm to the right of the
+In the three packaged examples, the default probe P1 lies 6 mm to the right of the
 signal via at (21, 7.5) mm. These are simulated peak absolute voltages over
 the first 1 ns, sampled at every solver step.
 
@@ -35,16 +145,13 @@ the first 1 ns, sampled at every solver step.
 | Standard | 147 mV | 18.6 mV |
 | Finer | 145 mV | 18.8 mV |
 
-The example recreates the experiment in [the via return-path video](https://www.youtube.com/watch?v=2UKfWowTvOs).
-It uses an original layout and estimated dimensions. The KiCad board and
-[SI Lab circuit](../ExampleDesigns/Via_Transition/Via_Transition.whatif) are
-available separately in Examples as **Via transition** and **Via transition
-circuit**. On the board, select `VIA_TEST`. The built-in demo is also available
-with no board open.
+The examples were inspired by [the via return-path video](https://www.youtube.com/watch?v=2UKfWowTvOs).
+FYSA uses an original layout with estimated dimensions. Field amplitudes and
+arrival times depend on the geometry, mesh and drive.
 
 The 30 × 15 mm plane pair has 0.38 mm outer traces, 0.2 mm outer dielectrics,
 a 1 mm gap between ground planes and a 0.3 mm drilled signal via. The pad and
-antipad diameters are 0.6 and 1 mm. The initial planes share a net name but have
+antipad diameters are 0.6 and 1 mm. In the unstitched example the planes share a net name but have
 no conductive connection. The 2 V open-circuit pulse has 40 ps edges, 100 ps
 between the starts of the two ramps, a 50 Ω source and a 50 Ω load.
 
@@ -75,7 +182,7 @@ are fixed. A missing or ambiguous plane pair leaves circuit analysis available.
 
 In SI Lab, select a via or choose one in the dialog. A hand-drawn via starts
 with estimated outer and inner gaps. Review the dimensions on **Via**. Drag
-green posts in the geometry preview or enter local X,Y positions in mm.
+return posts in the geometry preview or enter local X,Y positions in mm.
 **Apply via to SI Lab** writes the edited geometry into the schematic and
 can be undone. Save the schematic to retain the change.
 
@@ -171,8 +278,12 @@ approximated at 5 GHz and a graded absorbing region outside the board. Its
 internal time step follows the mesh. The input sampling interval controls
 the source waveform. The scope and CSV keep every solver step even when memory
 limits reduce the number of animation frames. Each recorded frame collocates E and H at cell centres
-and the same half time step. Sheet current uses the adjacent tangential H
-field. Displacement current uses differences between saved E frames and power
+and the same half time step. The built-in solver estimates sheet current from
+the tangential magnetic field on the selected side. It extrapolates from the
+two closest cell centres in that layer when available. This assumes a locally
+flat perfect conductor. Peaks near edges and antipad rims are more sensitive
+to the mesh. A single-cell layer or an openEMS recording uses the nearest
+exterior sample. Displacement current uses differences between saved E frames and power
 flow uses E × H. Shorten the record to resolve fast changes in these displays.
 
 **Replay loaded TX from circuit** takes the loaded single-ended transmitter

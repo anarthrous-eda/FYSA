@@ -18,7 +18,7 @@ from fysa.prelayout.transient import (
 )
 from fysa.sim.transient_cavity import Capacitor, compare_stitches, solve_cavity
 from fysa.sim.transient_via import cavity_for, s_parameters, series_current, via_admittance
-from fysa.transient import Transition
+from fysa.transient import Transition, from_block, video_topology
 
 CIRCUIT = "Circuit"
 PLANES = "Circuit + plane voltage"
@@ -51,6 +51,22 @@ class Experiment:
     driver: str = ""
     replay: bool = False
     original: Transition | None = None
+
+
+def video_experiment(*, return_count: int = 0) -> Experiment:
+    """Common inputs for the editable video preset and the independent solver check."""
+    topo = video_topology(return_count=return_count)
+    t = from_block(topo.block("V1"))
+    driver = topo.block("TX")
+    pulse = Stimulus(
+        kind="pulse", low_v=0.0, high_v=driver.p("v_high_v"),
+        source_ohm=driver.p("r_out_ohm"), delay_s=0.0, width_s=80e-12,
+        rise_s=driver.p("rise_ps") * 1e-12, fall_s=driver.p("fall_ps") * 1e-12,
+    )
+    return Experiment(
+        topo, t, "V1", pulse, {"P1": (t.x_mm + 0.2 * t.width_mm, t.y_mm)},
+        engine=FDTD, duration_s=600e-12,
+    )
 
 
 @dataclass

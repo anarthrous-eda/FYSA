@@ -79,19 +79,54 @@ class Transition:
         return result
 
 
-def demo_topology() -> Topology:
-    topo = Topology(name="Via transition • four-layer coupon")
-    t = Transition()
+def demo_topology(*, return_count: int = 0, with_return: bool = False) -> Topology:
+    """The SI Lab circuits for the four-layer boards. The old flag selects one via."""
+    if with_return:
+        if return_count not in (0, 1):
+            raise ValueError("with_return selects the one-return example.")
+        return_count = 1
+    return _demo_circuit(Transition(), return_count)
+
+
+def video_topology(*, return_count: int = 0) -> Topology:
+    """Shorter feeds and an earlier edge arrival for the return-path animation."""
+    t = Transition(
+        width_mm=14.0, height_mm=4.0, x_mm=7.0, y_mm=2.0,
+        top_mm=0.1, bottom_mm=0.1, trace_mm=0.19,
+        label="Video demo • estimated dimensions",
+    )
+    topo = _demo_circuit(t, return_count, rise_ps=32.0)
+    topo.notes = (
+        "Video-inspired example with estimated dimensions and pulse timing. "
+        "Follow the current on L2 outer and the electric field between the planes. "
+        "Pin the first run and change Stitching on the Via tab to compare return paths."
+    )
+    return topo
+
+
+def _demo_circuit(t: Transition, return_count: int, *, rise_ps: float = 40.0) -> Topology:
+    if return_count == 0:
+        variant = "without a return via"
+    elif return_count == 1:
+        variant = "with one return via"
+        # Offset across the trace so the GND via clears both outer feeds.
+        t = replace(t, stitches=((t.x_mm, t.y_mm + 1.2),))
+    elif return_count == 4:
+        variant = "with four return vias"
+        t = t.ring(4, 1.2)
+    else:
+        raise ValueError("Choose 0, 1 or 4 return vias for the demo.")
+    topo = Topology(name=f"Via transition {variant}")
     topo.add_block(
         "driver",
         block_id="TX",
-        params={"v_high_v": 2.0, "r_out_ohm": 50.0, "rise_ps": 40.0, "fall_ps": 40.0},
+        params={"v_high_v": 2.0, "r_out_ohm": 50.0, "rise_ps": rise_ps, "fall_ps": rise_ps},
     )
-    for name in ("Top", "Bottom"):
+    for name, length in (("Top", t.x_mm), ("Bottom", t.width_mm - t.x_mm)):
         topo.add_block(
             "tline",
             block_id=name,
-            params={"definition": "simple", "z0_ohm": 50.0, "eps_eff": 3.2, "length_mm": 15.0},
+            params={"definition": "simple", "z0_ohm": 50.0, "eps_eff": 3.2, "length_mm": length},
         )
     via = topo.add_block(
         "via",

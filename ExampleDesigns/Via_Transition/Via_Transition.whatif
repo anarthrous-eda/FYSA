@@ -1,7 +1,7 @@
 {
   "format": "fysa-whatif",
   "version": 1,
-  "name": "Via transition \u2022 four-layer coupon",
+  "name": "Via transition without a return via",
   "notes": "",
   "settings": {
     "corner": "typ",

@@ -20,12 +20,16 @@ Sizes narrower than a cell count in three ways:
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from fysa.sim.plane import C0, EPS0, MU0
 from fysa.solver3d.mesh import _Axis
 from fysa.transient import Transition
+
+if TYPE_CHECKING:
+    from fysa.solver3d.transient import FieldMovie
 
 #: Cells over the outer dielectrics, the finest cell at a feed's edge against
 #: the outer dielectric's height, and the coarse cell (mm): standard and finer.
@@ -105,6 +109,45 @@ def _cell_centres(e, h, out_e, out_h):
     out_h[..., 0] = (hx[:-1, :-1, :-1] + hx[:-1, :-1, 1:]) * .5
     out_h[..., 1] = (hy[:-1, :-1, :-1] + hy[:-1, 1:, :-1]) * .5
     out_h[..., 2] = (hz[:-1, :-1, :-1] + hz[1:, :-1, :-1]) * .5
+
+
+def _surface_weights(z, low, high):
+    """Reconstruct tangential H at each of the two sides of both PEC planes.
+
+    On a locally flat perfect conductor E_t = H_n = 0. Ampere's law in the
+    dielectric then gives dH_t/dn = 0 at the face. Fit H_t(d) = a + b*d²
+    using the two closest cell centres *on that side*, at distances d1, d2.
+    a = H1 + (H1 - H2)*d1²/(d2² - d1²). The approximation is less accurate
+    right at edges and the antipad rim, where the field need not be smooth.
+    """
+    centres = (z[1:] + z[:-1]) / 2
+    weights = {}
+    for face, end in ((low, 0), (low, high), (high, low), (high, len(z) - 1)):
+        if abs(end - face) < 2:
+            continue  # Do not extrapolate across another copper layer.
+        normal = 1 if end > face else -1
+        i = face if normal > 0 else face - 1
+        d1, d2 = centres[i] - z[face], centres[i + normal] - z[face]
+        weights[i, normal] = float(d1**2 / (d2**2 - d1**2))
+    return weights
+
+
+def surface_current(movie: FieldMovie, frame: int, index: int, normal: int,
+                    coverage: np.ndarray) -> np.ndarray:
+    """K = n × H in A/m on one face. Reconstruct only the requested frame.
+
+    Preserve the nearest exterior sample when the solver cannot supply a
+    same-layer pair, including for openEMS node-interpolated recordings.
+    """
+    h = movie.h[frame, index, ..., :2]
+    weight = movie.surface_weights.get((index, normal))
+    if weight is not None:
+        h = h + (h - movie.h[frame, index + normal, ..., :2]) * weight
+    k = np.zeros_like(movie.h[frame, index])
+    k[..., 0] = -normal * h[..., 1]
+    k[..., 1] = normal * h[..., 0]
+    k *= coverage[..., None]
+    return k
 
 
 def _skirt_out(a):
@@ -503,8 +546,11 @@ def simulate_fields(t: Transition, time_s, source_v, *, resistance=50., load=50.
                        "Fields interpolated to cell centres at the midpoint of each sampled step. "
                        "Perfect conductors, straight feeds, "
                        "absorbing air skirt. Check convergence before relying on amplitudes.",
+                       "Sheet current uses tangential H on the selected side, extrapolated "
+                       "to the plane when two cells fit. Edge peaks are mesh sensitive.",
                        f"Source {resistance:g} Ω, load {load:g} Ω. Cells from "
                        f"{min(dx.min(), dy.min(), dz.min()):.2g} to {coarse:.2g} mm.",
                        "Port currents are positive out of the source and into the load. "
                        "Via current is positive downward, stitch and capacitor currents upward."),
-                      {k: v[idx] for k,v in currents.items()}, history)
+                      {k: v[idx] for k,v in currents.items()}, history,
+                      surface_weights=_surface_weights(bz, low - bot, high - bot))

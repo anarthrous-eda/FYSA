@@ -140,6 +140,9 @@ def test_the_build_ships_every_example():
     shipped = {Path(dest) / Path(src).name for src, dest in ns["_assets"]}
     for e in examples.example_designs():
         assert e.path.relative_to(REPO_ROOT) in shipped
+        setup = e.path.with_suffix(".example.fysa")
+        if setup.is_file():
+            assert setup.relative_to(REPO_ROOT) in shipped
     for case in (REPO_ROOT / "ExampleDesigns").glob("Validation_*"):
         for name in ("README.md", "LICENSE"):
             if (case / name).is_file():

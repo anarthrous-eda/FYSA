@@ -1,0 +1,135 @@
+{
+  "format": "fysa-whatif",
+  "version": 1,
+  "name": "Via transition with one return via",
+  "notes": "",
+  "settings": {
+    "corner": "typ",
+    "engine": "live",
+    "stimulus": {
+      "kind": "step",
+      "window_ns": 2.0
+    },
+    "max_runs": 200,
+    "samples_per_edge": 12,
+    "max_samples": 131072,
+    "ami_enabled": true
+  },
+  "blocks": [
+    {
+      "id": "TX",
+      "type": "driver",
+      "params": {
+        "v_high_v": 2.0,
+        "r_out_ohm": 50.0,
+        "rise_ps": 40.0,
+        "fall_ps": 40.0
+      },
+      "pos": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "Top",
+      "type": "tline",
+      "params": {
+        "definition": "simple",
+        "z0_ohm": 50.0,
+        "eps_eff": 3.2,
+        "length_mm": 15.0
+      },
+      "pos": [
+        200.0,
+        0.0
+      ]
+    },
+    {
+      "id": "Bottom",
+      "type": "tline",
+      "params": {
+        "definition": "simple",
+        "z0_ohm": 50.0,
+        "eps_eff": 3.2,
+        "length_mm": 15.0
+      },
+      "pos": [
+        600.0,
+        0.0
+      ]
+    },
+    {
+      "id": "V1",
+      "type": "via",
+      "params": {
+        "length_mm": 1.4,
+        "drill_mm": 0.3,
+        "antipad_mm": 1.0,
+        "er": 4.2
+      },
+      "origin": {
+        "transition": {
+          "width_mm": 30.0,
+          "height_mm": 15.0,
+          "x_mm": 15.0,
+          "y_mm": 7.5,
+          "gap_mm": 1.0,
+          "top_mm": 0.2,
+          "bottom_mm": 0.2,
+          "dk": 4.2,
+          "tan_d": 0.02,
+          "drill_mm": 0.3,
+          "pad_mm": 0.6,
+          "antipad_mm": 1.0,
+          "trace_mm": 0.38,
+          "stitches": [
+            [
+              15.0,
+              8.7
+            ]
+          ],
+          "ref_a": "GND",
+          "ref_b": "GND",
+          "caps": [],
+          "victims": [],
+          "label": "Four-layer coupon"
+        }
+      },
+      "pos": [
+        400.0,
+        0.0
+      ]
+    },
+    {
+      "id": "RX",
+      "type": "receiver",
+      "params": {
+        "c_in_pf": 0.0,
+        "r_in_ohm": 50.0
+      },
+      "pos": [
+        800.0,
+        0.0
+      ]
+    }
+  ],
+  "wires": [
+    [
+      "TX.out",
+      "Top.a"
+    ],
+    [
+      "Top.b",
+      "V1.a"
+    ],
+    [
+      "V1.b",
+      "Bottom.a"
+    ],
+    [
+      "Bottom.b",
+      "RX.in"
+    ]
+  ],
+  "sweeps": []
+}

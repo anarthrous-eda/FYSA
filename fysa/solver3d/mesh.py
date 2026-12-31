@@ -206,7 +206,10 @@ def build_grid(m: Model3D, s: MeshSettings | None = None) -> Grid:
     for a, pos, side in m.edges:
         ax[a].edge(pos, side, fine, 3)
 
-    zb, zt = m.z_bottom, m.z_top
+    # Match the sheet coordinates above. Adding the three dielectric
+    # thicknesses can put the outer boundary an ulp beyond its sheet and
+    # create a zero-width cell when the grid is serialised.
+    zb, zt = round(m.z_bottom, 6), round(m.z_top, 6)
     az = _Axis(zb - AIR_MM, zt + AIR_MM, coarse)
     for z in {*sheet_z, zb, zt}:
         az.line(z, 0.0, 9)

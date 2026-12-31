@@ -19,6 +19,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QMenu, QWidget
 
+from fysa.sim.transient_fdtd import surface_current
 from fysa.transient import Transition
 from fysa.viewer.orbit_camera import (
     CLICK_SLOP_PX,
@@ -29,8 +30,10 @@ from fysa.viewer.orbit_camera import (
 )
 
 COMBINED = "E + surface current"
+DUAL = "Jsurf + E field"
 FIELD_UNITS = {
     COMBINED: "V/m",
+    DUAL: "A/m",  # The reference face. The edge sections have their own V/m scale.
     "Electric field": "V/m",
     "Magnetic field": "A/m",
     "E z": "V/m",
@@ -41,6 +44,15 @@ FIELD_UNITS = {
 }
 #: How long the arrows are. The names and meanings of the first three are FYTA's.
 ARROW_LENGTHS = ("Uniform", "Proportional", "Square root", "Hidden")
+_SPECTRUM = ["#3020ac", "#1442f5", "#0cc4ff", "#15e1be", "#82ee48", "#ffe23a", "#ff8326", "#f52221"]
+_BANDS = (
+    "#2018de", "#005dff", "#00baff", "#00ebcf", "#00ed49",
+    "#8df624", "#deff00", "#ffe000", "#ff8400", "#fa1307",
+)
+_BAND_PALETTE = [QColor(k).rgb() for k in _BANDS]
+_HOME = (-0.36, 0.62)
+# Look from opposite the launch end, with L1 entering from the upper right.
+_VIDEO_HOME = (math.radians(144), math.radians(16))
 _MAG = ["#081b37", "#154576", "#008fbc", "#28dec4", "#ebed62", "#ff9549", "#fff3e3"]
 _SIGN = ["#3ce9ee", "#1371c6", "#0a1d39", "#db4e57", "#ffe478"]
 
@@ -56,7 +68,7 @@ def _palette(stops):
     ).T.copy()
 
 
-_TABLES = [_palette(c) for c in (_MAG, _SIGN)]
+_TABLES = [_palette(c) for c in (_MAG, _SIGN, _SPECTRUM)]
 
 
 def _hull(points):
@@ -99,6 +111,20 @@ def _resample(u, v, data, across, up):
         (v, u), data, bounds_error=False, fill_value=None)((rows, cols))
 
 
+def _band_pixels(u, v, levels, across, up):
+    """Bilinear interpolation before banding. Use separable passes for playback."""
+    def weights(axis, count):
+        where = np.interp(np.linspace(axis[0], axis[-1], count), axis, np.arange(len(axis)))
+        i = np.minimum(where.astype(int), len(axis) - 2)
+        return i, (where - i).astype(np.float32)
+
+    i, fx = weights(u, across)
+    j, fy = weights(v, up)
+    rows = levels[:, i] * (1 - fx) + levels[:, i + 1] * fx
+    values = rows[j] * (1 - fy[:, None]) + rows[j + 1] * fy[:, None]
+    return np.ascontiguousarray(np.clip(values * len(_BANDS), 0, len(_BANDS) - 1), np.uint8)
+
+
 class FieldView(QWidget):
     """The 3D coupon, moved with the mouse as the 3D board is.
 
@@ -126,6 +152,7 @@ class FieldView(QWidget):
         self.arrows = "Uniform"
         self.level = 0.5
         self.gain = 1.0
+        self.jsurf_max = self.edge_max = 0.0  # Zero selects the automatic range.
         self.explode = 1.0
         self.opacity = 0.9
         self.geometry_on = True
@@ -138,7 +165,8 @@ class FieldView(QWidget):
         self._press = None
         self._press_button = Qt.MouseButton.NoButton
         self._press_shift = self._dragging = False
-        self.home_pose = (-0.36, 0.62)
+        self.home_pose = _HOME
+        self.video_style = False
         self._scale = {}
         self.locked = {}
         self.lock_scale = False
@@ -152,6 +180,10 @@ class FieldView(QWidget):
     def home(self):
         self.set_pose(*self.home_pose, 1.0)
         self.pose_changed.emit(self.angle, self.elevation, self.zoom, 0.0, 0.0)
+
+    def set_video_style(self, enabled):
+        self.video_style = enabled
+        self.home_pose = _VIDEO_HOME if enabled else _HOME
 
     def set_pose(self, angle, elevation, zoom, pan_x=0.0, pan_y=0.0):
         """*pan_x* and *pan_y* move the picture right and down, in mm at the coupon."""
@@ -196,8 +228,8 @@ class FieldView(QWidget):
         m = self.movie
         assert m is not None
         e, h = m.e[frame][sl], m.h[frame][sl]
-        if self.field == "Surface current":
-            vector = self._current(h)
+        if self.field in ("Surface current", DUAL):
+            vector = self._current(frame, sl)
         elif self.field == "E z":
             return e[..., 2], None
         elif self.field == "Displacement current":
@@ -217,14 +249,10 @@ class FieldView(QWidget):
             vector = h if self.field == "Magnetic field" else e
         return np.linalg.norm(vector, axis=-1), vector
 
-    def _current(self, h):
-        # Exterior tangential H on a PEC, K = n cross H. Sample in the
-        # adjacent gap, never the sum of both faces of the sheet.
-        vector = np.stack((-h[..., 1], h[..., 0], np.zeros_like(h[..., 0])), -1)
-        if self.plane in ("L2 inner", "L3 outer"):
-            vector = -vector
-        vector *= self._surface_coverage()[..., None]
-        return vector
+    def _current(self, frame, index):
+        assert self.movie is not None
+        normal = -1 if self.plane in ("L2 inner", "L3 outer") else 1
+        return surface_current(self.movie, frame, index, normal, self._surface_coverage())
 
     def _set_projection(self):
         """Work out where the coupon is on screen from the size and the pose."""
@@ -237,13 +265,16 @@ class FieldView(QWidget):
         # Fitted in the home view, so turning the coupon does not resize it.
         c, s = (abs(f(self.home_pose[0])) for f in (math.cos, math.sin))
         tilt = self.home_pose[1]
+        # Keep the legends clear of the model. Paired views use compact legends.
+        self._legend_width = 148 if self.video_style and w >= 670 and h >= 275 else 0
+        self._origin = QPointF((w + self._legend_width) / 2, h * 0.5)
         k = self._k = self.zoom * min(
-            (w - 48) / (c * sx + s * sy),
+            (w - self._legend_width - 48) / (c * sx + s * sy),
             (h - 70) / ((s * sx + c * sy) * math.sin(tilt) + lift * math.cos(tilt)),
         )
         a, b = self.angle, self.elevation
         c, s, sb = math.cos(a), math.sin(a), math.sin(b)
-        self._centre = QPointF(w * 0.5, h * 0.5) + self.pan * k
+        self._centre = self._origin + self.pan * k
         self._ux = QPointF(c, s * sb) * k
         self._uy = QPointF(s, -c * sb) * k
         self._uz = QPointF(0, -math.cos(b) * lift / sz) * k
@@ -303,28 +334,147 @@ class FieldView(QWidget):
             )
         peak = self._scale[key]
         if self.lock_scale:
-            peak = self.locked.setdefault(self.field, peak)
-        scale = peak / self.gain
+            lock_key = (DUAL, self.plane) if self.field == DUAL else self.field
+            peak = self.locked.setdefault(lock_key, peak)
+        scale = (self.jsurf_max or peak) if self.field == DUAL else peak / self.gain
         data, vectors = self._values(self.frame, sl)
+        if self.field == DUAL:
+            self._current_peak = float(data.max())
         signed = self.field in ("Plane voltage", "E z")
-        levels = np.clip((data / scale * 0.5 + 0.5 if signed else data / scale), 0.0, 1.0)
-        rgba = _TABLES[int(signed)][np.rint(levels * 255).astype("uint8")]
-        height, width = data.shape
-        # The meshes of both 3D solvers are finer at the traces and vias.
-        if not _even(u, v):
-            levels = _resample(u, v, levels, 320, 160)[2]
-            rgba = _TABLES[int(signed)][np.rint(levels * 255).astype("uint8")]
-            height, width = levels.shape
-        img = QImage(rgba.data, width, height, 4 * width, QImage.Format.Format_RGBA8888)
-        tr = QTransform(du.x(), du.y(), dv.x(), dv.y(), origin.x(), origin.y())
-        p.save()
-        p.setOpacity(self.opacity)
-        p.setTransform(tr)
-        p.drawImage(QRectF(0, 0, u[-1] - u[0], v[-1] - v[0]), img)
-        p.restore()
+        levels = data / scale * 0.5 + 0.5 if signed else data / scale
+        if not self.video_style:
+            levels = np.clip(levels, 0.0, 1.0)
+        if self.video_style:
+            # Extend the edge samples by their half-cells. Leave actual clearance
+            # around the barrel instead of showing the zero band as copper.
+            t = self.t
+            u = np.r_[0, u, t.width_mm]
+            v = np.r_[0, v, t.height_mm]
+            levels = np.pad(levels, 1, mode="edge")
+            face = self._faces()[int(self.plane.startswith("L2"))]
+            origin = self._project(0, 0, face)
+            keep = QPainterPath()
+            keep.addRect(QRectF(self.rect()))
+            keep.addPolygon(self._disc(t.x_mm, t.y_mm, face, t.antipad_mm / 2))
+            p.save()
+            p.setClipPath(keep)
+        self._draw_map(p, levels, signed, u, v, origin, du, dv)
+        if self.video_style:
+            p.restore()
         if vectors is not None and self.field in ("Surface current", "Power flow"):
             self._draw_arrows(p, vectors, data, scale, u, v, origin, du, dv, indices)
         return scale
+
+    def _draw_map(self, p, levels, signed, u, v, origin, du, dv, rows=160):
+        # The meshes of both 3D solvers are finer at the traces and vias.
+        if self.video_style:
+            pixels = _band_pixels(u, v, levels, 800, 2 * rows)
+            height, width = pixels.shape
+            img = QImage(pixels.data, width, height, width, QImage.Format.Format_Indexed8)
+            img.setColorTable(_BAND_PALETTE)
+        else:
+            if not _even(u, v):
+                levels = _resample(u, v, levels, 320, rows)[2]
+            palette = _TABLES[2 if self.field == DUAL else int(signed)]
+            rgba = palette[np.rint(levels * 255).astype("uint8")]
+            height, width = levels.shape
+            img = QImage(rgba.data, width, height, 4 * width, QImage.Format.Format_RGBA8888)
+        tr = QTransform(du.x(), du.y(), dv.x(), dv.y(), origin.x(), origin.y())
+        p.save()
+        p.setOpacity(self.opacity)
+        if self.video_style:
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        p.setTransform(tr)
+        p.drawImage(QRectF(0, 0, u[-1] - u[0], v[-1] - v[0]), img)
+        p.restore()
+
+    def _edge_fields(self, p, lo, hi):
+        """E on the two visible edges of the gap, from the outermost cell centres."""
+        x, y, z = self._axes()
+        gap = slice(np.searchsorted(z, lo, side="right"), np.searchsorted(z, hi))
+        assert self.movie is not None
+        e = self.movie.e[:, gap]
+        # Keep the range stable when orbiting, including the two hidden edges.
+        key = DUAL, "edges"
+        if key not in self._scale:
+            walls = (e[:, :, 0], e[:, :, -1], e[:, :, :, 0], e[:, :, :, -1])
+            self._edge_peaks = np.maximum.reduce(
+                [np.linalg.norm(w, axis=-1).max(axis=(1, 2)) for w in walls]
+            )
+            self._scale[key] = max(1e-15, float(self._edge_peaks.max()))
+        peak = self._scale[key]
+        if self.lock_scale:
+            peak = self.locked.setdefault(key, peak)
+        scale = self.edge_max or peak
+        i = -1 if math.sin(self.angle) > 0 else 0
+        j = -1 if math.cos(self.angle) < 0 else 0
+        frame = e[self.frame]
+        # Extend the nearest sample over the last half-cell to each plane.
+        heights = np.r_[lo, z[gap], hi]
+        xx, yy = x, y
+        if self.video_style:
+            xx, yy = np.r_[0, x, self.t.width_mm], np.r_[0, y, self.t.height_mm]
+        for data, axis, origin, along in (
+            (frame[:, j], xx, self._project(xx[0], yy[j], lo), self._ux),
+            (frame[:, :, i], yy, self._project(xx[i], yy[0], lo), self._uy),
+        ):
+            levels = np.linalg.norm(data, axis=-1) / scale
+            if not self.video_style:
+                levels = np.minimum(levels, 1.0)
+            pad = int(self.video_style)
+            levels = np.pad(levels, ((1, 1), (pad, pad)), mode="edge")
+            self._draw_map(p, levels, False, axis, heights, origin, along, self._uz, rows=40)
+        return scale
+
+    def _dual_legend(self, p, current, electric):
+        """Two independent ranges. Stack them in narrow pinned views."""
+        if self.video_style:
+            self._band_legends(p, current, electric)
+            return
+        w, h = self.width(), self.height()
+        metrics = p.fontMetrics()
+        labels = (f"Jsurf  0 – {current:.3g} A/m", f"E field  0 – {electric:.3g} V/m")
+        longest = max(map(metrics.horizontalAdvance, labels))
+        stack = w < 2 * (longest + 92)
+        bar = max(28, min(118, (w if stack else w // 2) - longest - 40))
+        for i, label in enumerate(labels):
+            x = 12 if stack else 12 + i * (w // 2)
+            y = h - 12 - ((1 - i) * (metrics.height() + 2) if stack else 0)
+            grad = QLinearGradient(x, 0, x + bar, 0)
+            for k, colour in enumerate(_SPECTRUM):
+                grad.setColorAt(k / (len(_SPECTRUM) - 1), QColor(colour))
+            p.fillRect(QRectF(x, y - 9, bar, 8), QBrush(grad))
+            p.drawText(x + bar + 8, y, label)
+
+    def _band_legends(self, p, current, electric):
+        """Both maps use the same ten equal intervals. Peaks are per frame."""
+        p.save()
+        font = p.font()
+        font.setPixelSize(12)
+        p.setFont(font)
+        p.setPen(QColor("#182945"))
+        w, h = self.width(), self.height()
+        for i, (quantity, unit, limit, peak) in enumerate((
+            ("Jsurf", "A/m", current, self._current_peak),
+            ("E field", "V/m", electric, self._edge_peaks[self.frame]),
+        )):
+            if self._legend_width:
+                x = 12 + i * 72
+                top = 72
+                step = min(20, (h - top - 32) // 10)
+                p.drawText(x, 46, quantity)
+                p.drawText(x, 60, f"[{unit}]")
+                for j, colour in enumerate(reversed(_BANDS)):
+                    p.fillRect(x, top + j * step, 13, step, QColor(colour))
+                for j in range(11):
+                    p.drawText(x + 17, top + j * step + 4, f"{limit * (10 - j) / 10:.3g}")
+                p.drawText(x, top + step * 10 + 22, f"Max {peak:.3g}")
+            else:
+                x, step = 12 + i * (w // 2), (w // 2 - 24) // 10
+                for j, colour in enumerate(_BANDS):
+                    p.fillRect(x + j * step, h - 16, step, 7, QColor(colour))
+                p.drawText(x, h - 21, f"{quantity}   0 – {limit:.3g} {unit}")
+        p.restore()
 
     def _draw_arrows(self, p, vectors, data, scale, u, v, origin, du, dv, indices):
         if self.arrows == "Hidden":
@@ -377,7 +527,7 @@ class FieldView(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.fillRect(self.rect(), QColor("#0c1725"))
+        p.fillRect(self.rect(), QColor("#ffffff" if self.video_style else "#0c1725"))
         w, h = self.width(), self.height()
         if not self._set_projection():
             p.end()
@@ -413,6 +563,9 @@ class FieldView(QWidget):
             # Show E inside the cavity and directional arrows on the selected face.
             iz = int(np.argmin(abs(z - (zhi + zlo) / 2)))
         height = float(z[iz]) if movie is not None else (zhi + zlo) / 2
+        dual = movie is not None and self.field == DUAL and self.plane in offset
+        if dual:
+            height = offset[self.plane][0]
         origin = P(x[0], y[0], height)
         ref = P(0.0, 0.0, height)
         self._xy = QTransform(
@@ -427,16 +580,32 @@ class FieldView(QWidget):
             if self.model is None and val in (zlo, zhi):
                 # The signal via's antipad, the only opening in the coupon's planes.
                 path.addPolygon(self._disc(t.x_mm, t.y_mm, val, t.antipad_mm / 2))
-            p.setBrush(QColor(46, 138, 189, alpha))
-            p.setPen(QPen(QColor(98, 174, 218, 135), 1.0))
+            if self.video_style:
+                p.setBrush(QColor(50, 65, 152, alpha))
+                p.setPen(QPen(QColor(38, 49, 70, 155 if val in (zlo, zhi) else 85), 0.9))
+            else:
+                p.setBrush(QColor(46, 138, 189, alpha))
+                p.setPen(QPen(QColor(98, 174, 218, 135), 1.0))
             p.drawPath(path)
 
         if self.geometry_on:
+            if self.video_style:
+                # The feed on the opposite side is seen through the planes.
+                # Keep it behind the fields so it cannot obscure the front edge.
+                far_track = (self._track(t.x_mm, t.width_mm, z0) if self.elevation >= 0
+                             else self._track(0.0, t.x_mm, z1))
+                p.fillPath(far_track, QColor("#d98124"))
             outline(z0, 20)
             outline(zlo, 48)
         scale = None
+        # Draw the nearer surface last, also when the coupon is turned over.
+        face_near = (height == zhi) == (self.elevation >= 0)
+        if dual and face_near:
+            edge_scale = self._edge_fields(p, zlo, zhi)
         if self.cavity is not None or (movie is not None and self.plane not in ("XZ", "YZ")):
             scale = self._texture(p, iz, x, y, origin, self._ux, self._uy, (0, 1))
+        if dual and not face_near:
+            edge_scale = self._edge_fields(p, zlo, zhi)
         if movie is not None and self.plane in ("XY + XZ", "XZ", "YZ"):
             along_x = self.plane != "YZ"
             axis = y if along_x else x
@@ -460,16 +629,16 @@ class FieldView(QWidget):
                 (0 if along_x else 1, 2),
             )
         if paired:
-            current = self._current(movie.h[self.frame, face_index])
+            current = self._current(self.frame, face_index)
             magnitude = np.linalg.norm(current, axis=-1)
             key = "Return arrows", self.plane, face_index
             if key not in self._scale:
-                h_face = movie.h[:, face_index]
+                n = len(movie.times_s)
                 self._scale[key] = max(
                     1e-15,
                     max(
-                        float(np.linalg.norm(self._current(v), axis=-1).max())
-                        for v in h_face[:: max(1, len(h_face) // 64)]
+                        float(np.linalg.norm(self._current(i, face_index), axis=-1).max())
+                        for i in range(0, n, max(1, n // 64))
                     ),
                 )
             limit = self._scale[key]
@@ -496,14 +665,20 @@ class FieldView(QWidget):
                 for u, v, *_ in t.caps:
                     p.drawLine(P(u, v, zlo), P(u, v, zhi))
                 self._draw_probes(p, height)
-        p.setPen(QColor("#d8e9fa"))
-        p.drawText(
-            12,
-            20,
-            f"{self.caption}{self.field if scale is not None else 'Geometry'}    "
-            f"{x1 - x0:.2f} × {y1 - y0:.2f} mm",
-        )
-        if scale is not None:
+        p.setPen(QColor("#182945" if self.video_style else "#d8e9fa"))
+        title = self.caption + (self.field if scale is not None else "Geometry")
+        size = f"    {x1 - x0:.2f} × {y1 - y0:.2f} mm"
+        time = ""
+        if self.video_style and movie is not None:
+            time = f"{movie.times_s[self.frame] * 1e12:.1f} ps"
+            title = (self.caption or "Jsurf + E field    ") + self.plane
+            p.drawText(w - 12 - p.fontMetrics().horizontalAdvance(time), 20, time)
+        if p.fontMetrics().horizontalAdvance(title + size + time) <= w - 40:
+            title += size
+        p.drawText(12, 20, title)
+        if dual:
+            self._dual_legend(p, scale, edge_scale)
+        elif scale is not None:
             signed = self.field in ("Plane voltage", "E z")
             grad = QLinearGradient(16, 0, 134, 0)
             stops = _SIGN if signed else _MAG
@@ -515,7 +690,7 @@ class FieldView(QWidget):
                 h - 12,
                 f"{'±' if signed else '0 – '}{scale:.3g} {FIELD_UNITS.get(self.field, 'Ω')}",
             )
-        if w > 540:
+        if w > 540 and not dual and not self.video_style:
             tips = "Drag to pan   •   Shift+drag to orbit   •   Scroll to zoom"
             if self.editable and w > 860:
                 tips = "Double-click to add a probe   •   " + tips
@@ -546,7 +721,9 @@ class FieldView(QWidget):
     def _draw_copper(self, p, zlo, zhi, z0, z1):
         """The feeds, pads and vias over the field, the far ones first."""
         t, above = self.t, self.elevation >= 0
-        copper, green = QColor("#faad58"), QColor("#72f3c4")
+        copper, ground = QColor("#faad58"), QColor("#72f3c4")
+        if self.video_style:
+            copper, ground = QColor("#ff931e"), QColor("#4c76d9")
 
         def paint(path, colour):
             # The outline keeps copper seen edge on, or from far away, in sight.
@@ -569,17 +746,29 @@ class FieldView(QWidget):
         side = math.cos(self.elevation)
         posts.sort(key=lambda q: side * (
             q[0] * math.sin(self.angle) - q[1] * math.cos(self.angle)))
-        if tracks:
+        if tracks and not self.video_style:
             paint(tracks[0], copper.darker(112))
         for u, v, lo, hi, radius, signal in posts:
-            colour = copper if signal else green
+            colour = copper if signal else ground
             near, far = (hi, lo) if above else (lo, hi)
             # At least 3 px wide, to be seen and dragged on a large board.
             radius = max(radius, 1.5 / self._k)
             rims = [self._disc(u, v, z, radius) for z in (far, near)]
             barrel = QPainterPath()
             barrel.addPolygon(_hull([q for rim in rims for q in rim.toList()]))
-            paint(barrel, colour.darker(118))
+            if self.video_style:
+                # Shade the metal separately from the two scalar colour maps.
+                bounds = barrel.boundingRect()
+                shade = QLinearGradient(bounds.left(), 0, bounds.right(), 0)
+                shade.setColorAt(0.0, colour.darker(144))
+                shade.setColorAt(0.32, colour.lighter(138))
+                shade.setColorAt(0.75, colour)
+                shade.setColorAt(1.0, colour.darker(142))
+                p.setPen(QPen(colour.darker(155), 0.7))
+                p.setBrush(QBrush(shade))
+                p.drawPath(barrel)
+            else:
+                paint(barrel, colour.darker(118))
             cap = QPainterPath()
             cap.addPolygon(rims[1])
             paint(cap, colour)
@@ -605,6 +794,8 @@ class FieldView(QWidget):
                 (k for k, box in enumerate(boxes) if not any(box.intersects(o) for o in used)), 0
             )
             used.append(boxes[best])
+            if self.video_style:
+                p.fillRect(boxes[best].adjusted(-2, -1, 2, 2), QColor(17, 32, 51, 200))
             p.setPen(QPen(QColor("#ffe066" if chosen else "#eefdff"), 2.2 if chosen else 1.4))
             p.setBrush(QColor("#7a5c00" if chosen else "#112033"))
             size = 6.0 if chosen else 4.0
@@ -668,7 +859,7 @@ class FieldView(QWidget):
         """Zoom from (*zoom*, *pan*) with the point under *pos* held still."""
         new_zoom = max(0.1, min(40.0, new_zoom))
         fit = self._k / self.zoom
-        offset = pos - QPointF(self.width() * 0.5, self.height() * 0.5)
+        offset = pos - self._origin
         self._move_view(self.angle, self.elevation, new_zoom,
                         pan + offset / (fit * new_zoom) - offset / (fit * zoom))
 

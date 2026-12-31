@@ -15,7 +15,7 @@ from fysa.prelayout.topology import Topology
 from fysa.prelayout.transient import Stimulus
 from fysa.sim.transient_fdtd import simulate_fields
 from fysa.transient import Transition, demo_topology
-from fysa.transient_run import COMPARE, FDTD, PLANES, Experiment, run_experiment
+from fysa.transient_run import COMPARE, FDTD, PLANES, Experiment, run_experiment, video_experiment
 from .conftest import REPO
 
 DEMO = REPO / "ExampleDesigns" / "Via_Transition"
@@ -257,6 +257,18 @@ def test_whatif_action_edit_undo_and_playback(app):
             "A · Planes 1",
             "B · Planes 1",
         }
+        d.channel.setCurrentText("Jsurf + E field")
+        assert not d.dual_options.isHidden() and d.slice_options.isHidden()
+        d.section.setCurrentText("L3 inner")
+        d.jsurf_max.setValue(59)
+        d.edge_max.setValue(500)
+        for view in (d.view, d.reference):
+            assert view.field == "Jsurf + E field" and view.plane == "L3 inner"
+            assert (view.jsurf_max, view.edge_max) == (59, 500)
+            assert not view.grab().isNull()
+        d.channel.setCurrentText("Electric field")
+        assert d.dual_options.isHidden() and not d.slice_options.isHidden()
+        assert d.section.currentText() == "XY + XZ"
         d.pin.click()
         assert d.reference.isHidden() and "Planes 1" in d.plot.data
         d.setup.rise.setValue(55)
@@ -266,6 +278,55 @@ def test_whatif_action_edit_undo_and_playback(app):
         w.undo.setIndex(0)
         w.undo.setClean()
         w.close()
+
+
+def test_dual_maps_sample_the_face_and_visible_gap_edges(app, monkeypatch):
+    from fysa.solver3d.transient import FieldMovie
+    from fysa.viewer.transient_field import DUAL, FieldView
+
+    x, y = np.array([1., 15., 29.]), np.array([1., 7.5, 14.])
+    z = np.array([.1, .3, .9, 1.3])
+    e = np.zeros((2, 4, 3, 3, 3))
+    h = np.zeros_like(e)
+    # L2 inner. Ignore normal H and the hole in the middle of the plane.
+    h[:, 2] = (3, 4, 100)
+    h[:, 2, 1, 1] = (100, 100, 100)
+    h[:, 3] = (0, 12, 0)
+    # Very large E at the feeds and in the interior must not set the edge scale.
+    e[:, [0, 3]] = 100
+    e[:, :, 1, 1] = 100
+    e[:, 1:3, 0, 1, 2] = 2
+    e[:, 1:3, 1, 0, 2] = 3
+    e[:, 1:3, -1, 1, 2] = 4
+    e[:, 1:3, 1, -1, 2] = 6
+    e[1, 1:3, 1, -1, 2] = 8
+    movie = FieldMovie(np.array([0., 1e-12]), x, y, z, e, h, {})
+    view = FieldView()
+    view.field, view.plane, view.lock_scale = DUAL, "L2 inner", True
+    view.set_data(Transition(), {}, movie=movie)
+    maps, legends = [], []
+    monkeypatch.setattr(view, "_draw_map", lambda p, levels, *a, **kw: maps.append(levels))
+    monkeypatch.setattr(view, "_dual_legend", lambda p, j, e: legends.append((j, e)))
+    view.grab()
+    assert legends[-1] == (5., 8.)
+    front, left, top = maps[-3:]
+    assert np.allclose(front[:, 1], 2 / 8) and np.allclose(left[:, 1], 3 / 8)
+    assert top[0, 0] == 1 and top[1, 1] == 0
+
+    view.set_pose(view.angle + np.pi, view.elevation, view.zoom)
+    view.plane = "L2 outer"
+    view.grab()
+    assert legends[-1] == (12., 8.)
+    back, right, _ = maps[-3:]
+    assert np.allclose(back[:, 1], 4 / 8) and np.allclose(right[:, 1], 6 / 8)
+    view.jsurf_max, view.edge_max = 24., 16.
+    view.frame = 1
+    view.grab()
+    assert legends[-1] == (24., 16.)
+    assert maps[-1][0, 0] == .5 and np.allclose(maps[-2][:, 1], .5)
+    view.jsurf_max, view.edge_max = 0., 0.
+    view.grab()
+    assert legends[-1] == (12., 8.)
 
 
 @pytest.fixture
@@ -280,6 +341,120 @@ def dialog(app):
     d.view.grab()
     yield d
     d.reject()
+
+
+def test_builtin_via_demos_match_the_example_circuits(dialog):
+    d = dialog
+    for name, count in (
+        ("Demo • one return via", 1), ("Demo • four return vias", 4), ("Demo • no return via", 0)
+    ):
+        d.subject.setCurrentText(name)
+        assert d.subject.currentText() == name
+        assert d.topo.to_json() == demo_topology(return_count=count).to_json()
+        assert d.setup.mode.currentData() == -1
+        t = d.setup.geometry_data()[0]
+        assert len(t.stitches) == count
+        d.setup.mode.setCurrentIndex(d.setup.mode.findData(0))
+        assert not d.setup.geometry_data()[0].stitches
+        d.setup.mode.setCurrentIndex(d.setup.mode.findData(-1))
+        assert d.setup.geometry_data()[0] == t
+
+
+def test_video_preset_matches_the_validation_jobs_and_restores_drive(app):
+    from fysa.viewer.prelayout.window import PrelayoutWindow
+
+    w = PrelayoutWindow()
+    w.set_topology(demo_topology(with_return=True), path=None)
+    d = w.open_transient()
+    try:
+        s = d.setup
+        s.delay.setValue(75)
+        s.ohm.setValue(25)
+        s.replay.setChecked(True)
+        s.fine.setChecked(True)
+        d.jsurf_max.setValue(17)
+        d.subject.setCurrentText("Video demo • via transition")
+        assert d.engine.currentText() == FDTD and s.currentIndex() == 1
+        assert d.view.video_style and d.view.plane == "L2 outer"
+        assert (d.view.jsurf_max, d.view.edge_max) == (59, 500)
+        assert s.mode.currentData() == 0 and d.apply.isHidden()
+        for count, mode in ((0, 0), (1, "across"), (4, 4)):
+            s.mode.setCurrentIndex(s.mode.findData(mode))
+            job = s.job(d.topo, d.via.currentData(), d.engine.currentText(), None)
+            wanted = video_experiment(return_count=count)
+            assert job.t == wanted.t and job.probes == wanted.probes
+            assert job.topo.block("Top").p("length_mm") == job.t.x_mm
+            assert not job.fine and not job.replay
+            assert job.duration_s == pytest.approx(wanted.duration_s, abs=1e-18)
+            assert job.dt_s == pytest.approx(wanted.dt_s, abs=1e-18)
+            assert job.load == wanted.load
+            assert job.source.kind == wanted.source.kind
+            for key in ("rise_s", "fall_s", "width_s", "delay_s", "high_v", "low_v", "source_ohm"):
+                assert getattr(job.source, key) == pytest.approx(getattr(wanted.source, key), abs=1e-18)
+        d.subject.setCurrentIndex(0)
+        assert s.delay.value() == 75 and s.ohm.value() == 25
+        assert s.replay.isChecked() and s.fine.isChecked()
+        assert not d.view.video_style and d.jsurf_max.value() == 17
+        assert s.geometry_data()[0].stitches == ((15., 8.7),)
+        assert w.topo.to_json() == demo_topology(with_return=True).to_json()
+    finally:
+        d.reject()
+        w.close()
+
+
+def test_video_band_thresholds_and_saturation():
+    from fysa.viewer.transient_field import _band_pixels
+
+    u, v = np.array([0., 1., 2.]), np.array([0., 1.])
+    levels = np.array([[0., .5, 1.], [0., 1., 2.]])
+    pixels = _band_pixels(u, v, levels, 11, 3)
+    np.testing.assert_array_equal(pixels[0], [*range(10), 9])
+    assert pixels[1, 5] == 7 and pixels[2, 5] == 9 and pixels[2, -1] == 9
+
+
+def test_video_preset_keeps_both_animated_views_in_sync(dialog, monkeypatch):
+    from fysa.solver3d.transient import FieldMovie
+    from fysa.solver3d.transient_validation import Comparison
+    from fysa.transient_run import Result
+    from fysa.viewer.transient_field import DUAL
+
+    d = dialog
+    d.subject.setCurrentIndex(d.subject.findData("video"))
+    for n in (0, 4):
+        d.setup.mode.setCurrentIndex(d.setup.mode.findData(n))
+        d.ran = d.setup.job(d.topo, "V1", FDTD, None)
+        times = np.linspace(0., d.ran.duration_s, 3)
+        x, y, z = np.array([.1, 7., 13.9]), np.array([.1, 2., 3.9]), np.array([.05, .6, 1.15])
+        e = np.zeros((3, 3, 3, 3, 3))
+        h = np.zeros_like(e)
+        e[1, 1, :, :, 2] = 300 if not n else 15
+        h[1, 2, :, :, 0] = 40
+        probes = {"Planes 1": np.array([0., .01, 0.])}
+        movie = FieldMovie(times, x, y, z, e, h, probes)
+        d._on_done(Result(times, probes, {}, [], movie=movie))
+        d._seek(times[1])
+        if not n:
+            assert not d.view.grab().isNull()
+            d.pin.click()
+    assert not d.reference.isHidden()
+    for view, peak in ((d.reference, 300), (d.view, 15)):
+        assert view.field == DUAL and view.plane == "L2 outer"
+        assert view.video_style and (view.jsurf_max, view.edge_max) == (59, 500)
+        assert not view.grab().isNull()
+        assert view._current_peak == 40 and view._edge_peaks[view.frame] == peak
+        assert view._ux.x() < 0 < view._ux.y()
+    d.video_style.click()
+    assert not d.view.video_style and not d.reference.video_style
+    assert d.view.movie is movie and d.view.frame == 1
+    assert d.validate.isVisible() and d.validate.isEnabled()
+    monkeypatch.setattr("fysa.viewer.transient_dialog.check_video",
+                        lambda **kwargs: Comparison("Independent check"))
+    d.validate.click()
+    assert d.runner.wait(10)
+    assert d.tabs.currentIndex() == 3 and d.notes.toPlainText().startswith("Independent check")
+    assert d.view.movie is movie and d.reference.movie is not None
+    d.setup.delay.setValue(10)
+    assert d.validate.isHidden()
 
 
 def _mouse(view, kind, at, button="LeftButton", *, held=None, mods="NoModifier"):

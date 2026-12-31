@@ -730,18 +730,36 @@ Nyquist as information, and is not judged.</p>
 selected Board signals or the current SI Lab schematic. Use <b>Circuit</b> to measure
 voltages and currents. Select a single-ended via with two reference planes for a plane
 voltage map, a return-path comparison or animated 3D fields.</p>
+<p>For the animated via example, choose <b>Video demo • via transition</b> in
+<b>Circuit</b> and click <b>Run transient</b>. Pause near 115 ps. The upper
+plane shows sheet current on the side facing the trace. The edges show electric
+field between the two GND planes. Tick <b>Pin A</b>, change <b>Stitching</b>
+on <b>Via</b> to <b>4 vias</b> and run again. Try <b>1 via (+Y)</b> for a
+single local return. The preset uses estimated dimensions and pulse timing.</p>
+<p>After a preset run, choose <b>Check against openEMS</b> for an independent
+solve with the same pulse. Set up openEMS in <b>Solve in 3D</b> first.
+<b>Measurements &amp; model</b> compares peak plane voltage, sheet current under
+the feed and electric field at a fixed point in the gap, per volt at the source.
+The separate openEMS coupon solver uses a Gaussian pulse.</p>
 <ol>
-<li>Set <b>Circuit</b> to <b>Demo • four-layer via</b> and <b>Solver</b> to <b>3D fields •
-built-in</b>, then choose <b>Run transient</b>.</li>
-<li>Watch the pulse with <b>E + surface current</b>. The mouse moves the view as it does
-the 3D board: drag to pan, <kbd>Shift</kbd>+drag to orbit and scroll to zoom. Drag the
-waveform cursor to inspect a frame.</li>
+<li>Open <b>Via transition with one return via</b> from Examples. Select <b>VIA_TEST</b>
+in Board or <b>V1</b> in SI Lab and press <kbd>Ctrl+Shift+T</kbd>. Choose
+<b>3D fields • built-in</b>. On <b>Via</b> set <b>Stitching</b> to <b>None</b>
+and click <b>Run transient</b>.</li>
+<li>Select <b>Jsurf + E field</b> and <b>L2 outer</b>. The plane shows sheet current
+in A/m. The edges show electric field between the planes in V/m. Set either colour
+limit to zero for <b>Auto</b>.</li>
+<li>Tick <b>Pin A</b>, set <b>Stitching</b> to <b>As drawn</b> and run again to
+restore the single return via. Compare both panels near 350 ps. They share a cursor
+and colour scales. Drag to pan, <kbd>Shift</kbd>+drag to orbit and scroll to zoom.
+Choose <b>E + surface current</b> to see current direction.</li>
 <li>Double-click the horizontal view to add a probe, drag a probe to move it and press
 <kbd>Delete</kbd> to remove the selected ones. The <b>Probes</b> tab lists them. Run again
 to measure at the new positions.</li>
-<li>Check <b>Pin A</b>, change <b>Via &gt; Stitching</b> to <b>4 vias</b> and run again.
-Both views share a scale and a cursor. Keep the same solver and time settings.</li>
 </ol>
+<p>The three packaged examples have matching entries in <b>Circuit</b>.
+Choose <b>Demo • no return via</b>, <b>Demo • one return via</b> or
+<b>Demo • four return vias</b>. Select <b>As drawn</b> to use their via locations.</p>
 <p>The built-in model uses a finite rectangular four-layer coupon and straight feeds.
 Check the finer mesh before relying on amplitudes. The optional openEMS board cutout
 uses the original local copper. <b>Apply via to SI Lab</b> saves geometry in the
