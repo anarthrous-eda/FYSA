@@ -135,6 +135,33 @@ def test_whatif_window_picks_a_mask_without_a_new_run(qapp):
         w.close()
 
 
+def test_the_eye_tabs_drop_downs_are_only_as_wide_as_their_entries(qapp):
+    from PySide6.QtWidgets import QHBoxLayout, QWidget
+
+    from fysa.viewer.mask_bar import MaskBar
+    from fysa.viewer.snug_combo import SnugCombo
+    pane = QWidget()
+    row = QHBoxLayout(pane)
+    run, bar = SnugCombo(), MaskBar(auto=False, inline=True)
+    run.addItem("Typical")
+    row.addWidget(run)
+    row.addWidget(bar, 1)
+    pane.resize(1800, 60)
+    pane.show()
+    qapp.processEvents()
+    try:
+        assert run.width() == run.sizeHint().width() < 200
+        assert bar.combo.width() == bar.combo.sizeHint().width()
+        assert bar.edit.x() - bar.combo.geometry().right() < 20      # its button beside it
+        short = run.width()
+        run.addItem("Slow, " + "R1.r=33, " * 30)     # a sweep's long run name
+        qapp.processEvents()
+        assert run.width() > short
+        assert run.minimumSizeHint().width() < 200   # never holds the window wide
+    finally:
+        pane.close()
+
+
 def test_mask_dialog_edits_only_a_typed_in_mask(qapp):
     from PySide6.QtWidgets import QDialogButtonBox
 
