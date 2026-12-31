@@ -51,7 +51,7 @@ from fysa.signals import SignalRules
 from fysa.sim.eye_mask import MaskChoice
 from fysa.sim.models import ModelSet
 from fysa.sim.pdn import PdnMap, PdnPort, pdn_map, ports_json_path
-from fysa.sim.settings import SimSettings, settings_fields
+from fysa.sim.settings import AGG, VIC, SimSettings, settings_fields
 from fysa.viewer.driver_panel import PIN_FIELDS, pin_text
 from fysa.viewer.drivers_page import DriversPage
 from fysa.viewer.page_list import PagedTab
@@ -66,6 +66,18 @@ PART_COLUMNS = ["Part", "IBIS file", "IBIS component", "PSRR (dB)", "EMIRR (dB)"
 EDGE_TIP = ("10-90 % edge of this part's outputs when they drive an aggressor. Blank: the IBIS "
             "ramp if a model is set, else the global edge rate. One pin's own edge is on "
             "Drivers and receivers.")
+
+#: The line at the top of a Settings page whose values a pin or part can replace.
+#: Its links name pages of this tab.
+SETTINGS_NOTES = {
+    AGG: ("<b>These are defaults</b>, used for any driver or receiver without values of its own. "
+          "Override them per pin in <a href='Drivers and receivers'>Drivers and receivers</a>, or "
+          "per part in <a href='Parts and power'>Parts and power</a>."),
+    VIC: ("<b>Unmodelled pin impedance and Default EMIRR are defaults.</b> Override the impedance "
+          "per pin in <a href='Drivers and receivers'>Drivers and receivers</a>, and EMIRR per "
+          "part in <a href='Parts and power'>Parts and power</a>. The other settings apply to "
+          "every victim."),
+}
 
 
 def _float_or_none(text: str) -> float | None:
@@ -174,6 +186,13 @@ class SimSetupTab(QWidget):
             group = meta.get("group", "")
             if group not in groups:
                 page = tab.add_page(group, group)
+                if group in SETTINGS_NOTES:
+                    note = QLabel(SETTINGS_NOTES[group])
+                    note.setWordWrap(True)
+                    note.setTextFormat(Qt.TextFormat.RichText)
+                    note.linkActivated.connect(self._show_page)
+                    page.addWidget(note)
+                    page.addSpacing(6)
                 groups[group] = QFormLayout()
                 page.addLayout(groups[group])
                 page.addStretch(1)
@@ -206,6 +225,13 @@ class SimSetupTab(QWidget):
         bar.addWidget(reset)
         ol.addLayout(bar)
         return outer
+
+    def _show_page(self, title: str) -> None:
+        """Open the page of this tab called *title*."""
+        for i in range(self.pages.count()):
+            if self.pages.tabText(i) == title:
+                self.pages.setCurrentIndex(i)
+                return
 
     def _show_settings(self, s: SimSettings) -> None:
         meta = {name: m for name, m, _ in settings_fields()}
