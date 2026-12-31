@@ -31,6 +31,7 @@ from fysa.prelayout.topology import (
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import themed_style
 from fysa.viewer.plain_text import plain
+from fysa.viewer.prelayout.measurements import RunLabel
 
 
 def _number(value: float, *, sign: bool = False) -> str:
@@ -454,6 +455,8 @@ class ReceiverPanel(QScrollArea):
         banner.addWidget(self.note)
         self.title = QLabel()
         lay.addWidget(self.title)
+        self.run_label = RunLabel()
+        lay.addWidget(self.run_label)
         self.rows = QTreeWidget()
         self.rows.setRootIsDecorated(False)
         self.rows.setUniformRowHeights(True)

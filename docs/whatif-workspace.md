@@ -180,7 +180,9 @@ crossings. A dash means there was no usable measurement.
 Open **Inspector > Receivers** for a summary. Click a row to locate its symbol.
 The badge under each receiver shows its smaller high or low margin. A
 negative margin fails. For a sweep or multiple corners, use the run
-selector to choose the case shown on the drawing. The toolbar reports
+selector to choose the case shown on the drawing. **Measurements** and
+**Receivers** show values for that run only and name it above the values,
+for example *Run 1 of 3: Typical, T1.length_mm=10*. The toolbar reports
 failures across all runs. Click **Table** in that message to open the
 results table. The **Table** includes separate AMI results.
 

@@ -1498,8 +1498,13 @@ class PrelayoutWindow(TitledWindow):
                                                      or self.topo.board_reference is not None)
         self.receiver_panel.pin.setEnabled(can_pin and self.result is not self.baseline)
         self.workspace.case.setVisible(self.mode != "Draft" and self.workspace.case.count() > 1)
-        self.workspace.case.setToolTip(plain(self.workspace.case.currentText()))
         case = self._current_case()
+        labels = [cr.case.label for cr in self.result.cases] if self.result else []
+        self.workspace.case.setToolTip(plain(
+            f"Run shown on the schematic and in Measurements and Receivers: {case.case.label}"
+            if case else ""))
+        for panel in (self.pin_panel, self.receiver_panel):
+            panel.run_label.show_run(self.workspace.case.currentIndex(), labels)
         if case:
             self._case_key = case.case
             if self.workspace.case.count() > 1:

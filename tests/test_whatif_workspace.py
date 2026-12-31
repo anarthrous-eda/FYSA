@@ -347,6 +347,32 @@ def test_sweeps_and_mismatched_runs(win):
     assert win.baseline is None and win.wait_idle()
 
 
+def test_panels_name_the_sweep_run_they_show(win):
+    assert win.wait_idle()
+    labels = (win.pin_panel.run_label, win.receiver_panel.run_label)
+    assert all(label.isHidden() for label in labels)
+    win.commit("sweep", lambda t: t.sweeps.append(Sweep("S2.length_mm", [8, 300])))
+    assert win.wait_idle()
+    win.scene.select_block("U2")
+    shown = []
+    for i, length in enumerate((8, 300)):
+        win.workspace.case.setCurrentIndex(i)
+        assert all(not label.isHidden() and label.text()
+                   == f"Run {i + 1} of 2: Typical, S2.length_mm={length}" for label in labels)
+        assert win.workspace.case.toolTip().endswith(f"Typical, S2.length_mm={length}")
+        # The named run is the one the values come from.
+        reading = measure_pin(win.result.cases[i], "U2.in")
+        shown.append(win.pin_panel.table.item(0, 1).text())
+        assert shown[-1] == f"{reading.maximum:.4g} V"
+    assert shown[0] != shown[1]
+    win.result.cases[1].error = "failed"
+    win._update_workspace()
+    assert "failed" in win.pin_panel.title.text() and not labels[0].isHidden()
+    win.commit("sweep", lambda t: t.sweeps.clear())
+    assert win.wait_idle()
+    assert all(label.isHidden() for label in labels)
+
+
 def test_stale_worker_result_cannot_repopulate_edited_design(win, monkeypatch):
     assert win.wait_idle()
     win.pin_baseline()
