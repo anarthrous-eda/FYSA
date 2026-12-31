@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -75,47 +76,52 @@ class _RowList(QListWidget):
 
 
 class ExamplesDialog(QDialog):
-    """The examples, each with the tags that say what it is for. *whatif*
-    lists the SI Lab designs first."""
+    """The examples, each with the tags that say what it is for: boards on one
+    tab, SI Lab designs on the other. *whatif* opens on the SI Lab designs."""
 
     def __init__(self, parent: QWidget | None = None, *, whatif: bool = False) -> None:
         super().__init__(parent)
         self.setWindowTitle("Open Example")
         v = QVBoxLayout(self)
-        self.list = _RowList()
-        self.list.setObjectName("examples")
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        v.addWidget(self.list)
-        examples = example_designs()
-        for group in (True, False) if whatif else (False, True):
-            rows = [e for e in examples if e.is_whatif == group]
-            if rows:
-                self._add_heading("SI Lab designs" if group else "Boards")
-            for e in rows:
-                self._add_example(e)
+        self.tabs = QTabWidget()
+        v.addWidget(self.tabs)
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Open
                                | QDialogButtonBox.StandardButton.Cancel)
         box.accepted.connect(self.accept)
         box.rejected.connect(self.reject)
         self.open_button = box.button(QDialogButtonBox.StandardButton.Open)
         v.addWidget(box)
-        self.list.itemDoubleClicked.connect(self._on_double_click)
-        self.list.currentItemChanged.connect(
-            lambda *_a: self.open_button.setEnabled(self.chosen() is not None))
-        self.list.setCurrentRow(1)
+        examples = example_designs()
+        for group, name in ((False, "Boards"), (True, "SI Lab designs")):
+            rows = [e for e in examples if e.is_whatif == group]
+            if rows:
+                page = self._add_tab(name, rows)
+                if group == whatif:
+                    self.tabs.setCurrentWidget(page)
+        self.tabs.currentChanged.connect(self._update_open_button)
+        self._update_open_button()
+        # The arrow keys choose an example straight away, not a tab.
+        if self.tabs.count():
+            self.tabs.currentWidget().setFocus()
         self.resize(640, 560)
 
-    def _add_heading(self, text: str) -> None:
-        item = QListWidgetItem(text)
-        item.setFlags(Qt.ItemFlag.NoItemFlags)
-        label = QLabel(f"<b>{text}</b>")
-        label.setContentsMargins(6, 8, 6, 2)
-        item.setText("")
-        item.setSizeHint(label.sizeHint())
-        self.list.addItem(item)
-        self.list.setItemWidget(item, label)
+    def _add_tab(self, name: str, examples: list[Example]) -> _RowList:
+        """A tab listing *examples*, the first of them chosen."""
+        page = _RowList()
+        page.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        page.setAccessibleName(name)
+        for e in examples:
+            self._add_example(page, e)
+        page.setCurrentRow(0)
+        page.itemDoubleClicked.connect(self.accept)
+        page.currentItemChanged.connect(self._update_open_button)
+        self.tabs.addTab(page, f"{name} ({len(examples)})")
+        return page
 
-    def _add_example(self, e: Example) -> None:
+    def _update_open_button(self, *_args: object) -> None:
+        self.open_button.setEnabled(self.chosen() is not None)
+
+    def _add_example(self, page: _RowList, e: Example) -> None:
         row = QWidget()
         v = QVBoxLayout(row)
         v.setContentsMargins(10, 6, 10, 6)
@@ -136,17 +142,14 @@ class ExamplesDialog(QDialog):
         names = ", ".join(TAGS[tag][0] for tag in e.tags)
         item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{e.label} ({names}): {e.desc}")
         item.setSizeHint(row.sizeHint())
-        self.list.addItem(item)
-        self.list.setItemWidget(item, row)
-
-    def _on_double_click(self, item: QListWidgetItem) -> None:
-        if item.data(Qt.ItemDataRole.UserRole):
-            self.accept()
+        page.addItem(item)
+        page.setItemWidget(item, row)
 
     def chosen(self) -> Path | None:
-        item = self.list.currentItem()
-        path = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
-        return Path(path) if path else None
+        """The example chosen on the tab that shows."""
+        page = self.tabs.currentWidget()
+        item = page.currentItem() if isinstance(page, QListWidget) else None
+        return Path(item.data(Qt.ItemDataRole.UserRole)) if item is not None else None
 
 
 def choose_example(window: Any, *, whatif: bool = False) -> None:

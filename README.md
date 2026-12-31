@@ -248,8 +248,8 @@ quits FYSA.
 
 To try it without your own board, click **Try an example board…** on the
 launcher's Board card, or **Try an SI Lab example…** on its SI Lab card (or
-*File > Open Example*). Each example has tags that say what it is for: demo,
-tutorial, user guide, validation (it has published measurements to compare with)
+*File > Open Example*). Boards and SI Lab designs are on separate tabs. Each example
+has tags that say what it is for: demo, tutorial, user guide, validation (it has published measurements to compare with)
 or verification (it has known answers to check against). The
 [demo board](ExampleDesigns/Demo_Board) comes set up: press **Run** and every
 results tab has something to show. The [I2C board](ExampleDesigns/I2C_Board) has a
