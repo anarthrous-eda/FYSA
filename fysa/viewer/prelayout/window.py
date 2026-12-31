@@ -113,6 +113,8 @@ from fysa.viewer.prelayout.schematic import (
 log = logging.getLogger(__name__)
 
 FILE_FILTER = f"SI Lab designs (*{EXTENSION});;JSON (*.json);;All files (*)"
+#: Shown for a design with nothing in it, which is not a problem to report.
+_EMPTY_HINT = "Add a driver to start"
 _CLIP_MIME = "application/x-fysa-whatif-blocks"
 
 #: Open SI Lab windows (kept so they aren't collected).
@@ -956,14 +958,16 @@ class PrelayoutWindow(TitledWindow):
         self._sync_controls()
         probs = self.topo.problems()
         blocked = bool(self._run_blocker)
-        self._run_blocker = probs[0] if probs else ""
+        empty = not self.topo.blocks
+        self._run_blocker = f"{_EMPTY_HINT}." if empty else probs[0] if probs else ""
         if rerun:
             self._cancel_obsolete()
             self.statusBar().clearMessage()
             self._ibis_said = ""
             if self.result is not None or blocked != bool(probs):
                 self.result = None
-                message = ("Resolve the design problems in Messages before running." if probs else
+                message = (f"{_EMPTY_HINT}." if empty else
+                           "Resolve the design problems in Messages before running." if probs else
                            "Design changed. Run (F5) for updated results.")
                 self.results.clear(message, keep_checks=True)
                 self.workspace.case.clear()
@@ -1005,7 +1009,11 @@ class PrelayoutWindow(TitledWindow):
 
     def _show_state(self, probs: list[str]) -> None:
         t = _T()
-        if probs:
+        if not self.topo.blocks:
+            self.state_label.setText(_EMPTY_HINT)
+            self.state_label.setStyleSheet(f"color: {t['fg_dim']};")
+            self.state_label.setToolTip("Drag one from Blocks onto the schematic")
+        elif probs:
             self.state_label.setText(plain(f"{len(probs)} problem{'s' if len(probs) > 1 else ''} "
                                      "- see Messages"))
             self.state_label.setStyleSheet(f"color: {t['warn']}; font-weight: 600;")
@@ -1022,7 +1030,10 @@ class PrelayoutWindow(TitledWindow):
         run's errors, its notes (cautions as warnings, the rest as info)
         and a line about the run."""
         from fysa.viewer.messages_tab import record
-        out = [record(logging.ERROR, *_split_source(p, "Topology")) for p in probs]
+        if not self.topo.blocks:
+            out = [record(logging.INFO, "Topology", f"{_EMPTY_HINT}.")]
+        else:
+            out = [record(logging.ERROR, *_split_source(p, "Topology")) for p in probs]
         if self.topo.board_key or self.topo.notes.startswith("Sent from board mode"):
             for line in self.topo.notes.splitlines():
                 if line.strip():

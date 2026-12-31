@@ -2,6 +2,7 @@
 the undo stack, Live re-runs, the IBIS picker, Accurate runs, files."""
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -731,3 +732,21 @@ def test_every_starter_template_is_an_example():
             path = shipped[label]
             assert (Topology.load(path).to_dict(relative_to=path.parent)
                     == make_template(key).to_dict(relative_to=path.parent)), label
+
+
+def test_a_blank_design_asks_for_a_driver_not_a_problem(qapp):
+    from fysa.viewer.prelayout.window import open_whatif_window
+    w = open_whatif_window(template="blank")
+    try:
+        assert w.state_label.text() == "Add a driver to start"
+        assert [m.level for m in w._message_records(w.topo.problems())] == [logging.INFO]
+        # Once something is placed, a missing driver is a problem again.
+        w.topo.add_block("receiver")
+        w.refresh(rerun=True)
+        assert "problem" in w.state_label.text()
+        w.topo.add_block("driver")
+        w.refresh(rerun=False)
+        assert w.state_label.text() != "Add a driver to start"
+    finally:
+        w.setWindowModified(False)
+        w.close()
