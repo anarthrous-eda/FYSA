@@ -524,18 +524,32 @@ class Inspector(QWidget):
 
     def _ibis_model(self, b: Block, p: Param) -> QPushButton:
         """The chosen IBIS model; clicking it opens the picker."""
-        name = str(b.p(p.key) or "")
-        # "&&" shows as "&": a single one would mark a shortcut letter.
-        button = QPushButton(name.replace("&", "&&") or "Choose IBIS Model…")
+        button = QPushButton()
         # As the material: a long name must not widen the panel.
         button.setStyleSheet("text-align: left;")
         button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        button.setAccessibleName(f"{p.label}: {name or 'none chosen'}")
-        button.setToolTip(plain((f"{name}\n\n" if name else "")
-                                + "Pick a file and search its models (large files are indexed once)"))
         button.clicked.connect(lambda _c=False, bid=b.id: self.choose_ibis.emit(bid))
         self._edits[p.key] = button
+        self._show_ibis_model(b)
         return button
+
+    def _show_ibis_model(self, b: Block) -> None:
+        button = self._edits.get("ibis_model")
+        if isinstance(button, QPushButton):
+            name = str(b.p("ibis_model") or "")
+            # "&&" shows as "&": a single one would mark a shortcut letter.
+            button.setText(name.replace("&", "&&") or "Choose IBIS Model…")
+            button.setAccessibleName(f"IBIS model: {name or 'none chosen'}")
+            button.setToolTip(plain(
+                (f"{name}\n\n" if name else "")
+                + "Pick a file and search its models (large files are indexed once)"))
+
+    def update_ibis(self, topo: Topology) -> None:
+        """Show the block's IBIS model as it is in *topo* now, and the rows
+        that follow it. Leaves the field being typed in alone."""
+        if self.block_id is not None and topo.has_block(self.block_id):
+            self._show_ibis_model(topo.block(self.block_id))
+            self.update_ami_rows(topo)
 
     def _row(self, b: Block, p: Param, swept: bool) -> QWidget:
         value = b.p(p.key)

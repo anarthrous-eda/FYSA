@@ -274,6 +274,149 @@ def test_ami_rows_follow_the_model(win, qapp, synth, tmp_path, monkeypatch, bid,
     assert use(ibis_model=plain_model, ibis_file=str(tmp_path / "missing.ibs")) == rows
 
 
+@pytest.fixture
+def ibis_change(win, qapp, synth, tmp_path, monkeypatch):
+    """TX on synth.ibs with the model lvds_out, and ``change(path)``, which
+    gives it another file as the inspector does. Reading waits while
+    ``gate`` is clear."""
+    import threading
+    from types import SimpleNamespace
+
+    from fysa.sim import ibis_index
+    from fysa.viewer.prelayout import window
+    monkeypatch.setattr(ibis_index, "_libraries", {})
+    gate = threading.Event()
+    gate.set()
+
+    def read(path):
+        assert gate.wait(30)
+        return ibis_index.open_library(path)
+
+    monkeypatch.setattr(window, "open_library", read, raising=False)
+    monkeypatch.setattr(win, "run", lambda **_kw: None)
+    text = synth.read_text(encoding="latin-1")
+    same, other, bad = (tmp_path / n for n in ("same.ibs", "other.ibs", "bad.ibs"))
+    same.write_text(text, encoding="latin-1")
+    other.write_text(text.replace("lvds_out", "renamed"), encoding="latin-1")
+    bad.write_text("not an IBIS file", encoding="latin-1")
+    win.scene.select_block("TX")
+    win.commit("ibis", lambda t: t.block("TX").params.update(
+        source="ibis", ibis_file=str(synth), ibis_model="lvds_out"))
+    win._on_selection()
+
+    def change(path):
+        win._on_param("TX", "ibis_file", str(path))
+
+    def settle():
+        assert win.wait_idle(30000)
+        qapp.processEvents()
+
+    def state():
+        b = win.topo.block("TX")
+        return Path(b.p("ibis_file")).name, b.p("ibis_model")
+
+    yield SimpleNamespace(change=change, settle=settle, state=state, gate=gate, same=same,
+                          other=other, bad=bad, libraries=ibis_index)
+    gate.set()
+
+
+def _row(win) -> str:
+    return win.inspector._edits["ibis_model"].text()
+
+
+@pytest.mark.parametrize("read_before", [False, True])
+def test_a_new_ibis_file_clears_a_model_it_lacks(win, ibis_change, read_before):
+    """One undo step holds the file and the cleared model, whether the file was
+    read already or is read after the change."""
+    c = ibis_change
+    if read_before:
+        c.libraries.open_library(c.other)
+    n = win.undo.count()
+    c.change(c.other)
+    c.settle()
+    assert c.state() == ("other.ibs", "") and _row(win) == "Choose IBIS Model…"
+    assert "lvds_out" in win.statusBar().currentMessage()
+    assert "other.ibs" in win.statusBar().currentMessage()
+    assert win.undo.count() == n + 1
+    win.undo.undo()
+    assert c.state() == ("synth.ibs", "lvds_out")
+    win.undo.redo()
+    assert c.state() == ("other.ibs", "")
+
+
+@pytest.mark.parametrize("name", ["same", "bad", "missing"])
+def test_a_new_ibis_file_keeps_the_model(win, ibis_change, tmp_path, name):
+    """Kept if the file has it, and if the file can't tell."""
+    c = ibis_change
+    path = getattr(c, name, tmp_path / "missing.ibs")
+    c.change(path)
+    c.settle()
+    assert c.state() == (path.name, "lvds_out") and _row(win) == "lvds_out"
+
+
+def test_a_late_ibis_file_does_not_touch_newer_choices(win, ibis_change, synth):
+    c = ibis_change
+    c.gate.clear()
+    c.change(c.other)
+    assert c.state() == ("other.ibs", "lvds_out")       # the window does not wait
+    win._on_param("TX", "ibis_model", "renamed")
+    c.gate.set()
+    c.settle()
+    assert c.state() == ("other.ibs", "renamed")
+    c.libraries._libraries.clear()
+    c.gate.clear()
+    win._on_param("TX", "ibis_model", "lvds_out")
+    c.change(c.same)
+    c.change(c.other)
+    c.change(synth)
+    c.gate.set()
+    c.settle()
+    assert c.state() == ("synth.ibs", "lvds_out")
+
+
+def test_edits_made_while_an_ibis_file_is_read(win, ibis_change):
+    """They stay, and neither undo nor redo brings the wrong model back."""
+    c = ibis_change
+    c.gate.clear()
+    c.change(c.other)
+    win._on_param("TX", "delay_ps", 5.0)
+    win.undo.setClean()                                 # saved meanwhile
+    c.gate.set()
+    c.settle()
+    assert c.state() == ("other.ibs", "") and win.topo.block("TX").p("delay_ps") == 5.0
+    assert win.isWindowModified()
+    win.undo.undo()
+    assert c.state() == ("other.ibs", "")
+    win.undo.undo()
+    assert c.state() == ("synth.ibs", "lvds_out")
+    # Undone before the file is read: redo gives the cleared model.
+    c.libraries._libraries.clear()
+    c.gate.clear()
+    c.change(c.other)
+    win.undo.undo()
+    c.gate.set()
+    c.settle()
+    assert c.state() == ("synth.ibs", "lvds_out")
+    win.undo.redo()
+    assert c.state() == ("other.ibs", "")
+
+
+def test_opening_a_design_clears_no_model(win, ibis_change, tmp_path):
+    from fysa.viewer.prelayout.window import open_whatif_window
+    c = ibis_change
+    win.commit("ibis", lambda t: t.block("TX").params.update(ibis_file=str(c.other)))
+    path = tmp_path / "stale.whatif"
+    assert win._write(path)
+    c.libraries.open_library(c.other)
+    w = open_whatif_window(path)
+    try:
+        assert w.wait_idle(60000)
+        w.scene.select_block("TX")
+        assert w.topo.block("TX").p("ibis_model") == "lvds_out" and not w.isWindowModified()
+    finally:
+        w.close()
+
+
 def test_a_run_updates_the_ami_rows(win, qapp, synth, monkeypatch):
     from fysa.sim import ibis_index
     monkeypatch.setattr(ibis_index, "_libraries", {})
