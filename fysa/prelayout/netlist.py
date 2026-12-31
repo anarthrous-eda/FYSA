@@ -760,13 +760,12 @@ def _ibis_block(topo: Topology, b: Block, corner: str, pins: list[str], c: Circu
             by_port[port] = order[k]
         c.add_block(by_port, network_admittance(nw, network_delay(nw)), f"{b.id}.pkg")
     elif pkg == "ibis":
-        users = lib.pins_of(model.name)
         want = str(b.p("ibis_pin")).strip()
-        if want:
-            users = [(cp, pn) for cp in lib.components.values() for pn in cp.pins
-                     if pn == want] or users
-        if users:
-            comp, pin = users[0]
+        if warning := lib.pin_warning(want, model.name, pair=b.is_diff):
+            net.notes.append(f"{b.id}: {warning}")
+        used = lib.package_pin(want, model.name)
+        if used is not None:
+            comp, pin = used
             r, l_, cp = pin_parasitics(comp, pin, cast(Corner, corner))
         else:
             r = l_ = cp = 0.0

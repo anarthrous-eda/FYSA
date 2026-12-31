@@ -401,6 +401,113 @@ def test_edits_made_while_an_ibis_file_is_read(win, ibis_change):
     assert c.state() == ("other.ibs", "")
 
 
+def _pin_note(win) -> str:
+    """The warning shown under Package of pin."""
+    if win.inspector._pin_note is None:
+        return ""
+    form, note = win.inspector._pin_note
+    return note.text() if form.isRowVisible(note) else ""
+
+
+@pytest.mark.parametrize("bid", ["TX", "RX"])
+def test_package_pin_warning(win, qapp, ibis_change, synth, bid):
+    """Shown while the typed pin is not in the file or has another model, and
+    never for a pin that reaches the model through a selector or its pair."""
+    c = ibis_change
+    win.scene.clearSelection()
+    win.scene.select_block(bid)
+
+    def use(**params):
+        win.commit("ibis", lambda t: t.block(bid).params.update(params))
+        win._on_selection()
+        qapp.processEvents()
+        return _pin_note(win)
+
+    # Nothing before the file is read.
+    assert use(source="ibis", ibis_file=str(synth), ibis_model="drv", ibis_pin="99",
+               diff=False) == ""
+    c.libraries.open_library(synth)
+    win.inspector.update_ibis(win.topo)
+    unlisted = "⚠ Pin 99 is not in synth.ibs. The package of pin 1 is used instead."
+    assert _pin_note(win) == unlisted
+    # Typing a pin updates the warning.
+    for pin, text in (("2", "⚠ Pin 2 is IN in synth.ibs. Its model is rcv, not drv."),
+                      ("1", ""), ("99", unlisted), ("7", ""), ("", "")):
+        field = win.inspector._edits["ibis_pin"]
+        field.setText(pin)
+        field.editingFinished.emit()
+        qapp.processEvents()
+        assert _pin_note(win) == text, pin
+        assert win.topo.block(bid).p("ibis_pin") == pin
+    assert use(ibis_model="lvds_out", ibis_pin="4", diff=True) == ""
+    assert use(ibis_pin="1") == "⚠ Pin 1 is OUT in synth.ibs. Its model is drv, not lvds_out."
+    win.undo.undo()
+    assert _pin_note(win) == ""
+    use(ibis_pin="99", package="none")
+    assert win.inspector._pin_note is None
+    assert use(package="ibis", ibis_file=str(c.bad)) == ""
+
+
+def test_package_pin_warning_follows_the_file(win, ibis_change, tmp_path):
+    c = ibis_change
+    text = c.same.read_text(encoding="latin-1")
+    no_pin, moved = tmp_path / "no_pin.ibs", tmp_path / "moved.ibs"
+    no_pin.write_text(text.replace("\n3  TXP", "\n33  TXP"), encoding="latin-1")
+    moved.write_text(text.replace("  TXP  ", "  CLKP  "), encoding="latin-1")
+    win._on_param("TX", "ibis_pin", "3")
+    c.libraries.open_library(win.topo.block("TX").p("ibis_file"))
+    c.change(no_pin)
+    c.settle()
+    assert _pin_note(win).startswith("⚠ Pin 3 is not in no_pin.ibs. The package of pin ")
+    assert win.topo.block("TX").p("ibis_pin") == "3"
+    c.change(c.same)
+    c.settle()
+    assert _pin_note(win) == "" and "pin 3" not in win.statusBar().currentMessage()
+    said = "TX: pin 3 is CLKP in moved.ibs. It was TXP in same.ibs."
+    c.change(moved)                                     # read after the change
+    c.settle()
+    assert _pin_note(win) == "" and win.statusBar().currentMessage() == said
+    c.change(c.same)
+    c.change(moved)                                     # read already
+    assert win.statusBar().currentMessage() == said
+    # A file that has not been read says nothing about the old signal.
+    c.libraries._libraries.clear()
+    c.change(c.same)
+    c.settle()
+    assert "It was" not in win.statusBar().currentMessage()
+
+
+def test_a_run_reports_the_package_pin(win, synth, tmp_path):
+    """The run's notes carry the warning, and its own message does not hide
+    the one about a pin that has another signal in the new file."""
+    import logging
+
+    from fysa.sim import ibis_index
+    moved = tmp_path / "moved.ibs"
+    moved.write_text(synth.read_text(encoding="latin-1").replace("  TXP  ", "  CLKP  "),
+                     encoding="latin-1")
+    win.commit("ibis", lambda t: t.block("TX").params.update(
+        source="ibis", ibis_file=str(synth), ibis_model="lvds_out", ibis_pin="99"))
+    assert win.wait_idle(60000)
+    for pin, text in (("99", "Pin 99 is not in synth.ibs. The package of pin 3 is used instead."),
+                      ("2", "Pin 2 is IN in synth.ibs. Its model is rcv, not lvds_out.")):
+        win._on_param("TX", "ibis_pin", pin)
+        assert win.wait_idle(60000)
+        assert f"TX: {text}" in win.result.notes
+        rows = win._message_records([])
+        assert [r.level for r in rows if r.message == text] == [logging.WARNING]
+    win._on_param("TX", "ibis_pin", "4")
+    assert win.wait_idle(60000)
+    assert not any("Pin " in n and "synth.ibs" in n for n in win.result.notes)
+    ibis_index.open_library(moved)
+    win._on_param("TX", "ibis_pin", "3")
+    win._on_param("TX", "ibis_file", str(moved))
+    assert win.wait_idle(60000)
+    assert win.result is not None
+    assert win.statusBar().currentMessage() == (
+        "TX: pin 3 is CLKP in moved.ibs. It was TXP in synth.ibs.")
+
+
 def test_opening_a_design_clears_no_model(win, ibis_change, tmp_path):
     from fysa.viewer.prelayout.window import open_whatif_window
     c = ibis_change

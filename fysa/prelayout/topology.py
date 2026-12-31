@@ -145,8 +145,8 @@ _PACKAGE = (
           info=True,
           help="Which pin's package values to use, because they can differ from pin to pin.\n"
           "Blank uses the first pin that has the chosen model. If you know the real pin, "
-          "enter it as the file's [Pin] list gives it. A pin the file does not list counts "
-          "as blank."),
+          "enter it as the file's [Pin] list gives it. FYSA warns you if the file does not "
+          "list that pin, or gives it another model."),
     Param("pkg_file", "Package Touchstone", "", "file",
           when=_all(_ibis, _is("package", "touchstone")),
           help="Typical-corner package model (.s2p single-ended, .s4p a pair)"),

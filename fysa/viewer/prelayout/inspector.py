@@ -110,6 +110,16 @@ def _has_no_ami(topo: Topology, b: Block) -> bool:
     return model is not None and not model.ami
 
 
+def _pin_warning(topo: Topology, b: Block) -> str:
+    """What is wrong with *b*'s Package of pin, "" while its IBIS file has not
+    been read, or can't be."""
+    path = topo.resolve(str(b.p("ibis_file")))
+    lib = loaded_library(path) if path is not None else None
+    if lib is None:
+        return ""
+    return lib.pin_warning(str(b.p("ibis_pin")).strip(), str(b.p("ibis_model")), pair=b.is_diff)
+
+
 class StackupReadout(QFrame):
     """Computed line properties shared by the parameter and measurement tabs."""
 
@@ -200,6 +210,7 @@ class Inspector(QWidget):
         self.block_id: str | None = None
         self._edits: dict[str, QWidget] = {}
         self._ami_rows: list[tuple[QFormLayout, QWidget, Param]] = []
+        self._pin_note: tuple[QFormLayout, QLabel] | None = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self._scroll = QScrollArea(self)
@@ -228,6 +239,7 @@ class Inspector(QWidget):
         self._scroll.setWidget(w)
         self._edits = {}
         self._ami_rows = []
+        self._pin_note = None
 
     def show_summary(self, text: str) -> None:
         self.summary.setText(plain(text))
@@ -256,6 +268,7 @@ class Inspector(QWidget):
         form.addRow(name_label, name)
         self._edits = {"__name__": name}
         self._ami_rows = []
+        self._pin_note = None
         if b.type in ("tline", "coupled", "via") and b.origin.get("geometry"):
             self._geometry(form, b)
         swept = {s.key for s in topo.sweeps if s.block == b.id}
@@ -306,6 +319,13 @@ class Inspector(QWidget):
             form.addRow(text, row)
             if p.ami:
                 self._ami_rows.append((form, row, p))
+            if p.key == "ibis_pin":
+                note = QLabel()
+                note.setWordWrap(True)
+                note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                themed_style(note, lambda t: f"color: {t['warn']};")
+                form.addRow(note)
+                self._pin_note = form, note
             if p.key == "voltage_v" and b.type == "rail" and source.type == "pdn":
                 if not b.p("voltage_v"):
                     self._note(form, f"Zero inherits {source.p('voltage_v'):g} V from {source.id}.")
@@ -333,7 +353,7 @@ class Inspector(QWidget):
             themed_style(hint, lambda t: f"color: {t['fg_muted']};")
             limits.addRow(hint)
             form.addRow(group)
-        self.update_ami_rows(topo)
+        self.update_ibis(topo)
         self._scroll.setWidget(host)
 
     def update_ami_rows(self, topo: Topology) -> None:
@@ -548,8 +568,14 @@ class Inspector(QWidget):
         """Show the block's IBIS model as it is in *topo* now, and the rows
         that follow it. Leaves the field being typed in alone."""
         if self.block_id is not None and topo.has_block(self.block_id):
-            self._show_ibis_model(topo.block(self.block_id))
+            b = topo.block(self.block_id)
+            self._show_ibis_model(b)
             self.update_ami_rows(topo)
+            if self._pin_note is not None:
+                form, note = self._pin_note
+                warning = _pin_warning(topo, b)
+                note.setText(plain(f"⚠ {warning}" if warning else ""))
+                form.setRowVisible(note, bool(warning))
 
     def _row(self, b: Block, p: Param, swept: bool) -> QWidget:
         value = b.p(p.key)
