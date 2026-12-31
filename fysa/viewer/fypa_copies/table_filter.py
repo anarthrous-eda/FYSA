@@ -223,9 +223,16 @@ class FilterHeaderView(QHeaderView):
         logical = self.logicalIndexAt(pos)
         if logical < 0 or logical in self._skip:
             return -1
-        if self._button_rect(self._section_rect(logical)).contains(pos):
-            return logical
-        return -1
+        section = self._section_rect(logical)
+        if not self._button_rect(section).contains(pos):
+            return -1
+        # Leave both sides of each divider to QHeaderView. On a narrow
+        # column the funnel can also reach the previous column's grip.
+        grip = self.style().pixelMetric(QStyle.PixelMetric.PM_HeaderGripMargin, None, self)
+        x = pos.x() - section.left()
+        if x < grip or section.width() - x < grip:
+            return -1
+        return logical
 
     def _anchor(self, logical: int) -> QPoint:
         rect = self._section_rect(logical)
@@ -240,6 +247,9 @@ class FilterHeaderView(QHeaderView):
                 event.accept()
                 self.filterRequested.emit(logical, self._anchor(logical))
                 return
+        # The popup may have received the previous release itself. Let Qt
+        # finish this new resize or sort even if that happened.
+        self._swallow_release = False
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
