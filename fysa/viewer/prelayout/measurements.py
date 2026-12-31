@@ -76,6 +76,24 @@ def _fmt(value: float, unit: str) -> str:
     return f"{value:.4g} {unit}"
 
 
+class RunLabel(QLabel):
+    """Name the run behind a panel's values. Hidden unless there is a choice of runs."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWordWrap(True)
+        self.setToolTip("These values are from this run only. Choose another run from the "
+                        "list beside Inspector, or click its row in Table.")
+        themed_style(self, lambda t: f"color: {t['accent']}; font-weight: 600;")
+        self.hide()
+
+    def show_run(self, index: int, labels: list[str]) -> None:
+        several = len(labels) > 1 and 0 <= index < len(labels)
+        self.setText(plain(f"Run {index + 1} of {len(labels)}: {labels[index]}")
+                     if several else "")
+        self.setVisible(several)
+
+
 class MeasurementsPanel(QScrollArea):
     """Compare pin voltages on one component or across a multi-probe selection."""
 
@@ -92,6 +110,8 @@ class MeasurementsPanel(QScrollArea):
         self.title.setWordWrap(True)
         themed_style(self.title, lambda t: f"font-weight: 600; color: {t['fg_strong']};")
         layout.addWidget(self.title)
+        self.run_label = RunLabel()
+        layout.addWidget(self.run_label)
         self.table = QTableWidget()
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -136,8 +156,9 @@ class MeasurementsPanel(QScrollArea):
         self.table.setVisible(bool(case and not case.error and self.refs))
         self.hint.setText("")
         if not case or case.error or not self.refs:
-            self.title.setText("Select a component or pin." if case and not case.error else
-                               "Run the schematic to measure a signal.")
+            self.title.setText("Run the schematic to measure a signal." if not case else
+                               "This run failed. See Messages." if case.error else
+                               "Select a component or pin.")
             self.table.clear()
             return
         title = f"{bid}   ·   Pin measurements" if bid else "Selected pins"
