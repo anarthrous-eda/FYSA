@@ -323,12 +323,8 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
         p.restore()
     elif block_type == "resistor":
         y = r.center().y()
-        pts = [QPointF(r.left(), y)]
-        for i in range(6):
-            pts.append(QPointF(r.left() + 8 + i * 8, y + (-7 if i % 2 == 0 else 7)))
-        pts.append(QPointF(r.right(), y))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPolyline(QPolygonF(pts))
+        _resistor(p, QPointF(r.left(), y), QPointF(r.right(), y))
     elif block_type == "capacitor":
         y = r.center().y()
         cx = r.center().x()
@@ -352,8 +348,8 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
                 p.drawLine(QPointF(0, y), QPointF(x, y))
             if mode == "split":
                 # Two half-resistors, with the centre tap AC-grounded.
-                _vertical_resistor(p, x, _PAIR_Y[0], 30, bends=4)
-                _vertical_resistor(p, x, 30, _PAIR_Y[1], bends=4)
+                _resistor(p, QPointF(x, _PAIR_Y[0]), QPointF(x, 30))
+                _resistor(p, QPointF(x, 30), QPointF(x, _PAIR_Y[1]))
                 p.drawLine(QPointF(x, 30), QPointF(47, 30))
                 p.setBrush(pen.color())
                 p.drawEllipse(QPointF(x, 30), 2.3, 2.3)
@@ -363,11 +359,11 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
                 p.drawLine(QPointF(47, 43), QPointF(47, 53))
                 _ground(p, QPointF(47, 53))
             else:
-                _vertical_resistor(p, x, *_PAIR_Y)
+                _resistor(p, QPointF(x, _PAIR_Y[0]), QPointF(x, _PAIR_Y[1]))
         else:
             x = r.left() + 30
             p.drawLine(QPointF(r.left(), 20), QPointF(x, 20))
-            _vertical_resistor(p, x, 20, 62)
+            _resistor(p, QPointF(x, 20), QPointF(x, 62))
             if mode in ("ground", "rc", "thevenin"):
                 _ground(p, QPointF(x, 62))
             else:
@@ -417,13 +413,35 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
         _ground(p, QPointF(20, 26))
 
 
-def _vertical_resistor(p: QPainter, x: float, top: float, bottom: float, bends: int = 6) -> None:
-    step = (bottom - top) / (bends + 1)
-    pts = [QPointF(x, top)]
-    for i in range(bends):
-        pts.append(QPointF(x + (-7 if i % 2 == 0 else 7), top + (i + 1) * step))
-    pts.append(QPointF(x, bottom))
+def _resistor(p: QPainter, a: QPointF, b: QPointF) -> None:
+    """A zigzag centred between *a* and *b*, with a straight lead at each end.
+
+    The end strokes are half as long as the others, so every slope is equal.
+    """
+    length = math.hypot(b.x() - a.x(), b.y() - a.y())
+    ux, uy = (b.x() - a.x()) / length, (b.y() - a.y()) / length
+    # The halves of a split termination are too short for the full zigzag.
+    bends = 6 if length >= 36 else 4
+    zigzag = length * 0.7
+    lead, step = (length - zigzag) / 2, zigzag / bends
+    half = step * 1.15
+
+    def at(along: float, across: float) -> QPointF:
+        return QPointF(a.x() + ux * along - uy * across, a.y() + uy * along + ux * across)
+
+    p.drawLine(a, at(lead, 0))
+    p.drawLine(at(length - lead, 0), b)
+    pts = [at(lead, 0)]
+    pts += [at(lead + (i + 0.5) * step, half if i % 2 else -half) for i in range(bends)]
+    pts.append(at(length - lead, 0))
+    p.save()
+    pen = p.pen()
+    pen.setWidthF(pen.widthF() * 1.25)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
     p.drawPolyline(QPolygonF(pts))
+    p.restore()
 
 
 def _ground(p: QPainter, at: QPointF) -> None:
