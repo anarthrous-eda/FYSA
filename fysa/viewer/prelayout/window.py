@@ -22,8 +22,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QObject, QSignalBlocker, Qt, QThread, QTimer, Signal
@@ -84,6 +85,7 @@ from fysa.prelayout.topology import (
 from fysa.viewer.assets import apply_window_icon
 from fysa.safe_paths import OtherComputerError
 from fysa.sim.eye_mask import MaskChoice
+from fysa.sim.ibis_index import IbisLibrary, loaded_library, open_library
 from fysa.viewer.about import add_website_actions, show_about
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.live_theme import themed_style
@@ -153,6 +155,34 @@ class _Snapshot(QUndoCommand):
 
     def undo(self) -> None:
         self.win.restore(self.before)
+
+
+@dataclass
+class _IbisRead:
+    """An IBIS file being read because a block changed to it: does it have
+    the block's model? No Qt object, so the thread may outlive the window."""
+    block_id: str
+    path: Path
+    model: str
+    command: _Snapshot              # the undo step of the change
+    thread: threading.Thread | None = None
+    library: list[IbisLibrary] = field(default_factory=list)
+
+    def start(self) -> None:
+        self.thread = threading.Thread(target=self._read, name="ibis-read", daemon=True)
+        self.thread.start()
+
+    def _read(self) -> None:
+        try:
+            self.library.append(open_library(self.path))
+        except Exception as e:  # noqa: BLE001 - an unreadable file proves nothing
+            log.debug("IBIS file %s not read: %s", self.path, e)
+
+
+def _lacks(lib: IbisLibrary, model: str) -> bool:
+    """Whether *lib* is an IBIS file without *model*. A file with no models at
+    all is taken for something else, or damaged."""
+    return bool(lib.summaries) and lib.summary(model) is None
 
 
 # --- running -------------------------------------------------------------------------------
@@ -525,6 +555,10 @@ class PrelayoutWindow(TitledWindow):
         self._live_timer = QTimer(self)
         self._live_timer.setSingleShot(True)
         self._live_timer.timeout.connect(lambda: self.run(auto=True))
+        self._ibis_reads: dict[str, _IbisRead] = {}         # by block id
+        self._ibis_timer = QTimer(self)
+        self._ibis_timer.setInterval(50)
+        self._ibis_timer.timeout.connect(self._ibis_read_done)
         self.resize(1500, 950)
         self._build()
         self._update_title()
@@ -864,6 +898,7 @@ class PrelayoutWindow(TitledWindow):
         self.topo = topo
         self.topo.path = path.resolve() if path is not None else topo.path
         self.undo.clear()
+        self._ibis_reads.clear()
         self.result = None
         self.summaries = {}
         self.baseline = self._baseline_topo = None
@@ -1205,9 +1240,17 @@ class PrelayoutWindow(TitledWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 self._on_selection()
                 return
+        model, path = "", None
+        if key == "ibis_file" and value != self.topo.block(block_id).p(key):
+            model = str(self.topo.block(block_id).p("ibis_model"))
+            path = self.topo.resolve(str(value)) if model else None
+        lib = loaded_library(path) if path is not None else None
+        lacks = lib is not None and _lacks(lib, model)
 
         def fn(t: Topology) -> None:
             b = t.block(block_id)
+            if lacks:
+                b.params["ibis_model"] = ""
             if key == "pdn_group" and value:
                 from fysa.viewer.prelayout.pdn_editor import port_choices
                 b.params.pop("pdn_file", None)
@@ -1219,9 +1262,75 @@ class PrelayoutWindow(TitledWindow):
                 if free and b.p("pdn_port") not in free:
                     b.params["pdn_port"] = free[0]
             b.params[key] = value
-        self.commit(f"{block_id} {key}", fn)
+        last = self.undo.command(self.undo.index() - 1)
+        done = self.commit(f"{block_id} {key}", fn)
+        if key == "ibis_file":
+            self._ibis_reads.pop(block_id, None)            # it was for the last file
+            if done and lacks and path is not None:
+                self._say_model_cleared(block_id, model, path)
+            elif done and lib is None and path is not None and path.is_file():
+                step = self.undo.command(self.undo.index() - 1)
+                if isinstance(step, _Snapshot) and step is not last:
+                    read = self._ibis_reads[block_id] = _IbisRead(block_id, path, model, step)
+                    self._live_timer.stop()     # a run now could fail on the old model
+                    read.start()
+                    self._ibis_timer.start()
+            self.inspector.update_ibis(self.topo)
         if self.inspector.is_structural(key) or key in ("ibis_model", "ibis_file"):
             self._on_selection()
+
+    def _say_model_cleared(self, block_id: str, model: str, path: Path) -> None:
+        self.statusBar().showMessage(
+            f"{block_id}: {path.name} has no model {model}. Choose another.", 12000)
+
+    def _ibis_read_done(self) -> None:
+        """Clear the model of each block whose new IBIS file, now read, lacks
+        it. The clearing joins the undo step that changed the file."""
+        for read in [r for r in self._ibis_reads.values()
+                     if r.thread is None or not r.thread.is_alive()]:
+            del self._ibis_reads[read.block_id]
+            if read.library and _lacks(read.library[0], read.model):
+                self._clear_model(read)
+        self.inspector.update_ibis(self.topo)
+        if not self._ibis_reads:
+            self._ibis_timer.stop()
+            if (self.auto_run.isChecked() and self.result is None and self._thread is None
+                    and not self._run_blocker):
+                self._live_timer.start(self.settings_tab.delay.value())
+
+    def _clear_model(self, read: _IbisRead) -> None:
+        bid, step = read.block_id, read.command
+        at = next((i for i in range(self.undo.count()) if self.undo.command(i) is step), None)
+        if at is None:
+            return                              # undone, and then something else done
+        file = next((b["params"].get("ibis_file") for b in step.after["blocks"]
+                     if b["id"] == bid), None)
+
+        def clear(state: dict) -> bool:
+            params = next((b["params"] for b in state["blocks"] if b["id"] == bid), {})
+            if params.get("ibis_model") != read.model or params.get("ibis_file") != file:
+                return False
+            params["ibis_model"] = ""
+            return True
+
+        clear(step.after)
+        # Edits made while the file was read hold the old name too.
+        for i in range(at + 1, self.undo.count()):
+            later = self.undo.command(i)
+            if not isinstance(later, _Snapshot) or not clear(later.before) \
+                    or not clear(later.after):
+                break
+        if self.undo.cleanIndex() > at:
+            self.undo.resetClean()              # it was saved with the old name
+        now = self.topo.block(bid) if self.topo.has_block(bid) else None
+        if now is None or now.p("ibis_model") != read.model:
+            return
+        path = self.topo.resolve(str(now.p("ibis_file")))
+        if path is None or path.resolve() != read.path.resolve():
+            return                              # another file by now
+        now.params["ibis_model"] = ""
+        self.refresh(rerun=True)
+        self._say_model_cleared(bid, read.model, read.path)
 
     def _on_geometry(self, block_id: str, params: dict) -> None:
         self.commit(f"{block_id} cross-section", lambda t: t.block(block_id).params.update(params))
@@ -1897,7 +2006,8 @@ class PrelayoutWindow(TitledWindow):
         t.start()
         while t.elapsed() < ms:
             QCoreApplication.processEvents()
-            if self._thread is None and not self._live_timer.isActive() and not self._pending:
+            if (self._thread is None and not self._live_timer.isActive() and not self._pending
+                    and not self._ibis_reads):
                 return True
         return False
 
@@ -2055,6 +2165,8 @@ class PrelayoutWindow(TitledWindow):
             show_on_board(self.topo, [])
         self.stop()
         self._live_timer.stop()
+        self._ibis_timer.stop()
+        self._ibis_reads.clear()
         if self._thread is not None:
             self._thread.quit()
             self._thread.wait(5000)
