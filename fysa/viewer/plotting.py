@@ -10,7 +10,7 @@ from matplotlib.backends.backend_qtagg import NavigationToolbar2QT
 from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPen
+from PySide6.QtGui import QAction, QColor, QPen
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QMenu, QMessageBox, QScrollArea,
     QSizePolicy, QToolBar, QToolButton, QVBoxLayout, QWidget,
@@ -108,6 +108,7 @@ class PlotCanvas(QWidget):
         self.title = ElidedLabel()
         self.title.setObjectName("chartTitle")
         self.tools = QToolBar()
+        self._more_traces: QAction | None = None
         self.key = QToolBar()
         self.key.setObjectName("traceKey")
         self._gestures = TraceGestures(self.key) if self._whatif else None
@@ -291,6 +292,8 @@ class PlotCanvas(QWidget):
 
     def _inspect(self, opened: bool) -> None:
         self.inspector.setVisible(opened)
+        if self._more_traces is not None:       # the open panel already lists them all
+            self._more_traces.setVisible(not opened)
         self._width()
         self._read()
 
@@ -364,6 +367,7 @@ class PlotCanvas(QWidget):
         for action in self.key.actions():
             action.deleteLater()
         self.key.clear()
+        self._more_traces = None
 
     def clear(self, message: str = "") -> None:
         self._reset()
@@ -722,7 +726,9 @@ class PlotCanvas(QWidget):
                 a.setFont(font)
             a.toggled.connect(partial(self._toggle, i))
         if len(self.traces) > 5:
-            self.key.addAction(f"All {len(self.traces)} traces…", self._list)
+            self._more_traces = self.key.addAction(f"{len(self.traces) - 5} more…", self._list)
+            self._more_traces.setToolTip("List every trace in the side panel")
+            self._more_traces.setVisible(not self.panel.isChecked())
         if self.split.isChecked() and len(self.visible) > self.PAGE:
             pages = math.ceil(len(self.visible) / self.PAGE)
             self.key.addAction(f"Next group ({self._page + 1}/{pages})", self._next_page)

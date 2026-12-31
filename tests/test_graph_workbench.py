@@ -254,6 +254,22 @@ def test_large_sweep_search_and_jump_to_later_lane(graph, qapp):
     assert not g.grab().isNull()
 
 
+def test_more_traces_button_shows_only_while_the_panel_is_closed(graph):
+    g = graph
+    x = np.arange(5.0)
+    g.set_traces("Sweep", [Trace(f"Run {i}", x, x * i, i) for i in range(6)],
+                 y_label="Voltage", unit="V")
+    more = menu_action(g.key, "1 more")
+    assert more.isVisible()
+    more.trigger()
+    assert g.panel.isChecked() and g.inspector.isVisible()
+    assert not more.isVisible()
+    g.inspector.listing.item(5).setCheckState(Qt.CheckState.Unchecked)     # rebuilds the key
+    assert not menu_action(g.key, "1 more").isVisible()
+    g.panel.click()
+    assert menu_action(g.key, "1 more").isVisible()
+
+
 def test_spectrum_jumps_and_exports_below_log_floor(graph):
     g = graph
     t = Trace("RX", np.arange(1.0, 5.0), np.array([1e-13, 100.0, 0.0, 2.0]))
