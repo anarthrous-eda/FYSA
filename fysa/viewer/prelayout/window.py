@@ -68,7 +68,6 @@ from fysa.prelayout.run import (
     judge_masks,
     simulate,
 )
-from fysa.prelayout.templates import TEMPLATES
 from fysa.prelayout.templates import make as make_template
 from fysa.prelayout.topology import (
     CORNER_LABELS,
@@ -409,7 +408,7 @@ its solved impedance and delay. A single-ended line also shows capacitance
 in pF/mm and inductance in nH/mm.</p>
 <p><b>Compare</b> pins the completed simulation as A. Edit a value and let Live run,
 or press F5 for B. The muted A traces and B − A figures use matching corners, sweep
-points and probes. Try the multi-drop template and change S2 from 8 to 300 mm.
+points and probes. Open the <b>Multi-drop bus</b> example and change S2 from 8 to 300 mm.
 Replace A starts a new comparison. Clear A releases it. The reference lasts until
 you close or replace this topology. Reports and CSV use the current run only.</p>
 <h3>Drawing</h3>
@@ -743,12 +742,7 @@ class PrelayoutWindow(TitledWindow):
     def _build_menus(self) -> None:
         mb = self.menuBar()
         f = mb.addMenu("&File")
-        new = f.addMenu("&New SI Lab Design")
-        for key, (label, desc, _fn) in TEMPLATES.items():
-            a = QAction(label, self)
-            a.setToolTip(plain(desc))
-            a.triggered.connect(lambda _c=False, k=key: self.new_from_template(k))
-            new.addAction(a)
+        self._act(f, "&New SI Lab Design", self.new_blank, tip="Start a blank SI Lab design")
         examples = pdn_examples()
         if examples:
             pdn = f.addMenu("Multiport PDN examples")
@@ -760,6 +754,8 @@ class PrelayoutWindow(TitledWindow):
         self._act(f, "&Open…", self.open_dialog, QKeySequence.StandardKey.Open)
         self._act(f, "Open &Recent…", self._open_recent,
                   tip="Recent boards, projects and SI Lab designs")
+        self._act(f, "Open &Example…", self._open_example,
+                  tip="The examples that ship with FYSA, SI Lab designs first")
         self._act(f, "&Save", self.save, QKeySequence.StandardKey.Save)
         self._act(f, "Save &As…", self.save_as, QKeySequence("Ctrl+Shift+S"))
         f.addSeparator()
@@ -2088,10 +2084,10 @@ class PrelayoutWindow(TitledWindow):
             return self.save()
         return r == QMessageBox.StandardButton.Discard
 
-    def new_from_template(self, key: str) -> None:
+    def new_blank(self) -> None:
         if not self._confirm_discard():
             return
-        self.set_topology(make_template(key), path=None)
+        self.set_topology(make_template("blank"), path=None)
         self.setWindowModified(False)
 
     def _open_pdn(self, path: Path, *, guide: bool = False) -> None:
@@ -2204,9 +2200,13 @@ class PrelayoutWindow(TitledWindow):
         from fysa.viewer.recent_panel import RecentDialog
         RecentDialog(self, opener=self._open_window).exec()
 
+    def _open_example(self) -> None:
+        from fysa.viewer.example_open import choose_example
+        choose_example(self, whatif=True, opener=self._open_window)
+
     def _open_window(self, path: Path, clean: bool = False) -> None:
-        """Open an entry of the Recent list: an SI Lab design or a board, in a
-        window of its own."""
+        """Open an SI Lab design or a board (from the Recent list or the
+        examples) in a window of its own."""
         if path.suffix.lower() == ".whatif":
             open_whatif_window(path)
             return

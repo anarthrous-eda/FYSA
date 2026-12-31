@@ -58,6 +58,9 @@ ExampleDesigns/I2C_Board/*
 !ExampleDesigns/I2C_Board/README.md
 !ExampleDesigns/I2C_Board/*.kicad_pcb
 !ExampleDesigns/I2C_Board/*.kicad_pro
+!ExampleDesigns/SI_Lab/
+ExampleDesigns/SI_Lab/*
+!ExampleDesigns/SI_Lab/*.whatif
 !ExampleDesigns/Multiport_PDN/
 ExampleDesigns/Multiport_PDN/*
 !ExampleDesigns/Multiport_PDN/README.md

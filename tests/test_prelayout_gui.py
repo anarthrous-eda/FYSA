@@ -9,6 +9,9 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from fysa.prelayout.templates import make as make_template  # noqa: E402
+from fysa.prelayout.topology import Topology  # noqa: E402
+
 from . import prelayout_ibis  # noqa: E402
 
 
@@ -50,7 +53,7 @@ def test_launcher_has_both_modes(qapp):
     cards = lw.findChildren(QFrame, "modeCard")
     assert len(cards) == 2
     labels = {b.text() for c in cards for b in c.findChildren(QPushButton)}
-    assert {"Open Design…", "New…", "Open…"} <= labels
+    assert {"Open Design…", "New", "Open…"} <= labels
     lw.new_whatif("cmos")
     w = lw.main_window
     assert w is not None and w.topo.name == "Single-ended point to point"
@@ -687,3 +690,44 @@ def test_inspector_material(win, qapp):
     win.undo.undo()
     win.undo.undo()
     assert (win.topo.block("T1").p("er"), win.topo.block("T1").p("df")) == before
+
+
+def test_new_is_blank_with_no_menu(qapp, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QFrame, QMenu, QPushButton
+
+    from fysa.viewer import example_open
+    from fysa.viewer.launcher import LauncherWindow
+    lw = LauncherWindow()
+    new = next(b for c in lw.findChildren(QFrame, "modeCard")
+               for b in c.findChildren(QPushButton) if b.text() == "New")
+    new.click()
+    w = lw.main_window
+    assert w is not None and not w.topo.blocks and w.topo.path is None
+    # The SI Lab window: New is one blank design there too, and the starter
+    # designs are under Open Example.
+    file_menu = next(m for m in w.menuBar().findChildren(QMenu) if m.title() == "&File")
+    acts = {a.text().replace("&", ""): a for a in file_menu.actions()}
+    w.set_topology(make_template("cmos"), path=None)
+    w.setWindowModified(False)
+    acts["New SI Lab Design"].trigger()
+    assert not w.topo.blocks
+    opened = []
+    monkeypatch.setattr(w, "_open_window", opened.append)
+    monkeypatch.setattr(example_open.ExamplesDialog, "exec",
+                        lambda self: QDialog.DialogCode.Accepted)
+    acts["Open Example…"].trigger()
+    assert [p.name for p in opened] == ["LVDS_point_to_point.whatif"]
+    w.close()
+
+
+def test_every_starter_template_is_an_example():
+    """After changing a template, run tools/make_silab_examples.py."""
+    from fysa.examples import example_designs
+    from fysa.prelayout.templates import TEMPLATES
+    shipped = {e.label: e.path for e in example_designs() if e.path.parent.name == "SI_Lab"}
+    assert set(shipped) == {label for key, (label, _d, _f) in TEMPLATES.items() if key != "blank"}
+    for key, (label, _desc, _fn) in TEMPLATES.items():
+        if key != "blank":
+            path = shipped[label]
+            assert (Topology.load(path).to_dict(relative_to=path.parent)
+                    == make_template(key).to_dict(relative_to=path.parent)), label

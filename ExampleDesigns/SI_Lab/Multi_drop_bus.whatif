@@ -1,0 +1,208 @@
+{
+  "format": "fysa-whatif",
+  "version": 1,
+  "name": "Multi-drop bus",
+  "notes": "",
+  "settings": {
+    "corner": "typ",
+    "engine": "live",
+    "stimulus": {
+      "kind": "pattern",
+      "bit_rate_mbps": 200.0,
+      "prbs_order": 7,
+      "n_bits": 127,
+      "clock_mhz": 100.0,
+      "duty_pct": 50.0,
+      "pattern": "0011010011",
+      "window_ns": 0.0
+    },
+    "max_runs": 200,
+    "samples_per_edge": 12,
+    "max_samples": 131072,
+    "ami_enabled": true
+  },
+  "blocks": [
+    {
+      "id": "U1",
+      "type": "driver",
+      "params": {
+        "v_high_v": 3.3,
+        "r_out_ohm": 25.0,
+        "rise_ps": 700.0,
+        "fall_ps": 700.0
+      },
+      "pos": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "T1",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "length_mm": 40.0
+      },
+      "pos": [
+        200.0,
+        0.0
+      ]
+    },
+    {
+      "id": "S1",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 55.0,
+        "length_mm": 8.0
+      },
+      "pos": [
+        400.0,
+        160.0
+      ]
+    },
+    {
+      "id": "U2",
+      "type": "receiver",
+      "params": {
+        "c_in_pf": 5.0,
+        "vinh_v": 2.0,
+        "vinl_v": 0.8
+      },
+      "pos": [
+        600.0,
+        160.0
+      ]
+    },
+    {
+      "id": "T2",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "length_mm": 40.0
+      },
+      "pos": [
+        600.0,
+        0.0
+      ]
+    },
+    {
+      "id": "S2",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 55.0,
+        "length_mm": 8.0
+      },
+      "pos": [
+        800.0,
+        160.0
+      ]
+    },
+    {
+      "id": "U3",
+      "type": "receiver",
+      "params": {
+        "c_in_pf": 5.0,
+        "vinh_v": 2.0,
+        "vinl_v": 0.8
+      },
+      "pos": [
+        1000.0,
+        160.0
+      ]
+    },
+    {
+      "id": "T3",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "length_mm": 40.0
+      },
+      "pos": [
+        1000.0,
+        0.0
+      ]
+    },
+    {
+      "id": "S3",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 55.0,
+        "length_mm": 8.0
+      },
+      "pos": [
+        1200.0,
+        160.0
+      ]
+    },
+    {
+      "id": "U4",
+      "type": "receiver",
+      "params": {
+        "c_in_pf": 5.0,
+        "vinh_v": 2.0,
+        "vinl_v": 0.8
+      },
+      "pos": [
+        1400.0,
+        160.0
+      ]
+    },
+    {
+      "id": "RT1",
+      "type": "termination",
+      "params": {
+        "mode": "thevenin",
+        "r_ohm": 100.0,
+        "r2_ohm": 100.0,
+        "vcc_v": 3.3
+      },
+      "pos": [
+        1400.0,
+        0.0
+      ]
+    }
+  ],
+  "wires": [
+    [
+      "U1.out",
+      "T1.a"
+    ],
+    [
+      "T1.b",
+      "S1.a"
+    ],
+    [
+      "S1.b",
+      "U2.in"
+    ],
+    [
+      "T1.b",
+      "T2.a"
+    ],
+    [
+      "T2.b",
+      "S2.a"
+    ],
+    [
+      "S2.b",
+      "U3.in"
+    ],
+    [
+      "T2.b",
+      "T3.a"
+    ],
+    [
+      "T3.b",
+      "S3.a"
+    ],
+    [
+      "S3.b",
+      "U4.in"
+    ],
+    [
+      "T3.b",
+      "RT1.a"
+    ]
+  ],
+  "sweeps": []
+}
