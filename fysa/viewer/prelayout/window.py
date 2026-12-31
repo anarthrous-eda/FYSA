@@ -880,6 +880,7 @@ class PrelayoutWindow(TitledWindow):
         tb.addSeparator()
         self.state_label = QLabel("")
         self.state_label.setContentsMargins(8, 0, 8, 0)
+        self.state_label.linkActivated.connect(lambda _href: self._open_table())
         tb.addWidget(self.state_label)
 
     def showEvent(self, e) -> None:  # noqa: N802
@@ -1421,6 +1422,13 @@ class PrelayoutWindow(TitledWindow):
         self._update_workspace()
         if changed:
             QTimer.singleShot(0, self, self.view.refit)
+
+    def _open_table(self) -> None:
+        """Show the results table, from whichever tab or mode is open."""
+        self.tabs.setCurrentIndex(self._tab_schematic)
+        if self.mode == "Draft":
+            self.set_mode("Probe")
+        self.results.show_table()
 
     def _can_pin(self) -> bool:
         return self.result is not None and any(not cr.error for cr in self.result.cases)
@@ -2012,7 +2020,9 @@ class PrelayoutWindow(TitledWindow):
             self.state_label.setText(plain(f"{errs} run(s) failed - see Messages"))
             self.state_label.setStyleSheet(f"color: {t['err']}; font-weight: 600;")
         elif fails:
-            self.state_label.setText(plain(f"FAIL: {fails} receiver result(s) - see Table"))
+            # HTML on purpose, with nothing from the design in it.
+            self.state_label.setText(f"FAIL: {fails} receiver result(s) - see "
+                                     f"<a href='table' style='color: {t['err']}'>Table</a>")
             self.state_label.setStyleSheet(f"color: {t['err']}; font-weight: 600;")
         else:
             self.state_label.setText(plain(f"Pass - {len(res.cases)} run(s), {res.elapsed_s:.2f} s"))

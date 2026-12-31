@@ -181,7 +181,8 @@ Open **Inspector > Receivers** for a summary. Click a row to locate its symbol.
 The badge under each receiver shows its smaller high or low margin. A
 negative margin fails. For a sweep or multiple corners, use the run
 selector to choose the case shown on the drawing. The toolbar reports
-failures across all runs. The **Table** includes separate AMI results.
+failures across all runs. Click **Table** in that message to open the
+results table. The **Table** includes separate AMI results.
 
 ![T3 with matching pin labels, waveform traces and measurement columns](whatif-workspace/probe.png)
 

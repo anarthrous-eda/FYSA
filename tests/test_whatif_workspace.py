@@ -600,3 +600,30 @@ def test_pin_rise_and_crossing_delay():
     vb[:] = 0
     pins["T.b"] = measure_pin(case, "T.b")
     assert np.isnan(pins["T.b"].rise) and np.isnan(crossing_delay(case, "T", pins))
+
+
+def test_failure_message_links_to_the_table(win, app):
+    assert win.wait_idle()
+    receivers = [b.id for b in win.topo.blocks if b.type == "receiver"]
+    win.commit("fail", lambda t: t.block(receivers[-1]).params.update(vinh_v=9.0))
+    assert win.wait_idle()
+    label = win.state_label
+    assert "FAIL" in label.text()
+    win.set_mode("Draft")
+    win.tabs.setCurrentIndex(win._tab_settings)
+    app.processEvents()
+    assert not win.results_pane.isVisible()
+    # The link is the last word: click just inside the text's right edge.
+    x = label.contentsRect().left() + label.sizeHint().width() - 16 - 8
+    QTest.mouseClick(label, Qt.MouseButton.LeftButton, pos=QPoint(x, label.height() // 2))
+    app.processEvents()
+    assert win.tabs.currentIndex() == win._tab_schematic
+    assert win.mode == "Probe" and win.results.table.isVisible()
+    table = win.results.table
+    fail = next(table.item(r, c) for r in range(table.rowCount())
+                for c in range(table.columnCount()) if table.item(r, c).text() == "FAIL")
+    assert table.viewport().rect().intersects(table.visualItemRect(fail))
+    # From Compare the click only changes the results tab.
+    win.set_mode("Compare")
+    label.linkActivated.emit("table")
+    assert win.mode == "Compare" and table.isVisible()

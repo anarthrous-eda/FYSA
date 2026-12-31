@@ -160,7 +160,8 @@ class ResultsPanel(QWidget):
         lay.addWidget(self.tabs)
         self.tabs.addTab(self._build_waves(), "Waveforms")
         self.tabs.addTab(self._build_eye(), "Eye")
-        self.tabs.addTab(self._build_table(), "Table")
+        self.table_page = self._build_table()
+        self.tabs.addTab(self.table_page, "Table")
         self.pdn_panel = PdnPanel(self)
         self.pdn_panel.hide()
         self.eye_case.currentIndexChanged.connect(self._pdn_case)
@@ -863,6 +864,16 @@ class ResultsPanel(QWidget):
             self.draw_eye()
 
     # --- results table ---------------------------------------------------------
+
+    def show_table(self) -> None:
+        """Open the Table tab with its first failure in view."""
+        self.tabs.setCurrentWidget(self.table_page)
+        for r in range(self.table.rowCount()):
+            for c in range(self.table.columnCount()):
+                item = self.table.item(r, c)
+                if item is not None and item.text() == "FAIL":
+                    self.table.scrollToItem(item)
+                    return
 
     def _fill_table(self) -> None:
         res = self.result
