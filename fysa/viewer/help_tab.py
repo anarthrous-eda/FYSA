@@ -395,7 +395,9 @@ runs at the bit rate you type, on the Signal Integrity tab and the All pairs pag
 together. Those at different frequencies line up only now and then, and the peak is for
 the moment they do.</li>
 <li><b>IBIS model</b> is there when the file offers the pin several, such as drive
-strengths. The first is the file's default.</li>
+strengths. The first is the file's default. When the file doesn't list the pin, because its pins
+have other names than the board's, press <b>Choose IBIS Model…</b> and pick any model in the
+file, as in SI Lab. A receiver's is in the table's <i>IBIS model</i> column.</li>
 <li>An SI Lab schematic has one stimulus, so it takes the main signal's.</li>
 </ul>
 <h3>Driver model</h3>

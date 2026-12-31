@@ -370,3 +370,109 @@ def test_si_lab_keeps_the_pin_off_the_file(ibs):
         return next(b for b in topo.blocks if b.type == "driver").p("source")
     assert source(ModelSet(parts=parts)) == "ibis"
     assert source(ModelSet(parts=parts, pin_ibis={"U1.1": NO_IBIS})) == "ideal"
+
+
+# --- a pin the IBIS file doesn't list --------------------------------------------------
+
+@pytest.fixture
+def balls(ibs):
+    """The same file with its pins named by ball: none is U1's 1 or U2's 2."""
+    with open(ibs, encoding="latin-1") as f:
+        text = f.read()
+    text = text.replace("\n1  OUT  drv\n", "\nA1  OUT  drv\n").replace(
+        "\n2  IN  rcv\n", "\nA2  IN  rcv\n")
+    with open(ibs, "w", encoding="latin-1") as f:
+        f.write(text)
+    return ibs
+
+
+def pick(monkeypatch, name: str | None) -> list[dict]:
+    """Have the model list answer with *name*; what it was opened with."""
+    from fysa.viewer.prelayout import ibis_picker
+    asked = []
+
+    class Picker:
+        def __init__(self, _parent, **kw) -> None:
+            asked.append(kw)
+            self.model = name
+
+        def exec(self) -> bool:
+            return name is not None
+    monkeypatch.setattr(ibis_picker, "IbisPicker", Picker)
+    return asked
+
+
+def test_any_model_for_a_driver_the_file_does_not_list(show, qapp, balls, monkeypatch):  # noqa: F811
+    parts = {"U1": {"ibis": balls, "component": "SYNTH"}}
+    w = show(line_board(), ProjectFile(models={"parts": parts}))
+    page = open_page(w, qapp, "DATA")
+    p = page.panel
+    row = p.file_form.isRowVisible
+    assert p.pin == ("U1", "1") and p.mode() == "ibis"
+    assert row(p.ibis_pick) and not row(p.ibis)
+    assert "doesn't list pin 1" in p.problem.text() and "A1" in p.problem.text()
+    assert "default driver" in p.used.text()
+    pick(monkeypatch, None)
+    p.ibis_pick.click()                                  # cancelled
+    assert "pin_ibis" not in w.project.models
+    asked = pick(monkeypatch, "drv")
+    p.ibis_pick.click()
+    assert asked == [{"file": balls, "model": "", "drivers_only": True, "fixed": True}]
+    assert w.project.models["pin_ibis"] == {"U1.1": "drv"}
+    assert w.project.pin_role("U1", "1") == PIN_DRIVER
+    assert p.ibis_pick.text() == "drv" and p.problem.isHidden()
+    assert "IBIS" in p.used.text() and "drv" in p.used.text()
+    # Kept while another driver model is used.
+    p.set_mode("default")
+    p.set_mode("ibis")
+    assert w.project.models["pin_ibis"] == {"U1.1": "drv"}
+    # A name that isn't in the file is not shown as if it were used.
+    w.project.models["pin_ibis"] = {"U1.1": "GONE"}
+    p.refresh()
+    assert "Choose" in p.ibis_pick.text() and "until you choose" in p.problem.text()
+
+
+def test_any_model_for_a_receiver_the_file_does_not_list(show, qapp, balls, monkeypatch):  # noqa: F811
+    parts = {"U2": {"ibis": balls, "component": "SYNTH"}}
+    w = show(line_board(), ProjectFile(models={"parts": parts}))
+    page = open_page(w, qapp, "DATA")
+    assert page.panel.pin == ("U1", "1")
+    r = page._rx.index(("U2", "2"))
+
+    def choose(i: int) -> None:
+        page.rx.cellWidget(r, 2).setCurrentIndex(i)
+        qapp.processEvents()
+    pick(monkeypatch, None)
+    choose(1)
+    assert page.rx.cellWidget(r, 2).currentText() == "Not used"
+    # An output here must not make this pin the signal's assumed driver.
+    pick(monkeypatch, "drv")
+    choose(1)
+    assert w.project.models["pin_ibis"] == {"U2.2": "drv"}
+    assert page.panel.pin == ("U1", "1")
+    assert page.rx.cellWidget(r, 2).currentText() == "drv"
+    assert "IBIS" in page.rx.item(r, 6).text()
+    choose(0)
+    assert "pin_ibis" not in w.project.models
+
+
+def test_the_chosen_model_goes_to_the_simulations_and_si_lab(balls):
+    from fysa.prelayout.from_board import topology_from_net
+    ms = ModelSet(parts={"U1": {"ibis": balls, "component": "SYNTH"}}, pin_ibis={"U1.1": "drv"})
+    m = ms.pin_model("U1", "1", DRIVER, S)
+    assert m.source.startswith("IBIS") and m.l_h == pytest.approx(1e-9)
+    project = ProjectFile(pin_roles=[PinRole("U1", "1", PIN_DRIVER)])
+    topo = topology_from_net(line_board(), project, "DATA", settings=S, models=ms)
+    drv = next(b for b in topo.blocks if b.type == "driver")
+    assert (drv.p("source"), drv.p("ibis_model")) == ("ibis", "drv")
+
+
+def test_the_model_list_for_one_file(qapp, balls):  # noqa: F811
+    from fysa.viewer.prelayout.ibis_picker import IbisPicker
+    d = IbisPicker(file=balls, model="drv", drivers_only=True, fixed=True)
+    try:
+        assert d.wait_loaded() and not d.file_combo.isEnabled()
+        d._accept()
+        assert d.model == "drv"
+    finally:
+        d.close()

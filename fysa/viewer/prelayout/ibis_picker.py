@@ -80,12 +80,14 @@ class _Indexer(QObject):
 
 
 class IbisPicker(QDialog):
-    """``exec()`` then :attr:`file` and :attr:`model` (None when cancelled)."""
+    """``exec()`` then :attr:`file` and :attr:`model` (None when cancelled).
+    *fixed*: only a model of *file* is asked for."""
 
     COLS = ("Model", "Type", "V", "C_comp", "V-t", "AMI", "Pins")
 
     def __init__(self, parent=None, *, file: str = "", model: str = "",
-                 drivers_only: bool = False, base_dir: Path | None = None) -> None:
+                 drivers_only: bool = False, base_dir: Path | None = None,
+                 fixed: bool = False) -> None:
         super().__init__(parent)
         self.setWindowTitle("Choose IBIS Model")
         self.resize(1000, 620)
@@ -116,6 +118,8 @@ class IbisPicker(QDialog):
         row.addWidget(self.file_combo, 1)
         browse = QPushButton("Browse…")
         browse.clicked.connect(self._browse)
+        self.file_combo.setEnabled(not fixed)
+        browse.setVisible(not fixed)
         row.addWidget(browse)
         lay.addLayout(row)
         row = QHBoxLayout()

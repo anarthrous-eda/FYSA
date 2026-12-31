@@ -143,6 +143,14 @@ def test_header_component_and_package(ibis):
     assert comp.pins["2"].l_pin is None
 
 
+def test_a_pin_the_file_offers_no_model_can_have_any(ibis):
+    for pin in ("99", "4"):                     # not in the file; a supply
+        assert find_model_for_pin(ibis, "SYNTH_PART", pin, "IO_33").name == "IO_33"
+    assert find_model_for_pin(ibis, "SYNTH_PART", "3", "IO_33").name == "INPUT_A"
+    with pytest.raises(KeyError):
+        find_model_for_pin(ibis, "SYNTH_PART", "99", "GONE")
+
+
 def test_pin_parasitics(ibis):
     comp = ibis.components["SYNTH_PART"]
     r, l, c = pin_parasitics(comp, "1")

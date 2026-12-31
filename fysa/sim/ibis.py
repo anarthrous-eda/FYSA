@@ -715,12 +715,22 @@ def model_choices(ibis: IbisFile, component_name: str, pin_name: str) -> list[tu
             if name in ibis.models]
 
 
+def pin_using(ibis: IbisFile, component: Component, model_name: str) -> Pin | None:
+    """The component's first pin that uses a model, directly or through a
+    [Model Selector]."""
+    return next((p for p in component.pins.values() if p.model_name == model_name or any(
+        name == model_name for name, _text in ibis.model_selectors.get(p.model_name, ()))), None)
+
+
 def find_model_for_pin(ibis: IbisFile, component_name: str, pin_name: str,
                        choice: str = "") -> Model | None:
     """The model behind a pin; None for POWER / GND / NC pins. A [Model
     Selector] gives *choice* where it lists it, else its default (first)
-    entry."""
+    entry. A pin the file offers no model (:func:`model_choices`) can have
+    any model of the file as its *choice*."""
     comp = _get_component(ibis, component_name)
+    if choice in ibis.models and not model_choices(ibis, comp.name, pin_name):
+        return ibis.models[choice]
     pin = comp.pins.get(pin_name)
     if pin is None:
         raise KeyError(f"no pin {pin_name!r} on component {comp.name!r}")

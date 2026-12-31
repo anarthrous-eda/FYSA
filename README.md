@@ -517,7 +517,8 @@ different speeds run in one simulation. Its *Driver model* is one of:
 
 - **Default**: the settings, with this pin's own resistance (a driver's output
   resistance), capacitance and edge where you type them,
-- **IBIS file**: the file of its part, and which of the file's models,
+- **IBIS file**: the file of its part, and which of the file's models (any of
+  them where the file doesn't list the pin),
 - **My own values**: levels, resistance and edges, single-ended or
   differential, as for an ideal driver in SI Lab.
 

@@ -50,6 +50,7 @@ from fysa.viewer.driver_panel import (
     DriverPanel,
     describe,
     make_driver,
+    pick_ibis_model,
     pin_text,
     pin_value,
     with_ibis,
@@ -474,6 +475,19 @@ class DriversPage(QWidget):
             combo.currentIndexChanged.connect(lambda i: QTimer.singleShot(
                 0, self, lambda: self._on_rx_model(key, stored[i])))
             self.rx.setCellWidget(r, 2, combo)
+        elif ms.ibis_unmatched(*q):
+            picked = ms.ibis_picked(*q)
+            combo = QComboBox()
+            combo.setToolTip(plain(ms.ibis_unmatched(*q)))
+            combo.addItem("Not used", "")
+            if picked:
+                combo.addItem(picked, picked)
+            combo.addItem("Choose IBIS Model…", None)
+            combo.setCurrentIndex(1 if picked else 0)
+            offered = [combo.itemData(i) for i in range(combo.count())]
+            combo.currentIndexChanged.connect(lambda i: QTimer.singleShot(
+                0, self, lambda: self._on_rx_unmatched(q, offered[i])))
+            self.rx.setCellWidget(r, 2, combo)
         for c, k, scale in RX_VALUES:
             self.rx.setItem(r, c, _cell(pin_text(ov.get(k), scale), edit=True,
                                         tip=RX_EDGE_TIP if k == "rise_s" else RX_TIP))
@@ -520,6 +534,17 @@ class DriversPage(QWidget):
         if model:
             chosen[key] = model
         self._store("pin_ibis", chosen)
+
+    def _on_rx_unmatched(self, q: Pin, model: str | None) -> None:
+        """A model for a pin the file offers none; None: ask for it."""
+        if model is None:
+            model = pick_ibis_model(self, self._models(), *q, driver=False)
+            if model is None or q not in self._rx:
+                self._show_signal()             # as it was
+                return
+        if model and (drv := self._driver_pin()) is not None:
+            make_driver(self.main, *drv)        # else an I/O model can move the assumed driver
+        self._on_rx_model(".".join(q), model)
 
     def _on_rx_value(self) -> None:
         """A receiver's R, C or edge was typed."""

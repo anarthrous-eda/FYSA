@@ -14,7 +14,8 @@ active pin needs a model, chosen in this order:
    resistance and edge, a receiver's input capacitance). Where the file offers
    the pin several ([Model Selector]), ``models.pin_ibis["U3.7"]`` names the
    one to use, else it is the file's default; :data:`NO_IBIS` there keeps the
-   pin off its part's file;
+   pin off its part's file. A pin the file offers none, such as one it doesn't
+   list, can have any of the file's models there, and has none without;
 3. the **defaults** in :class:`fysa.sim.settings.SimSettings`: an aggressor
    driver is ``driver_r_ohm`` with ``rise_s`` edges, an aggressor receiver
    ``receiver_c_f``, and any other active pin ``unknown_pin_ohm`` to AC
@@ -192,50 +193,84 @@ class ModelSet:
         v = self.part(designator).get("rise_s")
         return float(v) if isinstance(v, (int, float)) and v > 0 else None
 
-    def ibis_choices(self, designator: str, pin: str) -> list[tuple[str, str]]:
-        """``(model, description)`` of the IBIS models the part's file offers
-        for a pin, the file's default first."""
+    def _ibis_part(self, designator: str) -> tuple[Any, str] | None:
+        """``(file, component name)`` of the part's IBIS file. Raises for one
+        that can't be read; None where the part has none or no component."""
         spec = self.part(designator)
         path, comp = spec.get("ibis"), spec.get("component")
         if not path:
-            return []
+            return None
+        from fysa.sim.ibis import load_ibis
+        ib = load_ibis(path)
+        if not comp and len(ib.components) == 1:
+            comp = next(iter(ib.components))
+        return (ib, comp) if comp else None
+
+    def ibis_choices(self, designator: str, pin: str) -> list[tuple[str, str]]:
+        """``(model, description)`` of the IBIS models the part's file offers
+        for a pin, the file's default first."""
         try:
-            from fysa.sim.ibis import load_ibis, model_choices
-            ib = load_ibis(path)
-            if not comp and len(ib.components) == 1:
-                comp = next(iter(ib.components))
-            return model_choices(ib, comp, pin) if comp else []
+            from fysa.sim.ibis import model_choices
+            got = self._ibis_part(designator)
+            return model_choices(*got, pin) if got else []
         except Exception as e:  # noqa: BLE001 - as _ibis_model: a bad file offers nothing
             log.debug("No IBIS models for %s.%s: %s", designator, pin, e)
             return []
+
+    def ibis_unmatched(self, designator: str, pin: str) -> str:
+        """Why the part's IBIS file offers the pin no model, where the file can
+        be read, so any of its models can be chosen for the pin. Else ""."""
+        try:
+            from fysa.sim.ibis import _get_component, model_choices
+            got = self._ibis_part(designator)
+            if got is None or not got[0].models or model_choices(*got, pin):
+                return ""
+            pins = _get_component(*got).pins
+        except Exception as e:  # noqa: BLE001 - as ibis_choices
+            log.debug("No IBIS models for %s.%s: %s", designator, pin, e)
+            return ""
+        if pin in pins:
+            return f"The file has no model for pin {pin} ({pins[pin].signal_name})."
+        names = ", ".join(list(pins)[:3])
+        return f"The file doesn't list pin {pin}" + (
+            f". Its pins have names such as {names}." if names else ".")
 
     def ibis_choice(self, designator: str, pin: str) -> str:
         """The IBIS model chosen for the pin ("": the file's default)."""
         name = str(self.pin_ibis.get(f"{designator}.{pin}") or "")
         return "" if name == NO_IBIS else name
 
+    def ibis_picked(self, designator: str, pin: str) -> str:
+        """The model chosen for a pin the file offers none ("": none, or it is
+        not in the file any more)."""
+        name = self.ibis_choice(designator, pin)
+        if not name or not self.ibis_unmatched(designator, pin):
+            return ""
+        got = self._ibis_part(designator)
+        return name if got is not None and name in got[0].models else ""
+
     def ibis_off(self, designator: str, pin: str) -> bool:
         """Whether the pin is kept off its part's IBIS file."""
         return self.pin_ibis.get(f"{designator}.{pin}") == NO_IBIS
 
     def _ibis_model(self, designator: str, pin: str):
-        spec = self.part(designator)
-        path, comp = spec.get("ibis"), spec.get("component")
-        if not path or self.ibis_off(designator, pin):
+        if self.ibis_off(designator, pin):
             return None, ""
         try:
-            from fysa.sim.ibis import find_model_for_pin, load_ibis
-            ib = load_ibis(path)
-            if not comp:
-                if len(ib.components) != 1:
-                    return None, ""
-                comp = next(iter(ib.components))
+            from fysa.sim.ibis import find_model_for_pin, pin_parasitics, pin_using
+            got = self._ibis_part(designator)
+            if got is None:
+                return None, ""
+            ib, comp = got
             model = find_model_for_pin(ib, comp, pin, self.ibis_choice(designator, pin))
             pkg = None
             if model is not None:
-                from fysa.sim.ibis import pin_parasitics
-                pkg = pin_parasitics(ib.components[comp], pin)
-            return (model, pkg), f"IBIS {ib.file_name or path} {comp}"
+                part = ib.components[comp]
+                # As SI Lab: a pin that isn't in the file has the package of
+                # the first one with its model.
+                at = part.pins.get(pin) or pin_using(ib, part, model.name)
+                pkg = pin_parasitics(part, at) if at is not None else None
+            return (model, pkg), f"IBIS {ib.file_name or self.part(designator)['ibis']} {comp}"
         except Exception as e:  # noqa: BLE001 - a bad model falls back to defaults
             log.warning("IBIS model for %s.%s not used: %s", designator, pin, e)
             return None, ""

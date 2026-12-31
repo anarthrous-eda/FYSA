@@ -4,7 +4,8 @@ modelled, which is one of:
 
 * **Default**: the simulation settings;
 * **IBIS file**: the file of its part, and which of the file's models where it
-  offers the pin several;
+  offers the pin several. Where it offers none, as when it doesn't list the
+  pin, any of its models can be picked (:func:`pick_ibis_model`);
 * **My own values**: the pin, or the pair it is a leg of, described as an SI
   Lab ideal driver (:mod:`fysa.sim.driver_setup`);
 * **Default, with own R or C**: the settings with the pin's own resistance or
@@ -36,6 +37,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -74,6 +76,8 @@ RATE_TIP = ("This driver's own frequency. Blank: the Clock frequency setting (Si
             "Settings > Aggressor drive). For random data it is the bit rate.")
 IBIS_TIP = ("The part's IBIS file offers this pin these models, such as drive strengths. The "
             "first is the file's default.")
+IBIS_PICK_TIP = ("The file does not say which model this pin has. Pick any model of the file: "
+                 "you can search them by name, type or pin.")
 
 #: How a driver is modelled (see the module's docstring).
 DEFAULT, IBIS, OWN, OWN_RC = "default", "ibis", "own", "own_rc"
@@ -154,6 +158,13 @@ class DriverPanel(QWidget):
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.ibis.currentIndexChanged.connect(self._on_ibis)
         self._row(self.file_form, QLabel("IBIS model"), self.ibis, IBIS_TIP)
+        # In its place where the file offers the pin none.
+        self.ibis_pick = QPushButton()
+        self.ibis_pick.setStyleSheet("text-align: left;")
+        # As in SI Lab: a long name must not widen the panel.
+        self.ibis_pick.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.ibis_pick.clicked.connect(self._on_ibis_pick)
+        self._row(self.file_form, QLabel("IBIS model"), self.ibis_pick, IBIS_PICK_TIP)
         lay.addWidget(self.file_body)
 
         self.diff = QCheckBox("Differential")
@@ -319,6 +330,12 @@ class DriverPanel(QWidget):
         self.ibis.setCurrentIndex(max(self.ibis.findData(ms.ibis_choice(*self.pin)), 0))
         self.ibis.setEnabled(len(choices) > 1)
         self.file_form.setRowVisible(self.ibis, bool(choices))
+        unmatched = ms.ibis_unmatched(*self.pin) if mode == IBIS else ""
+        picked = ms.ibis_picked(*self.pin)
+        # "&&" shows as "&": a single one would mark a shortcut letter.
+        self.ibis_pick.setText(picked.replace("&", "&&") or "Choose IBIS Model…")
+        self.ibis_pick.setAccessibleName(f"IBIS model: {picked or 'none chosen'}")
+        self.file_form.setRowVisible(self.ibis_pick, bool(unmatched))
 
         ov = ms.pins.get(key) or {}
         for k, _label, scale, _tip in PIN_FIELDS:
@@ -345,6 +362,8 @@ class DriverPanel(QWidget):
         if mode == IBIS and not (m.kind == DRIVER and m.source.startswith("IBIS")):
             self._say("The file has no output model for this pin, so it can't drive the signal "
                       "with it." if m.source.startswith("IBIS") else
+                      f"{unmatched} The settings are used until you choose an IBIS model above."
+                      if unmatched else
                       "The file could not be used for this pin: the settings are used.")
 
     def _say(self, text: str) -> None:
@@ -516,6 +535,22 @@ class DriverPanel(QWidget):
                 chosen[p] = name
         self._keep("pin_ibis", chosen)
 
+    def _on_ibis_pick(self) -> None:
+        """Pick any model of the file, for the legs it offers none."""
+        if self.pin is None:
+            return
+        pin, ms = self.pin, self._models()
+        name = pick_ibis_model(self, ms, *pin, driver=True)
+        if name is None or self.pin != pin:
+            return
+        chosen = dict(self.main.project.models.get("pin_ibis") or {})
+        for p in self._legs():
+            q = p.split(".", 1)
+            if ms.ibis_unmatched(*q):
+                chosen[p] = name
+            self._make_driver(*q)
+        self._keep("pin_ibis", chosen)
+
     def _keep(self, key: str, values: dict) -> None:
         """Put *values* in the project's models as *key* (none: without it)."""
         models = {k: v for k, v in self.main.project.models.items() if k != key}
@@ -646,6 +681,16 @@ def pin_value(key: str, text: str, scale: float) -> float | None:
     except ValueError:
         return None
     return v if 0 <= v < math.inf and (v > 0 or key == "c") else None
+
+
+def pick_ibis_model(parent: QWidget, ms: ModelSet, part: str, pin: str, *,
+                    driver: bool) -> str | None:
+    """Ask for any model of the part's IBIS file, in SI Lab's list. None: none
+    was picked."""
+    from fysa.viewer.prelayout.ibis_picker import IbisPicker
+    dlg = IbisPicker(parent, file=str(ms.part(part).get("ibis") or ""),
+                     model=ms.ibis_choice(part, pin), drivers_only=driver, fixed=True)
+    return dlg.model if dlg.exec() else None
 
 
 def with_ibis(parts: dict | None, part: str, path: str | None, component: str = "") -> dict:
