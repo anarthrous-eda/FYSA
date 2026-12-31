@@ -54,6 +54,7 @@ from fysa.sim.pdn import PdnMap, PdnPort, pdn_map, ports_json_path
 from fysa.sim.settings import AGG, VIC, SimSettings, settings_fields
 from fysa.viewer.driver_panel import PIN_FIELDS, pin_text
 from fysa.viewer.drivers_page import DriversPage
+from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.page_list import PagedTab
 from fysa.viewer.plain_text import plain
 from fysa.viewer.signal_picker import SignalPicker
@@ -94,6 +95,21 @@ def _typed(text: str, old: float | None, scale: float) -> float | None:
         return old
     v = _float_or_none(text)
     return None if v is None else v / scale
+
+
+class SettingsNote(QLabel):
+    """One of :data:`SETTINGS_NOTES`, with its links in the theme's colour,
+    which would otherwise be the system's."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self._text = text
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.apply_theme()
+
+    def apply_theme(self) -> None:
+        self.setText(self._text.replace("<a ", f"<a style='color: {_T()['accent']}' "))
 
 
 class SimSetupTab(QWidget):
@@ -187,9 +203,7 @@ class SimSetupTab(QWidget):
             if group not in groups:
                 page = tab.add_page(group, group)
                 if group in SETTINGS_NOTES:
-                    note = QLabel(SETTINGS_NOTES[group])
-                    note.setWordWrap(True)
-                    note.setTextFormat(Qt.TextFormat.RichText)
+                    note = SettingsNote(SETTINGS_NOTES[group])
                     note.linkActivated.connect(self._show_page)
                     page.addWidget(note)
                     page.addSpacing(6)

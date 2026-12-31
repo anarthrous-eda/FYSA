@@ -960,13 +960,11 @@ def test_settings_pages(window):
     for name, meta, _default in settings_fields():
         assert page(tab, meta["group"]).isAncestorOf(sim.setting_widgets[name])
     # The pages whose values a pin or part can replace say so, and link there.
-    from PySide6.QtWidgets import QLabel
-
-    from fysa.viewer.sim_setup_tab import SETTINGS_NOTES
+    from fysa.viewer.sim_setup_tab import SETTINGS_NOTES, SettingsNote
     for key, text in SETTINGS_NOTES.items():
-        note = next(x for x in page(tab, key).findChildren(QLabel) if x.text() == text)
+        note = page(tab, key).findChild(SettingsNote)
         for title in ("Drivers and receivers", "Parts and power"):
-            assert f"<a href='{title}'>" in text
+            assert f"<a href='{title}'>" in text and f"href='{title}'>" in note.text()
             note.linkActivated.emit(title)
             assert sim.pages.tabText(sim.pages.currentIndex()) == title
     tab.show_page("Losses")
