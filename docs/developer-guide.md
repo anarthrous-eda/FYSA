@@ -280,9 +280,10 @@ once everything has arrived and Velopack rebuilds the package from the deltas.
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs the same lint,
 type check and tests on every push to `main` and every pull request, with the
 test files spread over four processes (`uv run pytest -n 4 --dist loadfile`).
-There the test files are also shared out over three jobs that run at the same
+There the test files are also shared out over five jobs that run at the same
 time ([`packaging/ci_part.py`](../packaging/ci_part.py)). A new test file is
-picked up by itself, and every test runs once.
+picked up by itself, and every test runs once. Each job prints how long its
+files took, for the table in `ci_part.py` that keeps the jobs about equally long.
 Tests marked `private` need a design that is not in the repository and skip
 themselves there. The tests draw their windows off screen and keep the
 settings they change in a temporary file, away from yours. To see the board

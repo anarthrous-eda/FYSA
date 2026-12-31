@@ -12,14 +12,14 @@ permissions:
 
 jobs:
   lint-and-test:
-    # The test files are shared out over three jobs that run at the same time
+    # The test files are shared out over five jobs that run at the same time
     # (packaging/ci_part.py); every test runs once.
-    name: lint-and-test (part ${{ matrix.part }} of 3)
+    name: lint-and-test (part ${{ matrix.part }} of 5)
     strategy:
       # A failure in one part does not hide the results of the others.
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4, 5]
     # Windows matches FYSA's target platform.
     runs-on: windows-latest
 
@@ -62,8 +62,11 @@ jobs:
         # and skip themselves.
         timeout-minutes: 30
         run: |
-          $files = @(uv run python packaging/ci_part.py ${{ matrix.part }} 3)
+          $files = @(uv run python packaging/ci_part.py ${{ matrix.part }} 5)
           # Without file names pytest would run every test.
           if ($LASTEXITCODE -or -not $files) { throw 'No test files for this part.' }
-          uv run pytest -n 4 --dist loadfile @files
-          exit $LASTEXITCODE
+          uv run pytest -n 4 --dist loadfile --junitxml=times.xml @files
+          $code = $LASTEXITCODE
+          # For SECONDS in packaging/ci_part.py.
+          uv run python packaging/ci_part.py times times.xml
+          exit $code

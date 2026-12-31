@@ -1,6 +1,7 @@
 """The test files that one of several parallel CI jobs runs.
 
-    uv run python packaging/ci_part.py 1 3     # the first of three parts
+    uv run python packaging/ci_part.py 1 5               # the first of five parts
+    uv run python packaging/ci_part.py times times.xml   # how long each file took
 
 Run by .github/workflows/ci.yml. Every ``test_*.py`` under tests/ goes to
 exactly one part, so a new test file is picked up without being listed
@@ -11,50 +12,86 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from xml.etree import ElementTree
 
 REPO = Path(__file__).resolve().parent.parent
 
 # Seconds per file, only to keep the parts about equally long: a wrong or missing
-# number never leaves a test out. Measured 2026-12-29 on two cores, files over
-# 10 s; from `pytest -n 4 --dist loadfile --junitxml=times.xml`, whose times
-# are summed over the tests of each file.
+# number never leaves a test out. Measured 2026-12-31 on Linux with four cores,
+# files over 5 s. To bring them up to date, copy the times that each part of a CI
+# run prints after its tests.
 SECONDS = {
-    "tests/test_solver3d_openems.py": 128,
-    "tests/test_viewer.py": 118,
-    "tests/test_ddr.py": 89,
-    "tests/test_driver_setup.py": 67,
-    "tests/test_plane_gap.py": 62,
-    "tests/test_prelayout_supply.py": 54,
-    "tests/test_channel_ber.py": 47,
+    "tests/test_prelayout_gui.py": 91,
+    "tests/test_pin_selection.py": 66,
+    "tests/test_viewer.py": 66,
+    "tests/test_ddr.py": 64,
+    "tests/test_drivers_page.py": 57,
+    "tests/test_whatif_workspace.py": 54,
+    "tests/test_si_accurate.py": 53,
+    "tests/test_viewer_panels.py": 53,
+    "tests/test_trace_props.py": 48,
     "tests/test_results_views.py": 47,
-    "tests/test_example_board.py": 45,
-    "tests/test_coupling.py": 39,
-    "tests/test_solver2d.py": 39,
-    "tests/test_targets_checks.py": 37,
-    "tests/test_trace_props.py": 37,
-    "tests/test_whatif_workspace.py": 34,
-    "tests/test_prelayout_gui.py": 34,
-    "tests/test_si_accurate.py": 33,
-    "tests/test_whatif.py": 32,
-    "tests/test_whatif_routing.py": 28,
-    "tests/test_whatif_extraction_ui.py": 25,
-    "tests/test_eye_mask_views.py": 25,
-    "tests/test_crosscheck_2d.py": 18,
-    "tests/test_live_theme.py": 18,
-    "tests/test_sim_channel.py": 17,
-    "tests/test_via_pads.py": 17,
-    "tests/test_sim_noise.py": 17,
-    "tests/test_prelayout.py": 16,
-    "tests/test_prelayout_extras.py": 13,
+    "tests/test_prelayout_supply.py": 45,
+    "tests/test_board_check_tab.py": 40,
+    "tests/test_viewer_scenarios.py": 35,
+    "tests/test_solver2d.py": 33,
+    "tests/test_whatif_extraction_ui.py": 33,
+    "tests/test_si_receivers.py": 32,
+    "tests/test_loading_dialog.py": 31,
+    "tests/test_live_theme.py": 29,
+    "tests/test_project_versions.py": 29,
+    "tests/test_example_board.py": 29,
+    "tests/test_viewer_fields.py": 27,
+    "tests/test_driver_setup.py": 27,
+    "tests/test_transient_simulator.py": 26,
+    "tests/test_whatif.py": 20,
+    "tests/test_plane_gap.py": 20,
+    "tests/test_prelayout.py": 17,
+    "tests/test_stimulus.py": 16,
+    "tests/test_whatif_signals.py": 16,
+    "tests/test_launcher_modes.py": 16,
+    "tests/test_multiport_results.py": 15,
+    "tests/test_board_check.py": 15,
+    "tests/test_prelayout_tabs.py": 13,
+    "tests/test_eye_mask_views.py": 13,
+    "tests/test_ddr_tab.py": 12,
+    "tests/test_prelayout_board_gui.py": 12,
     "tests/test_stackup_tab.py": 12,
-    "tests/test_startup.py": 12,
-    "tests/test_board_extraction.py": 12,
-    "tests/test_bundles.py": 11,
-    "tests/test_board_whatif_geometry.py": 11,
+    "tests/test_via_pads.py": 12,
+    "tests/test_orbit_camera.py": 12,
+    "tests/test_multiport_examples.py": 11,
     "tests/test_update_ui.py": 11,
-    "tests/test_project_versions.py": 10,
+    "tests/test_whatif_plot_hover.py": 11,
+    "tests/test_targets_checks.py": 11,
+    "tests/test_whatif_plots.py": 10,
+    "tests/test_about.py": 10,
+    "tests/test_transient_fdtd.py": 10,
+    "tests/test_crosscheck_2d.py": 9,
+    "tests/test_whatif_routing.py": 9,
+    "tests/test_via_backdrill.py": 9,
+    "tests/test_multiport_editor.py": 9,
+    "tests/test_prelayout_extras.py": 9,
+    "tests/test_messages_tab.py": 8,
+    "tests/test_board_whatif_geometry.py": 8,
+    "tests/test_channel_ber.py": 8,
+    "tests/test_solve3d_dialog.py": 7,
+    "tests/test_validation_open_data.py": 7,
+    "tests/test_whatif_stackup.py": 7,
+    "tests/test_clocked_buses.py": 7,
+    "tests/test_i2c.py": 7,
+    "tests/test_realistic.py": 7,
+    "tests/test_pair_links.py": 7,
+    "tests/test_share_prompt.py": 6,
+    "tests/test_coupling.py": 6,
+    "tests/test_signal_picker.py": 6,
+    "tests/test_sim_channel.py": 5,
+    "tests/test_graph_workbench.py": 5,
+    "tests/test_board_look.py": 5,
 }
 DEFAULT_SECONDS = 2
+# The lint and type check that part 1 also runs: about 3 s, in which its four
+# processes could have run four times as much of the tests.
+LINT_SECONDS = 12
 
 
 def test_files() -> list[str]:
@@ -66,11 +103,23 @@ def split(files: list[str], parts: int) -> list[list[str]]:
     """*files* dealt out to *parts* lists of about the same running time."""
     out: list[list[str]] = [[] for _ in range(parts)]
     load = [0.0] * parts
+    load[0] = LINT_SECONDS
     for f in sorted(files, key=lambda f: (-SECONDS.get(f, DEFAULT_SECONDS), f)):
         i = load.index(min(load))
         out[i].append(f)
         load[i] += SECONDS.get(f, DEFAULT_SECONDS)
     return out
+
+
+def file_times(junit_xml: str) -> dict[str, float]:
+    """Seconds per test file in a pytest --junitxml report, longest first."""
+    total: dict[str, float] = {}
+    for case in ElementTree.parse(junit_xml).iter("testcase"):
+        # "tests.test_x", or "tests.test_x.TestClass" for a test in a class.
+        module = ".".join(case.get("classname", "").split(".")[:2])
+        name = module.replace(".", "/") + ".py"
+        total[name] = total.get(name, 0.0) + float(case.get("time", 0))
+    return dict(sorted(total.items(), key=lambda t: -t[1]))
 
 
 def main(part: int, parts: int) -> int:
@@ -81,4 +130,9 @@ def main(part: int, parts: int) -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "times":
+        for file, seconds in file_times(sys.argv[2]).items():
+            if seconds >= 5:
+                print(f'    "{file}": {seconds:.0f},')
+        sys.exit(0)
     sys.exit(main(int(sys.argv[1]), int(sys.argv[2])))
