@@ -378,7 +378,7 @@ def paint_symbol(p: QPainter, block_type: str, block: Block | None, n_ports: int
         p.setFont(f)
         p.setPen(QPen(col["dim"]))
         p.drawText(QRectF(r.left(), r.bottom() - 6, r.width(), 12), Qt.AlignmentFlag.AlignCenter,
-                   {"ground": "to GND", "vtt": "to Vtt", "thevenin": "Thevenin", "rc": "RC",
+                   {"ground": "GND", "vtt": "VTT", "thevenin": "Thevenin", "rc": "RC",
                     "diff": "across pair", "split": "split + C"}.get(mode, mode))
     elif block_type == "nport":
         p.drawRect(r)
