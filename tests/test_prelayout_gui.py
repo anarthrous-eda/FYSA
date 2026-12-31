@@ -157,6 +157,54 @@ def test_ibis_picker_and_accurate(win, synth):
     assert abs(acc.high_level_v - live.high_level_v) < 0.01
 
 
+@pytest.mark.parametrize("bid", ["TX", "RX"])
+def test_ibis_model_row_opens_the_picker(win, qapp, synth, monkeypatch, bid):
+    """The IBIS model row is the button that opens the picker, and the only one."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog, QPushButton
+
+    from fysa.viewer.prelayout import window
+    opened = []
+
+    class Picker:
+        def __init__(self, _parent, *, model, **_kw):
+            opened.append(model)
+            self.file, self.model, self.paired = str(synth), "lvds_" + "long_" * 40, True
+
+        def exec(self):
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(window, "IbisPicker", Picker)
+    asked = []
+    win.inspector.choose_ibis.connect(asked.append)
+
+    def row():
+        buttons = [b for b in win.inspector.findChildren(QPushButton)
+                   if "Choose IBIS Model" in b.text() or b is win.inspector._edits["ibis_model"]]
+        assert buttons == [win.inspector._edits["ibis_model"]]
+        return buttons[0]
+
+    win.scene.select_block(bid)
+    win._on_param(bid, "source", "ibis")
+    qapp.processEvents()
+    button = row()
+    assert button.text() == "Choose IBIS Model…"
+    assert button.accessibleName() == "IBIS model: none chosen"
+    assert button.focusPolicy() & Qt.FocusPolicy.TabFocus
+    width = win.inspector._scroll.widget().minimumSizeHint().width()
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    name = win.topo.block(bid).p("ibis_model")
+    assert asked == [bid] and opened == [""] and name.startswith("lvds_long_")
+    button = row()
+    assert button.text() == name and name in button.toolTip() and name in button.accessibleName()
+    assert win.inspector._scroll.widget().minimumSizeHint().width() == width
+    QTest.keyClick(button, Qt.Key.Key_Space)
+    qapp.processEvents()                       # the picker opens from the event loop
+    assert asked == [bid, bid] and opened == ["", name]
+
+
 def test_sweeps_and_corners(win):
     from fysa.prelayout.topology import Sweep
     from fysa.viewer.prelayout.window import parse_values

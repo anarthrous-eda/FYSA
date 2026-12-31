@@ -289,7 +289,7 @@ with `python FYSA.py gui --silab multidrop` or `FYSA-SILab.cmd` on Windows.
    Drag a number horizontally or type a value with units and press Enter.
    The Inspector keeps your chosen tab across selections. Double-click a
    symbol to open its *Properties*. For an IBIS buffer,
-   *Choose IBIS Model…* opens the file and lists its models: type words to
+   click the *IBIS model* row to open the file and list its models: type words to
    narrow them (`lvds 1.3`, `hstl12 40`). The details pane says what FYSA
    will use: rails, C_comp, V-t tables, thresholds per corner, the pair and
    its on-die termination, and whether it is IBIS-AMI (the analog buffer is

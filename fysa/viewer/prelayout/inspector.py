@@ -267,11 +267,6 @@ class Inspector(QWidget):
             if p.key == "voltage_v" and b.type == "rail" and source.type == "pdn":
                 if not b.p("voltage_v"):
                     self._note(form, f"Zero inherits {source.p('voltage_v'):g} V from {source.id}.")
-        if b.type in ("driver", "receiver") and b.p("source") == "ibis":
-            btn = QPushButton("Choose IBIS Model…")
-            btn.setToolTip("Pick a file and search its models (large files are indexed once)")
-            btn.clicked.connect(lambda _c=False, bid=b.id: self.choose_ibis.emit(bid))
-            form.addRow("", btn)
         if b.type == "pdn":
             self._pdn_panel(form, b, ports)
         elif b.type == "rail":
@@ -474,6 +469,21 @@ class Inspector(QWidget):
                                     + "Sets Dk and Df from the library. You can still type "
                                       "your own below"))
 
+    def _ibis_model(self, b: Block, p: Param) -> QPushButton:
+        """The chosen IBIS model; clicking it opens the picker."""
+        name = str(b.p(p.key) or "")
+        # "&&" shows as "&": a single one would mark a shortcut letter.
+        button = QPushButton(name.replace("&", "&&") or "Choose IBIS Model…")
+        # As the material: a long name must not widen the panel.
+        button.setStyleSheet("text-align: left;")
+        button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        button.setAccessibleName(f"{p.label}: {name or 'none chosen'}")
+        button.setToolTip(plain((f"{name}\n\n" if name else "")
+                                + "Pick a file and search its models (large files are indexed once)"))
+        button.clicked.connect(lambda _c=False, bid=b.id: self.choose_ibis.emit(bid))
+        self._edits[p.key] = button
+        return button
+
     def _row(self, b: Block, p: Param, swept: bool) -> QWidget:
         value = b.p(p.key)
         tip = p.help
@@ -493,6 +503,8 @@ class Inspector(QWidget):
                 lambda txt, bid=b.id, key=p.key: self.param_changed.emit(bid, key, txt))
             self._edits[p.key] = w
             return w
+        if p.key == "ibis_model":
+            return self._ibis_model(b, p)
         holder = QWidget()
         h = QHBoxLayout(holder)
         h.setContentsMargins(0, 0, 0, 0)
@@ -506,9 +518,6 @@ class Inspector(QWidget):
         elif p.kind in ("float", "int"):
             tip += "\n\nA unit may be typed: 2.5 in, 1.2 ns, 100 nF"
         e.setToolTip(plain(tip))
-        if p.kind == "text" and p.key == "ibis_model":
-            e.setReadOnly(True)
-            e.setPlaceholderText("(Choose IBIS Model…)")
         e.editingFinished.connect(lambda ed=e, bid=b.id, prm=p: self._commit(bid, prm, ed))
         h.addWidget(e, 1)
         self._edits[p.key] = e
