@@ -79,9 +79,14 @@ class Transition:
         return result
 
 
-def demo_topology() -> Topology:
-    topo = Topology(name="Via transition • four-layer coupon")
+def demo_topology(*, with_return: bool = False) -> Topology:
+    """The matching SI Lab circuits for the two four-layer example boards."""
+    variant = "with one return via" if with_return else "without a return via"
+    topo = Topology(name=f"Via transition {variant}")
     t = Transition()
+    if with_return:
+        # Offset across the trace so the GND via clears both outer feeds.
+        t = replace(t, stitches=((t.x_mm, t.y_mm + 1.2),))
     topo.add_block(
         "driver",
         block_id="TX",

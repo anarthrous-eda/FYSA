@@ -66,9 +66,10 @@ _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
     for name in ('01_Quiet_Victim.whatif', '02_Simultaneous_Switching.whatif',
                  'shared.s3p', 'shared.ports.json', 'switch.ibs', 'README.md')
 ] + [
-    (p, os.path.join('ExampleDesigns', 'Via_Transition'))
+    (os.path.join(_REPO_ROOT, 'ExampleDesigns', name, name + '.' + ext),
+     os.path.join('ExampleDesigns', name))
+    for name in ('Via_Transition', 'Via_Transition_One_Return')
     for ext in ('kicad_pcb', 'example.fysa', 'whatif')
-    for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Via_Transition', '*.' + ext))
 ] + [
     (p, os.path.join('ExampleDesigns', 'Demo_Board'))
     for ext in ('kicad_pcb', 'kicad_pro', 'example.fysa')

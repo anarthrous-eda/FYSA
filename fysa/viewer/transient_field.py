@@ -29,8 +29,10 @@ from fysa.viewer.orbit_camera import (
 )
 
 COMBINED = "E + surface current"
+DUAL = "Jsurf + E field"
 FIELD_UNITS = {
     COMBINED: "V/m",
+    DUAL: "A/m",  # The reference face. The edge sections have their own V/m scale.
     "Electric field": "V/m",
     "Magnetic field": "A/m",
     "E z": "V/m",
@@ -41,6 +43,7 @@ FIELD_UNITS = {
 }
 #: How long the arrows are. The names and meanings of the first three are FYTA's.
 ARROW_LENGTHS = ("Uniform", "Proportional", "Square root", "Hidden")
+_SPECTRUM = ["#3020ac", "#1442f5", "#0cc4ff", "#15e1be", "#82ee48", "#ffe23a", "#ff8326", "#f52221"]
 _MAG = ["#081b37", "#154576", "#008fbc", "#28dec4", "#ebed62", "#ff9549", "#fff3e3"]
 _SIGN = ["#3ce9ee", "#1371c6", "#0a1d39", "#db4e57", "#ffe478"]
 
@@ -56,7 +59,7 @@ def _palette(stops):
     ).T.copy()
 
 
-_TABLES = [_palette(c) for c in (_MAG, _SIGN)]
+_TABLES = [_palette(c) for c in (_MAG, _SIGN, _SPECTRUM)]
 
 
 def _hull(points):
@@ -126,6 +129,7 @@ class FieldView(QWidget):
         self.arrows = "Uniform"
         self.level = 0.5
         self.gain = 1.0
+        self.jsurf_max = self.edge_max = 0.0  # Zero selects the automatic range.
         self.explode = 1.0
         self.opacity = 0.9
         self.geometry_on = True
@@ -196,7 +200,7 @@ class FieldView(QWidget):
         m = self.movie
         assert m is not None
         e, h = m.e[frame][sl], m.h[frame][sl]
-        if self.field == "Surface current":
+        if self.field in ("Surface current", DUAL):
             vector = self._current(h)
         elif self.field == "E z":
             return e[..., 2], None
@@ -303,18 +307,24 @@ class FieldView(QWidget):
             )
         peak = self._scale[key]
         if self.lock_scale:
-            peak = self.locked.setdefault(self.field, peak)
-        scale = peak / self.gain
+            lock_key = (DUAL, self.plane) if self.field == DUAL else self.field
+            peak = self.locked.setdefault(lock_key, peak)
+        scale = (self.jsurf_max or peak) if self.field == DUAL else peak / self.gain
         data, vectors = self._values(self.frame, sl)
         signed = self.field in ("Plane voltage", "E z")
         levels = np.clip((data / scale * 0.5 + 0.5 if signed else data / scale), 0.0, 1.0)
-        rgba = _TABLES[int(signed)][np.rint(levels * 255).astype("uint8")]
-        height, width = data.shape
+        self._draw_map(p, levels, signed, u, v, origin, du, dv)
+        if vectors is not None and self.field in ("Surface current", "Power flow"):
+            self._draw_arrows(p, vectors, data, scale, u, v, origin, du, dv, indices)
+        return scale
+
+    def _draw_map(self, p, levels, signed, u, v, origin, du, dv, rows=160):
         # The meshes of both 3D solvers are finer at the traces and vias.
         if not _even(u, v):
-            levels = _resample(u, v, levels, 320, 160)[2]
-            rgba = _TABLES[int(signed)][np.rint(levels * 255).astype("uint8")]
-            height, width = levels.shape
+            levels = _resample(u, v, levels, 320, rows)[2]
+        palette = _TABLES[2 if self.field == DUAL else int(signed)]
+        rgba = palette[np.rint(levels * 255).astype("uint8")]
+        height, width = levels.shape
         img = QImage(rgba.data, width, height, 4 * width, QImage.Format.Format_RGBA8888)
         tr = QTransform(du.x(), du.y(), dv.x(), dv.y(), origin.x(), origin.y())
         p.save()
@@ -322,9 +332,54 @@ class FieldView(QWidget):
         p.setTransform(tr)
         p.drawImage(QRectF(0, 0, u[-1] - u[0], v[-1] - v[0]), img)
         p.restore()
-        if vectors is not None and self.field in ("Surface current", "Power flow"):
-            self._draw_arrows(p, vectors, data, scale, u, v, origin, du, dv, indices)
+
+    def _edge_fields(self, p, lo, hi):
+        """E on the two visible edges of the gap, from the outermost cell centres."""
+        x, y, z = self._axes()
+        gap = slice(np.searchsorted(z, lo, side="right"), np.searchsorted(z, hi))
+        assert self.movie is not None
+        e = self.movie.e[:, gap]
+        # Keep the range stable when orbiting, including the two hidden edges.
+        key = DUAL, "edges"
+        if key not in self._scale:
+            walls = (e[:, :, 0], e[:, :, -1], e[:, :, :, 0], e[:, :, :, -1])
+            self._scale[key] = max(
+                1e-15, *(float(np.linalg.norm(w, axis=-1).max()) for w in walls)
+            )
+        peak = self._scale[key]
+        if self.lock_scale:
+            peak = self.locked.setdefault(key, peak)
+        scale = self.edge_max or peak
+        i = -1 if math.sin(self.angle) > 0 else 0
+        j = -1 if math.cos(self.angle) < 0 else 0
+        frame = e[self.frame]
+        # Extend the nearest sample over the last half-cell to each plane.
+        heights = np.r_[lo, z[gap], hi]
+        for data, axis, origin, along in (
+            (frame[:, j], x, self._project(x[0], y[j], lo), self._ux),
+            (frame[:, :, i], y, self._project(x[i], y[0], lo), self._uy),
+        ):
+            levels = np.minimum(np.linalg.norm(data, axis=-1) / scale, 1.0)
+            levels = np.pad(levels, ((1, 1), (0, 0)), mode="edge")
+            self._draw_map(p, levels, False, axis, heights, origin, along, self._uz, rows=40)
         return scale
+
+    def _dual_legend(self, p, current, electric):
+        """Two independent ranges. Stack them in narrow pinned views."""
+        w, h = self.width(), self.height()
+        metrics = p.fontMetrics()
+        labels = (f"Jsurf  0 – {current:.3g} A/m", f"E field  0 – {electric:.3g} V/m")
+        longest = max(map(metrics.horizontalAdvance, labels))
+        stack = w < 2 * (longest + 92)
+        bar = max(28, min(118, (w if stack else w // 2) - longest - 40))
+        for i, label in enumerate(labels):
+            x = 12 if stack else 12 + i * (w // 2)
+            y = h - 12 - ((1 - i) * (metrics.height() + 2) if stack else 0)
+            grad = QLinearGradient(x, 0, x + bar, 0)
+            for k, colour in enumerate(_SPECTRUM):
+                grad.setColorAt(k / (len(_SPECTRUM) - 1), QColor(colour))
+            p.fillRect(QRectF(x, y - 9, bar, 8), QBrush(grad))
+            p.drawText(x + bar + 8, y, label)
 
     def _draw_arrows(self, p, vectors, data, scale, u, v, origin, du, dv, indices):
         if self.arrows == "Hidden":
@@ -413,6 +468,9 @@ class FieldView(QWidget):
             # Show E inside the cavity and directional arrows on the selected face.
             iz = int(np.argmin(abs(z - (zhi + zlo) / 2)))
         height = float(z[iz]) if movie is not None else (zhi + zlo) / 2
+        dual = movie is not None and self.field == DUAL and self.plane in offset
+        if dual:
+            height = offset[self.plane][0]
         origin = P(x[0], y[0], height)
         ref = P(0.0, 0.0, height)
         self._xy = QTransform(
@@ -435,8 +493,14 @@ class FieldView(QWidget):
             outline(z0, 20)
             outline(zlo, 48)
         scale = None
+        # Draw the nearer surface last, also when the coupon is turned over.
+        face_near = (height == zhi) == (self.elevation >= 0)
+        if dual and face_near:
+            edge_scale = self._edge_fields(p, zlo, zhi)
         if self.cavity is not None or (movie is not None and self.plane not in ("XZ", "YZ")):
             scale = self._texture(p, iz, x, y, origin, self._ux, self._uy, (0, 1))
+        if dual and not face_near:
+            edge_scale = self._edge_fields(p, zlo, zhi)
         if movie is not None and self.plane in ("XY + XZ", "XZ", "YZ"):
             along_x = self.plane != "YZ"
             axis = y if along_x else x
@@ -497,13 +561,14 @@ class FieldView(QWidget):
                     p.drawLine(P(u, v, zlo), P(u, v, zhi))
                 self._draw_probes(p, height)
         p.setPen(QColor("#d8e9fa"))
-        p.drawText(
-            12,
-            20,
-            f"{self.caption}{self.field if scale is not None else 'Geometry'}    "
-            f"{x1 - x0:.2f} × {y1 - y0:.2f} mm",
-        )
-        if scale is not None:
+        title = self.caption + (self.field if scale is not None else "Geometry")
+        size = f"    {x1 - x0:.2f} × {y1 - y0:.2f} mm"
+        if p.fontMetrics().horizontalAdvance(title + size) <= w - 24:
+            title += size
+        p.drawText(12, 20, title)
+        if dual:
+            self._dual_legend(p, scale, edge_scale)
+        elif scale is not None:
             signed = self.field in ("Plane voltage", "E z")
             grad = QLinearGradient(16, 0, 134, 0)
             stops = _SIGN if signed else _MAG
@@ -515,7 +580,7 @@ class FieldView(QWidget):
                 h - 12,
                 f"{'±' if signed else '0 – '}{scale:.3g} {FIELD_UNITS.get(self.field, 'Ω')}",
             )
-        if w > 540:
+        if w > 540 and not dual:
             tips = "Drag to pan   •   Shift+drag to orbit   •   Scroll to zoom"
             if self.editable and w > 860:
                 tips = "Double-click to add a probe   •   " + tips

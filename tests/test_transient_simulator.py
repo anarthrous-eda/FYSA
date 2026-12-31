@@ -257,6 +257,18 @@ def test_whatif_action_edit_undo_and_playback(app):
             "A · Planes 1",
             "B · Planes 1",
         }
+        d.channel.setCurrentText("Jsurf + E field")
+        assert not d.dual_options.isHidden() and d.slice_options.isHidden()
+        d.section.setCurrentText("L3 inner")
+        d.jsurf_max.setValue(59)
+        d.edge_max.setValue(500)
+        for view in (d.view, d.reference):
+            assert view.field == "Jsurf + E field" and view.plane == "L3 inner"
+            assert (view.jsurf_max, view.edge_max) == (59, 500)
+            assert not view.grab().isNull()
+        d.channel.setCurrentText("Electric field")
+        assert d.dual_options.isHidden() and not d.slice_options.isHidden()
+        assert d.section.currentText() == "XY + XZ"
         d.pin.click()
         assert d.reference.isHidden() and "Planes 1" in d.plot.data
         d.setup.rise.setValue(55)
@@ -266,6 +278,55 @@ def test_whatif_action_edit_undo_and_playback(app):
         w.undo.setIndex(0)
         w.undo.setClean()
         w.close()
+
+
+def test_dual_maps_sample_the_face_and_visible_gap_edges(app, monkeypatch):
+    from fysa.solver3d.transient import FieldMovie
+    from fysa.viewer.transient_field import DUAL, FieldView
+
+    x, y = np.array([1., 15., 29.]), np.array([1., 7.5, 14.])
+    z = np.array([.1, .3, .9, 1.3])
+    e = np.zeros((2, 4, 3, 3, 3))
+    h = np.zeros_like(e)
+    # L2 inner. Ignore normal H and the hole in the middle of the plane.
+    h[:, 2] = (3, 4, 100)
+    h[:, 2, 1, 1] = (100, 100, 100)
+    h[:, 3] = (0, 12, 0)
+    # Very large E at the feeds and in the interior must not set the edge scale.
+    e[:, [0, 3]] = 100
+    e[:, :, 1, 1] = 100
+    e[:, 1:3, 0, 1, 2] = 2
+    e[:, 1:3, 1, 0, 2] = 3
+    e[:, 1:3, -1, 1, 2] = 4
+    e[:, 1:3, 1, -1, 2] = 6
+    e[1, 1:3, 1, -1, 2] = 8
+    movie = FieldMovie(np.array([0., 1e-12]), x, y, z, e, h, {})
+    view = FieldView()
+    view.field, view.plane, view.lock_scale = DUAL, "L2 inner", True
+    view.set_data(Transition(), {}, movie=movie)
+    maps, legends = [], []
+    monkeypatch.setattr(view, "_draw_map", lambda p, levels, *a, **kw: maps.append(levels))
+    monkeypatch.setattr(view, "_dual_legend", lambda p, j, e: legends.append((j, e)))
+    view.grab()
+    assert legends[-1] == (5., 8.)
+    front, left, top = maps[-3:]
+    assert np.allclose(front[:, 1], 2 / 8) and np.allclose(left[:, 1], 3 / 8)
+    assert top[0, 0] == 1 and top[1, 1] == 0
+
+    view.set_pose(view.angle + np.pi, view.elevation, view.zoom)
+    view.plane = "L2 outer"
+    view.grab()
+    assert legends[-1] == (12., 8.)
+    back, right, _ = maps[-3:]
+    assert np.allclose(back[:, 1], 4 / 8) and np.allclose(right[:, 1], 6 / 8)
+    view.jsurf_max, view.edge_max = 24., 16.
+    view.frame = 1
+    view.grab()
+    assert legends[-1] == (24., 16.)
+    assert maps[-1][0, 0] == .5 and np.allclose(maps[-2][:, 1], .5)
+    view.jsurf_max, view.edge_max = 0., 0.
+    view.grab()
+    assert legends[-1] == (12., 8.)
 
 
 @pytest.fixture
@@ -280,6 +341,21 @@ def dialog(app):
     d.view.grab()
     yield d
     d.reject()
+
+
+def test_both_builtin_via_demos_match_the_example_circuits(dialog):
+    d = dialog
+    for name, one in (("Demo • one return via", True), ("Demo • no return via", False)):
+        d.subject.setCurrentText(name)
+        assert d.subject.currentText() == name
+        assert d.topo.to_json() == demo_topology(with_return=one).to_json()
+        assert d.setup.mode.currentData() == -1
+        t = d.setup.geometry_data()[0]
+        assert len(t.stitches) == int(one)
+        d.setup.mode.setCurrentIndex(d.setup.mode.findData(0))
+        assert not d.setup.geometry_data()[0].stitches
+        d.setup.mode.setCurrentIndex(d.setup.mode.findData(-1))
+        assert d.setup.geometry_data()[0] == t
 
 
 def _mouse(view, kind, at, button="LeftButton", *, held=None, mods="NoModifier"):

@@ -42,9 +42,9 @@ from fysa.transient_run import (
 )
 from fysa.viewer.plain_text import plain
 from fysa.viewer.sim_worker import BackgroundRun
-from fysa.viewer.transient_field import ARROW_LENGTHS, COMBINED, FieldView, FIELD_UNITS
+from fysa.viewer.transient_field import ARROW_LENGTHS, COMBINED, DUAL, FIELD_UNITS, FieldView
 from fysa.viewer.transient_plot import TransientPlot
-from fysa.viewer.transient_setup import Setup, _coords, choice, hint, row
+from fysa.viewer.transient_setup import Setup, _coords, choice, hint, number, row
 
 
 def _extract_board(board, project, copper, names, *, progress):
@@ -128,7 +128,8 @@ class TransientDialog(QDialog):
                     self.subject.addItem(net, [net])
         elif parent is not None and not board_mode and parent.topo.blocks:
             self.subject.addItem(parent.topo.name or "Current circuit", "circuit")
-        self.subject.addItem("Demo • four-layer via", "demo")
+        self.subject.addItem("Demo • no return via", "demo")
+        self.subject.addItem("Demo • one return via", "demo-return")
         self.via = QComboBox()
         self.engine = QComboBox()
         self.run_button = QPushButton("Run transient")
@@ -190,7 +191,9 @@ class TransientDialog(QDialog):
         self.channel = choice(list(FIELD_UNITS)[:-1])
         self.channel.setToolTip(
             "E + surface current shows mid-plane electric field in colour "
-            "and return current direction on the selected face."
+            "and return current direction on the selected face.\n"
+            "Jsurf + E field colours the selected face by sheet current (A/m) and the "
+            "edges between the two planes by electric field (V/m). Built-in solver only."
         )
         self.section = choice(
             ["XY + XZ", "XY", "XZ", "YZ", "L2 outer", "L2 inner", "L3 inner", "L3 outer"]
@@ -211,9 +214,7 @@ class TransientDialog(QDialog):
         self.lock_scale.toggled.connect(self._lock)
         self.home = QPushButton("Reset view")
         self.home.clicked.connect(self.view.home)
-        self.field_bar = row(
-            self.channel,
-            self.section,
+        self.slice_options = row(
             QLabel("Arrows"),
             self.arrows,
             QLabel("Slice"),
@@ -221,6 +222,29 @@ class TransientDialog(QDialog):
             QLabel("Gain"),
             self.gain,
         )
+        self.jsurf_max = number(0, "A/m", digits=2)
+        self.edge_max = number(0, "V/m", digits=2)
+        for box, name, step in (
+            (self.jsurf_max, "Sheet current on the selected face", 1),
+            (self.edge_max, "Electric field at the plane edges", 10),
+        ):
+            box.setSpecialValueText("Auto")
+            box.setSingleStep(step)
+            box.setToolTip(plain(
+                name + ". Set the top of the colour scale for both runs. "
+                "Choose zero for automatic scaling. Higher values use the last colour."
+            ))
+            box.valueChanged.connect(self._display)
+        j_label, e_label = QLabel("Jsurf max"), QLabel("E max")
+        j_label.setBuddy(self.jsurf_max)
+        e_label.setBuddy(self.edge_max)
+        self.dual_options = row(j_label, self.jsurf_max, e_label, self.edge_max)
+        self.dual_options.layout().setStretch(1, 1)
+        self.dual_options.layout().setStretch(3, 1)
+        self.dual_options.hide()
+        self.field_bar = row(self.channel, self.section, self.slice_options, self.dual_options)
+        self.field_bar.layout().setStretch(2, 1)
+        self.field_bar.layout().setStretch(3, 1)
         field_box.addWidget(self.field_bar)
         field_box.addWidget(row(self.reference, self.view), 1)
         field_box.addWidget(
@@ -329,8 +353,8 @@ class TransientDialog(QDialog):
         self._clear()
         self.topo = None
         value = self.subject.currentData()
-        if value == "demo":
-            self._use_topology(demo_topology())
+        if value in ("demo", "demo-return"):
+            self._use_topology(demo_topology(with_return=value == "demo-return"))
         elif value == "circuit":
             self._use_topology(self.owner.topo.copy())
         else:
@@ -399,7 +423,7 @@ class TransientDialog(QDialog):
         if not t:
             self.setup.finite.setChecked(False)
         self.apply.setVisible(bool(t and self.subject.currentData() == "circuit"))
-        if self.subject.currentData() == "demo":
+        if self.subject.currentData() in ("demo", "demo-return"):
             self.setup.source.setCurrentIndex(0)
             self.setup.high.setValue(2.0)
             self.setup.duration.setValue(1.0)
@@ -441,7 +465,8 @@ class TransientDialog(QDialog):
                 return
             self.status.setText(
                 f"{t.label}   •   {t.ref_a} / {t.ref_b}   •   "
-                f"{len(t.stitches)} return vias   •   {len(t.caps)} capacitors"
+                f"{len(t.stitches)} return via{'s' if len(t.stitches) != 1 else ''}   •   "
+                f"{len(t.caps)} capacitor{'s' if len(t.caps) != 1 else ''}"
             )
         else:
             self.tabs.setTabVisible(0, False)
@@ -519,7 +544,8 @@ class TransientDialog(QDialog):
         def label(tag, t):
             if result.model is not None:
                 return f"{tag} · Board cutout    "
-            return f"{tag} · {len(t.stitches)} returns · {len(t.caps)} caps    "
+            n = len(t.stitches)
+            return f"{tag} · {n} return{'s' if n != 1 else ''} · {len(t.caps)} caps    "
 
         self.reference.caption = label("A", self.reference.t)
         self.view.caption = label("B", self.view.t)
@@ -748,14 +774,12 @@ class TransientDialog(QDialog):
             previous = self.channel.currentText()
             with QSignalBlocker(self.channel):
                 self.channel.clear()
-                self.channel.addItems(
-                    list(FIELD_UNITS)[:-1] if result.movie is not None else ["Plane voltage"]
-                )
-                if (
-                    result.movie is not None
-                    and previous in FIELD_UNITS
-                    and previous != "Plane voltage"
-                ):
+                fields = list(FIELD_UNITS)[:-1] if result.movie is not None else ["Plane voltage"]
+                # Only the built-in solver guarantees samples at the four coupon edges.
+                if self.ran.engine != FDTD and DUAL in fields:
+                    fields.remove(DUAL)
+                self.channel.addItems(fields)
+                if previous in fields:
                     self.channel.setCurrentText(previous)
             with QSignalBlocker(self.section):
                 if result.movie is None:
@@ -807,13 +831,17 @@ class TransientDialog(QDialog):
         v = self.view
         if self.output is not None:
             v.field = self.channel.currentText()
-            if v.field in ("Surface current", COMBINED) and self.section.currentIndex() < 4:
+            on_face = v.field in ("Surface current", COMBINED, DUAL)
+            if on_face and self.section.currentIndex() < 4:
                 with QSignalBlocker(self.section):
-                    self.section.setCurrentText("L2 inner" if v.field == COMBINED else "L2 outer")
-            elif v.field not in ("Surface current", COMBINED) and self.sender() == self.channel:
+                    face = "L2 outer" if v.field == "Surface current" else "L2 inner"
+                    self.section.setCurrentText(face)
+            elif not on_face and self.sender() == self.channel:
                 with QSignalBlocker(self.section):
                     self.section.setCurrentText("XY + XZ")
             v.plane = self.section.currentText()
+            self.slice_options.setVisible(v.field != DUAL)
+            self.dual_options.setVisible(v.field == DUAL)
             self.section.setEnabled(self.output.movie is not None)
             self.cut.setEnabled(self.output.movie is not None and self.section.currentIndex() < 4)
             self.arrows.setEnabled(self.output.movie is not None and v.has_arrows())
@@ -821,6 +849,8 @@ class TransientDialog(QDialog):
         v.level = self.cut.value() / 100
         v.explode = self.explode.value() / 10
         v.gain = 10.0 ** (self.gain.value() / 10) * (4 if v.field == COMBINED else 1)
+        v.jsurf_max = self.jsurf_max.value()
+        v.edge_max = self.edge_max.value()
         v.opacity = self.alpha.value() / 100
         v.geometry_on = self.overlay.isChecked()
         if not self.reference.isHidden():
@@ -831,6 +861,8 @@ class TransientDialog(QDialog):
                 "level",
                 "explode",
                 "gain",
+                "jsurf_max",
+                "edge_max",
                 "opacity",
                 "geometry_on",
                 "lock_scale",

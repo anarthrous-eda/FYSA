@@ -70,7 +70,9 @@ and whether your fast signals arrive cleanly and on time.
   (`Ctrl+Shift+T`). Drive the circuit with a pulse or recorded waveform,
   measure voltages and currents, and compare a via with and without local
   returns. The built-in 3D solver animates the fields on a finite four-layer
-  coupon. Open **Via transition** in the examples to try it.
+  coupon. Open **Via transition with one return via** in Examples. Select
+  **Jsurf + E field** to compare sheet current on a reference plane with
+  electric field at the edges of the gap.
 - **Solve in 3D**: a via, a pair's vias, a plane crossing or a footprint cut
   out of the board and solved with openEMS (a separate program, downloaded on
   request). Via and plane-crossing results replace the fast models in every

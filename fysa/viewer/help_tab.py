@@ -731,17 +731,24 @@ selected Board signals or the current SI Lab schematic. Use <b>Circuit</b> to me
 voltages and currents. Select a single-ended via with two reference planes for a plane
 voltage map, a return-path comparison or animated 3D fields.</p>
 <ol>
-<li>Set <b>Circuit</b> to <b>Demo • four-layer via</b> and <b>Solver</b> to <b>3D fields •
-built-in</b>, then choose <b>Run transient</b>.</li>
-<li>Watch the pulse with <b>E + surface current</b>. The mouse moves the view as it does
-the 3D board: drag to pan, <kbd>Shift</kbd>+drag to orbit and scroll to zoom. Drag the
-waveform cursor to inspect a frame.</li>
+<li>Open <b>Via transition with one return via</b> from Examples. Select <b>VIA_TEST</b>
+in Board or <b>V1</b> in SI Lab and press <kbd>Ctrl+Shift+T</kbd>. Choose
+<b>3D fields • built-in</b>. On <b>Via</b> set <b>Stitching</b> to <b>None</b>
+and click <b>Run transient</b>.</li>
+<li>Select <b>Jsurf + E field</b> and <b>L2 inner</b>. The plane shows sheet current
+in A/m. The edges show electric field between the planes in V/m. Set either colour
+limit to zero for <b>Auto</b>.</li>
+<li>Tick <b>Pin A</b>, set <b>Stitching</b> to <b>As drawn</b> and run again to
+restore the single return via. Compare both panels near 350 ps. They share a cursor
+and colour scales. Drag to pan, <kbd>Shift</kbd>+drag to orbit and scroll to zoom.
+Choose <b>E + surface current</b> to see current direction.</li>
 <li>Double-click the horizontal view to add a probe, drag a probe to move it and press
 <kbd>Delete</kbd> to remove the selected ones. The <b>Probes</b> tab lists them. Run again
 to measure at the new positions.</li>
-<li>Check <b>Pin A</b>, change <b>Via &gt; Stitching</b> to <b>4 vias</b> and run again.
-Both views share a scale and a cursor. Keep the same solver and time settings.</li>
 </ol>
+<p>Without opening a project, select <b>Demo • no return via</b> or
+<b>Demo • one return via</b> in <b>Circuit</b>. To reproduce the comparison above,
+choose the second demo and switch <b>Stitching</b> from <b>None</b> to <b>As drawn</b>.</p>
 <p>The built-in model uses a finite rectangular four-layer coupon and straight feeds.
 Check the finer mesh before relying on amplitudes. The optional openEMS board cutout
 uses the original local copper. <b>Apply via to SI Lab</b> saves geometry in the

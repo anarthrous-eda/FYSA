@@ -3,9 +3,63 @@
 Open **Simulate → Transient Simulator** (`Ctrl+Shift+T`) in Board or SI Lab.
 The simulator works on a copy. You can experiment without changing the board.
 
-## Follow a pulse through a via
+## Compare zero and one return via
 
-1. Set **Circuit** to **Demo • four-layer via** and **Solver** to
+These examples use the same four-layer board, stackup, signal via and pulse.
+The two reference planes both carry the name GND. Only the second design
+connects them with a buried L2 to L3 via, 1.2 mm from the signal via and
+offset perpendicular to the tracks.
+
+| Example | Board mode | SI Lab |
+| --- | --- | --- |
+| Via transition without a return via | [KiCad board](../ExampleDesigns/Via_Transition/Via_Transition.kicad_pcb) | [Circuit](../ExampleDesigns/Via_Transition/Via_Transition.whatif) |
+| Via transition with one return via | [KiCad board](../ExampleDesigns/Via_Transition_One_Return/Via_Transition_One_Return.kicad_pcb) | [Circuit](../ExampleDesigns/Via_Transition_One_Return/Via_Transition_One_Return.whatif) |
+
+Choose **As drawn** to run either example on its own. To compare both in
+one window, start with **Via transition with one return via**. For the
+same comparison without opening a design, press **Ctrl+Shift+T**, choose
+**Demo • one return via** in **Circuit** and continue from the solver
+selection in step 2.
+
+1. In **Board** choose **Try an example board…**, open the example and select
+   `VIA_TEST`. In **SI Lab** choose **Try an SI Lab example…**, open the
+   matching circuit and select `V1`.
+2. Press **Ctrl+Shift+T**. Leave the selected route or circuit in **Circuit**.
+   Select **3D fields • built-in**. On **Via** set **Stitching** to **None**
+   and click **Run transient**.
+3. In **Field view** choose **Jsurf + E field** and **L2 inner**. Tick
+   **Pin A**, change **Stitching** to **As drawn** and run again. This
+   restores the example's exact via position. The **1 via** preset places a
+   via along the positive X axis instead.
+4. Pause and drag the time cursor. Around **195 ps**, look at the sheet
+   current around the hole in the upper plane. Around **350 ps**, compare
+   the electric field at the edges. Raise **Z scale** to spread the layers
+   apart and use **Shift + drag** to orbit.
+
+![SI Lab at 350 ps. A has no return via. B has one green return via. The two legends have the same limits in both panels.](transient-return-via.png)
+
+**Jsurf** is the sheet current magnitude in A/m on the selected copper face.
+FYSA uses the tangential magnetic field next to that face. **E field** is
+the electric field magnitude in V/m at the outermost sampled cells between
+the two planes. Orbit to see the other edges. Use **E + surface current**
+for current direction and the field inside the gap.
+
+**Jsurf max** and **E max** set independent display limits. Enter **59 A/m**
+and **500 V/m** to use the ranges in the reference video, or enter zero in
+either box for **Auto**. Values above a limit share the top colour.
+**Pin A** links both scales across runs. The colour ranges do not change
+the solver results.
+
+For the default 1 ns record on the standard mesh, the peak absolute voltage
+between the planes at P1 falls from 146.9 to 72.1 mV in SI Lab and from
+147.0 to 72.3 mV in Board mode. The imported copper gives a slightly smaller
+plane outline. These are maxima over the full run. The cursor gives the
+instantaneous voltage. The local connection lets return current change
+planes beside the signal via, reducing the disturbance across the plane pair.
+
+## Compare the built-in demo with four return vias
+
+1. Set **Circuit** to **Demo • no return via** and **Solver** to
    **3D fields • built-in**, then click **Run transient**. No external solver
    is required.
 2. Select **E + surface current** and **L2 inner**. Colour shows the magnitude
@@ -26,7 +80,7 @@ The simulator works on a copy. You can experiment without changing the board.
 
 ![The same pulse at 265 ps with no return vias on the left and four on the right](transient-simulator.png)
 
-In the built-in demo, the default probe P1 lies 6 mm to the right of the
+In both demos, the default probe P1 lies 6 mm to the right of the
 signal via at (21, 7.5) mm. These are simulated peak absolute voltages over
 the first 1 ns, sampled at every solver step.
 
@@ -35,16 +89,13 @@ the first 1 ns, sampled at every solver step.
 | Standard | 147 mV | 18.6 mV |
 | Finer | 145 mV | 18.8 mV |
 
-The example recreates the experiment in [the via return-path video](https://www.youtube.com/watch?v=2UKfWowTvOs).
-It uses an original layout and estimated dimensions. The KiCad board and
-[SI Lab circuit](../ExampleDesigns/Via_Transition/Via_Transition.whatif) are
-available separately in Examples as **Via transition** and **Via transition
-circuit**. On the board, select `VIA_TEST`. The built-in demo is also available
-with no board open.
+The examples were inspired by [the via return-path video](https://www.youtube.com/watch?v=2UKfWowTvOs).
+FYSA uses an original layout with estimated dimensions. Field amplitudes and
+arrival times depend on the geometry, mesh and drive.
 
 The 30 × 15 mm plane pair has 0.38 mm outer traces, 0.2 mm outer dielectrics,
 a 1 mm gap between ground planes and a 0.3 mm drilled signal via. The pad and
-antipad diameters are 0.6 and 1 mm. The initial planes share a net name but have
+antipad diameters are 0.6 and 1 mm. In the unstitched example the planes share a net name but have
 no conductive connection. The 2 V open-circuit pulse has 40 ps edges, 100 ps
 between the starts of the two ramps, a 50 Ω source and a 50 Ω load.
 
