@@ -9,7 +9,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QEnterEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -80,7 +81,7 @@ def test_external_hover_only_highlights_legend_and_keeps_custom_width(plot, app)
     assert not hits
 
 
-def test_legend_double_click_solos_then_restores_without_triggering_single_click(plot, app):
+def test_legend_double_click_undoes_the_first_click_then_solos_or_restores(plot, app):
     x = np.arange(10, dtype=float)
     plot.set_traces("Set", [Trace(str(i), x, x * i, i) for i in range(3)],
                     y_label="Voltage", unit="V")
@@ -90,9 +91,11 @@ def test_legend_double_click_solos_then_restores_without_triggering_single_click
     plot.trace_hovered.connect(hits.append)
     plot.trace_double_clicked.connect(doubles.append)
     plot.traces_changed.connect(lambda: visible.append(plot.visible))
+    button = plot.key.widgetForAction(plot.key.actions()[2])
     for _ in range(2):
-        button = plot.key.widgetForAction(plot.key.actions()[2])
-        QTest.mouseMove(button, button.rect().center())
+        # The legend keeps its buttons, or the second press would miss.
+        assert button is plot.key.widgetForAction(plot.key.actions()[2])
+        app.sendEvent(button, QEnterEvent(QPointF(2, 2), QPointF(2, 2), QPointF(2, 2)))
         assert hits[-1] == 2
         app.sendEvent(button, QEvent(QEvent.Type.Leave))
         assert hits[-1] == -1
@@ -100,14 +103,73 @@ def test_legend_double_click_solos_then_restores_without_triggering_single_click
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
         QTest.mouseDClick(button, Qt.MouseButton.LeftButton)
         app.processEvents()
-    QTest.qWait(app.doubleClickInterval() + 60)
     assert doubles == [2, 2]
-    assert visible == [plot.traces[2:], plot.traces[1:]]
+    # The first click hides the trace. The last visible one cannot be hidden.
+    assert visible == [[plot.traces[1]], plot.traces[2:], plot.traces[1:]]
     assert plot.hidden == {0}
-    button = plot.key.widgetForAction(plot.key.actions()[2])
-    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-    QTest.qWait(app.doubleClickInterval() + 60)
-    assert plot.hidden == {0, 2}
+
+
+def test_legend_clicks_act_at_once(plot, app):
+    x = np.arange(10, dtype=float)
+    plot.set_traces("Set", [Trace(str(i), x, x * i, i) for i in range(6)],
+                    y_label="Voltage", unit="V", split=True)
+    buttons = [plot.key.widgetForAction(a) for a in plot.key.actions()[:5]]
+    for i in (1, 3):
+        QTest.mouseClick(buttons[i], Qt.MouseButton.LeftButton)
+    assert plot.hidden == {1, 3}
+    assert [b.isChecked() for b in buttons] == [True, False, True, False, True]
+    assert [b.font().strikeOut() for b in buttons] == [False, True, False, True, False]
+    QTest.mouseClick(buttons[1], Qt.MouseButton.LeftButton)
+    assert plot.hidden == {3} and buttons[1].isChecked()
+
+
+def test_toggling_reuses_the_split_graphs_and_matches_a_fresh_plot(app):
+    x = np.linspace(0, 160, 400)
+    waves = [Trace(f"run {i}", x, (1 + (i == 4) * 900) * np.sin(x / (i + 3)), i)
+             for i in range(6)]
+
+    def shown(hidden, first):
+        g = PlotCanvas(whatif=True)
+        g.resize(890, 620)
+        g.show()
+        g.set_traces("Sweep", waves, y_label="Voltage", unit="V", levels=(0.8,), split=True)
+        app.processEvents()
+        g.canvas.draw()
+        for i in first:
+            g._toggle(i, False)
+            g.canvas.draw()
+        axes = list(g._axes)
+        for i in first - hidden:
+            g._toggle(i, True)
+            g.canvas.draw()
+        for i in hidden - first:
+            g._toggle(i, False)
+            g.canvas.draw()
+        app.processEvents()
+        g.canvas.draw()
+        assert len(g._axes) == 4
+        looks = [(ax.get_position().bounds, ax.get_xlim(), ax.get_ylim(), ax.get_title(loc="left"),
+                  [t.get_text() for t in ax.get_yticklabels()], len(ax.lines)) for ax in g._axes]
+        kept = all(a is b for a, b in zip(axes, g._axes, strict=True))
+        g.close()
+        g.deleteLater()
+        return looks, kept
+
+    def same(a, b):
+        for (box, *rest), (other, *others) in zip(a, b, strict=True):
+            assert box == pytest.approx(other, abs=1e-3)      # under a pixel
+            assert rest == others
+
+    # Hiding run 0 brings the large run 4 into view, which needs wider margins.
+    direct, _ = shown({0}, set())
+    returned, kept = shown({0}, {1})
+    assert kept
+    same(direct, returned)
+    plain_view, _ = shown(set(), set())
+    returned, kept = shown(set(), {0})
+    assert kept
+    same(plain_view, returned)
+    assert plain_view[0][0][0] < direct[0][0][0]              # the margin did change
 
 
 def test_changing_probes_during_click_does_not_toggle_a_new_trace(plot, app):
@@ -115,7 +177,6 @@ def test_changing_probes_during_click_does_not_toggle_a_new_trace(plot, app):
     QTest.mouseClick(button, Qt.MouseButton.LeftButton)
     plot.set_traces("T2", [Trace("T2.b", np.arange(4), np.arange(4), 0)],
                     y_label="Voltage", unit="V")
-    QTest.qWait(app.doubleClickInterval() + 60)
     assert not plot.hidden and plot.visible == plot.traces
 
 
