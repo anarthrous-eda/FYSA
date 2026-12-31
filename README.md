@@ -273,9 +273,10 @@ bus to check on the *Interfaces* tab. The **Help** tab (`F1`) has every shortcut
 
 ## SI Lab
 
-On the launcher, the **SI Lab** card starts a new topology from a template
-(LVDS, LVDS with breakouts, single-ended, multi-drop bus, crosstalk or blank) or opens a
-`.whatif` file. No board is required. Try the [SI Lab walkthrough](docs/whatif-workspace.md)
+On the launcher, the **SI Lab** card starts a blank topology
+or opens a `.whatif` file. No board is required. To start from a working link instead,
+**Try an SI Lab example…** has LVDS, LVDS with breakouts, single-ended, multi-drop bus
+and crosstalk designs. Try the [SI Lab walkthrough](docs/whatif-workspace.md)
 with `python FYSA.py gui --silab multidrop` or `FYSA-SILab.cmd` on Windows.
 
 1. **Draft.** The controls at the top centre of the schematic switch modes.

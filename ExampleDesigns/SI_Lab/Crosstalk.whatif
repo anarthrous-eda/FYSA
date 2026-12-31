@@ -1,0 +1,117 @@
+{
+  "format": "fysa-whatif",
+  "version": 1,
+  "name": "Crosstalk between two lines",
+  "notes": "",
+  "settings": {
+    "corner": "typ",
+    "engine": "live",
+    "stimulus": {
+      "kind": "prbs",
+      "bit_rate_mbps": 400.0,
+      "prbs_order": 7,
+      "n_bits": 127,
+      "clock_mhz": 100.0,
+      "duty_pct": 50.0,
+      "pattern": "0110",
+      "window_ns": 0.0
+    },
+    "max_runs": 200,
+    "samples_per_edge": 12,
+    "max_samples": 131072,
+    "ami_enabled": true
+  },
+  "blocks": [
+    {
+      "id": "AGG",
+      "type": "driver",
+      "params": {
+        "v_high_v": 3.3,
+        "r_out_ohm": 30.0,
+        "rise_ps": 500.0,
+        "fall_ps": 500.0
+      },
+      "pos": [
+        0.0,
+        -80.0
+      ]
+    },
+    {
+      "id": "VIC",
+      "type": "driver",
+      "params": {
+        "v_high_v": 3.3,
+        "r_out_ohm": 30.0,
+        "rise_ps": 500.0,
+        "fall_ps": 500.0,
+        "data": "quiet low"
+      },
+      "pos": [
+        0.0,
+        80.0
+      ]
+    },
+    {
+      "id": "X1",
+      "type": "coupled",
+      "params": {
+        "n_lines": 2,
+        "definition": "stackup",
+        "structure": "microstrip",
+        "width_mm": 0.15,
+        "spacing_mm": 0.15,
+        "height_mm": 0.1,
+        "length_mm": 150.0
+      },
+      "pos": [
+        200.0,
+        0.0
+      ]
+    },
+    {
+      "id": "AGG_RX",
+      "type": "receiver",
+      "params": {
+        "c_in_pf": 3.0,
+        "vinh_v": 2.0,
+        "vinl_v": 0.8
+      },
+      "pos": [
+        400.0,
+        -80.0
+      ]
+    },
+    {
+      "id": "VIC_RX",
+      "type": "receiver",
+      "params": {
+        "c_in_pf": 3.0,
+        "vinh_v": 2.0,
+        "vinl_v": 0.8
+      },
+      "pos": [
+        400.0,
+        80.0
+      ]
+    }
+  ],
+  "wires": [
+    [
+      "AGG.out",
+      "X1.a1"
+    ],
+    [
+      "VIC.out",
+      "X1.a2"
+    ],
+    [
+      "X1.b1",
+      "AGG_RX.in"
+    ],
+    [
+      "X1.b2",
+      "VIC_RX.in"
+    ]
+  ],
+  "sweeps": []
+}

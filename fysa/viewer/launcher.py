@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QMenu,
     QPushButton,
     QTabWidget,
     QVBoxLayout,
@@ -163,13 +162,10 @@ class LauncherWindow(TitledWindow):
         act.triggered.connect(lambda: choose_example(self))
         m.addAction(act)
         m.addSeparator()
-        from fysa.prelayout.templates import TEMPLATES
-        new = m.addMenu("&New SI Lab Design")
-        for key, (label, desc, _fn) in TEMPLATES.items():
-            a = QAction(label, self)
-            a.setToolTip(plain(desc))
-            a.triggered.connect(lambda _c=False, k=key: self.new_whatif(k))
-            new.addAction(a)
+        act = QAction("&New SI Lab Design", self)
+        act.setToolTip("Start a blank SI Lab design")
+        act.triggered.connect(lambda: self.new_whatif())
+        m.addAction(act)
         act = QAction("Open SI &Lab Design…", self)
         act.triggered.connect(self.pick_whatif)
         m.addAction(act)
@@ -238,8 +234,7 @@ class LauncherWindow(TitledWindow):
         cards.addWidget(self._mode_card(
             "SI Lab", "modes/mark_whatif.svg", "modes/hero_whatif.svg",
             "Pre-layout signal integrity: try drivers, traces and receivers before you route.",
-            [("New…", "Start from a template (LVDS, single-ended, crosstalk, multi-drop, "
-              "blank)", self._new_whatif_menu),
+            [("New", "Start a blank SI Lab design", lambda _b: self.new_whatif()),
              ("Open…", "Open a .whatif topology", lambda _b: self.pick_whatif())],
             more=("Try an SI Lab example…", "Open one of the SI Lab designs that ship with "
                   "FYSA", lambda _b: self._choose_example(whatif=True))))
@@ -338,21 +333,7 @@ class LauncherWindow(TitledWindow):
         from fysa.viewer.example_open import choose_example
         choose_example(self, whatif=whatif)
 
-    def _new_whatif_menu(self, button: QPushButton | None = None) -> None:
-        from fysa.prelayout.templates import TEMPLATES
-        menu = QMenu(self)
-        for key, (label, desc, _fn) in TEMPLATES.items():
-            a = menu.addAction(label)
-            a.setToolTip(plain(desc))
-            a.setData(key)
-        menu.setToolTipsVisible(True)
-        pos = button.mapToGlobal(button.rect().bottomLeft()) if button is not None else \
-            self.mapToGlobal(self.rect().center())
-        chosen = menu.exec(pos)
-        if chosen is not None:
-            self.new_whatif(str(chosen.data()))
-
-    def new_whatif(self, template: str) -> None:
+    def new_whatif(self, template: str = "blank") -> None:
         from fysa.viewer.prelayout.window import open_whatif_window
         self.main_window = open_whatif_window(template=template)
         self.close()

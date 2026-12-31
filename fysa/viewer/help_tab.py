@@ -830,7 +830,8 @@ are cleared, because they were for the old board.</p>
     ("SI Lab (no board)", """
 <p>From the launcher's <b>SI Lab</b> card (or <b>File &gt; New SI Lab Design</b> there):
 a schematic of drivers, transmission lines, vias and receivers to try a link before
-there is a board. Buffers are ideal or IBIS (large FPGA files are indexed once and
+there is a board. New designs start blank; <b>File &gt; Open Example</b> has working
+links to start from. Buffers are ideal or IBIS (large FPGA files are indexed once and
 searched); lines are typed in, field-solved from a cross-section, RLGC or Touchstone.
 <b>Live</b> re-runs as you edit (IBIS linearised); <b>Accurate</b> runs the full
 nonlinear IBIS. Run at one corner or all three, and sweep any number. Saved as a

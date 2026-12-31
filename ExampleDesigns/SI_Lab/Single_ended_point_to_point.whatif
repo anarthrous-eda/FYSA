@@ -1,0 +1,91 @@
+{
+  "format": "fysa-whatif",
+  "version": 1,
+  "name": "Single-ended point to point",
+  "notes": "",
+  "settings": {
+    "corner": "typ",
+    "engine": "live",
+    "stimulus": {
+      "kind": "step",
+      "bit_rate_mbps": 800.0,
+      "prbs_order": 7,
+      "n_bits": 127,
+      "clock_mhz": 100.0,
+      "duty_pct": 50.0,
+      "pattern": "0110",
+      "window_ns": 0.0
+    },
+    "max_runs": 200,
+    "samples_per_edge": 12,
+    "max_samples": 131072,
+    "ami_enabled": true
+  },
+  "blocks": [
+    {
+      "id": "U1",
+      "type": "driver",
+      "params": {
+        "v_high_v": 3.3,
+        "r_out_ohm": 20.0,
+        "rise_ps": 800.0,
+        "fall_ps": 800.0
+      },
+      "pos": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "id": "R1",
+      "type": "resistor",
+      "params": {
+        "r_ohm": 33.0
+      },
+      "pos": [
+        200.0,
+        0.0
+      ]
+    },
+    {
+      "id": "T1",
+      "type": "tline",
+      "params": {
+        "z0_ohm": 50.0,
+        "length_mm": 120.0
+      },
+      "pos": [
+        400.0,
+        0.0
+      ]
+    },
+    {
+      "id": "U2",
+      "type": "receiver",
+      "params": {
+        "c_in_pf": 4.0,
+        "vinh_v": 2.0,
+        "vinl_v": 0.8
+      },
+      "pos": [
+        600.0,
+        0.0
+      ]
+    }
+  ],
+  "wires": [
+    [
+      "U1.out",
+      "R1.a"
+    ],
+    [
+      "R1.b",
+      "T1.a"
+    ],
+    [
+      "T1.b",
+      "U2.in"
+    ]
+  ],
+  "sweeps": []
+}

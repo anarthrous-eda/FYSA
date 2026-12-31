@@ -135,7 +135,7 @@ as you drag the block onto either straight-through connection between the same
 two differential ports. Without **Shift** it goes into that one leg. A two-channel
 coupled section always takes both. Both wires highlight before the drop. The coupled section uses channel 1 for P and channel 2 for N.
 
-Try **LVDS with breakouts** from the template menu or run
+Open **LVDS with breakouts** from *File > Open Example* or run
 `python FYSA.py gui --silab split`. Change **TX_N** from 8 mm to 16 mm
 and leave **TX_P** at 8 mm. Select **RX** and choose **P, N and common mode**
 to see how unequal arrival times affect the common-mode voltage.

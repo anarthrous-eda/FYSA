@@ -4,6 +4,7 @@
 (:mod:`fysa.examples`)."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -36,9 +37,10 @@ _TAG_COLOURS = {
 _CHIP_FG = "#2a2a2a"
 
 
-def open_example(window: Any, path: Path) -> None:
+def open_example(window: Any, path: Path, opener: Callable[[Path], Any] | None = None) -> None:
     """Open the example at *path* in *window* (the launcher or a board
-    window): the user's own copy of it in a packaged FYSA."""
+    window): the user's own copy of it in a packaged FYSA. *opener* is called in
+    place of *window*'s ``open_design``."""
     from fysa.examples import working_copy
     try:
         path = working_copy(path)
@@ -46,7 +48,7 @@ def open_example(window: Any, path: Path) -> None:
         QMessageBox.warning(window, "Examples",
                             plain(f"Couldn't make a copy of the example to open:\n\n{e}"))
         return
-    window.open_design(path)
+    (opener or window.open_design)(path)
 
 
 def _chip(tag: str) -> QLabel:
@@ -152,8 +154,9 @@ class ExamplesDialog(QDialog):
         return Path(item.data(Qt.ItemDataRole.UserRole)) if item is not None else None
 
 
-def choose_example(window: Any, *, whatif: bool = False) -> None:
-    """Let the user pick an example, and open it in *window*."""
+def choose_example(window: Any, *, whatif: bool = False,
+                   opener: Callable[[Path], Any] | None = None) -> None:
+    """Let the user pick an example, and open it in *window* (or with *opener*)."""
     if not example_designs():
         QMessageBox.information(
             window, "Examples", "The example designs (the ExampleDesigns folder) are not "
@@ -163,4 +166,4 @@ def choose_example(window: Any, *, whatif: bool = False) -> None:
     path = dlg.chosen() if dlg.exec() == QDialog.DialogCode.Accepted else None
     dlg.deleteLater()
     if path is not None:
-        open_example(window, path)
+        open_example(window, path, opener)

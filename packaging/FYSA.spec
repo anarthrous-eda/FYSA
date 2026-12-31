@@ -60,6 +60,9 @@ _assets = [(os.path.join(_REPO_ROOT, 'assets', 'icon.ico'), 'assets')] + [
     (p, os.path.join('ExampleDesigns', 'KiCad_Sandbox'))
     for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'KiCad_Sandbox', '*.kicad_*'))
 ] + [
+    (p, os.path.join('ExampleDesigns', 'SI_Lab'))
+    for p in glob.glob(os.path.join(_REPO_ROOT, 'ExampleDesigns', 'SI_Lab', '*.whatif'))
+] + [
     # Both PDN lessons share one folder. Keep all model references relative.
     (os.path.join(_REPO_ROOT, 'ExampleDesigns', 'Multiport_PDN', name),
      os.path.join('ExampleDesigns', 'Multiport_PDN'))

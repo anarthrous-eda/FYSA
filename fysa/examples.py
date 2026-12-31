@@ -6,6 +6,7 @@
 ``ExampleDesigns/`` holds a small Altium board and its KiCad twin (FYPA's
 sandboxes), boards with published measurements to validate against (each README
 has the comparison), a board and SI Lab designs of worked cases from a textbook,
+starter SI Lab designs (``tools/make_silab_examples.py`` writes them),
 a made-up demo board that comes with its setup and a made-up board with an I2C
 bus (``tools/make_example_board.py`` and ``tools/make_i2c_board.py`` write them). Each has tags (:data:`TAGS`) that say
 what it is for. They sit beside the ``fysa`` package: at the
@@ -56,6 +57,17 @@ _TEXTBOOK = "Validation_Textbook/WhatIf/"
 
 #: ``(label, path under ExampleDesigns, what it is, tags)``
 _EXAMPLES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("LVDS point to point", "SI_Lab/LVDS_point_to_point.whatif",
+     "A differential driver, a 100 ohm pair and a terminated receiver, with its eye",
+     ("demo",)),
+    ("LVDS with breakouts", "SI_Lab/LVDS_with_breakouts.whatif",
+     "The same link with separate P and N lines at each end of the pair", ("demo",)),
+    ("Single-ended point to point", "SI_Lab/Single_ended_point_to_point.whatif",
+     "A CMOS driver, a series resistor, a 50 ohm line and a receiver", ("demo",)),
+    ("Multi-drop bus", "SI_Lab/Multi_drop_bus.whatif",
+     "One driver and three receivers on stubs, terminated at the far end", ("demo",)),
+    ("Crosstalk", "SI_Lab/Crosstalk.whatif",
+     "A switching line beside a quiet one on coupled microstrip", ("demo",)),
     ("Demo board", "Demo_Board/Demo_Board.kicad_pcb",
      "A small KiCad board set up so that every analysis has a result: press Run",
      ("demo", "tutorial", "guide")),
