@@ -1565,9 +1565,61 @@ line of that width. The two have the pad's area.
   width, with a note.
 - Where a trace is coupled to another net inside the pad, the coupled section
   keeps its width and the pad's extra area hangs at the pad.
-- Through-hole pads, the part's body and its solder are not modelled. Nor are
-  pads in a signal sent to SI Lab.
+- Through-hole pads, the part's body and its solder are not modelled.
 - The impedance table and the targets judge the trace alone, not its pads.
+
+## Board mode against SI Lab (`tests/test_board_vs_silab.py`)
+
+The same signals through both modes: run by board mode's own analyses, and
+opened in SI Lab and run there. This checks that the export carries the circuit
+over and that the two simulators agree. They share the field solver and the line
+equations, so it does not check either against hardware.
+
+**The export.** On the demo board every net's track length is the board file's
+within 1 %, and every pin, part value and via arrives. The voltage at each
+receiver per volt of the driver is within 1.5 % of the driver's voltage from
+100 kHz to 1 GHz, on five example boards and with series and shunt R, L, C and
+ferrite beads. `SPI_CS` is within 5.5 %: its two vias have no return via nearby.
+
+**The waveforms**, demo board, with *Model surface pads* on in both and the
+receiver clamp estimate off. The difference is at the worst moment and as an
+rms, as a share of the swing:
+
+| Signal | Stimulus | Worst | rms | Eye height, board / SI Lab |
+|---|---|---|---|---|
+| `SPI_SCK` | 400 Mb/s | 0.6 % | 0.2 % | 3.291 / 3.289 V |
+| `SPI_MOSI` | 400 Mb/s | 0.2 % | 0.1 % | 3.298 / 3.298 V |
+| `SPI_MISO` | 400 Mb/s | 0.3 % | 0.1 % | 3.298 / 3.298 V |
+| `SPI_CS` (two vias) | 400 Mb/s | 2.2 % | 0.7 % | 3.299 / 3.298 V |
+| `STEPPED` | 400 Mb/s | 0.3 % | 0.1 % | 3.298 / 3.297 V |
+| `LINK_P` / `LINK_N` | 1 Gb/s | 2.3 % | 0.4 % | 1.583 / 1.576 V |
+| `LINK_P` / `LINK_N` | 5 Gb/s | 2.4 % | 0.8 % | 1.497 / 1.486 V |
+
+| Noise at the receiver | Peak, board / SI Lab |
+|---|---|
+| `SPI_SCK` into `AIN` | 15.2 / 14.3 mV |
+| All four SPI lines into `AIN` | 15.2 / 13.9 mV |
+| `SPI_SCK` and `SPI_MISO` into `SPI_MOSI` | 4.61 / 4.61 mV |
+
+### Why the two can differ
+
+- **Surface pads** are on in board mode unless switched off, and off in *Open in
+  SI Lab* unless ticked there. With the pads left out the pair above is 12 % off
+  at the worst moment, and the single signals 2 to 4 %.
+- **Pins on a victim.** Noise takes an unmodelled pin of a victim as 1 kΩ
+  (*Unmodelled pin impedance*). SI Lab gets its driver and its receivers' input
+  capacitance. With nothing set on `AIN`'s pins the peaks are 10.4 and 14.3 mV.
+  Set the pins' R and C and both use them, as in the table.
+- **Receiver clamps** are estimated in Signal Integrity and not in SI Lab's Live
+  engine, which shows more overshoot on a line that rings.
+- **Neighbours.** Signal Integrity runs each net alone. Signals opened together
+  in SI Lab couple.
+- **Width steps and open ends** are not sent. Without them on the board either,
+  `SPI_SCK` into `AIN` agrees within 2 % at every moment.
+- **A via** goes as a lossless line with its inductance at 1 GHz.
+- **A net slower than about 8 bits**, such as the filtered `AIN` at 50 Mb/s: the
+  board's eye keeps 40 bits of the net's memory, so its levels are off. At
+  2 Mb/s the two agree.
 
 ## I2C buses (`fysa/sim/i2c.py`, `fysa/i2c_bus.py`)
 

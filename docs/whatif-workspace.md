@@ -58,7 +58,9 @@ run. Choose the scope that fits the question.
 
 Use **Keep every track and arc separate** to edit the entire route piece by piece.
 **Model surface pads** includes changes of width under surface pads. The whole
-circuit also includes the extra pad copper as open stubs. Double-click a **Via**
+circuit also includes the extra pad copper as open stubs. Board mode models
+pads by default, so tick it to compare the two (see
+[Board mode against SI Lab](validation.md#board-mode-against-si-lab-teststest_board_vs_silabpy)). Double-click a **Via**
 to edit its barrel, antipad and stub lengths.
 In the whole circuit, choose a main signal and check any additional signals.
 Recognised pairs can bring both legs across series components. Coupled runs
