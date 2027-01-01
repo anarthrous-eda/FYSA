@@ -782,8 +782,8 @@ class ImpedanceTab(QWidget):
                        | QItemSelectionModel.SelectionFlag.Rows)
         t.blockSignals(False)
         if rows:
-            picked = [self.rows[t.item(r, 0).data(Qt.ItemDataRole.UserRole + 1)] for r in rows]
-            self._fill_calculator(max(picked, key=lambda r: r.length_mm))
+            self._fill_calculator(max((r for r in self.rows if r.net == net),
+                                      key=lambda r: r.length_mm))
             t.scrollTo(model.index(rows[0], 0), QTableWidget.ScrollHint.PositionAtCenter)
 
     def _start_path(self, nets: tuple[str, ...]) -> None:
