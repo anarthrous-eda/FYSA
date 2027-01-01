@@ -390,8 +390,9 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
         c_load = c_line + n_rx * s.receiver_c_f
         from fysa.sim.crosstalk import aggressor_rise
         m = mset.pin_model(drv[0], drv[1], "driver", s)
-        # A driver setup's own swing; any other driver's is the settings'.
-        edge_a = (aggressor_rise(m, s), m.drive.swing if m.drive else s.v_io)
+        # The whole swing's ramp, not its 10-90 %. A driver setup's own swing;
+        # any other driver's is the settings'.
+        edge_a = (aggressor_rise(m, s) / 0.8, m.drive.swing if m.drive else s.v_io)
         agg_edge[a] = edge_a
         # Shared between the part's supply rails in proportion to their pins.
         for _pin, net in pp:
@@ -407,7 +408,8 @@ def run_supply(board, project, xnets, scan, noise, *, settings: SimSettings | No
                 parts_list.append(drv[0])
     rail_current = {r: sum(c * v / rise for (_act, rise, v), c in rail_edges[r].items())
                     for r in rail_load}
-    fastest = min((rise for e in rail_edges.values() for _act, rise, _v in e), default=s.rise_s)
+    fastest = min((rise for e in rail_edges.values() for _act, rise, _v in e),
+                  default=s.rise_s / 0.8) * 0.8              # 10-90 %
     used = list(dict.fromkeys(agg_act.values())) or [Activity.of(None, s)]
     waves = {act.wave_key: act.wave_freqs(s.fmax(fastest)) for act in used}
 
@@ -587,7 +589,7 @@ class _ReturnCtx:
     lines: Lines
     h_v: np.ndarray | None
     band_hz: float
-    #: Each aggressor's edge (s) and swing (V).
+    #: Each aggressor's edge (s, the whole ramp) and swing (V).
     agg_edge: dict[str, tuple[float, float]]
     #: What each aggressor's driver sends.
     agg_act: dict[str, Activity]
@@ -612,7 +614,7 @@ def _cavity_line(iss, cav, v, ctx: _ReturnCtx) -> BudgetLine | None:
     t = cav.transfer(a, b, ctx.lines.grid)
     if t is None:
         return None
-    rise, swing = ctx.agg_edge.get(iss.xnet, (s.rise_s, s.v_io))
+    rise, swing = ctx.agg_edge.get(iss.xnet, (s.rise_s / 0.8, s.v_io))
     act = ctx.agg_act[iss.xnet]
     th = t * ctx.h_v if ctx.h_v is not None else t
     f_w, f_b = ctx.lines.freqs(act.wave_key), ctx.lines.freqs(act)
@@ -662,7 +664,7 @@ def _return_lines(board, v, returns: Sequence, s: SimSettings, filt: float = 1.0
         if k in done:
             continue
         rise, swing = (ctx.agg_edge if ctx is not None else {}).get(iss.xnet,
-                                                                   (s.rise_s, s.v_io))
+                                                                   (s.rise_s / 0.8, s.v_io))
         di_dt = (swing / 50.0) / rise
         d = float(np.min(np.hypot(arr[:, 0] - iss.x, arr[:, 1] - iss.y)))
         if d > RETURN_REACH_MM:

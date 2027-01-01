@@ -318,7 +318,7 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
     fmax = s.fmax(min([*rises.values(), *falls.values()], default=s.rise_s))
     acts = {a: mset.activity(*drv, s) for a, drv in agg_info.items()}
     for a, act in acts.items():
-        if act.too_slow(rises[a], falls[a]):
+        if act.too_slow(rises[a] / 0.8, falls[a] / 0.8):
             notes.append(f"{a}: its edges are too slow for its {act.describe()}, so it never "
                          "reaches its levels.")
     used = list(acts.values()) or [Activity.of(None, s)]
@@ -372,7 +372,10 @@ def simulate_victim(board, project, xnets, victim: str, pairs: Sequence, *,
         # A pair's N leg goes the other way (falling where the pattern rises),
         # and later by the skew.
         turn = leg.polarity * np.exp(-2j * np.pi * f_wave * leg.delay_s) if leg else 1.0
-        up, down = (fall_a, rise_a) if leg and leg.polarity < 0 else (rise_a, fall_a)
+        # The edges are 10-90 %; the wave's ramps are the whole swing.
+        up, down = rise_a / 0.8, fall_a / 0.8
+        if leg and leg.polarity < 0:
+            up, down = down, up
         c_wave = act.wave(n_h, up, down) * turn
         coeffs[name] = c_wave * (amp if leg else s.v_io)
         scale = amp
