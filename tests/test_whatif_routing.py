@@ -258,9 +258,19 @@ def test_shared_conductors_run_straight_between_coupled_sections(eight):
 
 
 def test_board_nets_are_named_on_the_drawing(eight):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QFontMetricsF
+
     topo, scene = eight
+    metrics = QFontMetricsF(schematic._net_font())
+    no_fonts = metrics.horizontalAdvance("I") >= schematic._net_font().pixelSize()
     for w in _between_sections(topo, scene):
-        assert w.label and w.label[0] == w.net and w.net in EIGHT
+        assert w.label and w.net in EIGHT
+        # Qt without fonts (GitHub's Windows runner) draws every letter as a wide
+        # box, so the name is shortened there. With any real font it is whole.
+        text, box = w.label
+        assert text == metrics.elidedText(w.net, Qt.TextElideMode.ElideMiddle, box.width())
+        assert text == w.net or no_fonts
         assert w.boundingRect().contains(w.label[1])
     taken = [w.label[1] for w in scene.wires if w.label]
     assert not any(a.intersects(b) for a, b in combinations(taken, 2))
