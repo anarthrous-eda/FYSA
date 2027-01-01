@@ -57,6 +57,8 @@ from fysa.sim.models import DRIVER, RECEIVER, ModelSet, part_kind
 from fysa.sim.netcircuit import (
     _far_plane_m,
     _layer_loss_params,
+    IND_DCR_OHM,
+    _bead,
     _pin_for_net,
     active_pins,
     microstrip_of,
@@ -488,7 +490,13 @@ class _Builder:
                                           "left out")
                     continue
                 prefix = comp.prefix.upper()
-                if prefix.startswith("C"):
+                bead = _bead(comp.value_text) if prefix.startswith(("FB", "BEAD", "FL")) else None
+                if bead is not None:
+                    # As board mode: an inductor with the bead's resistance across it.
+                    val = bead[0]
+                    btype, params = "inductor", {
+                        "l_nh": bead[0] / (2 * np.pi * bead[1]) * 1e9, "r_ohm": IND_DCR_OHM}
+                elif prefix.startswith("C"):
                     btype, params = "capacitor", {"c_pf": (val or 1e-7) * 1e12}
                 elif prefix.startswith(("L", "FB", "BEAD")):
                     btype, params = "inductor", {"l_nh": (val or 1e-8) * 1e9}
@@ -496,18 +504,23 @@ class _Builder:
                     btype, params = "resistor", {"r_ohm": val if val is not None else 0.0}
                 if val is None:
                     self.notes.append(f"{label}: no value read; set it in SI Lab")
-                b = self.topo.add_block(btype, params=params, block_id=self.unique(label))
-                b.origin.update(nets=[na, nb], pins=pins, part=comp.designator)
-                for (kind, node), pin in zip(ends, ("a", "b"), strict=True):
-                    rail = self.supply(node) if (
-                        supplies and kind == "gnd" and btype == "resistor"
-                        and node is not None and self.board.net_role(node) == "power") else None
-                    if kind == "node" and node is not None:
-                        self.attach(node, f"{b.id}.{pin}")
-                    elif rail is not None:
-                        self.topo.connect(f"{b.id}.{pin}", f"{rail}.out")
-                    elif kind == "gnd":
-                        self.topo.connect(f"{b.id}.{pin}", f"{self.ground()}.g")
+                elements = [(btype, params, label)]
+                if bead is not None:
+                    elements.append(("resistor", {"r_ohm": bead[0]}, f"{label}_R"))
+                for kind_, values, name in elements:
+                    b = self.topo.add_block(kind_, params=values, block_id=self.unique(name))
+                    b.origin.update(nets=[na, nb], pins=pins, part=comp.designator)
+                    for (kind, node), pin in zip(ends, ("a", "b"), strict=True):
+                        rail = self.supply(node) if (
+                            supplies and kind == "gnd" and btype == "resistor"
+                            and node is not None
+                            and self.board.net_role(node) == "power") else None
+                        if kind == "node" and node is not None:
+                            self.attach(node, f"{b.id}.{pin}")
+                        elif rail is not None:
+                            self.topo.connect(f"{b.id}.{pin}", f"{rail}.out")
+                        elif kind == "gnd":
+                            self.topo.connect(f"{b.id}.{pin}", f"{self.ground()}.g")
                 done.add(comp.designator)
 
     def wire_nodes(self) -> None:
@@ -854,8 +867,12 @@ def _add_pair(bld: _Builder, g: NetGraph, legs: tuple[ExtendedNet, ExtendedNet],
                       "rise_ps": round(s.tx_rise_s * 1e12, 3),
                       "fall_ps": round(s.tx_rise_s * 1e12, 3)}
         elif params.get("source") == "ideal":
+            # The settings' input capacitance is a logic pin's. Board mode's
+            # channel has the termination alone, plus what is set on the pin.
+            own = mset.pins.get(f"{d}.{p}")
+            set_c = isinstance(own, dict) and own.get("c") is not None
             params = {"source": "ideal", "diff": True, "r_diff_ohm": round(2 * s.tx_r_ohm, 3),
-                      "c_in_pf": params.get("c_in_pf", 0.0)}
+                      "c_in_pf": params.get("c_in_pf", 0.0) if set_c else 0.0}
         btype = "driver" if role == DRIVER else "receiver"
         pin = "out" if role == DRIVER else "in"
         b = bld.topo.add_block(btype, params=params, block_id=bld.unique(f"{d}_{'TX' if role == DRIVER else 'RX'}"))

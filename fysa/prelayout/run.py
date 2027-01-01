@@ -32,6 +32,7 @@ from fysa.prelayout.netlist import build
 from fysa.prelayout.stimulus import bits_for, make_pattern, time_step
 from fysa.prelayout.supply import RailMetrics, edge_delays, rail_metrics
 from fysa.prelayout.topology import CORNER_LABELS, CORNERS, Topology, spec
+from fysa.sim.circuit import GROUND
 from fysa.sim.eye import EyeData, eye_diagram
 from fysa.sim.eye_mask import MaskChoice, judge_choice
 from fysa.solver2d.lines import LineParams
@@ -432,20 +433,49 @@ def _clamp_warnings(net, v: dict[str, np.ndarray]) -> list[str]:
             "overshoot and ringing are overstated - run Accurate"]
 
 
-def _launch(net, probes: dict[str, Probe], pattern, engine: str) -> Launch | None:
+def _joined(net) -> Callable[[str], str]:
+    """Which signal a node is on: what lines and series parts join. Coupling
+    joins nothing."""
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while parent.setdefault(x, x) != x:
+            x = parent[x]
+        return x
+    # A supply joins nothing either.
+    fixed = {s.name for s in net.sources if s.kind == "dc" or s.data.startswith("quiet")}
+    held = {GROUND} | {n for s in net.circuit.sources if s.name in fixed for n in (s.a, s.b)}
+    lines = set(net.conductors)
+    ends = [*net.conductors, *((b.a, b.b) for b in net.circuit.branches)]
+    for block in net.circuit.blocks:                  # S-parameter data: taken as one signal
+        half = len(block.nodes) // 2
+        if not lines.issuperset(zip(block.nodes, block.nodes[half:], strict=False)):
+            ends += [(block.nodes[0], n) for n in block.nodes[1:]]
+    for a, b in ends:
+        if a not in held and b not in held:
+            parent[find(a)] = find(b)
+    return find
+
+
+def _launch(net, probes: dict[str, Probe], pattern, engine: str,
+            receiver: str | None = None) -> Launch | None:
     """What flight times are measured from: the first driver that plays the
-    pattern, or else the first that switches at all."""
+    pattern, or else the first that switches at all. With *receiver* (a probe),
+    one on that receiver's own signal if there is any."""
     found = []
+    find = _joined(net) if receiver is not None else None
+    signal = find(net.probes[receiver][0]) if find is not None else None
     for label in net.drivers:
         block = label.rsplit(".", 1)[0]
         el = next((e for e in (*net.sources, *net.devices)
                    if e.block == block and getattr(e, "kind", "pattern") == "pattern"
                    and not e.data.startswith("quiet")), None)
         if el is not None and label in probes:
-            found.append((el.data != "main", len(found), label, block, el))
+            other = find is not None and find(net.probes[label][0]) != signal
+            found.append((other, el.data != "main", len(found), label, block, el))
     if not found:
         return None
-    _, _, label, block, el = min(found, key=lambda x: x[:2])
+    *_, label, block, el = min(found, key=lambda x: x[:3])
     # A pair's P leg says which way the pair switches.
     legs = [e for e in (*net.sources, *net.devices) if e.block == block]
     p = probes[label]
@@ -542,12 +572,10 @@ def run_case(topo: Topology, case: Case, engine: str,
         cr.probes = _waveforms(net.probes, v)
         if net.rails:
             _rail_results(cr, topo, case, net, pattern, dt, v, engine, sub)
-        drv = _launch(net, cr.probes, pattern, engine)
-        ideal_drv = (_launch(net, cr.ideal_probes, pattern, engine)
-                     if cr.ideal_probes else None)
         skip = 0 if engine == "live" else int(math.ceil(net.delay_total_s / pattern.ui_s)) + 4
         for r in net.receivers:
             p = cr.probes[r.probe]
+            drv = _launch(net, cr.probes, pattern, engine, r.probe)
             if r.diff:
                 vth = r.vth_diff or 0.1
                 vinh, vinl = vth, -vth
@@ -560,6 +588,7 @@ def run_case(topo: Topology, case: Case, engine: str,
             m.probe = r.probe
             if r.probe in cr.ideal_probes:
                 ip = cr.ideal_probes[r.probe]
+                ideal_drv = _launch(net, cr.ideal_probes, pattern, engine, r.probe)
                 im = receiver_metrics(
                     r.block, r.diff, t, ip.v, kind=pattern.kind, spu=spu, ui=pattern.ui_s,
                     vinh=vinh, vinl=vinl, drv=ideal_drv, skip_ui=skip, vcm=ip.vcm)
