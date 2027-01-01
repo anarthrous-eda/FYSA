@@ -88,6 +88,11 @@ the victim becomes one **bundle** of N coupled lines
 where they do not). Aggressor-to-aggressor stretches away from the victim's
 stretches become coupled pairs of their own.
 
+With ``mutual`` there is no victim: all the stretches count alike, and
+lines that run side by side, directly or through one in between, are one
+bundle wherever they do (:mod:`fysa.sim.linegroups`). SI Lab opens several
+signals this way, so what it couples does not depend on which is first.
+
 Where a pin has no routed copper reaching it (a pour connection, or an
 unrouted net), it is joined to the net's nearest node with an ideal short
 and a note says so.
@@ -105,6 +110,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from fysa.sim.linegroups import MAX_LINES, Beside, LineGroup, line_groups
 from fysa.sim.planegap import GapModel
 from fysa.sim.viafields import (
     COUPLED_MM,
@@ -307,7 +313,8 @@ class CoupledPiece:
 
 @dataclass(frozen=True, slots=True)
 class BundlePiece:
-    """N lines side by side: the aggressors, then the victim (last).
+    """N lines side by side: the aggressors, then the victim (last). With
+    ``mutual`` (:func:`build_graph`) they are in order across the board.
     ``k_l`` / ``k_c`` are N x N coupling coefficients (diagonal 1)."""
     near: tuple[str, ...]
     far: tuple[str, ...]
@@ -879,6 +886,71 @@ def _add_gaps(board, g: NetGraph, runs: list[_Run], cap_esr_ohm: float,
             r.gaps[s] = (gap, m)
 
 
+def _across(runs: Sequence[_Run], group: LineGroup) -> list[tuple[float, int]]:
+    """Each line's offset (mm) across the first one's direction, sorted."""
+    r0, a, b = group.lines[0]
+    mid = np.array(runs[r0].point_at((a + b) / 2))
+    along = np.subtract(runs[r0].point_at(b), runs[r0].point_at(a))
+    normal = np.array([-along[1], along[0]]) / max(math.hypot(*along), 1e-12)
+    return sorted((float(np.subtract(runs[r].point_at((x + y) / 2), mid) @ normal), i)
+                  for i, (r, x, y) in enumerate(group.lines))
+
+
+def _add_groups(g: NetGraph, runs: Sequence[_Run], groups: Sequence[LineGroup],
+                signal: dict[str, str], end_at) -> None:
+    """The groups' coupled pairs and bundles. Lines are numbered across the
+    board, the same way round along the whole bus as in its widest section.
+    *signal*: each net's signal, in the order they were chosen."""
+    across = [_across(runs, grp) for grp in groups]
+
+    def order(k: int) -> list[str]:
+        return [signal[runs[groups[k].lines[i][0]].net] for _o, i in across[k]]
+
+    def turned(names: Sequence[str], rank: dict[str, int]) -> bool:
+        """Whether *names* run the other way round from their ranks."""
+        known = [rank[x] for x in names if x in rank]
+        return sum(np.sign(y - x) for n, x in enumerate(known) for y in known[n + 1:]) < 0
+
+    rank = {name: i for i, name in enumerate(dict.fromkeys(signal.values()))}
+    if groups:
+        widest = order(max(range(len(groups)), key=lambda k: (len(groups[k].lines),
+                                                              groups[k].length_mm)))
+        if turned(widest, rank):
+            widest.reverse()
+        rank = {name: i for i, name in enumerate(dict.fromkeys(widest))}
+    for k, grp in enumerate(groups):
+        offsets = across[k][::-1] if turned(order(k), rank) else across[k]
+        index = [i for _o, i in offsets]
+        lines = [(runs[r], a, b) for r, a, b in (grp.lines[i] for i in index)]
+        for r, a, b in lines:
+            r.splits.update((a, b))
+            r.coupled.append((min(a, b), max(a, b)))
+        widths = tuple(r.width_at((a + b) / 2) for r, a, b in lines)
+        near = tuple(end_at(r, a, b) for r, a, b in lines)
+        far = tuple(end_at(r, b, a) for r, a, b in lines)
+        line_nets = tuple(r.net for r, _a, _b in lines)
+        layers = tuple(r.layer_id for r, _a, _b in lines)
+        segments = tuple(x for r, a, b in lines for x in r.source_segments(a, b))
+        spans = tuple(x for r, a, b in lines for x in r.spans(a, b))
+        if len(lines) == 2:
+            g.coupled.append(CoupledPiece(
+                near=(near[0], near[1]), far=(far[0], far[1]),
+                nets=(line_nets[0], line_nets[1]), layers=(layers[0], layers[1]),
+                widths_mm=(widths[0], widths[1]), length_mm=grp.length_mm,
+                k_l=float(grp.k_l[0, 1]), k_c=float(grp.k_c[0, 1]),
+                segments=segments, spacing_mm=grp.spacing_mm, spans=spans))
+            continue
+        flat = len(set(layers)) == 1
+        g.bundles.append(BundlePiece(
+            near=near, far=far, nets=line_nets, layers=layers, widths_mm=widths,
+            length_mm=grp.length_mm, segments=segments, spans=spans,
+            order=tuple(range(len(lines))) if flat else (),
+            spacings_mm=tuple(abs(q[0] - p[0]) - (v + w) / 2 for p, q, v, w in zip(
+                offsets, offsets[1:], widths, widths[1:], strict=False)) if flat else (),
+            k_l=tuple(tuple(float(x) for x in row) for row in grp.k_l[np.ix_(index, index)]),
+            k_c=tuple(tuple(float(x) for x in row) for row in grp.k_c[np.ix_(index, index)])))
+
+
 def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 via_dk: float | None = None, agg_stretches: Sequence = (),
                 bundle: bool = False, measure_vias: bool = True,
@@ -887,11 +959,14 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 cap_esl_h: float = 0.6e-9, track_origin: bool = False,
                 split_segments: frozenset[SegmentKey] = frozenset(),
                 split_all: bool = False, isolated: bool = False,
-                join_unrouted: bool = True, sides: bool = False) -> NetGraph:
+                join_unrouted: bool = True, sides: bool = False,
+                mutual: dict[str, str] | None = None) -> NetGraph:
     """The graph of *nets* (their routed copper, pins and vias), with
     *stretches* (aggressor-victim coupled stretches between these nets)
     spliced in; with *bundle*, aggressors sharing the victim's stretch form
     multi-line sections, coupled to each other by *agg_stretches*. With
+    *mutual* (each net's signal), both lists are coupling among equals, with
+    no victim. With
     *measure_vias* (and the board's copper attached) each via's antipad is
     read from the copper; otherwise it is assumed. With *pads* the surface
     pads the trace runs into have their own width. *via_options* sets the
@@ -945,6 +1020,22 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
         return any(lo < y - 1e-4 and hi > x + 1e-4 for x, y in r.coupled)
 
     pending: list[tuple] = []
+    beside: list[Beside] = []
+    if mutual:
+        number = {id(r): i for i, r in enumerate(runs)}
+        for s in (*stretches, *agg_stretches):
+            if s.agg_net not in nets or s.vic_net not in nets:
+                continue
+            aa = locate(s.agg_net, s.agg_layer, s.a0, s.a1)
+            va = locate(s.vic_net, s.vic_layer, s.v0, s.v1)
+            if aa is None or va is None:
+                g.skipped_stretches += 1
+                continue
+            for r, x0, x1 in (aa, va):
+                r.coupled.append((min(x0, x1), max(x0, x1)))
+            beside.append(Beside(number[id(aa[0])], *aa[1:], number[id(va[0])], *va[1:],
+                                 s.k_l, s.k_c, s.spacing_mm))
+        stretches = agg_stretches = ()
     for s in sorted(stretches, key=lambda s: -(s.k_l + s.k_c) * s.length_mm):
         if s.agg_net not in nets or s.vic_net not in nets:
             continue
@@ -1281,6 +1372,23 @@ def build_graph(board, nets: Iterable[str], stretches: Sequence = (), *,
                 return kl, kc
         return 0.0, 0.0
 
+    if mutual:
+        groups, left_out = line_groups(beside, {
+            i: [0.0, *(x for x in r.splits if 0 < x < r.length), r.length]
+            for i, r in enumerate(runs)})
+        # What is not in a group after all is a line of its own.
+        for r in runs:
+            r.coupled.clear()
+        _add_groups(g, runs, groups, mutual, end_at)
+        lost: dict[str, float] = defaultdict(float)
+        for (i, j), mm in left_out.items():
+            lost[" / ".join(sorted((runs[i].net, runs[j].net)))] += mm
+        most = list(lost.items())          # the strongest first
+        if most:
+            g.notes.append(f"More than {MAX_LINES} lines run together. The strongest coupling is "
+                           "kept, and this is left out: " + ", ".join(
+                               f"{k} ({mm:.3g} mm)" for k, mm in most[:6])
+                           + (f" and {len(most) - 6} more pairs" if len(most) > 6 else "") + ".")
     for group in by_vrun.values():
         vr = group[0][1]
         vcuts: set[float] = set()

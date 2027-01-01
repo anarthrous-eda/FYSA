@@ -219,3 +219,12 @@ def test_a_finished_schematic_goes_at_once_not_when_a_solver_thread_collects_it(
         assert len(drawn) == 1 and drawn[0]() is None
     finally:
         gc.enable()
+
+
+def test_bus_and_victim_draw_without_crossings(app, demo):
+    """The lines keep the board's order, and the shunt's ground stays clear of
+    the victim's wire."""
+    topo = topology_from_selection(*demo, ["SPI_CS", "SPI_MISO", "SPI_MOSI", "SPI_SCK", "AIN"])
+    scene = SchematicScene()
+    scene.sync(topo)
+    _check_routes(scene)

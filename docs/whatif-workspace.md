@@ -30,6 +30,22 @@ menu, the Signals list, the table on **Simulation > Signals** and Trace Properti
 
 ![SPI_CS and SPI_MISO on the demo board, with two coupled sections and two vias](whatif-workspace/spi-cs.png)
 
+To open a whole bus with a signal it disturbs, select them all in the table on
+**Simulation > Signals** or Ctrl-click them on the board. You can also start
+from one signal, type part of the bus name under **Find other signals** and
+press **Tick all found**. On **Demo Board**, try **SPI_SCK**, **SPI_MOSI**,
+**SPI_MISO**, **SPI_CS** and **AIN**.
+
+- Lines that run side by side share one coupled section, each coupled to all
+  the others in reach. The main signal makes no difference to the coupling.
+- **Coupled together** in the review lists which nets are coupled and for how
+  many millimetres. A signal with no neighbour in the selection is named.
+- The driver of a signal tagged as a victim is held low, so its receiver shows
+  the noise. Change **Data** on that driver to send a pattern, or choose
+  the victim as the **Main signal**.
+- A coupled section has up to eight lines. Where more run together, FYSA keeps
+  the strongest coupling and lists what it left out.
+
 To investigate one stretch of copper, Shift-click a track or arc. Shift-click
 more to add or remove them. Ctrl+Shift-click the last track to pick a connected
 run. Choose the scope that fits the question.
