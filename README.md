@@ -413,6 +413,7 @@ python FYSA.py silab run link.whatif --html link.html                  # or HTML
 python FYSA.py silab from-board Board.PrjPcb clk.whatif --net CLK      # a board signal
 python FYSA.py silab from-board Board.PrjPcb bus.whatif --net CS --net DATA --split-all
 python FYSA.py silab from-board Board.PrjPcb ain.whatif --net AIN --aggressors 3
+python FYSA.py silab from-board Board.PrjPcb spi.whatif --net SCK --net MOSI --net AIN  # coupled to each other
 python FYSA.py silab from-board Board.PrjPcb lnk.whatif --pair LNK_P LNK_N
 python FYSA.py gui link.whatif                             # the schematic editor
 ```

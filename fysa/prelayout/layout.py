@@ -203,6 +203,16 @@ def channel_positions(topo: Topology) -> dict[str, tuple[float, float]]:
             y += 40
         else:
             x += side * col_pitch
+        if k in grounds and host in pos and any(
+                abs(x - px) < 160 and abs(y - py) < 160 for px, py in pos.values()):
+            # No room beside its part. Put it under that part's pin: a row
+            # further away its wire would run along another signal's.
+            hx, hy = pos[host]
+            below = hx + side * 40, hy + 80
+            if all(abs(below[0] - px) >= 120 or abs(below[1] - py) >= 80
+                   for px, py in pos.values()):
+                pos[k] = below
+                continue
         step = 0 if k in grounds else 1
         direction = 1
         if k in stubs and host in coupled:

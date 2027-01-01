@@ -103,6 +103,39 @@ def test_multiple_signals_open_together(demo):
         _close(win)
 
 
+def test_a_bus_found_by_name_opens_with_its_victim(demo):
+    demo.select("AIN", "AIN")
+    d = ExtractionDialog(demo, demo.selection_names(), [])
+    d.show()
+    try:
+        assert not d.tick_shown.isEnabled()
+        d.search.setText("no such net")
+        assert not d.tick_shown.isEnabled()
+        d.search.setText("SPI_")
+        d.tick_shown.click()
+        assert set(d.options()["nets"]) == {"AIN", "SPI_CS", "SPI_MISO", "SPI_MOSI", "SPI_SCK"}
+        assert d.options()["nets"][0].startswith("SPI_")      # AIN is tagged as a victim
+        d.primary.setCurrentText("AIN")
+        d.primary.activated.emit(d.primary.currentIndex())
+        d.search.setText("STEPPED")
+        d.tick_shown.click()
+        assert d.options()["nets"][0] == "AIN"
+    finally:
+        d.close()
+
+
+def test_the_bus_is_the_main_signal_rather_than_its_victim(demo):
+    demo.select_many(["AIN", "SPI_SCK", "SPI_MOSI", "SPI_MISO", "SPI_CS"])
+    win = demo.send_to_whatif(ask=False)
+    try:
+        data = {b.origin["nets"][0]: b.p("data") for b in win.topo.blocks if b.type == "driver"}
+        assert data["SPI_SCK_R"] == "main" and data["AMP_OUT"] == "quiet low"
+        assert max(b.p("n_lines") for b in win.topo.blocks if b.type == "coupled") == 5
+        assert win.wait_idle()
+    finally:
+        _close(win)
+
+
 def test_differential_pin_probes_follow_individual_board_conductors(demo):
     demo.select("LINK_P", "LINK_P")
     w = demo.send_to_whatif(ask=False)

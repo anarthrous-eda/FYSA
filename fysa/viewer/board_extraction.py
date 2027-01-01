@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit,
-    QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+    QPushButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from fysa.importers.netclasses import design_classes
@@ -28,6 +28,17 @@ def _extract(*, board, project, progress, copper=None, **options) -> Topology:
     return topo
 
 
+def coupled_lengths(topo: Topology) -> list[tuple[tuple[str, ...], float]]:
+    """The nets of the coupled sections, each set with its total length, longest first."""
+    total: dict[tuple[str, ...], float] = {}
+    for b in topo.blocks:
+        if b.type == "coupled" and b.origin.get("nets"):
+            nets = tuple(b.origin["nets"])
+            key = next((k for k in total if sorted(k) == sorted(nets)), nets)
+            total[key] = total.get(key, 0.0) + b.p("length_mm")
+    return sorted(total.items(), key=lambda kv: -kv[1])
+
+
 def summary(topo: Topology) -> str:
     """Render exactly the model that will be opened, including inferred endpoints."""
     count = Counter(b.type for b in topo.blocks)
@@ -41,6 +52,9 @@ def summary(topo: Topology) -> str:
               for b in topo.blocks if b.origin.get("selected")]
     if picked:
         lines += ["", "Picked sections", *picked]
+    if coupled := coupled_lengths(topo):
+        lines += ["", "Coupled together", *(f"  {' + '.join(nets)}   ·   {mm:.4g} mm"
+                                             for nets, mm in coupled)]
     for kind, title in (("driver", "Drivers"), ("receiver", "Receivers")):
         lines += ["", title]
         for b in topo.blocks:
@@ -133,6 +147,11 @@ class ExtractionDialog(QDialog):
         col.addLayout(form)
         self.primary = QComboBox()
         self.primary.addItems(self.names)
+        self.victims = {n for n, tag in parent.tags.by_xnet.items() if tag == "victim"} \
+            if parent.tags is not None else set()
+        self._main_chosen = False
+        self.primary.activated.connect(self._choose_main)
+        self._suggest_main()
         form.addRow("Main signal", self.primary)
         self.scope = QComboBox()
         self.scope.addItem("Whole circuit · keep picked segments separate" if segments
@@ -178,7 +197,14 @@ class ExtractionDialog(QDialog):
         self.search.setClearButtonEnabled(True)
         self.search.setPlaceholderText("Find other signals to include by net name")
         themed_style(self.search, lambda t: f"QLineEdit {{ placeholder-text-color: {t['fg_muted']}; }}")
-        group.addWidget(self.search)
+        find = QHBoxLayout()
+        find.addWidget(self.search, 1)
+        self.tick_shown = QPushButton("Tick all found")
+        self.tick_shown.setToolTip("Include every signal the search finds, such as a whole bus.")
+        self.tick_shown.setEnabled(False)
+        self.tick_shown.clicked.connect(self._tick_shown)
+        find.addWidget(self.tick_shown)
+        group.addLayout(find)
         self.others = QListWidget()
         self.others.setUniformItemSizes(True)
         self.others.setSortingEnabled(False)
@@ -232,12 +258,28 @@ class ExtractionDialog(QDialog):
         self._back()
         self._update()
 
+    def _choose_main(self):
+        self._main_chosen = True
+
+    def _suggest_main(self):
+        """The main signal sets the pattern and its rate. Of a bus opened with
+        its victim that is a line of the bus, unless the user chose."""
+        if not self._main_chosen and self.primary.currentText() in self.victims:
+            self.primary.setCurrentIndex(next(
+                (i for i in range(self.primary.count())
+                 if self.primary.itemText(i) not in self.victims), self.primary.currentIndex()))
+
     def _check(self, item):
         name = item.data(Qt.ItemDataRole.UserRole)
         if item.checkState() == Qt.CheckState.Checked:
             self._checked.add(name)
+            if self.primary.findText(name) < 0:
+                self.primary.addItem(name)
         else:
             self._checked.discard(name)
+            if self.primary.currentText() != name:
+                self.primary.removeItem(self.primary.findText(name))
+        self._suggest_main()
         self._count()
 
     def _count(self):
@@ -260,6 +302,14 @@ class ExtractionDialog(QDialog):
             item = self.others.item(i)
             item.setHidden(item.data(Qt.ItemDataRole.UserRole) == self.primary.currentText()
                            or text not in item.text().casefold())
+        self.tick_shown.setEnabled(bool(text) and any(
+            not self.others.item(i).isHidden() for i in range(self.others.count())))
+
+    def _tick_shown(self):
+        # Ticking can change the main signal, which filters the list again.
+        found = [self.others.item(i) for i in range(self.others.count())]
+        for item in [x for x in found if not x.isHidden()]:
+            item.setCheckState(Qt.CheckState.Checked)
 
     def _update(self):
         scope = self.scope.currentData()

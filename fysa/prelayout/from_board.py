@@ -20,7 +20,9 @@ and each piece becomes a block:
 * a coupled stretch (of a differential pair, or of an aggressor beside the
   signal) is a **coupled-lines** block with the stretch's L and C matrices;
   where several aggressors run beside it together, the **bundle** of three
-  or more lines is one block of that many lines;
+  or more lines is one block of that many lines. Signals opened together
+  (:func:`topology_from_selection`) are all coupled to each other wherever
+  they run side by side, whichever is the main one;
 * series parts and shunts are resistors, capacitors and inductors. Pull-ups
   use the voltage in the supply name or, with a warning, the configured
   signal swing when the rail has no voltage in its name;
@@ -614,7 +616,7 @@ def topology_from_selection(board, project, nets: Sequence[str], *,
     if pads is not None:
         bld.pads = pads
     if scope == "whole":
-        return _whole(bld, nets, xnets, pairs, aggressors)[0]
+        return _whole(bld, nets, xnets, pairs, aggressors, mutual=True)[0]
     if scope not in ("path", "segments"):
         raise ValueError(f"Unknown extraction scope {scope!r}.")
     if len(nets) != 1 or pairs or aggressors:
@@ -631,8 +633,8 @@ def _extensions(bld: _Builder, xnets):
 
 
 def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str, str]],
-           aggressors: int, driver: Pin | None = None, supplies: bool = True
-           ) -> tuple[Topology, dict[Pin, str]]:
+           aggressors: int, driver: Pin | None = None, supplies: bool = True,
+           *, mutual: bool = False) -> tuple[Topology, dict[Pin, str]]:
     from fysa.sim.crosstalk import choose_driver
     board, project, s, mset = bld.board, bld.project, bld.s, bld.m
     res = _extensions(bld, xnets)
@@ -671,7 +673,9 @@ def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str
     g = build_graph(board, nets, stretches, agg_stretches=between, bundle=len(signals) > 2,
                     track_origin=True, split_segments=bld.selected, split_all=bld.split_all,
                     pads=bld.pads, via_options=ViaOptions.from_settings(s), gaps=s.plane_gaps,
-                    cap_esr_ohm=s.cap_esr_ohm, cap_esl_h=s.cap_esl_h, sides=s.side_copper)
+                    cap_esr_ohm=s.cap_esr_ohm, cap_esl_h=s.cap_esl_h, sides=s.side_copper,
+                    mutual={n: name for name, sx in signals.items() for n in sx.nets}
+                    if mutual and len(signals) > 2 else None)
     title = "/".join(paired[main]) if main in paired else main
     if len(chosen) > (2 if main in paired else 1):
         title = ", ".join(chosen)
@@ -691,6 +695,10 @@ def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str
         bld.topo.settings["stimulus"].update(kind="step", window_ns=0.0)
     if len(signals) > 1 and not g.coupled and not g.bundles:
         bld.notes.append("No coupled stretches found. The selected traces are uncoupled.")
+    elif len(signals) > 1:
+        beside = {n for piece in [*g.coupled, *g.bundles] for n in piece.nets}
+        bld.notes += [f"{name}: not beside any of the other signals, so nothing couples to it."
+                      for name, sx in signals.items() if beside.isdisjoint(sx.nets)]
     sent = mset.activity(*drivers[main], s)
     for name, drv in drivers.items():
         act = mset.activity(*drv, s)
@@ -699,6 +707,7 @@ def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str
                              f"schematic has one stimulus, so here it runs at {main}'s rate.")
     _check_selection(g, bld.selected)
     _build_pieces(bld, g)
+    quiet = _victims(board, project, res) if mutual else set()
 
     blocks: dict[Pin, str] = {}
     for name, sx in signals.items():
@@ -706,7 +715,7 @@ def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str
             pos, neg = paired[name]
             if name == pos:
                 _add_pair(bld, g, (signals[pos], signals[neg]), (drivers[pos], drivers[neg]),
-                          secondary=main not in (pos, neg))
+                          secondary=main not in (pos, neg), quiet={pos, neg} <= quiet)
             continue
         drv = drivers[name]
         pins = _active(board, sx)
@@ -714,13 +723,27 @@ def _whole(bld: _Builder, names: Sequence[str], xnets, pairs: Sequence[tuple[str
             bld.notes.append(f"{name}: no separate receiver pin. Check the load.")
         for pin in pins:
             role = DRIVER if pin == drv else RECEIVER
-            bid = _add_pin(bld, g, pin, role, drv, secondary=name != main)
+            bid = _add_pin(bld, g, pin, role, drv, secondary=name != main, quiet=name if name in quiet else "")
             if name == main:
                 blocks[pin] = bid
     bld.add_parts(set(nets), lambda d, p: g.pins.get((d, p)), supplies)
     if paired:
         bld.orient_pair_lines([g.pins[drivers[n]] for n in paired if drivers[n] in g.pins])
     return _finish(bld, g), blocks
+
+
+def _victims(board, project, xnets) -> set[str]:
+    """The signals tagged as victims, by hand or by a rule."""
+    from fysa.signals import SignalRules, resolve_signals
+    if project is None:
+        return set()
+    return set(resolve_signals(board, xnets, project.net_tags,
+                               SignalRules.from_dict(project.signal_rules)).victims)
+
+
+def _note_quiet(bld: _Builder, driver: str, signal: str) -> None:
+    bld.notes.append(f"{driver}: {signal} is a victim, so its driver is held low and its receiver "
+                     "shows the noise it picks up. Change the driver's Data to switch it.")
 
 
 def _own_stimulus(bld: _Builder, drv: Pin, several: bool, pair: bool) -> bool:
@@ -770,11 +793,13 @@ def _record_buffer(bld: _Builder, g: NetGraph, block: Block, pins: Sequence[Pin]
 
 
 def _add_pin(bld: _Builder, g: NetGraph, pin: Pin, role: str, drv: Pin | None = None,
-             *, secondary: bool = False) -> str:
+             *, secondary: bool = False, quiet: str = "") -> str:
     d, p = pin
     params = bld.buffer_params(d, p, role)
     if role == DRIVER and secondary:
-        params["data"] = "other"
+        params["data"] = "quiet low" if quiet else "other"
+        if quiet:
+            _note_quiet(bld, f"{d}.{p}", quiet)
     if role == RECEIVER and drv and params["source"] == "ideal":
         drive = bld.m.pin_model(*drv, DRIVER, bld.s).drive
         if drive is not None:
@@ -787,7 +812,8 @@ def _add_pin(bld: _Builder, g: NetGraph, pin: Pin, role: str, drv: Pin | None = 
 
 
 def _add_pair(bld: _Builder, g: NetGraph, legs: tuple[ExtendedNet, ExtendedNet],
-              tx: tuple[Pin, Pin], *, secondary: bool) -> None:
+              tx: tuple[Pin, Pin], *, secondary: bool,
+              quiet: bool = False) -> None:
     # Include every physical net on each side of series capacitors.
     remaining = [[p for p in _active(bld.board, leg) if p != source]
                  for leg, source in zip(legs, tx, strict=True)]
@@ -834,7 +860,10 @@ def _add_pair(bld: _Builder, g: NetGraph, legs: tuple[ExtendedNet, ExtendedNet],
         pin = "out" if role == DRIVER else "in"
         b = bld.topo.add_block(btype, params=params, block_id=bld.unique(f"{d}_{'TX' if role == DRIVER else 'RX'}"))
         if role == DRIVER and secondary:
-            b.params["data"] = "other"
+            b.params["data"] = "quiet low" if quiet else "other"
+            if quiet:
+                _note_quiet(bld, " / ".join(".".join(e) for e in ends),
+                            f"{legs[0].name}/{legs[1].name}")
         _record_buffer(bld, g, b, ends)
         for leg, (dd, pp) in zip(("p", "n"), ends, strict=True):
             node = g.pins.get((dd, pp))
