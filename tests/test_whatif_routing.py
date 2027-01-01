@@ -228,3 +228,67 @@ def test_bus_and_victim_draw_without_crossings(app, demo):
     scene = SchematicScene()
     scene.sync(topo)
     _check_routes(scene)
+
+
+EIGHT = ["SPI_CS", "AIN", "LINK_N", "LINK_P", "SPI_MISO", "SPI_MOSI", "SPI_SCK", "STEPPED"]
+
+
+@pytest.fixture(scope="module")
+def eight(app, demo):
+    topo = topology_from_selection(*demo, EIGHT, pairs=[("LINK_P", "LINK_N")])
+    scene = SchematicScene()
+    scene.sync(topo)
+    return topo, scene
+
+
+def _between_sections(topo, scene):
+    return [w for w in scene.wires if all(
+        topo.block(r.partition(".")[0]).type == "coupled" for r in (w.a, w.b))]
+
+
+def test_shared_conductors_run_straight_between_coupled_sections(eight):
+    topo, scene = eight
+    _check_routes(scene)
+    wires = _between_sections(topo, scene)
+    assert len(wires) >= 18
+    assert all(len(_points(w)) == 2 for w in wires), [(w.a, w.b) for w in wires]
+    # A ground symbol tucks in beside the part it belongs to.
+    boxes = [i.sceneBoundingRect() for i in scene.blocks.values() if i.block.type != "ground"]
+    assert not any(a.intersects(b) for a, b in combinations(boxes, 2))
+
+
+def test_board_nets_are_named_on_the_drawing(eight):
+    topo, scene = eight
+    for w in _between_sections(topo, scene):
+        assert w.label and w.label[0] == w.net and w.net in EIGHT
+        assert w.boundingRect().contains(w.label[1])
+    taken = [w.label[1] for w in scene.wires if w.label]
+    assert not any(a.intersects(b) for a, b in combinations(taken, 2))
+    for box in taken:
+        assert not any(box.intersects(r) for i in scene.blocks.values() for r in i.label_boxes())
+    # An endpoint always names its net, so a plain chain needs no more.
+    assert not any(w.label for w in scene.wires if w.net == "STEPPED")
+    assert not scene.blocks["U1_4"]._net.isNull()
+    scene.set_layer("nets", False)
+    assert not any(w.label for w in scene.wires)
+    scene.set_layer("nets", True)
+    assert any(w.label for w in scene.wires)
+    plain = SchematicScene()
+    plain.sync(multidrop())
+    assert not any(w.label for w in plain.wires)
+    assert all(i._net.isNull() for i in plain.blocks.values())
+
+
+def test_a_wire_that_crosses_others_does_not_hide_them(app):
+    """The crossing's background must not fill the area inside the wire's bends."""
+    from PySide6.QtGui import QImage, QPainter
+
+    wire = schematic.WireItem("A.a", "B.b", True)
+    wire.setPath(wire.route_path([(0, 10), (100, 10), (100, 90), (0, 90)]))
+    wire.crossings = {(50.0, 10.0)}
+    image = QImage(120, 100, QImage.Format.Format_ARGB32)
+    image.fill(0xFF123456)
+    painter = QPainter(image)
+    wire.paint(painter, None)
+    painter.end()
+    assert image.pixel(50, 50) == 0xFF123456

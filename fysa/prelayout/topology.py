@@ -744,6 +744,18 @@ class Topology:
 
     # --- nets ------------------------------------------------------------------------
 
+    def net_names(self) -> dict[str, str]:
+        """The board nets each block (``"U2_3"``) and pin (``"U2_3.in"``) of an
+        opened board circuit came from, by reference."""
+        out = {}
+        for b in self.blocks:
+            if nets := b.board_nets():
+                out[b.id] = " / ".join(nets)
+                for pin, _w in [*b.pins(), *physical_pins(b.pins())]:
+                    if own := b.board_nets(pin):
+                        out[f"{b.id}.{pin}"] = " / ".join(own)
+        return out
+
     def physical_wires(self) -> list[tuple[str, str]]:
         """Resolve pair shorthand without changing the saved connections.
 

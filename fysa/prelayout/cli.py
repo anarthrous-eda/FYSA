@@ -207,6 +207,8 @@ def format_result(res) -> str:
             "Overshoot mV", "Flight ps")
     if res.masks():
         cols += ("Eye mask",)
+    if res.nets:
+        cols = (*cols[:2], "Net", *cols[2:])
     rail_rows = [r for r in res.rows() if "Rail noise mV" in r]
     rows = [r for r in res.rows() if "Rail noise mV" not in r]
     widths = {c: max(len(c), *(len(str(r.get(c, ""))) for r in rows)) for c in cols} \

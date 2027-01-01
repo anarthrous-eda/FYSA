@@ -86,6 +86,7 @@ RECEIVER_COLOUR = "#f0f921"
 PIN_R = 4.0
 _DISPLAY = "prelayout/canvas/"
 _LAYERS = {
+    "nets": ("Board net names", True),
     "values": ("Component values", True),
     "delays": ("Propagation delay", True),
     "badges": ("Receiver margins", True),
@@ -511,7 +512,10 @@ class BlockItem(QGraphicsObject):
         cx = self._body.center().x()
         self._title = QRectF(cx - 74, self._body.top() - 34, 148, 25)
         if block.type == "ground":
-            self._title.moveTop(self._body.bottom())
+            self._title = QRectF(cx - 36, self._body.bottom(), 72, 25)
+        # A driver or receiver names the board signal it is on.
+        self._net = self._title.translated(0, -20) if (
+            block.type in ("driver", "receiver") and block.board_nets()) else QRectF()
         values_y = max(self._body.bottom() + 7, 86 if block.is_diff else 0)
         self._values = QRectF(cx - 74, values_y, 148, 44)
         self._status = QRectF(cx - 68, values_y + 23, 136, 23)
@@ -551,13 +555,27 @@ class BlockItem(QGraphicsObject):
 
     def routing_box(self) -> Rect:
         """Include optional labels so toggling annotations never moves wires."""
-        box = self._body.united(self._pin_bounds).united(self._title)
+        box = self._body.united(self._pin_bounds)
         if self.block.type != "ground":
+            box = box.united(self._title).united(self._net)
             box = box.united(self._values).united(self._status)
         else:
+            # Narrow, for other wires to pass beside it.
             box.setTop(-5)
+            box.setBottom(self._title.bottom())
         box = box.translated(self.pos()).adjusted(-5, -5, 5, 5)
         return box.left(), box.top(), box.right(), box.bottom()
+
+    def label_boxes(self) -> list[QRectF]:
+        """What a net name on a wire must not cover, in the scene."""
+        boxes = [self._body, self._title, self._net, self._status]
+        if self._summary:
+            boxes.append(self._values)
+        for name, (pt, _) in self.pin_geo.items():
+            if self.block.type != "coupled":          # those have their pin names inside
+                top = pt.y() + (0 if name.endswith(".n") else -31)
+                boxes.append(QRectF(pt.x() - 19, top, 38, 31))
+        return [b.translated(self.pos()) for b in boxes if not b.isNull()]
 
     def port(self, pin: str) -> tuple[Point, Point]:
         """Pin and the end of its straight lead outside the routing box."""
@@ -589,6 +607,8 @@ class BlockItem(QGraphicsObject):
         for pt, _ in self.pin_geo.values():
             path.addRect(QRectF(pt.x() - 9, pt.y() - 9, 18, 18))
         path.addRect(self._title)
+        if not self._net.isNull() and self._scene.layers["nets"]:
+            path.addRect(self._net)
         if self.display_summary():
             path.addRect(self._values)
         if self.badge and self._scene.layers["badges"]:
@@ -744,6 +764,8 @@ class BlockItem(QGraphicsObject):
         if inside:
             offset = box.width() * 0.5 + 9
             box.moveCenter(QPointF(base.x() + math.copysign(offset, base.x() - pt.x()), pt.y()))
+        elif self.block.type == "ground":
+            box.moveCenter(pt + QPointF(7 + box.width() * 0.5, 3))       # its wire comes from above
         elif name.endswith(".n"):
             box.moveCenter(pt + QPointF(0, 11 + box.height() * 0.5))
         else:
@@ -773,6 +795,11 @@ class BlockItem(QGraphicsObject):
         title = QFontMetricsF(f).elidedText(self.block.id, Qt.TextElideMode.ElideMiddle,
                                            self._title.width())
         p.drawText(self._title, Qt.AlignmentFlag.AlignCenter, title)
+        if not self._net.isNull() and self._scene.layers["nets"]:
+            p.setPen(QPen(col["accent"]))
+            p.drawText(self._net, Qt.AlignmentFlag.AlignCenter, QFontMetricsF(f).elidedText(
+                " / ".join(self.block.board_nets()), Qt.TextElideMode.ElideMiddle,
+                self._net.width()))
         f.setPixelSize(size)
         # Computed summaries include delay in place of length. Keep length
         # visible when exploring how changes affect the simulation.
@@ -883,6 +910,12 @@ class BlockItem(QGraphicsObject):
         super().mouseDoubleClickEvent(event)
 
 
+def _net_font() -> QFont:
+    font = QFont()
+    font.setPixelSize(14)
+    return font
+
+
 class WireItem(QGraphicsPathItem):
     """A wire between two pins, routed orthogonally."""
 
@@ -893,6 +926,9 @@ class WireItem(QGraphicsPathItem):
         self.emphasised = False
         self.crossings: set[Point] = set()
         self.direction = 0
+        #: The board net both ends came from, and where its name is drawn.
+        self.net = ""
+        self.label: tuple[str, QRectF] | None = None
         self.setToolTip(plain(f"{a} — {b}"))
         self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable)
         self.setZValue(0)
@@ -911,6 +947,10 @@ class WireItem(QGraphicsPathItem):
         st.setWidth(10)
         return st.createStroke(self.path())
 
+    def boundingRect(self) -> QRectF:  # noqa: N802
+        box = super().boundingRect()
+        return box.united(self.label[1]) if self.label else box
+
     def paint(self, p: QPainter, option, widget=None) -> None:
         col = _colours()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -923,6 +963,8 @@ class WireItem(QGraphicsPathItem):
             p.setBrush(col["bg"])
             for point in self.crossings:
                 p.drawEllipse(QPointF(*point), 5.5, 5.5)
+            # Or the path is filled and hides the wires inside its bends.
+            p.setBrush(Qt.BrushStyle.NoBrush)
         if self.isSelected():
             halo = QColor(c)
             halo.setAlpha(68)
@@ -931,6 +973,11 @@ class WireItem(QGraphicsPathItem):
         p.setPen(QPen(c, 3.2 if active else 1.8,
                       Qt.PenStyle.SolidLine if self.ok else Qt.PenStyle.DashLine))
         p.drawPath(self.path())
+        if self.label:
+            text, box = self.label
+            p.setFont(_net_font())
+            p.setPen(QPen(c if active else col["fg"]))
+            p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
         if self.direction:
             # Use a straight span only, away from the label/connection points.
             path = self.path()
@@ -1022,6 +1069,7 @@ class SchematicScene(QGraphicsScene):
             if nets and nets == pin_nets(c):
                 # An edited connection may no longer join the same source net.
                 w.setToolTip(plain(f"{a} — {c}\nOriginal board · {' / '.join(nets)}"))
+                w.net = nets[0] if len(nets) == 1 else ""
             self.addItem(w)
             self.wires.append(w)
             if (a, c) in sel_wires:
@@ -1058,6 +1106,8 @@ class SchematicScene(QGraphicsScene):
 
     def set_layer(self, key: str, enabled: bool) -> None:
         self.layers[key] = enabled
+        if key == "nets":
+            self._label_nets()
         if key == "directions":
             self._directions()
         elif key in ("values", "delays", "badges"):
@@ -1198,7 +1248,81 @@ class SchematicScene(QGraphicsScene):
             routed.extend((wire, segment) for segment in pairwise(points))
         self._dots = {(r.partition(".")[0], r.partition(".")[2])
                       for r, n in counts.items() if n >= 2}
+        self._label_nets()
         self.update()
+
+    def _label_nets(self) -> None:
+        """Write the board's net names along the wires: on every wire of a
+        coupled section, where several run together, and otherwise once for a
+        net no driver or receiver names. A name that would cover something is
+        left to the tooltip."""
+        for w in self.wires:
+            if w.label:
+                w.prepareGeometryChange()
+                w.label = None
+        if not self.layers["nets"] or not any(w.net for w in self.wires):
+            return
+        cell = 200.0
+        taken: dict[tuple[int, int], list[tuple[QRectF, WireItem | None]]] = {}
+
+        def cells(r: QRectF) -> list[tuple[int, int]]:
+            return [(i, j) for i in range(math.floor(r.left() / cell),
+                                          math.floor(r.right() / cell) + 1)
+                    for j in range(math.floor(r.top() / cell), math.floor(r.bottom() / cell) + 1)]
+
+        def take(r: QRectF, owner: WireItem | None) -> None:
+            for key in cells(r):
+                taken.setdefault(key, []).append((r, owner))
+
+        ends = {n for b in self.blocks.values() if b.block.type in ("driver", "receiver")
+                for n in b.block.board_nets()}
+        spans: dict[int, list[Segment]] = {}
+        for item in self.blocks.values():
+            for box in item.label_boxes():
+                take(box, None)
+        for w in self.wires:
+            path = w.path()
+            points = [(path.elementAt(i).x, path.elementAt(i).y)
+                      for i in range(path.elementCount())]
+            spans[id(w)] = list(pairwise(points))
+            for (x, y), (u, v) in pairwise(points):
+                take(QRectF(min(x, u) - 2, min(y, v) - 2, abs(u - x) + 4, abs(v - y) + 4), w)
+
+        metrics = QFontMetricsF(_net_font())
+
+        def place(w: WireItem) -> bool:
+            flat = sorted((s for s in spans[id(w)] if s[0][1] == s[1][1]),
+                          key=lambda s: -abs(s[1][0] - s[0][0]))
+            for (x, y), (u, _v) in flat:
+                lo, hi = min(x, u) + 6, max(x, u) - 6
+                want = metrics.horizontalAdvance(w.net) + 2
+                width = min(want, hi - lo)
+                if width < min(want, 64):
+                    break
+                free = hi - lo - width
+                for share in (0.5, 0.25, 0.75, 0.0, 1.0):
+                    box = QRectF(lo + share * free, y - 20, width, 17)
+                    if all(not box.intersects(r) for key in cells(box)
+                           for r, owner in taken.get(key, ()) if owner is not w):
+                        w.prepareGeometryChange()
+                        w.label = (metrics.elidedText(w.net, Qt.TextElideMode.ElideMiddle, width),
+                                   box)
+                        take(box, None)
+                        return True
+            return False
+
+        rest = []
+        for w in self.wires:
+            kinds = {self.blocks[r.partition(".")[0]].block.type
+                     for r in (w.a, w.b) if r.partition(".")[0] in self.blocks}
+            if not w.net or kinds & {"driver", "receiver"}:
+                continue
+            if "coupled" not in kinds or not place(w):
+                rest.append(w)
+        named = ends | {w.net for w in self.wires if w.label}
+        for w in rest:
+            if w.net not in named and place(w):
+                named.add(w.net)
 
     def drawForeground(self, painter: QPainter, rect: QRectF | QRect) -> None:  # noqa: N802
         p = painter

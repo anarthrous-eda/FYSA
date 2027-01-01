@@ -181,7 +181,7 @@ class ResultsPanel(QWidget):
         v.setSpacing(4)
         self.search = QLineEdit()
         self.search.setAccessibleName("Search probes")
-        self.search.setPlaceholderText("Find component or pin")
+        self.search.setPlaceholderText("Find component, pin or net")
         self.search.setClearButtonEnabled(True)
         themed_style(self.search, lambda t: f"QLineEdit {{ placeholder-text-color: {t['fg_muted']}; }}")
         v.addWidget(self.search)
@@ -591,7 +591,7 @@ class ResultsPanel(QWidget):
         self.pinned.intersection_update(labels)
         selected = {lab for lab in labels if prev.get(lab) == Qt.CheckState.Checked}
         selected.update(lab for lab in default_probes if lab not in prev)
-        self.probe_list.populate(labels, selected, self.pinned)
+        self.probe_list.populate(labels, selected, self.pinned, res.net_of)
         self._populate_focus()
         # Eye selectors.
         self.eye_rx.blockSignals(True)
@@ -599,6 +599,8 @@ class ResultsPanel(QWidget):
         cur_rx = self.eye_rx.currentText()
         self.eye_rx.clear()
         self.eye_rx.addItems(list(thresholds))
+        for i, rx in enumerate(thresholds):
+            self.eye_rx.setItemData(i, plain(self._named(rx)), Qt.ItemDataRole.ToolTipRole)
         if cur_rx in thresholds:
             self.eye_rx.setCurrentText(cur_rx)
         self._focus_eye()
@@ -649,7 +651,8 @@ class ResultsPanel(QWidget):
             extra = self.pinned.difference(self.focus)
             names = dict.fromkeys([*self.focus, *sorted(extra), *self.probe_list.leaves])
             self.focus_list.populate([lab for lab in names if lab in self.probe_list.leaves],
-                                     set(self.focus), self.pinned)
+                                     set(self.focus), self.pinned,
+                                     self.result.net_of if self.result is not None else None)
         else:
             self.focus_list.clear()
         self._sync_browser()
@@ -676,6 +679,11 @@ class ResultsPanel(QWidget):
         return out
 
     # --- plots --------------------------------------------------------------------
+
+    def _named(self, label: str) -> str:
+        """A probe with the board net it is on."""
+        net = self.result.net_of(label) if self.result is not None else ""
+        return f"{label} · {net}" if net else label
 
     def _colour_slot(self, key: _TraceKey) -> int:
         return self._colour_slots.setdefault(key, len(self._colour_slots))
@@ -713,7 +721,9 @@ class ResultsPanel(QWidget):
                 pr = cr.probes.get(label)
                 if pr is None:
                     continue
-                tag = f"{label} · {cr.case.label}" if len(res.cases) > 1 else label
+                tag = self._named(label)
+                if len(res.cases) > 1:
+                    tag += f" · {cr.case.label}"
                 if run[1] > 1:
                     tag += f" (#{run[1]})"
                 current = _waves(pr, legs)
@@ -821,7 +831,7 @@ class ResultsPanel(QWidget):
         available = rx in cr.ideal_probes
         self.compare_ideal.setVisible(available)
         compare = available and self.compare_ideal.isChecked()
-        title = f"{rx} · " + ("Coupled" if compare else cr.case.label)
+        title = f"{self._named(rx)} · " + ("Coupled" if compare else cr.case.label)
         self.eye_plot.set_eye(title, ed, differential=pr.diff,
                               thresholds=thresholds[:2] if thresholds else (), metrics=metrics,
                               mask=mask)
@@ -847,7 +857,7 @@ class ResultsPanel(QWidget):
                     f"   ·   Change {1e3 * (m.eye_height_v-reference.eye_height_v):+.3g} mV, "
                     f"{m.eye_width_ui-reference.eye_width_ui:+.3g} UI")
                 self.eye_change.show()
-            self.ideal_eye_plot.set_eye(f"{rx} · Ideal supplies", ideal,
+            self.ideal_eye_plot.set_eye(f"{self._named(rx)} · Ideal supplies", ideal,
                                         differential=pr.diff, metrics=stats,
                                         thresholds=thresholds[:2] if thresholds else ())
             # Make a loss of amplitude visible despite each eye's automatic limits.

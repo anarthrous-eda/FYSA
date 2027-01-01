@@ -381,13 +381,15 @@ see T3.a and T3.b. Hover over a pin or a plotted trace to find its counterpart.
 Click a pin or its name to probe it. Shift-click to add or remove a probe.
 Drag between pins to wire them. Click empty space to restore your checked signals.</p>
 <p>Under <b>Display</b>, choose Off (hover only), Selected or All for pin names.
-Each mode remembers its own setting. Zoom, Fit and Pan sit beside Display.</p>
+Each mode remembers its own setting. Zoom, Fit and Pan sit beside Display.
+<b>Board net names</b> shows which signal of the board each driver, receiver and
+coupled conductor is.</p>
 <p>The Inspector keeps your chosen tab as you select components, wires or pins.
 <b>Measurements</b> shows the selected pins. Model delay comes
 from the line model. The measured delay uses the rising 50% crossings from a to b.
 <b>Receivers</b> shows the high and low margins. Click a receiver row to locate it.
 Each badge shows the smaller margin. AMI results have separate Table rows.</p>
-<p>Search <b>Signals</b> by component or pin. Use the pin icon or P to keep a trace
+<p>Search <b>Signals</b> by component, pin or board net. Use the pin icon or P to keep a trace
 visible across selections. Turn off Follow selection to choose signals manually.
 Double-click a waveform legend entry to solo it. Double-click again to restore the others.
 Use Cursors for time and voltage differences. Choose the precision and voltage
@@ -1546,7 +1548,8 @@ class PrelayoutWindow(TitledWindow):
         elif case.error:
             note = "Run failed. See Messages."
         self.receiver_panel.note.setToolTip(plain("\n".join(diff)))
-        self.receiver_panel.display(case, reference, comparing=comparing, note=note)
+        self.receiver_panel.display(case, reference, comparing=comparing, note=note,
+                                    nets=self.topo.net_names())
         stats = measurements(case) if self.mode != "Draft" else {}
         self.scene.set_badges({bid: badge(m) for bid, m in stats.items()})
         self._on_selection()

@@ -7,6 +7,11 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from fysa.prelayout.topology import Topology
 
+#: Between the lines of a coupled symbol.
+LINE_PITCH = 40.0
+#: Kept between two symbols of a column for their names and values.
+CLEAR = 110.0
+
 
 def _right(ref: str) -> bool:
     return ref.partition(".")[2].partition(".")[0].startswith(("b", "out"))
@@ -79,6 +84,60 @@ def mirrored_blocks(topo: Topology) -> set[str]:
         if _right(ref) == (ref.partition(".")[0] in flipped):
             flipped.add(stub)
     return flipped
+
+
+def _row(ref: str) -> int | None:
+    """Which row of a coupled or paired symbol a pin is on, from the top."""
+    pin = ref.partition(".")[2]
+    if pin.endswith((".p", ".n")):
+        return int(pin.endswith(".n"))
+    return int(pin[1:]) - 1 if pin[1:].isdigit() else None
+
+
+def _level(pos: dict[str, tuple[float, float]], heights: dict[str, float],
+           wires: list[tuple[str, str]], widest: list[str]) -> None:
+    """Move coupled sections that are wired to each other up or down so their
+    shared conductors run straight through. Each connected set goes where most
+    of it already is. A section that would land on another symbol stays put."""
+    joined = defaultdict(list)
+    for a, b in wires:
+        u, v = a.partition(".")[0], b.partition(".")[0]
+        i, j = _row(a), _row(b)
+        if i is not None and j is not None and u in pos and v in pos and u != v:
+            joined[u].append((v, i - j))
+            joined[v].append((u, j - i))
+    columns = defaultdict(list)
+    for k, (x, _y) in pos.items():
+        columns[x].append(k)
+    done = set()
+    for start in widest:
+        if start in done:
+            continue
+        done.add(start)
+        level = {start: 0.0}
+        queue = deque([start])
+        while queue:
+            u = queue.popleft()
+            # Most shared conductors first: two sections can also cross over.
+            for (v, rows), _n in Counter(joined[u]).most_common():
+                if v not in done:
+                    done.add(v)
+                    level[v] = level[u] + rows * LINE_PITCH
+                    queue.append(v)
+
+        def clear(k: str, y: float, moving: dict[str, float]) -> bool:
+            return all(y + heights[k] + CLEAR <= pos[o][1] or pos[o][1] + heights[o] + CLEAR <= y
+                       for o in columns[pos[k][0]] if o != k and o not in moving)
+
+        bases = [base for base, _n in Counter(pos[k][1] - y for k, y in level.items()).most_common()]
+        base = next((t for t in bases if all(clear(k, y + t, level) for k, y in level.items())),
+                    None)
+        if base is not None:
+            pos.update({k: (pos[k][0], y + base) for k, y in level.items()})
+            continue
+        for k, y in level.items():
+            if clear(k, y + bases[0], {}):
+                pos[k] = pos[k][0], y + bases[0]
 
 
 def channel_positions(topo: Topology) -> dict[str, tuple[float, float]]:
@@ -178,6 +237,7 @@ def channel_positions(topo: Topology) -> dict[str, tuple[float, float]]:
 
     pos = {}
     bottom = {}
+    heights = {}
     pitch = 400 if stubs else 200
     col_pitch = max(240.0, bundle_pitch(max(coupled.values(), default=2)))
     top_count = Counter(ranks[k] for k in ranks if rows[k] == [0])
@@ -191,7 +251,9 @@ def channel_positions(topo: Topology) -> dict[str, tuple[float, float]]:
             y -= (top_count[col] - 1) * 200
         y = max(y, bottom.get(col, y))
         pos[k] = (col * col_pitch, y)
+        heights[k] = height
         bottom[col] = y + ((height + 140 + GRID - 1) // GRID) * GRID
+    _level(pos, heights, wires, bundles)
     hosts.update(stubs)
     for k in sorted(stubs) + sorted(shunts) + sorted(grounds):
         ref = hosts.get(k, "")
@@ -203,15 +265,15 @@ def channel_positions(topo: Topology) -> dict[str, tuple[float, float]]:
             y += 40
         else:
             x += side * col_pitch
-        if k in grounds and host in pos and any(
-                abs(x - px) < 160 and abs(y - py) < 160 for px, py in pos.values()):
-            # No room beside its part. Put it under that part's pin: a row
-            # further away its wire would run along another signal's.
+        if k in grounds and host in pos and (coupled or any(
+                abs(x - px) < 160 and abs(y - py) < 160 for px, py in pos.values())):
+            # No room beside its part, or other signals' wires turn there. Put
+            # it just below and outside the part's pin instead.
             hx, hy = pos[host]
-            below = hx + side * 40, hy + 80
-            if all(abs(below[0] - px) >= 120 or abs(below[1] - py) >= 80
-                   for px, py in pos.values()):
-                pos[k] = below
+            near = hx + (80 if side > 0 else -60), hy + 60
+            if all(abs(near[0] - px) >= 120 or abs(near[1] - py) >= 80
+                   for name, (px, py) in pos.items() if name != host):
+                pos[k] = near
                 continue
         step = 0 if k in grounds else 1
         direction = 1

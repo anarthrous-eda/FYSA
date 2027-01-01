@@ -117,6 +117,12 @@ class RunResult:
     mask_choice: MaskChoice = field(default_factory=MaskChoice)
     # An unswept original board is a fixed control for every edit at its corner.
     original_board: bool = False
+    #: board nets by block and pin (:meth:`Topology.net_names`)
+    nets: dict[str, str] = field(default_factory=dict)
+
+    def net_of(self, ref: str) -> str:
+        """The board net of a block or probe (``"U2_3.die"`` has its block's), or ""."""
+        return self.nets.get(ref) or self.nets.get(ref.partition(".")[0], "")
 
     def rows(self) -> list[dict]:
         """One row per case and receiver, for the results table and CSV."""
@@ -146,6 +152,7 @@ class RunResult:
                     notes.append(m.mask.verdict())
                 out.append({
                     "Case": cr.case.label, "Receiver": m.block + (" (pair)" if m.diff else ""),
+                    **({"Net": self.net_of(m.block)} if self.nets else {}),
                     "Result": verdict,
                     "Worst margin mV": _mv(m.worst_margin_v),
                     "High margin mV": _mv(m.high_margin_v),
@@ -262,7 +269,8 @@ def simulate(topo: Topology, *, engine: str | None = None, corner: str | None = 
     """Run every case of *topo* (see the module docstring)."""
     eng = engine or str(topo.setting("engine"))
     t0 = time.perf_counter()
-    res = RunResult(topo.name, eng, str(topo.stimulus().get("kind", "prbs")))
+    res = RunResult(topo.name, eng, str(topo.stimulus().get("kind", "prbs")),
+                    nets=topo.net_names())
     problems = topo.problems()
     if problems:
         raise ValueError("\n".join(problems))

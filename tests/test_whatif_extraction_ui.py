@@ -4,7 +4,7 @@ from __future__ import annotations
 import shutil
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QModelIndex, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from fysa.prelayout.topology import Sweep, Topology
@@ -132,6 +132,18 @@ def test_the_bus_is_the_main_signal_rather_than_its_victim(demo):
         assert data["SPI_SCK_R"] == "main" and data["AMP_OUT"] == "quiet low"
         assert max(b.p("n_lines") for b in win.topo.blocks if b.type == "coupled") == 5
         assert win.wait_idle()
+        tree = win.results.probe_list
+        assert tree._groups["U2_3"].text() == "U2_3 · SPI_SCK"
+        assert "U2_3.in" in tree.leaves
+        tree.set_search("spi_sck")
+        assert not tree.isRowHidden(tree._groups["U2_3"].row(), QModelIndex())
+        assert tree.isRowHidden(tree._groups["U2_4"].row(), QModelIndex())
+        assert any("· SPI_SCK" in t.name for t in win.results.wave_plot.traces)
+        rows = win.receiver_panel.rows
+        row = next(rows.topLevelItem(i) for i in range(rows.topLevelItemCount())
+                   if rows.topLevelItem(i).text(0) == "U2_3 · SPI_SCK")
+        rows.itemClicked.emit(row, 0)
+        assert win.scene.selected_block_ids() == ["U2_3"]
     finally:
         _close(win)
 

@@ -420,6 +420,10 @@ _METRICS = [
 ]
 
 
+#: A receiver row's block, whatever its text.
+_ID = Qt.ItemDataRole.UserRole
+
+
 class ReceiverPanel(QScrollArea):
     """Overview for one case. Clicking a row selects the corresponding symbol."""
     picked = Signal(str)
@@ -463,10 +467,12 @@ class ReceiverPanel(QScrollArea):
         self.rows.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.rows.setHeaderLabels(["Receiver", "Status", "Min mV", "Δ mV"])
         self.rows.header().setStretchLastSection(False)
-        self.rows.header().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        # The other columns are short, so the net name has what is left.
+        self.rows.header().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.rows.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.rows.setToolTip("The smaller of the high and low margins. Select a receiver to probe it.")
-        self.rows.itemClicked.connect(lambda item, _: self.picked.emit(item.text(0)))
-        self.rows.itemActivated.connect(lambda item, _: self.picked.emit(item.text(0)))
+        self.rows.itemClicked.connect(lambda item, _: self.picked.emit(item.data(0, _ID)))
+        self.rows.itemActivated.connect(lambda item, _: self.picked.emit(item.data(0, _ID)))
         themed_style(self.rows, lambda t: (
             f"QTreeWidget {{ border: 1px solid {t['gridline']}; border-radius: 4px; }}"
             "QTreeWidget::item { padding: 4px 2px; }"
@@ -498,7 +504,7 @@ class ReceiverPanel(QScrollArea):
         self.active = ""
 
     def display(self, case: CaseResult | None, reference: CaseResult | None,
-                *, comparing: bool, note: str) -> None:
+                *, comparing: bool, note: str, nets: dict[str, str] | None = None) -> None:
         self.reference.setVisible(comparing or bool(note))
         self.pin_row.setVisible(comparing)
         self.note.setText(plain(note))
@@ -513,14 +519,16 @@ class ReceiverPanel(QScrollArea):
             old = self.original.get(bid)
             delta = (m.worst_margin_v - old.worst_margin_v if old and m.probe == old.probe
                      and m.diff == old.diff else math.nan)
+            net = (nets or {}).get(bid, "")
             item = QTreeWidgetItem(self.rows, [
-                bid, {True: "Pass", False: "FAIL", None: "—"}[m.passed],
+                f"{bid} · {net}" if net else bid, {True: "Pass", False: "FAIL", None: "—"}[m.passed],
                 _number(1e3 * m.worst_margin_v, sign=True), _number(1e3 * delta, sign=True),
             ])
+            item.setData(0, _ID, bid)
             if m.passed is not None:
                 item.setForeground(1, QColor(t["ok" if m.passed else "err"]))
             for c in range(4):
-                item.setToolTip(c, plain(f"{bid}  {badge(m)[0]}"))
+                item.setToolTip(c, plain(f"{bid}{f' · {net}' if net else ''}  {badge(m)[0]}"))
                 if c > 1:
                     item.setTextAlignment(c, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         n = len(self.latest)
@@ -542,7 +550,7 @@ class ReceiverPanel(QScrollArea):
         self.active = bid
         for i in range(self.rows.topLevelItemCount()):
             item = self.rows.topLevelItem(i)
-            if item is not None and item.text(0) == bid:
+            if item is not None and item.data(0, _ID) == bid:
                 self.rows.setCurrentItem(item)
                 break
         m, old = self.latest[bid], self.original.get(bid)

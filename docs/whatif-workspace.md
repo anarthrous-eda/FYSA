@@ -72,6 +72,15 @@ high level in SI Lab before relying on the results.
 **Open in SI Lab** opens a separate copy. The PCB
 stays unchanged. **Messages** keeps the extraction notes.
 
+The board's net names stay on the schematic: above each driver and receiver,
+and along the wires between coupled sections. The **Signals** browser, the plot
+legends, the results table, **Inspector > Receivers** and the reports show them
+too. Type a net name in the browser's search to find its pins. Switch the names
+on the drawing off under **Display > Board net names**. A name is that of the
+copper, so it changes across a series part, such as **SPI_SCK_R** to
+**SPI_SCK**. Drawings saved earlier keep their layout. Choose **Edit →
+Re-layout Schematic** to line their coupled sections up.
+
 1. Click an extracted block to highlight its original copper on an open board.
    Click a P or N pin or a coupled-line pin to highlight just that conductor.
    Right-click **Show on Board** to bring the board forward and zoom in.

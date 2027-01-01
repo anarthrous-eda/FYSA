@@ -165,3 +165,15 @@ def test_tracks_at_a_slight_angle_end():
          Beside(0, 0, 50, 2, 0, 50, 0.05, 0.05)], {r: [0, 20, 50] for r in range(3)})
     assert len(groups) < 12
     assert sum(g.length_mm for g in groups if len(g.lines) == 3) > 49
+
+
+def test_results_name_the_board_net(demo):
+    topo = topology_from_selection(*demo, [*SPI, "AIN"])
+    res = simulate(topo)
+    assert {r["Receiver"]: r["Net"] for r in res.rows()}["U2_3"] == "SPI_SCK"
+    assert res.net_of("U2_3.in") == res.net_of("U2_3.die") == "SPI_SCK"
+    bundle = next(b for b in topo.blocks if b.type == "coupled")
+    assert res.net_of(f"{bundle.id}.a1") == bundle.origin["nets"][0]
+    assert "Net" in res.to_csv().splitlines()[0]
+    res.nets = {}
+    assert all("Net" not in r for r in res.rows())       # a design drawn by hand

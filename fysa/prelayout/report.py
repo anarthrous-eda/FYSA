@@ -173,6 +173,12 @@ def waveform_figures(res: RunResult) -> list[tuple[str, bytes]]:
     return out
 
 
+def _cell(row: dict, column: str) -> str:
+    """A results cell, the receiver with its board net."""
+    text = row.get(column, "")
+    return f"{text} {row['Net']}" if column == "Receiver" and row.get("Net") else text
+
+
 #: The supply rail table's columns (keys of :meth:`RunResult.rows`).
 RAIL_COLUMNS = ["Case", "Receiver", "Result", "Supply droop mV", "Ground bounce mV",
                 "Rail limit mV", "Quiet output noise p-p mV", "Edge delay vs ideal rails ps",
@@ -376,7 +382,7 @@ def write_pdf(topo: Topology, res: RunResult, path: str | Path, *,
             "Overshoot mV", "Undershoot mV", "Flight ps", "Rise 20-80 ps", "Noise p-p mV"]
     if res.masks():
         cols.insert(6, "Eye mask")
-    story.append(table(cols, [[r.get(c, "") for c in cols] for r in rows
+    story.append(table(cols, [[_cell(r, c) for c in cols] for r in rows
                               if "Rail noise mV" not in r], status_col=2))
     rail_rows = [[r.get(c, "") for c in RAIL_COLUMNS] for r in rows if "Rail noise mV" in r]
     if rail_rows:
@@ -499,7 +505,7 @@ def write_html(topo: Topology, res: RunResult, path: str | Path, *,
     if res.masks():
         cols.insert(6, "Eye mask")
     parts += ["<h2>Results</h2>",
-              table(cols, [[r.get(c, "") for c in cols] for r in rows
+              table(cols, [[_cell(r, c) for c in cols] for r in rows
                            if "Rail noise mV" not in r], status_col=2)]
     rail_rows = [[r.get(c, "") for c in RAIL_COLUMNS] for r in rows if "Rail noise mV" in r]
     if rail_rows:

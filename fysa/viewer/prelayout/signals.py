@@ -1,6 +1,8 @@
 """Grouped SI Lab probe browser. The leaves retain the simulator's pin names."""
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QModelIndex, QPointF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import (
     QColor,
@@ -16,6 +18,9 @@ from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTreeView
 
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.plain_text import plain
+
+#: A row's probe, whatever its text.
+_LABEL = Qt.ItemDataRole.UserRole + 1
 
 
 def _pin_icon(pinned: bool) -> QIcon:
@@ -65,6 +70,7 @@ class SignalTree(QTreeView):
         self._groups: dict[str, QStandardItem] = {}
         self._expanded: set[str] = set()
         self._pin_checks: set[str] = set()
+        self._nets: dict[str, str] = {}
         self._search = ""
         self._hover = ""
         self.clicked.connect(self._on_click)
@@ -108,15 +114,21 @@ class SignalTree(QTreeView):
         self._pin_checks.clear()
         self._model.removeRows(0, self._model.rowCount())
 
-    def populate(self, labels: list[str], checked: set[str], pinned: set[str]) -> None:
+    def populate(self, labels: list[str], checked: set[str], pinned: set[str],
+                 net_of: Callable[[str], str] | None = None) -> None:
+        """*net_of*: the board net of a component or pin, shown beside it and searched."""
         self.clear()
+        self._nets = {k: net_of(k) if net_of else ""
+                      for k in (*labels, *(x.partition(".")[0] for x in labels))}
         # Show included groups first, preserving trace order within the groups.
         self._expanded = {lab.partition(".")[0] for lab in checked | pinned}
         blocks = dict.fromkeys(label.partition(".")[0] for label in labels)
         font = self.font()
         font.setBold(True)
         for block in sorted(blocks, key=lambda b: b not in self._expanded):
-            group = QStandardItem(block)
+            net = self._nets[block]
+            group = QStandardItem(f"{block} · {net}" if net else block)
+            group.setToolTip(plain(f"{block}\nOriginal board · {net}" if net else block))
             group.setFont(font)
             group.setSizeHint(QSize(30, max(22, self.fontMetrics().height() + 4)))
             self._groups[block] = group
@@ -124,8 +136,12 @@ class SignalTree(QTreeView):
         pins = _pin_icon(False)
         for label in labels:
             block = label.partition(".")[0]
-            item = QStandardItem(label)
-            item.setToolTip(plain(f"{label} · Check to plot. P pins it across selections. "
+            net = self._nets[label]
+            # A pin repeats the net only where its component is on several.
+            own = net if net != self._nets[block] else ""
+            item = QStandardItem(f"{label} · {own}" if own else label)
+            item.setData(label, _LABEL)
+            item.setToolTip(plain((f"Original board · {net}\n" if net else "") + f"{label} · Check to plot. P pins it across selections. "
                                    "Right-click a plotted signal to change its style."))
             item.setCheckable(True)
             item.setCheckState(Qt.CheckState.Checked if label in checked else Qt.CheckState.Unchecked)
@@ -146,7 +162,7 @@ class SignalTree(QTreeView):
     def _apply_filter(self) -> None:
         matches = set()
         for label, item in self.leaves.items():
-            shown = self._search in label.casefold()
+            shown = self._search in f"{label} {self._nets[label]}".casefold()
             self.setRowHidden(item.row(), item.index().parent(), not shown)
             if shown:
                 matches.add(label.partition(".")[0])
@@ -175,11 +191,11 @@ class SignalTree(QTreeView):
 
     def _on_change(self, first: QModelIndex, _last: QModelIndex, roles: list[int]) -> None:
         if first.parent().isValid() and Qt.ItemDataRole.CheckStateRole in roles:
-            self.visibility_changed.emit(first.siblingAtColumn(0).data())
+            self.visibility_changed.emit(first.siblingAtColumn(0).data(_LABEL))
 
     @staticmethod
     def _label(index: QModelIndex) -> str:
-        return index.siblingAtColumn(0).data() if index.parent().isValid() else ""
+        return index.siblingAtColumn(0).data(_LABEL) if index.parent().isValid() else ""
 
     def _request_style(self, pos) -> None:
         if label := self._label(self.indexAt(pos)):
