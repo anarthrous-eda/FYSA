@@ -8,10 +8,13 @@ the adjacent copper layers (see :mod:`fysa.solver2d.board_xsec`).
 """
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from shapely import LineString, STRtree
 
 from fysa.board import NET_SIGNAL, Board
 from fysa.targets import Target
@@ -145,6 +148,62 @@ def pair_coupling(board: Board, nets: Iterable[str],
         if progress is not None:
             progress(i + 1, len(pairs))
     return out
+
+
+@dataclass(frozen=True, slots=True)
+class PairGap:
+    """The edge-to-edge gap a pair is routed at on one layer."""
+    #: The gap over the most length, and the smallest and largest found (mm).
+    gap_mm: float
+    min_mm: float
+    max_mm: float
+
+
+def routed_pair_gap(board: Board, net: str, partner: str, layer_id: int,
+                    width_mm: float) -> PairGap | None:
+    """The gap between *net*'s trace *width_mm* wide on *layer_id* and its
+    *partner* beside it, or None where they are not coupled there. Measured
+    from the copper alone, as the coupling scan does (parallel pieces within
+    its reach), with no field solve."""
+    from fysa.coupling import _ARC_STEP_DEG, ScanSettings, Seg, _overlap
+    from fysa.solver2d.coupling_xsec import CouplingCurves
+
+    def segs(name: str) -> list[Seg]:
+        out = []
+        for t in board.traces.get((name, layer_id), ()):
+            for s in t.segments:
+                pts = s.points(step_deg=_ARC_STEP_DEG)
+                out += [Seg(name, name, layer_id, a.x, a.y, b.x, b.y, s.width_mm)
+                        for a, b in zip(pts, pts[1:], strict=False)]
+        return out
+
+    settings = ScanSettings()
+    cos_tol = math.cos(math.radians(settings.angle_deg))
+    legs = [s for s in segs(net) if abs(s.width_mm - width_mm) < 10.0 ** -WIDTH_ROUND]
+    others = segs(partner)
+    if not legs or not others:
+        return None
+    reach = CouplingCurves(board.stackup).max_gap(layer_id)
+    tree = STRtree([LineString([(s.ax, s.ay), (s.bx, s.by)]) for s in others])
+    # By gap to the nearest micrometre: [length, length x gap].
+    found: dict[int, list[float]] = defaultdict(lambda: [0.0, 0.0])
+    for a in legs:
+        near = LineString([(a.ax, a.ay), (a.bx, a.by)]).buffer(reach + a.width_mm)
+        for j in tree.query(near):
+            v = others[int(j)]
+            ov = _overlap(a, v, cos_tol)
+            if ov is None or ov[0] < settings.min_length_mm:
+                continue
+            gap = ov[1] - (a.width_mm + v.width_mm) / 2
+            if 0 < gap <= reach:
+                e = found[round(gap * 1000)]
+                e[0] += ov[0]
+                e[1] += ov[0] * gap
+    if not found:
+        return None
+    gaps = {k: total / length for k, (length, total) in found.items()}
+    main = max(found, key=lambda k: (round(found[k][0], 3), -k))
+    return PairGap(gaps[main], min(gaps.values()), max(gaps.values()))
 
 
 def zdiff_by_layer(pairs: Iterable[PairCoupling]) -> dict[tuple[str, int], float]:

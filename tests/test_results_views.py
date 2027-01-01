@@ -571,3 +571,46 @@ def test_report_uses_class_and_fallback_targets(design):
     assert any("checklist item" in f.title for f in r.findings) and r.gaps
     plain = build_report(board, ProjectFile(), ReportSettings())
     assert plain.verdict()[0] == "UNCHECKED" and plain.judged == 0
+
+
+def test_picking_a_net_fills_in_the_calculator(qapp, tmp_path):
+    from pathlib import Path
+
+    from fysa.board import load_board
+    from fysa.project_file import load_beside
+    from fysa.viewer.impedance_tab import ImpedanceTab
+    demo = Path(__file__).resolve().parents[1] / "ExampleDesigns" / "Demo_Board" \
+        / "Demo_Board.kicad_pcb"
+    board = load_board(demo, use_cache=False)
+    tab = ImpedanceTab(lambda _m: None, lambda: "demo", lambda: str(tmp_path))
+    tab.set_board(board, load_beside(demo))
+    tab.compute()
+    assert tab.wait(300)
+
+    def pick(net: str, layer: str) -> None:
+        t = tab.table
+        t.selectRow(next(r for r in range(t.rowCount())
+                         if (t.item(r, 0).text(), t.item(r, 1).text()) == (net, layer)))
+
+    def inputs() -> tuple[str, str, str]:
+        return tab.calc_layer.currentText(), tab.calc_width.text(), tab.calc_gap.text()
+
+    pick("LINK_N", "F.Cu")
+    assert inputs() == ("F.Cu", "0.15", "0.17") and tab.calc_mode.isEnabled()
+    assert "LINK_P / LINK_N" in tab.calc_from.text()
+    tab.calculate()
+    assert "Zdiff" in tab.calc_out.text()
+    pick("SPI_CS", "B.Cu")                       # the old net's result goes too
+    assert inputs() == ("B.Cu", "0.2", "") and not tab.calc_mode.isEnabled()
+    assert tab.calc_out.text() == "" and tab.calc_from.text() == "From SPI_CS."
+    tab.set_board(board)                         # a stackup edit keeps the inputs
+    assert inputs() == ("B.Cu", "0.2", "")
+    tab.calc_width.textEdited.emit("0.3")        # typed over: no longer the net's
+    assert tab.calc_from.text() == ""
+    tab.set_board(load_board(demo, use_cache=False))
+    assert inputs() == ("F.Cu", "0.1", "")
+    tab.open_path("LINK_P")                      # a link from elsewhere
+    assert tab.wait(300)
+    assert inputs() == ("F.Cu", "0.15", "0.17")
+    assert tab.wait_field() and tab.wait_path()
+    tab.close()

@@ -16,6 +16,8 @@ on the board (:attr:`ImpedanceTab.probe`).
 The calculator solves one trace, or a pair, on any layer of the stackup, and
 draws its field (:mod:`fysa.viewer.field_plot`): the solver's own potential on
 its converged mesh, in odd or even mode for a pair, solved in the background.
+Picking a row fills it in with that net's layer and width, and the routed gap
+when the net is one leg of a pair.
 """
 from __future__ import annotations
 
@@ -58,6 +60,7 @@ from fysa.impedance import (
     impedance_rows,
     net_checks,
     pair_coupling,
+    routed_pair_gap,
     zdiff_by_layer,
 )
 from fysa.impedance_sections import TraceStretch, trace_stretches
@@ -75,6 +78,8 @@ log = logging.getLogger(__name__)
 COLUMNS = ["Net", "Layer", "Width (mm)", "Length (mm)", "Z0 (Ω)", "Eff. Dk",
            "Delay (ps)", "Kind", "Reference planes", "Target (Ω)", "Compared (Ω)",
            "Deviation (%)", "Status", "Accuracy"]
+#: The calculator's width before a net is picked (mm).
+CALC_WIDTH = "0.1"
 NUMERIC = (2, 3, 4, 5, 6, 10, 11)
 COL_TARGET, COL_COMPARED, COL_DEV, COL_STATUS, COL_ACCURACY = 9, 10, 11, 12, 13
 
@@ -401,7 +406,7 @@ class ImpedanceTab(QWidget):
         g = QGroupBox("Cross-section calculator")
         f = QFormLayout(g)
         self.calc_layer = QComboBox()
-        self.calc_width = QLineEdit("0.1")
+        self.calc_width = QLineEdit(CALC_WIDTH)
         self.calc_gap = QLineEdit("")
         self.calc_gap.setPlaceholderText("blank: single trace")
         self.calc_mode = QComboBox()
@@ -416,6 +421,14 @@ class ImpedanceTab(QWidget):
         self.calc_out = QLabel("")
         self.calc_out.setWordWrap(True)
         self.calc_out.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        #: Which net the values came from, until they are edited.
+        self.calc_from = QLabel("")
+        self.calc_from.setWordWrap(True)
+        self.calc_from.setVisible(False)
+        self.calc_layer.activated.connect(self._calc_edited)
+        self.calc_width.textEdited.connect(self._calc_edited)
+        self.calc_gap.textEdited.connect(self._calc_edited)
+        f.addRow(self.calc_from)
         f.addRow("Layer", self.calc_layer)
         f.addRow("Width (mm)", self.calc_width)
         f.addRow("Pair gap (mm)", self.calc_gap)
@@ -456,6 +469,8 @@ class ImpedanceTab(QWidget):
             "solver's typical deviation for that kind of section." + extra))
 
     def set_board(self, board: Board, project=None) -> None:
+        # The same board again is a stackup edit: the calculator keeps its inputs.
+        kept = self.calc_layer.currentData() if board is self.board else None
         self.board = board
         if project is not None:
             self.project = project
@@ -469,9 +484,11 @@ class ImpedanceTab(QWidget):
         self.calc_layer.clear()
         for c in board.stackup.copper:
             self.calc_layer.addItem(c.name, c.layer_id)
-        self.calc_out.setText("")
-        self._field_args = None
-        self.field_plot.clear("Solve a cross-section to see its field.")
+        if kept is not None:
+            self.calc_layer.setCurrentIndex(max(self.calc_layer.findData(kept), 0))
+        else:
+            self._fill_calculator(None)
+        self._clear_result()
         from fysa.targets import fallback_target
         fb = fallback_target(self.project)
         self.target_edit.blockSignals(True)
@@ -702,6 +719,7 @@ class ImpedanceTab(QWidget):
             self._wanted = None
             it = self.table.item(rows[0].row(), 0)
             if it is not None:
+                self._fill_calculator(self.rows[it.data(Qt.ItemDataRole.UserRole + 1)])
                 self.netPicked.emit(it.text())
                 self.show_path(it.text())
 
@@ -712,22 +730,28 @@ class ImpedanceTab(QWidget):
         with a differential target) in the background."""
         if self.board is None or net not in self.board.nets:
             return
-        nets: tuple[str, ...] = (net,)
-        try:
-            from fysa.importers.netclasses import design_classes
-            pair = next((p for p in design_classes(self.board).diff_pairs
-                         if net in (p.positive, p.negative)), None)
-            if pair is not None and pair.positive in self.board.nets \
-                    and pair.negative in self.board.nets:
-                nets = (pair.positive, pair.negative)
-        except Exception:  # noqa: BLE001 - classes are optional
-            pass
+        nets = self._pair_of(net) or (net,)
         if nets == self._profile_for:
             return
         if self.path_runner.busy:
             self._path_pending = nets
             return
         self._start_path(nets)
+
+    def _pair_of(self, net: str) -> tuple[str, str] | None:
+        """The declared pair *net* is a leg of (positive, negative)."""
+        if self.board is None:
+            return None
+        try:
+            from fysa.importers.netclasses import design_classes
+            pair = next((p for p in design_classes(self.board).diff_pairs
+                         if net in (p.positive, p.negative)), None)
+        except Exception:  # noqa: BLE001 - classes are optional
+            return None
+        if pair is None or pair.positive not in self.board.nets \
+                or pair.negative not in self.board.nets:
+            return None
+        return pair.positive, pair.negative
 
     def open_path(self, net: str) -> None:
         """*net*'s path in front and its rows picked, for a link from
@@ -758,6 +782,8 @@ class ImpedanceTab(QWidget):
                        | QItemSelectionModel.SelectionFlag.Rows)
         t.blockSignals(False)
         if rows:
+            picked = [self.rows[t.item(r, 0).data(Qt.ItemDataRole.UserRole + 1)] for r in rows]
+            self._fill_calculator(max(picked, key=lambda r: r.length_mm))
             t.scrollTo(model.index(rows[0], 0), QTableWidget.ScrollHint.PositionAtCenter)
 
     def _start_path(self, nets: tuple[str, ...]) -> None:
@@ -847,6 +873,50 @@ class ImpedanceTab(QWidget):
         self.probe.emit(float("nan"), float("nan"), -1)
 
     # --- calculator ---------------------------------------------------------------
+
+    def _fill_calculator(self, row: ImpedanceRow | None) -> None:
+        """Set the calculator to *row*'s cross-section, as a pair where the
+        net runs beside its partner; None: back to its defaults."""
+        self._clear_result()
+        if row is None or self.board is None:
+            self.calc_width.setText(CALC_WIDTH)
+            self.calc_gap.setText("")
+            self.calc_mode.setEnabled(False)
+            self._calc_edited()
+            return
+        pair, gap, partner = self._pair_of(row.net), None, ""
+        if pair is not None:
+            partner = pair[1] if row.net == pair[0] else pair[0]
+            try:
+                gap = routed_pair_gap(self.board, row.net, partner, row.layer_id, row.width_mm)
+            except Exception:  # noqa: BLE001 - the trace alone still fills in
+                log.exception("Measuring the gap of %s failed", " / ".join(pair))
+        self.calc_layer.setCurrentIndex(self.calc_layer.findData(row.layer_id))
+        self.calc_width.setText(f"{row.width_mm:.4g}")
+        self.calc_gap.setText("" if gap is None else f"{gap.gap_mm:.4g}")
+        self.calc_mode.setEnabled(gap is not None)
+        if pair is None:
+            text = f"From {row.net}."
+        elif gap is None:
+            text = (f"From {row.net}. It does not run beside {partner} at this width on "
+                    f"{row.layer}, so the gap is blank.")
+        else:
+            text = f"From {' / '.join(pair)}."
+            lo, hi = f"{gap.min_mm:.3g}", f"{gap.max_mm:.3g}"
+            if lo != hi:
+                text += f" The gap is the most common one; it runs from {lo} to {hi} mm."
+        self.calc_from.setText(plain(text))
+        self.calc_from.setVisible(True)
+
+    def _calc_edited(self, _value: object = None) -> None:
+        """The values are no longer the picked net's."""
+        self.calc_from.setText("")
+        self.calc_from.setVisible(False)
+
+    def _clear_result(self) -> None:
+        self.calc_out.setText("")
+        self._field_args = self._field_pending = None
+        self.field_plot.clear("Solve a cross-section to see its field.")
 
     def calculate(self) -> None:
         if self.board is None:

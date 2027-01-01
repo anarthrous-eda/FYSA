@@ -7,7 +7,7 @@ import pytest
 import shapely
 
 from fysa.board import load_board
-from fysa.impedance import impedance_rows, pair_coupling, zdiff_by_layer
+from fysa.impedance import impedance_rows, pair_coupling, routed_pair_gap, zdiff_by_layer
 from fysa.impedance_sections import SAME_Z, trace_stretches
 from fysa.project_file import ProjectFile, load_beside
 from fysa.targets import net_targets
@@ -101,3 +101,20 @@ def test_a_leg_with_no_partner_beside_it_has_twice_z0():
     near = min(p, key=lambda s: s.line.distance(shapely.Point(5, 5)))
     assert far.zdiff == pytest.approx(2 * far.z0, rel=SAME_Z)
     assert near.zdiff < 0.95 * far.zdiff
+
+
+def test_the_gap_of_a_pair_is_the_one_over_the_most_length():
+    b = DesignBuilder(stackup=four_layer_stackup())
+    b.part("U1", "PHY", {"1": "LNK_P", "2": "LNK_N"}, at=(0, 0))
+    b.track("LNK_P", (0, 5), (30, 5), width=0.15)
+    b.track("LNK_P", (30, 5), (35, 5), width=0.1)           # a neck, on its own
+    b.track("LNK_N", (0, 5.3), (20, 5.3), width=0.15)       # 0.15 mm edge to edge
+    b.track("LNK_N", (20, 5.35), (28, 5.35), width=0.15)    # 0.2 mm
+    board = b.board()
+    top, bottom = (board.stackup.copper[i].layer_id for i in (0, -1))
+    for net, partner in (("LNK_P", "LNK_N"), ("LNK_N", "LNK_P")):
+        gap = routed_pair_gap(board, net, partner, top, 0.15)
+        assert gap is not None
+        assert (gap.gap_mm, gap.min_mm, gap.max_mm) == pytest.approx((0.15, 0.15, 0.2))
+    assert routed_pair_gap(board, "LNK_P", "LNK_N", top, 0.1) is None
+    assert routed_pair_gap(board, "LNK_P", "LNK_N", bottom, 0.15) is None

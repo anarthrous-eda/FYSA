@@ -500,6 +500,12 @@ instrument. Features shorter than about 3 mm blur.</p>
 copper that are furthest apart, from the left one to the right one (or top to bottom).
 The note under the plot says which end it started from and where that is.</p>
 <h3>Calculator</h3>
+<p>Pick a net in the table and the calculator takes its layer and width. For one leg of a
+differential pair it also takes the gap the pair is routed at, edge to edge: where the gap
+varies, the one over the most length. Change any value, then click <b>Solve</b>.</p>
+<p>For a differential impedance, enter the width of one trace and the <b>Pair gap</b>.
+<i>Zdiff</i> in the result is the pair's differential impedance, twice <i>Zodd</i>. Leave
+the gap blank for a single trace.</p>
 <p>One trace or a pair on any layer of the stackup, with the <b>field</b> beside it: the
 field solver's own solution, on the mesh the impedance came from. Colour is the field
 strength |E| (log scale); thin lines are equipotentials; lines with arrows are field
