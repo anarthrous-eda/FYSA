@@ -398,6 +398,10 @@ the moment they do.</li>
 strengths. The first is the file's default. When the file doesn't list the pin, because its pins
 have other names than the board's, press <b>Choose IBIS Model…</b> and pick any model in the
 file, as in SI Lab. A receiver's is in the table's <i>IBIS model</i> column.</li>
+<li>To compare models before picking one, tick up to four under <b>Compare</b> in that window.
+<b>Switching edge</b> tells speed grades apart, which often share one I-V curve. <b>I-V curve</b>
+tells strengths and voltages apart, and shows the clamps when you choose for a receiver. The
+curves are the file's typical ones.</li>
 <li>An SI Lab schematic has one stimulus, so it takes the main signal's.</li>
 </ul>
 <h3>Driver model</h3>

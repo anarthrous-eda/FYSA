@@ -10,14 +10,16 @@ Selecting a model shows what FYSA will use of it: type, rails, C_comp,
 V-t waveforms or ramp, thresholds per corner, temperature range, whether
 the file pairs it ([Diff Pin], with its threshold) and terminates the pair
 ([Series Pin Mapping]), and whether it is IBIS-AMI (simulated without its
-algorithmic part).
+algorithmic part). Its curves are drawn beside the list with those of the
+models ticked under *Compare* (:mod:`fysa.viewer.prelayout.ibis_preview`).
 """
 from __future__ import annotations
 
 import html
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QThread, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -40,6 +42,8 @@ from PySide6.QtWidgets import (
 from fysa.sim.ibis_index import IbisLibrary, open_library
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.plain_text import plain
+from fysa.viewer.plot_controls import swatch
+from fysa.viewer.prelayout.ibis_preview import MOST, SELECTED, IbisPreview, Shown, colour
 
 _RECENT_KEY = "prelayout/recent_ibis"
 
@@ -83,19 +87,23 @@ class IbisPicker(QDialog):
     """``exec()`` then :attr:`file` and :attr:`model` (None when cancelled).
     *fixed*: only a model of *file* is asked for."""
 
-    COLS = ("Model", "Type", "V", "C_comp", "V-t", "AMI", "Pins")
+    COLS = ("Model", "Type", "V", "C_comp", "V-t", "AMI", "Pins", "Compare")
+    PINS, COMPARE = 6, 7             # Compare is shown first
 
     def __init__(self, parent=None, *, file: str = "", model: str = "",
                  drivers_only: bool = False, base_dir: Path | None = None,
                  fixed: bool = False) -> None:
         super().__init__(parent)
         self.setWindowTitle("Choose IBIS Model")
-        self.resize(1000, 620)
+        room = self.screen().availableSize()
+        self.resize(min(1240, room.width() - 40), min(800, room.height() - 60))
         self.lib: IbisLibrary | None = None
         self.file: str | None = None
         self.model: str | None = None
         self.paired = False
         self._want = model
+        #: the ticked models and the colour each keeps
+        self._compare: dict[str, int] = {}
         self._base = base_dir
         self._thread: QThread | None = None
         self._worker: _Indexer | None = None
@@ -144,14 +152,28 @@ class IbisPicker(QDialog):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setSectionResizeMode(
-            len(self.COLS) - 1, QHeaderView.ResizeMode.Stretch)
+            self.PINS, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().moveSection(self.COMPARE, 0)
+        self.table.setIconSize(QSize(18, 12))
+        # An empty tick box is hard to see on the dark theme without an outline.
+        self.table.setStyleSheet("QTableWidget::indicator:unchecked { width: 12px; height: 12px;"
+                                 f" border: 1px solid {_T()['fg_dim']}; border-radius: 2px; }}")
         self.table.itemSelectionChanged.connect(self._on_pick)
-        self.table.doubleClicked.connect(lambda _i: self._accept())
+        self.table.itemChanged.connect(self._on_tick)
+        self.table.doubleClicked.connect(
+            lambda i: self._accept() if i.column() != self.COMPARE else None)
         split.addWidget(self.table)
         self.detail = QTextBrowser()
         self.detail.setOpenExternalLinks(False)
-        split.addWidget(self.detail)
-        split.setSizes([620, 380])
+        self.preview = IbisPreview(receiver=not drivers_only)
+        self.preview.removed.connect(self._untick)
+        right = QSplitter(Qt.Orientation.Vertical)
+        right.addWidget(self.preview)
+        right.addWidget(self.detail)
+        right.setStretchFactor(0, 1)
+        right.setSizes([480, 180])
+        split.addWidget(right)
+        split.setSizes([620, 620])
         lay.addWidget(split, 1)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
                               | QDialogButtonBox.StandardButton.Cancel)
@@ -222,6 +244,7 @@ class IbisPicker(QDialog):
 
     def _on_loaded(self, lib: IbisLibrary) -> None:
         self.lib = lib
+        self._compare.clear()
         remember_ibis_file(str(lib.path))
         comps = ", ".join(lib.components) or "no [Component]"
         self.status.setText(plain(f"{lib.file_name}: IBIS {lib.version}, {len(lib.summaries)} "
@@ -236,6 +259,9 @@ class IbisPicker(QDialog):
         found = self.lib.search(self.search.text(),
                                 can_drive=True if self.drivers.isChecked() else None)
         t = self.table
+        picked = self._picked()
+        t.selectionModel().clear()   # the rows are about to hold other models
+        t.blockSignals(True)
         t.setSortingEnabled(False)
         t.setRowCount(len(found))
         for r, s in enumerate(found):
@@ -247,40 +273,96 @@ class IbisPicker(QDialog):
                     + (f" (+{len(s.signals) - 4})" if len(s.signals) > 4 else ""))
             for c, v in enumerate(vals):
                 t.setItem(r, c, QTableWidgetItem(v))
+            tick = QTableWidgetItem()
+            tick.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+                          | Qt.ItemFlag.ItemIsUserCheckable)
+            self._mark(tick, s.name)
+            t.setItem(r, self.COMPARE, tick)
         t.setSortingEnabled(True)
+        t.blockSignals(False)
         t.resizeColumnsToContents()
         shown = f"{len(found)} of {len(self.lib.summaries)} models"
         base = self.status.text().split(" | ")[0]
         self.status.setText(plain(f"{base} | {shown}"))
+        if picked:
+            self.select(picked)
 
-    def select(self, name: str) -> None:
+    def _row(self, name: str) -> int | None:
         for r in range(self.table.rowCount()):
             it = self.table.item(r, 0)
             if it is not None and it.text() == name:
-                self.table.selectRow(r)
-                self.table.scrollToItem(it)
-                return
+                return r
+        return None
 
-    def _on_pick(self) -> None:
+    def _picked(self) -> str:
         rows = self.table.selectionModel().selectedRows()
-        if not rows or self.lib is None:
-            self._ok.setEnabled(False)
-            return
-        it = self.table.item(rows[0].row(), 0)
-        if it is None:
+        it = self.table.item(rows[0].row(), 0) if rows else None
+        return it.text() if it is not None else ""
+
+    def select(self, name: str) -> None:
+        r = self._row(name)
+        if r is not None:
+            self.table.selectRow(r)
+            self.table.scrollTo(self.table.model().index(r, 0))
+
+    # --- comparing ----------------------------------------------------------------
+
+    def _mark(self, tick: QTableWidgetItem, name: str) -> None:
+        """Show on a model's tick whether it is compared, and its colour."""
+        slot = self._compare.get(name)
+        tick.setCheckState(Qt.CheckState.Unchecked if slot is None else Qt.CheckState.Checked)
+        tick.setIcon(QIcon() if slot is None else QIcon(swatch(colour(slot))))
+
+    def _on_tick(self, item: QTableWidgetItem) -> None:
+        it = self.table.item(item.row(), 0)
+        if item.column() != self.COMPARE or it is None:
             return
         name = it.text()
-        self._ok.setEnabled(True)
-        self.detail.setHtml(model_html(self.lib, name))
+        if item.checkState() != Qt.CheckState.Checked:
+            self._compare.pop(name, None)
+        elif name not in self._compare and len(self._compare) < MOST:
+            self._compare[name] = min(set(range(MOST)) - set(self._compare.values()))
+        self.table.blockSignals(True)
+        self._mark(item, name)       # a tick too many is taken off again
+        self.table.blockSignals(False)
+        self.table.viewport().update()
+        self._show_preview()
+
+    def _untick(self, name: str) -> None:
+        r = self._row(name)
+        tick = self.table.item(r, self.COMPARE) if r is not None else None
+        if tick is not None:
+            tick.setCheckState(Qt.CheckState.Unchecked)
+        else:                        # the search hides it
+            self._compare.pop(name, None)
+            self._show_preview()
+
+    def _show_preview(self) -> None:
+        slots = dict(self._compare)
+        picked = self._picked()
+        if picked:
+            slots.setdefault(picked, SELECTED)
+        shown = []
+        for name, slot in slots.items():
+            try:
+                model = self.lib.model(name) if self.lib is not None else None
+            except Exception:  # noqa: BLE001 - the details say why
+                continue
+            if model is not None:
+                shown.append(Shown(name, model, slot, name in self._compare))
+        self.preview.show_models(shown)
+
+    def _on_pick(self) -> None:
+        name = self._picked()
+        self._ok.setEnabled(bool(name))
+        self.detail.setHtml(model_html(self.lib, name) if name and self.lib is not None else "")
+        self._show_preview()
 
     def _accept(self) -> None:
-        rows = self.table.selectionModel().selectedRows()
-        if not rows or self.lib is None:
+        name = self._picked()
+        if not name or self.lib is None:
             return
-        it = self.table.item(rows[0].row(), 0)
-        if it is None:
-            return
-        self.model = it.text()
+        self.model = name
         self.file = str(self.lib.path)
         self.paired = self.lib.pair_info(self.model) is not None
         self.accept()

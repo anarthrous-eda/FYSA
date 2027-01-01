@@ -298,6 +298,8 @@ with `python FYSA.py gui --silab multidrop` or `FYSA-SILab.cmd` on Windows.
    will use: rails, C_comp, V-t tables, thresholds per corner, the pair and
    its on-die termination, and whether it is IBIS-AMI (the analog buffer is
    simulated; the algorithmic equaliser is not).
+   Tick up to four models under *Compare* to see their switching edges, I-V
+   curves and edge times together before you pick one.
 3. **Run.** The top-right *Run* button switches to *Stop* while running.
    Clear *Auto-run* beside *Engine* to switch from *Live* to *Manual*
    with the same linearised solver. Press F5 to run. *Accurate* (F5) steps
