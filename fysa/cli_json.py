@@ -52,11 +52,15 @@ def impedance_doc(board, rows, checks, nets) -> dict:
     out = header("impedance", board)
     out["assumptions"] = [
         "Reference planes are the adjacent copper layers, taken as solid.",
+        "Ground or supply copper close beside a trace on its own layer is counted in z0_ohm "
+        "(a mean over the length), not in a differential impedance; z0_alone_ohm is without it.",
         "Traces are rectangles; conductor loss is not in the impedance.",
         "A net fails when more than 5 % of its routed length is outside its target."]
     out["rows"] = [{
         "net": r.net, "layer": r.layer, "width_mm": r.width_mm, "length_mm": r.length_mm,
-        "z0_ohm": r.z0, "eps_eff": r.eps_eff, "delay_ps": r.delay_ps, "kind": r.kind,
+        "z0_ohm": r.z0, "z0_alone_ohm": r.alone, "z0_min_ohm": r.z_range[0],
+        "z0_max_ohm": r.z_range[1], "copper_beside_mm": r.beside_mm,
+        "eps_eff": r.eps_eff, "delay_ps": r.delay_ps, "kind": r.kind,
         "reference_planes": list(r.refs), "accuracy_pct": r.accuracy_pct,
         "accuracy_level": r.accuracy_level,
         "target_ohm": c.target.z_ohm if c.target else None,

@@ -340,7 +340,10 @@ def cmd_impedance(board: Board, project: ProjectFile | None, net: str | None,
         return "\n".join(lines), False
     lid = _find_layer(board, layer) if layer is not None else None
     nets = [net] if net is not None else None
-    rows = [r for r in impedance_rows(board, nets) if lid is None or r.layer_id == lid]
+    from fysa.cli_sim import _attach_copper
+    from fysa.side_copper import side_copper_on
+    _attach_copper(board)
+    rows = [r for r in impedance_rows(board, nets, sides=side_copper_on(project)) if lid is None or r.layer_id == lid]
     targets = net_targets(board, project)
     diff_nets = {r.net for r in rows if r.net in targets and targets[r.net].diff}
     checks = evaluate(rows, targets, pair_zdiff(board, diff_nets) if diff_nets else None)
@@ -358,7 +361,7 @@ def cmd_impedance(board: Board, project: ProjectFile | None, net: str | None,
         lines.append(f"  {r.net:<24} {r.layer:<14} {r.width_mm:8.4g} {r.length_mm:9.2f} "
                      f"{r.z0:7.2f} {r.eps_eff:7.3f} {r.delay_ps:8.1f} {tgt:>10} {dev:>6} "
                      f"{c.status:<9} {r.accuracy_pct:5.1f}  "
-                     f"{r.kind} / {' / '.join(r.refs)}")
+                     f"{r.kind} / {r.references}")
     if len(lines) == 1:
         lines.append("  (no routed traces match)")
     judged = [n for n in per_net.values() if n.status != "UNCHECKED"]
@@ -370,7 +373,9 @@ def cmd_impedance(board: Board, project: ProjectFile | None, net: str | None,
     else:
         lines.append("No target impedances: name a net class 50Z or 90Z_Diff, or set "
                      "targets on the Impedance tab.")
-    lines.append("Reference planes are the adjacent copper layers, taken as solid. "
+    lines.append("Reference planes are the adjacent copper layers, taken as solid. 'same layer': "
+                 "ground copper close beside the trace is counted too, and Z0 is the mean over the "
+                 "length. "
                  "+/- % is the solver's typical deviation for that kind of section.")
     return "\n".join(lines), failed
 
@@ -630,6 +635,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                            *((f"include_{k}", getattr(args, k) or None) for k in PAGES)):
             if value is not None:
                 setattr(settings, key, value)
+        from fysa.cli_sim import _attach_copper
+        _attach_copper(board)
         report = build_report(board, project, settings)
         sev, head, _ = report.verdict()
         if args.output is None:

@@ -4,7 +4,11 @@ Groups each net's routing by (layer, width), solves each distinct
 (layer, width) once with the 2D field solver
 (:func:`fysa.solver2d.board_xsec.trace_impedance`), and reports the
 impedance against the routed length at that width. The reference planes are
-the adjacent copper layers (see :mod:`fysa.solver2d.board_xsec`).
+the adjacent copper layers (see :mod:`fysa.solver2d.board_xsec`). Ground or
+supply copper poured beside a trace on its own layer
+(:mod:`fysa.side_copper`) is solved with it: the impedance is then the mean
+over the length, and a single-ended target is judged on each part of it.
+Differential targets are judged without that copper.
 """
 from __future__ import annotations
 
@@ -17,8 +21,10 @@ from typing import TYPE_CHECKING
 from shapely import LineString, STRtree
 
 from fysa.board import NET_SIGNAL, Board
+from fysa.side_copper import lengths_by_sides, mean_impedance, side_pieces
+from fysa.solver2d.batch import run_all
+from fysa.solver2d.board_xsec import Sides, TraceImpedance, trace_impedance
 from fysa.targets import Target
-from fysa.solver2d.board_xsec import TraceImpedance, trace_impedance
 
 if TYPE_CHECKING:
     from fysa.coupling import Stretch
@@ -43,6 +49,29 @@ class ImpedanceRow:
     #: Typical deviation of ``z0`` and what it rests on (fysa.accuracy).
     accuracy_pct: float = 0.5
     accuracy_level: str = "field solver"
+    #: Without the copper beside it on its own layer; None: as ``z0``.
+    z0_alone: float | None = None
+    #: The length by the ground copper beside it: ``(mm, copper, Z0)``.
+    parts: tuple[tuple[float, Sides | None, float], ...] = ()
+
+    @property
+    def alone(self) -> float:
+        return self.z0 if self.z0_alone is None else self.z0_alone
+
+    @property
+    def beside_mm(self) -> float:
+        """The length with ground or supply copper close beside it."""
+        return sum(ln for ln, sides, _z in self.parts if sides is not None)
+
+    @property
+    def z_range(self) -> tuple[float, float]:
+        z = [z for _ln, _sides, z in self.parts] or [self.z0]
+        return min(z), max(z)
+
+    @property
+    def references(self) -> str:
+        """The reference planes, and the trace's own layer where it counts."""
+        return " / ".join((*self.refs, *(["same layer"] if self.beside_mm > 0 else [])))
 
     @property
     def delay_ps(self) -> float:
@@ -71,28 +100,36 @@ def routed_widths(board: Board, nets: Iterable[str] | None = None
 
 
 def impedance_rows(board: Board, nets: Iterable[str] | None = None,
-                   progress: Callable[[int, int], None] | None = None) -> list[ImpedanceRow]:
+                   progress: Callable[[int, int], None] | None = None, *,
+                   sides: bool = True) -> list[ImpedanceRow]:
     """One row per (net, layer, width) of routed signal copper (or of
-    *nets*), with the impedance of that cross-section. ``progress(done,
-    total)`` is called after each distinct solve."""
+    *nets*), with the impedance of that cross-section. Ground copper beside a
+    trace is counted with *sides*, where the board's copper is attached.
+    ``progress(done, total)`` is called after each distinct solve."""
     lengths = routed_widths(board, nets)
     st = board.stackup
-    combos = sorted({(lid, w) for (_, lid, w) in lengths})
-    solved: dict[tuple[int, float], TraceImpedance] = {}
-    for i, (lid, w) in enumerate(combos):
-        solved[(lid, w)] = trace_impedance(st, lid, w)
-        if progress is not None:
-            progress(i + 1, len(combos))
+    beside = {(net, *key): got for net in {n for n, _lid, _w in lengths}
+              for key, got in lengths_by_sides(side_pieces(board, net, sides)).items()}
+    combos = list(dict.fromkeys(
+        (lid, w, q) for net, lid, w in sorted(lengths)
+        for q in (None, *beside.get((net, lid, w), ()))))
+    solved: dict[tuple[int, float, Sides | None], TraceImpedance] = dict(zip(
+        combos, run_all([lambda k=k: trace_impedance(st, *k) for k in combos], progress),
+        strict=True))
     names = {c.layer_id: c.name for c in st.copper}
     rows = []
     for (net, lid, w), length in sorted(lengths.items()):
-        z = solved[(lid, w)]
+        alone = solved[(lid, w, None)]
+        parts = [(ln, q, solved[(lid, w, q)])
+                 for q, ln in beside.get((net, lid, w), {None: length}).items()]
+        z = mean_impedance([(ln, one) for ln, _q, one in parts])
         rows.append(ImpedanceRow(net=net, layer_id=lid, layer=names.get(lid, str(lid)),
                                  width_mm=w, length_mm=length, kind=z.kind, refs=z.refs,
                                  z0=z.z0, eps_eff=z.eps_eff,
                                  delay_ps_per_mm=z.delay_ps_per_mm,
                                  accuracy_pct=z.accuracy_pct,
-                                 accuracy_level=z.accuracy_level))
+                                 accuracy_level=z.accuracy_level, z0_alone=alone.z0,
+                                 parts=tuple((ln, q, one.z0) for ln, q, one in parts)))
     return rows
 
 
@@ -101,6 +138,8 @@ def impedance_rows(board: Board, nets: Iterable[str] | None = None,
 PASS = "PASS"
 FAIL = "FAIL"
 UNCHECKED = "UNCHECKED"
+#: Share of the length that has to be on target.
+WITHIN_OK = 0.95
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +154,9 @@ class RowCheck:
     coupled: bool
     dev_pct: float | None
     status: str
+    #: The share of the row's length inside the tolerance. It is not all or
+    #: nothing where copper beside the trace comes and goes.
+    within: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -241,12 +283,16 @@ def evaluate(rows: list[ImpedanceRow], targets: Mapping[str, Target],
             continue
         if t.diff:
             zd = zdiff.get((r.net, r.layer_id))
-            z, coupled = (zd, True) if zd is not None else (2.0 * r.z0, False)
+            z, coupled = (zd, True) if zd is not None else (2.0 * r.alone, False)
         else:
             z, coupled = r.z0, True
+        def on(x: float, t: Target = t) -> bool:
+            return abs((x - t.z_ohm) / t.z_ohm * 100.0) <= t.tol_pct
         dev = (z - t.z_ohm) / t.z_ohm * 100.0
-        out.append(RowCheck(t, z, t.diff, coupled, dev,
-                            PASS if abs(dev) <= t.tol_pct else FAIL))
+        parts = [(ln, zp) for ln, _sides, zp in r.parts] if not t.diff and r.parts else [(1.0, z)]
+        within = sum(ln for ln, zp in parts if on(zp)) / sum(ln for ln, _zp in parts)
+        out.append(RowCheck(t, z, t.diff, coupled, dev, PASS if within >= WITHIN_OK else FAIL,
+                            within))
     return out
 
 
@@ -277,6 +323,6 @@ def net_checks(rows: list[ImpedanceRow], checks: list[RowCheck]) -> dict[str, Ne
             out[net] = NetCheck(net, total, None, 0.0, UNCHECKED)
             continue
         dev = sum(ln * (c.dev_pct or 0.0) for ln, c in judged) / sum(ln for ln, _ in judged)
-        within = sum(ln for ln, c in judged if c.status == PASS) / total
-        out[net] = NetCheck(net, total, dev, within, PASS if within >= 0.95 else FAIL)
+        within = sum(ln * c.within for ln, c in judged) / total
+        out[net] = NetCheck(net, total, dev, within, PASS if within >= WITHIN_OK else FAIL)
     return out

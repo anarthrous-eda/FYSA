@@ -21,6 +21,10 @@ the net clicked, without Qt:
   (:func:`fysa.sim.tdr.path_sections`): the transmitter to the receiver
   where the net has both, else out to the furthest pin
   (:func:`fysa.sim.tdr.path_pins`, which the Impedance tab uses too).
+* **Copper beside the trace**: ground or supply copper poured close to it on
+  its own layer is solved with it (:mod:`fysa.side_copper`), unless the
+  simulations' setting for it is off. A section's figures are then the mean
+  over its length. A pair's are without it.
 * **Reference copper**: the solver takes the neighbouring copper layers as
   solid planes. Here the board's real copper is laid under the trace, and the
   share of it with ground or supply copper on each of those layers is given,
@@ -42,7 +46,8 @@ import numpy as np
 import shapely
 
 from fysa.board import NET_SIGNAL, Board
-from fysa.impedance import FAIL, PASS, UNCHECKED, WIDTH_ROUND
+from fysa.impedance import FAIL, PASS, UNCHECKED, WIDTH_ROUND, WITHIN_OK
+from fysa.side_copper import SidePiece, lengths_by_sides, mean_impedance, side_pieces
 from fysa.sim.loss import NP_TO_DB, dc_resistance
 from fysa.sim.models import ModelSet
 from fysa.sim.settings import SimSettings
@@ -61,14 +66,14 @@ log = logging.getLogger(__name__)
 LOSS_HZ = (1e9, 5e9)
 #: Less reference copper than this under a trace puts its impedance in doubt.
 REF_OK = 0.90
-#: Share of the length that has to be on target, as on the Impedance tab.
-WITHIN_OK = 0.95
 #: A line whose one-way delay is above this share of the edge is long.
 LONG_SHARE = 1.0 / 6.0
 _MIN_MM = 1e-3
 #: The clearance round a via or pad is looked for this far out from its edge (mm).
 _CLEARANCE_MM = 0.5
 _ON_PATH_MM = 0.02
+#: Trace off the path longer than this is a branch.
+_BRANCH_MM = 0.05
 #: What a pair's figures take, in the order it is worked out.
 PAIR_STEPS = ("each leg on its own", "how the legs couple", "the pair at each gap")
 
@@ -178,6 +183,24 @@ class Section:
     pad: str = ""
     #: Matched-line loss at each of :data:`LOSS_HZ` (dB/mm).
     loss_db_per_mm: dict[float, float] = field(default_factory=dict, hash=False)
+    #: The length by the ground copper beside it, ``(mm, impedance)``, when
+    #: any was counted; ``z`` is then their mean.
+    parts: tuple[tuple[float, TraceImpedance], ...] = ()
+    #: Without the copper beside it (None: as ``z``).
+    alone: TraceImpedance | None = None
+
+    @property
+    def z_alone(self) -> TraceImpedance:
+        return self.z if self.alone is None else self.alone
+
+    @property
+    def z_parts(self) -> tuple[tuple[float, TraceImpedance], ...]:
+        return self.parts or ((self.length_mm, self.z),)
+
+    @property
+    def z_range(self) -> tuple[float, float]:
+        z = [q.z0 for _ln, q in self.z_parts]
+        return min(z), max(z)
 
     @property
     def key(self) -> tuple[str, int, float]:
@@ -199,6 +222,27 @@ class RefCover:
     #: the net's own vias and through-hole pads.
     bare_mm: float = 0.0
     own_mm: float = 0.0
+
+
+@dataclass(frozen=True)
+class SideCover:
+    """Ground and supply copper beside the trace on its own *layer*, as the
+    impedance counts it."""
+    layer: str
+    length_mm: float
+    #: Of it, with such copper on one side only, and on both.
+    one_mm: float
+    both_mm: float
+    #: The nearest it comes (mm), and its nets.
+    nearest_mm: float
+    nets: tuple[str, ...]
+    #: Mean impedance with it, and without.
+    z0: float
+    z0_alone: float
+
+    @property
+    def share(self) -> float:
+        return (self.one_mm + self.both_mm) / self.length_mm
 
 
 @dataclass(frozen=True)
@@ -276,6 +320,10 @@ class TraceProps:
     #: Where the segments lie on the path (mm from its start).
     on_path: list[tuple[float, float]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    #: The copper beside it, per layer that has any.
+    beside: list[SideCover] = field(default_factory=list)
+    #: Whether copper beside the trace was looked for.
+    sides_counted: bool = False
 
     @property
     def main(self) -> Section:
@@ -284,12 +332,12 @@ class TraceProps:
 
     @property
     def z_range(self) -> tuple[float, float]:
-        z = [s.z.z0 for s in self.sections]
-        return min(z), max(z)
+        ends = [s.z_range for s in self.sections]
+        return min(a for a, _b in ends), max(b for _a, b in ends)
 
     @property
     def branched(self) -> bool:
-        return self.length_mm - self.series_mm > 0.05
+        return self.length_mm - self.series_mm > _BRANCH_MM
 
     @property
     def status(self) -> str:
@@ -465,7 +513,8 @@ def loss_db_per_mm(board: Board, z: TraceImpedance, settings: SimSettings,
     from fysa.sim.netcircuit import line_fns
     f = np.asarray(freqs, float)
     c, l = z.c_pf_per_mm * 1e-9, z.l_nh_per_mm * 1e-6
-    r_fn, g_fn = line_fns(board.stackup, z.layer_id, z.width_mm, l, c, z.eps_eff, settings)
+    r_fn, g_fn = line_fns(board.stackup, z.layer_id, z.width_mm, l, c, z.eps_eff, settings,
+                          sides=z.sides_mm)
     jw = 2j * np.pi * f
     return NP_TO_DB * np.abs(np.sqrt((r_fn(f) + jw * l) * (g_fn(f) + jw * c)).real) * 1e-3
 
@@ -508,6 +557,42 @@ def reference_cover(board: Board, segs: Iterable[SegRef]) -> list[RefCover]:
                 st.layer(lid).name, nb.name, tuple(n for _part, n in nets),
                 min(covered / lines.length, 1.0), lines.length, tuple(part for part, _n in nets),
                 bare.length, _in_own_clearances(board, bare, own, lid, nb.layer_id)))
+    return out
+
+
+def side_cover(board: Board, net: str, pieces: Iterable[SidePiece],
+               sections: Iterable[Section]) -> list[SideCover]:
+    """The copper beside *pieces* of *net*, per layer that has any."""
+    from fysa.sim.netgraph import side_reach_mm
+    st, shapes = board.stackup, board.copper_shapes or {}
+    by_layer: dict[int, list[SidePiece]] = {}
+    for p in pieces:
+        by_layer.setdefault(p.layer_id, []).append(p)
+    out = []
+    for lid in sorted(by_layer, key=lambda k: st.layer(k).index):
+        near = [p for p in by_layer[lid] if p.sides is not None]
+        if not near:
+            continue
+        both = sum(p.length_mm for p in near if p.sides is not None and math.isfinite(p.sides[1]))
+        reach = side_reach_mm(board, lid)
+        zone = shapely.union_all([shapely.LineString(p.path).buffer(p.width_mm / 2 + reach,
+                                                                    cap_style="flat") for p in near])
+        nets = []
+        for (layer, name), geom in shapes.items():
+            if layer == lid and name and name != net and isinstance(geom, shapely.Geometry) \
+                    and board.net_role(name) != NET_SIGNAL \
+                    and shapely.box(*geom.bounds).intersects(zone):
+                area = zone.intersection(geom).area
+                if area > 0:
+                    nets.append((area, name))
+        mine = [s for s in sections if s.layer_id == lid]
+        out.append(SideCover(
+            st.layer(lid).name, sum(p.length_mm for p in by_layer[lid]),
+            sum(p.length_mm for p in near) - both, both,
+            min(p.sides[0] for p in near if p.sides is not None),
+            tuple(n for _a, n in sorted(nets, reverse=True)),
+            mean_impedance([q for s in mine for q in s.z_parts]).z0,
+            mean_impedance([(s.length_mm, s.z_alone) for s in mine]).z0))
     return out
 
 
@@ -602,10 +687,11 @@ def _within(target: Target | None, sections: list[Section], coupled: list) -> fl
     """The share of the length inside the target's window."""
     if target is None:
         return None
-    items = [(s.length_mm, s.z.z0) for s in sections]
+    items = [(ln, z.z0) for s in sections for ln, z in s.z_parts]
     if target.diff:
         # Twice Z0 where the legs run apart, as the Impedance tab judges it.
-        items = [(s.length_mm, s.zdiff) for s in coupled] or [(ln, 2 * z) for ln, z in items]
+        items = ([(s.length_mm, s.zdiff) for s in coupled]
+                 or [(s.length_mm, 2 * s.z_alone.z0) for s in sections])
     lo, hi = target.window
     total = sum(ln for ln, _z in items)
     return sum(ln for ln, z in items if lo <= z <= hi) / total if total > 0 else None
@@ -634,30 +720,43 @@ def trace_props(board: Board, project, net: str, segs: Sequence[SegRef] = (),
             return None
     settings = SimSettings.from_dict(project.sim_settings if project else None)
 
-    lengths: dict[tuple[int, float], float] = {}
-    for r in chosen:
-        s = segment(board, r)
-        key = (r.layer_id, round(s.width_mm, WIDTH_ROUND))
-        lengths[key] = lengths.get(key, 0.0) + s.length_mm
-    solve_widths(board, [(*k, None) for k in lengths], legs, stopped)
-    solved = {}
-    for k in lengths:
+    picked = {(r.layer_id, r.run, r.index) for r in chosen}
+    pieces = [p for p in side_pieces(board, net, settings.side_copper)
+              if (p.layer_id, p.run, p.index) in picked]
+    lengths: dict[tuple[int, float, Sides | None], float] = {}
+    solve_keys = []
+    for (lid, w), by_sides in lengths_by_sides(pieces).items():
+        solve_keys += [(lid, w, None), *((lid, w, q) for q in by_sides)]
+        lengths |= {(lid, w, q): ln for q, ln in by_sides.items()}
+    solve_widths(board, solve_keys, legs, stopped)
+    solved, losses = {}, {}
+    for k in dict.fromkeys(solve_keys):
         if stopped():
             return None
         solved[k] = trace_impedance(st, *k)
-    sections = [Section(lid, st.layer(lid).name, w, ln, solved[(lid, w)],
-                        loss_db_per_mm=unit_loss(board, solved[(lid, w)], settings))
-                for (lid, w), ln in sorted(lengths.items(),
-                                           key=lambda kv: (st.layer(kv[0][0]).index, kv[0][1]))]
+        losses[k] = loss_db_per_mm(board, solved[k], settings)
+    sections = []
+    for lid, w in sorted({k[:2] for k in lengths}, key=lambda k: (st.layer(k[0]).index, k[1])):
+        mine = {k: ln for k, ln in lengths.items() if k[:2] == (lid, w)}
+        ln = sum(mine.values())
+        parts = tuple((x, solved[k]) for k, x in mine.items())
+        loss_here = sum(losses[k] * x for k, x in mine.items()) / ln
+        sections.append(Section(
+            lid, st.layer(lid).name, w, ln, mean_impedance(parts),
+            loss_db_per_mm=dict(zip(LOSS_HZ, loss_here.tolist(), strict=True)),
+            parts=parts if any(k[2] is not None for k in mine) else (),
+            alone=solved[(lid, w, None)]))
     total = sum(lengths.values())
 
-    # Series quantities: along the path, unless segments were picked.
+    # Series quantities: along the path, unless segments were picked or the
+    # path is all there is.
     series = lengths
-    if not segs and base.path is not None:
+    if not segs and base.path is not None \
+            and abs(_trace_mm(base.path.sections) - total) > _BRANCH_MM:
         series = {}
         for p in base.path.sections:
             if p.kind != VIA and p.layer_id is not None:
-                key = (p.layer_id, round(p.trace_width_mm or p.width_mm, WIDTH_ROUND))
+                key = (p.layer_id, round(p.trace_width_mm or p.width_mm, WIDTH_ROUND), p.sides_mm)
                 series[key] = series.get(key, 0.0) + p.length_mm
     l_nh = delay = r_ohm = 0.0
     loss = np.zeros(len(LOSS_HZ))
@@ -696,4 +795,5 @@ def trace_props(board: Board, project, net: str, segs: Sequence[SegRef] = (),
         refs=reference_cover(board, chosen), target=target,
         within=None if waiting else _within(target, sections, coupled), pair=pair_props,
         on_path=_on_path(board, base.path, segs) if segs and base.path is not None else [],
-        notes=notes)
+        notes=notes, beside=side_cover(board, net, pieces, sections),
+        sides_counted=settings.side_copper and bool(board.copper_shapes))

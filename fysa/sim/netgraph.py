@@ -782,6 +782,13 @@ def _add_pads(board, g: NetGraph, by_net_layer, node_at) -> None:
                        + ": taken at the trace's width, not as pads.")
 
 
+def side_reach_mm(board, layer_id: int) -> float:
+    """How far from a trace's edge :func:`side_copper` looks on a layer."""
+    c = board.stackup.layer(layer_id)
+    return SIDE_REACH * min((q.thickness_mm for q in (c.above, c.below) if q is not None),
+                            default=0.0)
+
+
 def side_copper(board, layer_id: int, pts: np.ndarray, cum: np.ndarray, widths: np.ndarray,
                 refs: set[str]) -> list[tuple[float, float, Sides]]:
     """``(from, to, (distance, distance))`` along a trace's polyline where
@@ -794,9 +801,7 @@ def side_copper(board, layer_id: int, pts: np.ndarray, cum: np.ndarray, widths: 
     tree, names, geoms = index._layer(layer_id)
     if tree is None:
         return []
-    c = board.stackup.layer(layer_id)
-    h = min((q.thickness_mm for q in (c.above, c.below) if q is not None), default=0.0)
-    reach, total = SIDE_REACH * h, float(cum[-1])
+    reach, total = side_reach_mm(board, layer_id), float(cum[-1])
     if reach <= 0:
         return []
     line = shapely.LineString(pts)

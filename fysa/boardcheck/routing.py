@@ -228,6 +228,7 @@ def r6(c: Context, out: CheckResult) -> None:
 
 def r7(c: Context, out: CheckResult) -> None:
     from fysa.impedance import evaluate, impedance_rows, net_checks, pair_zdiff
+    from fysa.side_copper import side_copper_on
     from fysa.targets import net_targets
     targets = {n: t for n, t in net_targets(c.board, c.project).items() if n in c.segs}
     if not targets:
@@ -235,7 +236,7 @@ def r7(c: Context, out: CheckResult) -> None:
         return
     out.looked_at = f"{len(targets)} nets with a target"
     least = c.limit("R7", "within")
-    rows = impedance_rows(c.board, targets)
+    rows = impedance_rows(c.board, targets, sides=side_copper_on(c.project))
     checks = evaluate(rows, targets, pair_zdiff(c.board, targets))
     whole = net_checks(rows, checks)
     done: set[str] = set()
@@ -256,10 +257,11 @@ def r7(c: Context, out: CheckResult) -> None:
                 if s.layer_id == q.layer_id and abs(s.width_mm - q.width_mm) < 1e-3]
         top = max(segs, key=lambda s: s.length) if segs else c.segs[worst.net][0]
         t = targets[worst.net]
+        lo, hi = (f"{z:.1f}" for z in ((k.z, k.z) if k.is_diff else r.z_range))
         out.findings.append(c.finding(
             "R7", "within", legs, ((top.ax + top.bx) / 2, (top.ay + top.by) / 2),
             f"{100 * worst.within:.0f} % on target", f"at least {least:g} %",
-            f"{r.length_mm:.1f} mm on {r.layer} is {k.z:.1f} Ω for a target of {t.z_ohm:g} Ω.",
+            f"{r.length_mm:.1f} mm on {r.layer} is {lo if lo == hi else f'{lo} to {hi}'} Ω for a target of {t.z_ohm:g} Ω.",
             layers=[q.layer_id for q, _k in bad],
             lines=[((s.ax, s.ay), (s.bx, s.by)) for s in segs], badness=1 - worst.within))
 

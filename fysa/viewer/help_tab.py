@@ -180,7 +180,8 @@ several selected, <b>All signals</b> keeps them selected so you can add to them.
 <li><b>Colour by</b>: what the copper's colours mean. <i>Tags and selection</i> is the
 default. <i>Impedance deviation</i> colours every stretch of trace by how far it is
 from its net's target (blue low, green on target, amber and red high, grey with no target); run
-Impedance first. One net has several colours where its width changes, or where the legs of a
+Impedance first. One net has several colours where its width changes, where ground copper beside it
+starts or ends, or where the legs of a
 differential pair spread. Pads are not judged. The Impedance tab judges each layer and width of a
 pair by its average, so it can pass a pair that has a short stretch in red here. <i>Crosstalk</i> colours each victim by its worst coupled pair against the
 report's limit; run Coupling first. <i>Verdict</i> colours each net by the worst status
@@ -231,13 +232,18 @@ reduced model, good to about 25&nbsp;%.</li>
 <li>A <b>taper</b> drawn as tracks is added up track by track. A teardrop drawn as a copper
 shape is not included in any of the figures.</li>
 <li><b>Reference copper</b>: how much of the trace really has a ground or supply plane on
-each neighbouring layer. Every figure above is solved over <i>solid</i> planes there, for the
-trace on its own, so where this is below 100&nbsp;% the real impedance is higher. Rest the cursor on
+each neighbouring layer. Every figure above is solved over <i>solid</i> planes
+there, so where this is below 100&nbsp;% the real impedance is higher. Rest the cursor on
 the symbol beside a figure for the nets, and for where copper is missing: often only in the
 clearance holes around the trace's own vias.</li>
-<li><b>Copper beside the trace</b> on its own layer is not in these figures, nor are connected
-pins. Ground poured close to the trace makes the real impedance lower. Simulations count it for
-single traces, unless <b>Ground copper beside traces</b> is off on the Simulation tab.</li>
+<li><b>Same layer</b>, under the reference copper: how much of the trace has ground or supply
+copper poured close beside it on its own layer. It lowers the impedance, and the figures count it;
+<i>Without same layer</i> is the impedance with that copper left out. Where it comes and goes, a
+section's figures are the mean over its length. It is looked for up to 2.5 times the height to the nearest plane
+away, and taken as tied to the planes by vias nearby: a pour that isn't has less effect. <b>Ground
+copper beside traces</b> on the Simulation tab turns it off here, on the Impedance tab and in the
+simulations. A differential pair's Z<sub>diff</sub> does not count it, and connected pins are left out
+of every figure.</li>
 <li><b>Signal</b>: the delay against the driver's edge time. Above a sixth of the edge the
 trace behaves as a transmission line.</li>
 </ul>
@@ -499,6 +505,10 @@ the pair's coupled stretches on that layer (twice Z0 where the legs run apart, m
 <i>uncoupled</i>).</p>
 <h3>Reading the table</h3>
 <ul>
+<li><b>Z0</b> counts ground or supply copper poured close beside the trace on its own layer, and
+<b>Reference planes</b> then ends in <i>same layer</i>. Where that copper comes and goes Z0 is the
+mean over the length, but the target is checked on each part. Rest the cursor on Z0 for the range
+and for the value without that copper. Differential targets and the calculator leave it out.</li>
 <li><b>Deviation</b> and <b>Status</b>: against the target. The tiles count nets, and
 a net is off target when more than 5 % of its length is outside the tolerance, so a
 short neck at a pad does not fail it.</li>

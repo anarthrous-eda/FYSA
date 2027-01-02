@@ -5,7 +5,8 @@ A narrow neck, or a pair whose legs spread at a connector, disappears in
 that average. Here every net is divided where its impedance changes, for the
 board view to colour (:mod:`fysa.viewer.board_colours`):
 
-* **A single trace** divides by layer and width, as the Impedance tab's rows.
+* **A single trace** divides by layer and width, as the Impedance tab's rows,
+  and where ground copper beside it starts, ends or moves.
 * **A differential pair** divides also by the distance between its legs. A
   stretch where they run side by side has the differential impedance the
   field solver gives at its gap (:func:`fysa.impedance.pair_coupling`).
@@ -33,6 +34,8 @@ from shapely.geometry.base import BaseGeometry
 from fysa.board import Board
 from fysa.coupling import _ARC_STEP_DEG
 from fysa.impedance import WIDTH_ROUND, ImpedanceRow, PairCoupling
+from fysa.side_copper import side_pieces
+from fysa.solver2d.board_xsec import Sides
 from fysa.solver2d.coupling_xsec import CouplingCurves
 from fysa.targets import Target
 
@@ -58,6 +61,8 @@ class TraceStretch:
     z0: float
     #: With the pair's other leg where it is; None for a net with no pair.
     zdiff: float | None = None
+    #: Without ground copper beside it; None: as ``z0``.
+    z0_alone: float | None = None
 
     def deviation_pct(self, target: Target | None) -> float | None:
         """From *target*, in %, compared as :func:`fysa.impedance.evaluate`
@@ -66,7 +71,8 @@ class TraceStretch:
             return None
         z = self.z0
         if target.diff:
-            z = self.zdiff if self.zdiff is not None else 2.0 * self.z0
+            alone = self.z0 if self.z0_alone is None else self.z0_alone
+            z = self.zdiff if self.zdiff is not None else 2.0 * alone
         return (z - target.z_ohm) / target.z_ohm * 100.0
 
 
@@ -242,19 +248,26 @@ def trace_stretches(board: Board, rows: Iterable[ImpedanceRow],
     *pairs* are the pairs to give a differential impedance."""
     rows = list(rows)
     z0: dict[str, dict[tuple[int, float], float]] = defaultdict(dict)
+    by_sides: dict[tuple[str, int, float, Sides | None], float] = {}
     for r in rows:
-        z0[r.net][(r.layer_id, r.width_mm)] = r.z0
+        # A pair is solved without the copper beside it.
+        z0[r.net][(r.layer_id, r.width_mm)] = r.alone
+        for _ln, sides, z in r.parts:
+            by_sides[(r.net, r.layer_id, r.width_mm, sides)] = z
+    counted = any(sides is not None for _n, _lid, _w, sides in by_sides)
     pads = _pad_areas(board, set(z0))
     out: list[TraceStretch] = []
 
-    def add(net: str, lid: int, width: float, line: BaseGeometry, zdiff: float | None) -> None:
+    def add(net: str, lid: int, width: float, line: BaseGeometry, zdiff: float | None,
+            sides: Sides | None = None) -> None:
         shape = shapely.buffer(line, width / 2)
         pad = pads.get((net, lid))
         if pad is not None and shape.intersects(pad):
             line, shape = line.difference(pad), shape.difference(pad)
         if line.length > _MIN_MM and not shape.is_empty:
+            alone = z0[net][(lid, width)]
             out.append(TraceStretch(net, lid, width, line, line.length, shape,
-                                    z0[net][(lid, width)], zdiff))
+                                    by_sides.get((net, lid, width, sides), alone), zdiff, alone))
 
     done: set[str] = set()
     curves = CouplingCurves(board.stackup)
@@ -265,15 +278,11 @@ def trace_stretches(board: Board, rows: Iterable[ImpedanceRow],
             done.add(net)
             for q in leg_pieces(board, p, net, z0[net], curves):
                 add(net, q.layer_id, q.width_mm, shapely.LineString([q.a, q.b]), q.zdiff)
-    lines: dict[tuple[str, int, float], list] = defaultdict(list)
-    for (net, lid), runs in board.traces.items():
-        if net in z0 and net not in done:
-            for t in runs:
-                for s in t.segments:
-                    if s.length_mm > _MIN_MM:
-                        lines[(net, lid, round(s.width_mm, WIDTH_ROUND))].append(
-                            [(q.x, q.y) for q in s.points()])
-    for (net, lid, width), parts in lines.items():
-        if (lid, width) in z0[net]:
-            add(net, lid, width, shapely.MultiLineString(parts), None)
+    for net in [n for n in z0 if n not in done]:
+        lines: dict[tuple[int, float, Sides | None], list] = defaultdict(list)
+        for q in side_pieces(board, net, counted):
+            lines[(q.layer_id, q.width_mm, q.sides)].append(q.path)
+        for (lid, width, sides), parts in lines.items():
+            if (lid, width) in z0[net]:
+                add(net, lid, width, shapely.MultiLineString(parts), None, sides)
     return out

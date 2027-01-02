@@ -42,7 +42,7 @@ from fysa.sim.models import ModelSet
 from fysa.sim.netgraph import NetGraph
 from fysa.sim.netparams import single_to_mixed
 from fysa.sim.settings import SimSettings
-from fysa.solver2d.board_xsec import trace_impedance
+from fysa.solver2d.board_xsec import Sides, trace_impedance
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +78,8 @@ class PathSection:
     #: width, and which pad.
     trace_width_mm: float = 0.0
     pad: str = ""
+    #: The ground copper beside a trace that ``z`` counts.
+    sides_mm: Sides | None = None
 
     @property
     def end_mm(self) -> float:
@@ -192,7 +194,7 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
         z0, d = line(p.layer_id, p.width_mm, p.sides_mm)
         link(p.a, p.b, p.length_mm * d,
              (PAD if p.pad else LINE, names.get(p.layer_id, str(p.layer_id)), p.layer_id,
-              p.width_mm, p.length_mm, z0, None, p.path, p.trace_width_mm, p.pad))
+              p.width_mm, p.length_mm, z0, None, p.path, p.trace_width_mm, p.pad, p.sides_mm))
     for p in g.coupled:
         for i in (0, 1):
             if p.nets[i] != leg:
@@ -202,7 +204,7 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
             z_odd = z0 * math.sqrt(max(1.0 - p.k_l, 1e-6) / (1.0 + p.k_c))
             link(p.near[i], p.far[i], p.length_mm * d,
                  (COUPLED, names.get(p.layers[i], str(p.layers[i])), p.layers[i],
-                  p.widths_mm[i], p.length_mm, z0, z_odd, (), p.widths_mm[i], ""))
+                  p.widths_mm[i], p.length_mm, z0, z_odd, (), p.widths_mm[i], "", None))
     for b in g.bundles:
         for i, n in enumerate(b.nets):
             if n != leg:
@@ -210,19 +212,19 @@ def _edges(board, g: NetGraph, leg: str) -> dict[str, list[tuple[str, float, tup
             z0, d = line(b.layers[i], b.widths_mm[i])
             link(b.near[i], b.far[i], b.length_mm * d,
                  (LINE, names.get(b.layers[i], str(b.layers[i])), b.layers[i],
-                  b.widths_mm[i], b.length_mm, z0, None, (), b.widths_mm[i], ""))
+                  b.widths_mm[i], b.length_mm, z0, None, (), b.widths_mm[i], "", None))
     for p in g.barrels:
         if p.net != leg or p.stub:
             continue
         # With via pads modelled: the barrel as one short line carrying them.
         link(p.a, p.b, p.delay_s,
-             (VIA, "via", None, 0.0, p.length_mm, p.z_apparent, None, (), 0.0, ""))
+             (VIA, "via", None, 0.0, p.length_mm, p.z_apparent, None, (), 0.0, "", None))
     for p in g.gaps:
         if p.net != leg:
             continue
         z0, _d = line(p.layer_id, p.width_mm)
         link(p.a, p.b, 0.0, (GAP, names.get(p.layer_id, str(p.layer_id)), p.layer_id,
-                             p.width_mm, 0.0, z0, None, (), p.width_mm, ""))
+                             p.width_mm, 0.0, z0, None, (), p.width_mm, "", None))
     return adj
 
 
@@ -383,7 +385,7 @@ def path_sections(board, g: NetGraph, leg: str, start: str, end: str, *,
     out: list[PathSection] = []
     pos = 0.0
     for u, v, delay, info in steps:
-        kind, layer, lid, width, length, z0, z_odd, path, own, pad, a, _b = info
+        kind, layer, lid, width, length, z0, z_odd, path, own, pad, sides, a, _b = info
         if kind == GAP:
             continue
         pts = tuple(path)
@@ -399,7 +401,7 @@ def path_sections(board, g: NetGraph, leg: str, start: str, end: str, *,
         # A via barrel has height, not length along the board.
         out.append(PathSection(kind=kind, layer=layer, layer_id=lid, width_mm=width,
                                length_mm=length, z=z, start_mm=pos, delay_s=delay, path=pts,
-                               trace_width_mm=own, pad=pad))
+                               trace_width_mm=own, pad=pad, sides_mm=sides))
         pos += length
     return out
 

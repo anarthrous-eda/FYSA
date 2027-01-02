@@ -159,7 +159,9 @@ whose Dk is taken as exact.
   as solid. Where a trace crosses a slot, a void or a split, the circuit
   simulation adds the opening's series impedance at the crossing
   ([Plane gaps](#plane-gaps-fysasimplanegappy)); the trace's own impedance
-  over the opening is still that of a solid plane.
+  over the opening is still that of a solid plane. Ground copper beside a single
+  trace is counted too: see [Ground copper beside a
+  trace](#ground-copper-beside-a-trace-fysasimnetgraphpy).
 - Trapezoidal etch profile: traces are rectangles.
 
 ## Coupling coefficients (`fysa/solver2d/coupling_xsec.py`, `fysa/coupling.py`)
@@ -612,9 +614,13 @@ with it, taken to be at the plane's potential.
 - **Checked** against one measured coplanar line, 1.7 mm wide with 0.5 mm gaps
   on 1.55 mm FR-4: 52.9 ohm against 51.4 measured, effective Dk 2.77 against
   2.82. As a microstrip it read 67.0 ohm and 3.17.
-- **Left out**: coupled traces, copper that is not tied to the plane by vias
-  nearby (it is taken as tied), and the **Impedance tab's table**, which still
-  shows the trace without it.
+- **Where it counts**: the simulations, the board's trace panel, the Impedance
+  tab's table and colours, Board check, scenarios, reports and `FYSA impedance`
+  (`fysa/side_copper.py`). Where the copper beside a trace changes along it, Z0
+  is the mean over the length and a target is checked on each part.
+- **Left out**: coupled traces and every differential impedance, the
+  calculator, and copper that is not tied to the plane by vias nearby (it is
+  taken as tied).
 
 ## Statistical eye, jitter and DFE (`fysa/sim/stateye.py`, `jitter.py`, `dfe.py`)
 

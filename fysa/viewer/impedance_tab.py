@@ -64,6 +64,7 @@ from fysa.impedance import (
     zdiff_by_layer,
 )
 from fysa.impedance_sections import TraceStretch, trace_stretches
+from fysa.side_copper import side_copper_on
 from fysa.solver2d.board_xsec import pair_impedance, trace_impedance
 from fysa.targets import Target
 from fysa.viewer.board_colours import Groups, Legend, Tris, impedance_groups
@@ -96,7 +97,8 @@ class _Worker(QObject):
 
     def run(self) -> None:
         try:
-            rows = impedance_rows(self.board, progress=self.progress.emit)
+            rows = impedance_rows(self.board, progress=self.progress.emit,
+                                  sides=side_copper_on(self.project))
             pairs = []
             try:
                 from fysa.targets import net_targets
@@ -128,6 +130,16 @@ def _txt(text: str) -> QTableWidgetItem:
     it = QTableWidgetItem(text)
     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
     return it
+
+
+def _beside_text(r: ImpedanceRow) -> str:
+    """What ground copper beside a row's trace does to its Z0."""
+    if r.beside_mm <= 0:
+        return ""
+    lo, hi = (f"{z:.1f}" for z in r.z_range)
+    return (f"{100 * r.beside_mm / r.length_mm:.0f} % of this length has ground or supply copper "
+            f"close beside it on its own layer. Without that copper it is {r.alone:.1f} Ω."
+            + (f" Z0 is the mean: it runs from {lo} to {hi} Ω along the trace." if lo != hi else ""))
 
 
 def _path_job(*, board, project, nets, progress):
@@ -462,7 +474,8 @@ class ImpedanceTab(QWidget):
 
     def _set_note(self, extra: str = "") -> None:
         self.note.setText(
-            plain("Reference planes are the adjacent copper layers, taken as solid; conductor "
+            plain("Reference planes are the adjacent copper layers, taken as solid, and for a "
+            "single trace also ground copper close beside it (same layer); conductor "
             "loss is not in the impedance. A net's target comes from its net class "
             "(Class targets…), else the fallback. A differential target compares Zdiff of "
             "the coupled stretches (twice Z0 where the legs run apart). Accuracy is the "
@@ -564,11 +577,13 @@ class ImpedanceTab(QWidget):
             t.setItem(i, 1, _txt(r.layer))
             t.setItem(i, 2, _num(f"{r.width_mm:.4g}", r.width_mm))
             t.setItem(i, 3, _num(f"{r.length_mm:.2f}", r.length_mm))
-            t.setItem(i, 4, _num(f"{r.z0:.1f}", r.z0))
+            z0 = _num(f"{r.z0:.1f}", r.z0)
+            z0.setToolTip(plain(_beside_text(r)))
+            t.setItem(i, 4, z0)
             t.setItem(i, 5, _num(f"{r.eps_eff:.3f}", r.eps_eff))
             t.setItem(i, 6, _num(f"{r.delay_ps:.1f}", r.delay_ps))
             t.setItem(i, 7, _txt(r.kind))
-            t.setItem(i, 8, _txt(" / ".join(r.refs)))
+            t.setItem(i, 8, _txt(r.references))
             acc = _txt(r.accuracy)
             acc.setToolTip("How far this kind of cross-section typically is from its "
                            "reference (docs/validation.md). It covers the solve, not what "
@@ -897,6 +912,9 @@ class ImpedanceTab(QWidget):
         self.calc_mode.setEnabled(gap is not None)
         if pair is None:
             text = f"From {row.net}."
+            if row.beside_mm > 0:
+                text += (" The calculator leaves out the copper beside the trace on its own "
+                         "layer, which the table counts.")
         elif gap is None:
             text = (f"From {row.net}. It does not run beside {partner} at this width on "
                     f"{row.layer}, so the gap is blank.")

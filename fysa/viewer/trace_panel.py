@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import html
 import math
+from collections.abc import Sequence
 from dataclasses import replace
 from functools import lru_cache
 from typing import NamedTuple
@@ -50,6 +51,7 @@ from fysa.trace_props import (
     RefCover,
     Section,
     SegRef,
+    SideCover,
     TraceProps,
     net_segments,
     trace_props,
@@ -85,9 +87,11 @@ HELP = (
     "its own over <b>solid planes</b> on the neighbouring copper layers, whichever nets those "
     "are. <i>Reference copper</i> says how much of the trace really has ground or supply copper "
     "there; rest the cursor on the symbol beside a figure for the details.</p>"
-    "<p>Ground or supply copper <b>beside the trace on its own layer</b> is not included, nor are "
-    "connected pins. Poured close to the trace it lowers the real impedance. Simulations do count "
-    "it for single traces (<i>Ground copper beside traces</i> on the Simulation tab).</p>"
+    "<p>Ground or supply copper poured close <b>beside the trace on its own layer</b> lowers the "
+    "impedance, and is included (<i>Ground copper beside traces</i> on the Simulation tab turns "
+    "it off). It is taken as tied to the planes by vias nearby. Where it comes and goes, a "
+    "section's figures are the mean over its length. A differential pair's figures leave it out. "
+    "Connected pins are not included.</p>"
     "<p><b>Per unit length</b> figures are of one width on one layer, or of one pad: the box "
     "says which. It starts at the one most of the trace is routed at. The graph "
     "marks where it is in yellow.</p>"
@@ -191,8 +195,14 @@ def section_spans(p: TraceProps, s: Section) -> list[tuple[float, float]]:
 def section_group(p: TraceProps, s: Section) -> Group:
     """The per unit length figures of one section."""
     z = s.z
+    lo, hi = (f"{x:.1f}" for x in s.z_range)
+    here = [("Z₀ here", f"{z.z0:.1f} Ω  (± {z.accuracy_pct:g} %)", "")]
+    if lo != hi:
+        here = [("Z₀ here, mean", here[0][1], ""), ("Z₀ here, range", f"{lo} to {hi} Ω", "")]
+    if s.parts:
+        here.append(("Without same layer", f"{s.z_alone.z0:.1f} Ω", ""))
     return Group("Per unit length", [
-        ("Z₀ here", f"{z.z0:.1f} Ω  (± {z.accuracy_pct:g} %)", ""),
+        *here,
         ("Length", f"{s.length_mm:.2f} mm" + (" inside the pad" if s.pad else ""), ""),
         ("Capacitance", f"{num(z.c_pf_per_mm)} pF/mm", ""),
         ("Loop inductance", f"{num(z.l_nh_per_mm)} nH/mm", ""),
@@ -242,10 +252,31 @@ def reference_tip(r: RefCover) -> str:
     return "".join(f"<p>{x}</p>" for x in said)
 
 
-def reference_tips(refs: list[RefCover]) -> dict[Row, str]:
-    """:func:`reference_tip` of each row of the group."""
-    return {row: tip for row, r in zip(_reference_rows(refs), refs, strict=True)
+def _beside_row(b: SideCover) -> Row:
+    nets = ", ".join(b.nets[:2]) + (" …" if len(b.nets) > 2 else "")
+    return f"{b.layer}, same layer", f"{b.share * 100:.0f} %" + (f"  {nets}" if nets else ""), ""
+
+
+def beside_tip(b: SideCover) -> str:
+    """What the figure for copper beside the trace means, as HTML."""
+    esc = html.escape
+    said = [f"<b>{b.share * 100:.0f} % of the {b.length_mm:.2f} mm on {esc(b.layer)} has ground or "
+            "supply copper close beside it on the same layer.</b>",
+            f"On both sides: {b.both_mm:.2f} mm<br>On one side: {b.one_mm:.2f} mm<br>"
+            f"Nearest: about {b.nearest_mm:.2g} mm from the trace's edge"]
+    if b.nets:
+        said.append("Nets: " + esc(", ".join(b.nets)))
+    said += [f"It is counted in Z₀: {b.z0:.1f} Ω on average on this layer, and {b.z0_alone:.1f} Ω "
+             "without it.",
+             "It is taken as tied to the planes by vias nearby."]
+    return "".join(f"<p>{x}</p>" for x in said)
+
+
+def reference_tips(refs: list[RefCover], beside: Sequence[SideCover] = ()) -> dict[Row, str]:
+    """The tip of each row of the group."""
+    tips = {row: tip for row, r in zip(_reference_rows(refs), refs, strict=True)
             if (tip := reference_tip(r))}
+    return tips | {_beside_row(b): beside_tip(b) for b in beside}
 
 
 #: Side of the symbol after a figure that has a tip (px).
@@ -347,7 +378,7 @@ def property_groups(p: TraceProps) -> list[Group]:
             rows.append(("Delay", f"{num(p.base.path.delay_s * 1e12)} ps", ""))
         out.append(Group(f"Total with its {apart}", rows))
 
-    rows = _reference_rows(p.refs)
+    rows = [*_reference_rows(p.refs), *(_beside_row(b) for b in p.beside)]
     if one is not None and one.height_mm > 0:
         rows.append(("Height over plane", f"{one.height_mm:.3f} mm", ""))
     if rows:
@@ -514,9 +545,11 @@ def _paragraphs(said: list[str]) -> str:
 
 
 #: What the figures take as the reference, under all of them.
-SOLVED = ("Reference used: the copper layers next to the trace's own, as solid planes, whether they "
-          "are ground or supply. Ground beside the trace on its own layer is not counted; close "
-          "to the trace it makes the real impedance lower than shown.")
+_PLANES = ("Reference used: the copper layers next to the trace's own, as solid planes, whether they "
+           "are ground or supply")
+SOLVED = _PLANES + ", and ground or supply copper close beside the trace on its own layer."
+SOLVED_ALONE = (_PLANES + ". Ground beside the trace on its own layer is not counted{why}; close "
+                "to the trace it makes the real impedance lower than shown.")
 
 #: An answer that comes sooner than this shows no progress (ms).
 PROGRESS_AFTER_MS = 150
@@ -1103,7 +1136,7 @@ class TracePanel(_ClickAbsorbingPanel):
         if p is not None:
             groups = property_groups(p)
             self.imp_body.setText(self._table(groups[:1], dim=not fresh))
-            self.body.setText(self._table(groups[1:], not fresh, self._ref_marks(p.refs))
+            self.body.setText(self._table(groups[1:], not fresh, self._ref_marks(p.refs, p.beside))
                               + self._remarks(p))
             self._show_section(p, dim=not fresh)
         self._draw_profile(p)
@@ -1203,9 +1236,10 @@ class TracePanel(_ClickAbsorbingPanel):
             group.title + (" of this section" if several else f", {only}")) + "</b>")
         self.section_body.setText(self._table([Group("", group.rows)], dim))
 
-    def _ref_marks(self, refs: list[RefCover]) -> dict[Row, str]:
+    def _ref_marks(self, refs: list[RefCover], beside: Sequence[SideCover] = ()
+                   ) -> dict[Row, str]:
         """The symbol for each reference copper row, a link to its tip."""
-        tips = reference_tips(refs)
+        tips = reference_tips(refs, beside)
         self._tips = list(tips.values())
         t, dpr = _T(), self.devicePixelRatioF()
         return {row: f"<a href='tip:{i}'>"
@@ -1251,7 +1285,9 @@ class TracePanel(_ClickAbsorbingPanel):
         if any(r.share is not None and r.share < REF_OK for r in p.refs):
             said.append("Where the trace has no plane under it its real impedance is higher "
                         "than shown.")
-        said += [*p.notes, SOLVED]
+        known = all(r.share is not None for r in p.refs)
+        said += [*p.notes, SOLVED if p.sides_counted else SOLVED_ALONE.format(
+            why=" (off on the Simulation tab)" if known else "")]
         return _paragraphs(said)
 
     @staticmethod
@@ -1266,7 +1302,7 @@ class TracePanel(_ClickAbsorbingPanel):
                  "Zdiff is taken stretch by stretch, as the board's impedance colours are. The "
                  "Impedance tab judges the pair on its average, and its path plot takes the legs "
                  "as fully apart where they aren't parallel.",
-                 "Vias and pads are taken as uncoupled.", SOLVED]
+                 "Vias and pads are taken as uncoupled.", SOLVED_ALONE.format(why=" for a pair")]
         return _paragraphs(said)
 
     def _draw_pair_profile(self, v: PairView | None) -> None:

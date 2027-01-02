@@ -9,6 +9,7 @@ from fysa.board import NET_GROUND, NET_POWER, NET_SIGNAL, Board
 from fysa.importers.altium.extract import STACK_PLY_COPPER
 from fysa.importers.design_source import TOOL_NAMES
 from fysa.impedance import ImpedanceRow, impedance_rows
+from fysa.side_copper import side_copper_on
 from fysa.project_file import ProjectFile
 from fysa.report.model import (
     DETAIL_FAILING,
@@ -116,7 +117,7 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
                            SignalRules.from_dict(project.signal_rules))
     if rows is None:
         say("Solving impedances…")
-        rows = impedance_rows(board)
+        rows = impedance_rows(board, sides=side_copper_on(project))
     xnet_of = {n: x.name for x in xnets.xnets for n in x.nets}
     tagged = set(tags.by_xnet)
     if s.scope == "tagged" and tagged:
@@ -131,7 +132,7 @@ def build_report(board: Board, project: ProjectFile, settings: ReportSettings | 
         checks.append(ImpedanceCheck(
             net=row.net, xnet=xn, tag=tags.of(xn) or "", layer=row.layer,
             width_mm=row.width_mm, length_mm=row.length_mm, kind=row.kind,
-            refs=" / ".join(row.refs), z0=row.z0, eps_eff=row.eps_eff,
+            refs=row.references, z0=row.z0, eps_eff=row.eps_eff,
             delay_ps=row.delay_ps, status=rc.status,
             target="" if t is None else (f"{t.z_ohm:g} Ω{' diff' if t.diff else ''} "
                                          f"± {t.tol_pct:g} %"),

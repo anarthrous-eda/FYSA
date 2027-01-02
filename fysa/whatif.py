@@ -33,6 +33,8 @@ from typing import TYPE_CHECKING, Any
 
 from fysa.board import Board
 from fysa.impedance import ImpedanceRow, impedance_rows
+from fysa.side_copper import mean_impedance, side_copper_on
+from fysa.solver2d.batch import run_all
 from fysa.solver2d.board_xsec import trace_impedance
 from fysa.sim.settings import SimSettings
 from fysa.stackup import Stackup, build_stackup
@@ -304,27 +306,35 @@ def run_whatif(board: Board, scenario: WhatIf,
     from fysa.trace_props import unit_loss
     settings = settings or SimSettings()
     after = scenario_board(board, scenario)
-    base = base_rows if base_rows is not None else impedance_rows(board)
+    base = (base_rows if base_rows is not None
+            else impedance_rows(board, sides=settings.side_copper))
     st = scenario_stackup(board, scenario)
-    combos = sorted({(r.layer_id, scenario.new_width(r.layer, r.width_mm)) for r in base})
-    solved = {}
-    for i, (lid, w) in enumerate(combos):
-        solved[(lid, w)] = trace_impedance(st, lid, w)
-        if progress is not None:
-            progress(i + 1, len(combos))
+    # A pour keeps its clearance: ground copper beside a trace stays as far
+    # from its edge when the trace gets wider.
+    beside = {r: [(ln, sides) for ln, sides, _z in r.parts] or [(r.length_mm, None)] for r in base}
+    combos = list(dict.fromkeys((r.layer_id, scenario.new_width(r.layer, r.width_mm), q)
+                                for r in base for _ln, q in beside[r]))
+    solved = dict(zip(combos, run_all([lambda k=k: trace_impedance(st, *k) for k in combos],
+                                      progress), strict=True))
     loss = {k: unit_loss(after, z, settings) for k, z in solved.items()}
-    base_loss = {(lid, w): unit_loss(board, trace_impedance(board.stackup, lid, w), settings)
-                 for lid, w in sorted({(r.layer_id, r.width_mm) for r in base})}
+    base_loss = {k: unit_loss(board, trace_impedance(board.stackup, *k), settings)
+                 for k in dict.fromkeys((r.layer_id, r.width_mm, q)
+                                        for r in base for _ln, q in beside[r])}
+
+    def mean_loss(of: dict, r: ImpedanceRow, w: float) -> dict[float, float]:
+        parts = [(ln, of[(r.layer_id, w, q)]) for ln, q in beside[r]]
+        total = sum(ln for ln, _v in parts)
+        return {f: sum(ln * v[f] for ln, v in parts) / total for f in parts[0][1]}
     rows = []
     for r in base:
         nw = scenario.new_width(r.layer, r.width_mm)
-        z = solved[(r.layer_id, nw)]
+        z = mean_impedance([(ln, solved[(r.layer_id, nw, q)]) for ln, q in beside[r]])
         rows.append(CompareRow(net=r.net, layer=r.layer, layer_id=r.layer_id,
                                width_mm=r.width_mm, new_width_mm=nw, length_mm=r.length_mm,
                                base_z0=r.z0, z0=z.z0, base_delay_ps=r.delay_ps,
                                delay_ps=z.delay_ps_per_mm * r.length_mm,
-                               base_loss=base_loss[(r.layer_id, r.width_mm)],
-                               loss=loss[(r.layer_id, nw)]))
+                               base_loss=mean_loss(base_loss, r, r.width_mm),
+                               loss=mean_loss(loss, r, nw)))
     return WhatIfResult(scenario=scenario, rows=tuple(rows))
 
 
@@ -339,7 +349,8 @@ def base_fingerprint(board: Board, project: ProjectFile, analyses: Sequence[str]
     s = SimSettings.from_dict(project.sim_settings)
     doc: dict[str, Any] = {"board": [str(board.path), id(board.extract)],
                            "stackup": board.stackup_overrides,
-                           "loss": [s.roughness_um, s.dispersion]}
+                           "loss": [s.roughness_um, s.dispersion],
+                           "beside": [s.side_copper, bool(board.copper_shapes)]}
     if any(a in analyses for a in ANALYSES):
         doc.update(net_tags=project.net_tags, signal_rules=project.signal_rules,
                    pin_roles=sorted((p.designator, p.pin, p.role) for p in project.pin_roles),
@@ -428,7 +439,7 @@ def solve_base(board: Board, project: ProjectFile, analyses: Sequence[str] = (),
         base = None
     if base is None:
         base = BaseResults(impedance_rows(board, progress=lambda i, n: say(
-            f"Base design: impedance {i} of {n}")), fingerprint=want)
+            f"Base design: impedance {i} of {n}"), sides=side_copper_on(project)), fingerprint=want)
     missing = [a for a in ANALYSES if a in analyses and a not in base.metrics]
     if missing:
         got, stretches, notes = _run_analyses(
