@@ -1,5 +1,5 @@
 """What the user changed in Board check, kept in the project file's
-``board_check`` section: limits, checks switched off, nets and parts sorted
+``board_check`` section: limits and the profile they came from, checks switched off, nets and parts sorted
 by hand, and accepted findings."""
 from __future__ import annotations
 
@@ -36,6 +36,9 @@ class CheckSetup:
     parts: dict[str, str] = field(default_factory=dict)
     #: Finding key -> why it is accepted.
     accepted: dict[str, Accepted] = field(default_factory=dict)
+    #: The profile the limits came from (:mod:`fysa.boardcheck.profiles`), "" for
+    #: none. They may have been changed since, here or in the profile.
+    profile: str = ""
 
     def limit(self, rule_id: str, key: str) -> float | None:
         mine = self.limits.get(f"{rule_id}.{key}")
@@ -64,6 +67,8 @@ class CheckSetup:
         out: dict[str, Any] = {}
         if self.limits:
             out["limits"] = dict(sorted(self.limits.items()))
+        if self.profile:
+            out["profile"] = self.profile
         if self.off:
             out["off"] = sorted(self.off)
         if self.nets:
@@ -87,6 +92,8 @@ class CheckSetup:
             if k in _KNOWN and isinstance(v, (int, float)) and not isinstance(v, bool) \
                     and math.isfinite(v) and v >= 0:
                 s.limits[k] = float(v)
+        if isinstance(d.get("profile"), str):
+            s.profile = d["profile"]
         off = d.get("off")
         s.off = {x for x in off if x in _IDS} if isinstance(off, list) else set()
         s.nets = {k: v for k, v in _text_map(d.get("nets")).items() if v in NET_GROUPS}

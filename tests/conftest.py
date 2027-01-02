@@ -37,6 +37,16 @@ def _keep_out_of_the_users_settings(tmp_path_factory):
 
 
 @pytest.fixture(scope="session", autouse=True)
+def _keep_out_of_the_users_profiles(tmp_path_factory):
+    """Board check profiles too are the tests' own."""
+    from fysa.boardcheck import profiles
+    path = tmp_path_factory.mktemp("profiles") / "board_check_profiles.json"
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(profiles, "store_path", lambda: path)
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
 def _delete_qt_windows_at_end():
     """Delete every window the tests left behind while Qt is still running.
 

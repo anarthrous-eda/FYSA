@@ -40,6 +40,8 @@ and whether your fast signals arrive cleanly and on time.
   voids, layer changes with no return via), spacing, routing and vias,
   differential pairs, supplies and decoupling, connectors, ESD parts and
   crystals.
+- Limits can be saved as named profiles, such as a tight and a lenient one, picked
+  for any board, and exported and imported as a file.
 - Every limit names its source and can be changed. One with no published source
   only warns, until you set your own. A finding that is fine can be accepted with a
   note, and comes back if the copper there changes. See
