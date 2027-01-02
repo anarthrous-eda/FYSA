@@ -73,16 +73,17 @@ from fysa.viewer.fypa_copies.table_filter import TableColumnFilter
 from fysa.viewer.item_colours import recolour, set_flagged, status_item
 from fysa.viewer.kpi import KpiStrip, good_tone
 from fysa.viewer.plain_text import plain
+from fysa.viewer.sort_item import SortItem
 
 log = logging.getLogger(__name__)
 
 COLUMNS = ["Net", "Layer", "Width (mm)", "Length (mm)", "Z0 (Ω)", "Eff. Dk",
            "Delay (ps)", "Kind", "Reference planes", "Target (Ω)", "Compared (Ω)",
-           "Deviation (%)", "Status", "Accuracy"]
+           "Deviation (%)", "Status", "Accuracy", "Same layer (%)"]
 #: The calculator's width before a net is picked (mm).
 CALC_WIDTH = "0.1"
-NUMERIC = (2, 3, 4, 5, 6, 10, 11)
-COL_TARGET, COL_COMPARED, COL_DEV, COL_STATUS, COL_ACCURACY = 9, 10, 11, 12, 13
+NUMERIC = (2, 3, 4, 5, 6, 10, 11, 14)
+COL_TARGET, COL_COMPARED, COL_DEV, COL_STATUS, COL_ACCURACY, COL_BESIDE = 9, 10, 11, 12, 13, 14
 
 
 class _Worker(QObject):
@@ -120,14 +121,14 @@ class _Worker(QObject):
 
 
 def _num(text: str, value: float) -> QTableWidgetItem:
-    it = QTableWidgetItem(text)
+    it = SortItem(text)
     it.setData(Qt.ItemDataRole.UserRole, float(value))
     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
     return it
 
 
 def _txt(text: str) -> QTableWidgetItem:
-    it = QTableWidgetItem(text)
+    it = SortItem(text)
     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
     return it
 
@@ -590,6 +591,11 @@ class ImpedanceTab(QWidget):
                            "the model leaves out: solid reference planes, rectangular "
                            "traces, the stackup's Dk.")
             t.setItem(i, COL_ACCURACY, acc)
+            # Empty: none beside it, or not counted.
+            effect = 100 * (r.z0 / r.alone - 1)
+            beside = _num(f"{effect:+.1f}".replace("-", "−"), effect) if r.beside_mm > 0 else _txt("")
+            beside.setToolTip(plain(_beside_text(r)))
+            t.setItem(i, COL_BESIDE, beside)
         t.setSortingEnabled(True)
         self._evaluate()
         t.resizeColumnsToContents()

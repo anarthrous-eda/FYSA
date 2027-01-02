@@ -8,6 +8,7 @@ check and the reports, with the mean of a trace's impedances over its length.
 
 It needs the board's copper (:meth:`fysa.board.Board.attach_copper`), and is
 turned off with the simulations' own setting, *Ground copper beside traces*.
+:func:`clearance_curve` gives what a wider clearance to that copper would do.
 Differential pairs are solved without it everywhere.
 """
 from __future__ import annotations
@@ -15,8 +16,10 @@ from __future__ import annotations
 import logging
 import math
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Container, Iterable, Sequence
 from dataclasses import dataclass, replace
+
+import numpy as np
 
 from fysa.board import Board
 from fysa.solver2d.board_xsec import Sides, TraceImpedance
@@ -121,3 +124,84 @@ def mean_impedance(parts: Sequence[tuple[float, TraceImpedance]]) -> TraceImpeda
     return replace(parts[0][1], z0=math.sqrt(1e3 * l / c), eps_eff=(delay * _C0_MM_PER_PS) ** 2,
                    delay_ps_per_mm=delay, c_pf_per_mm=c, l_nh_per_mm=l, tan_eff=mean("tan_eff"),
                    sides_mm=None)
+
+
+# --- what if the copper were further away -----------------------------------------------
+
+#: The clearances tried go up to this many heights over the plane, where the
+#: copper still takes off about 0.3 %.
+CURVE_REACH = 5.0
+
+
+@dataclass(frozen=True)
+class ClearanceCurve:
+    """The mean impedance of a trace against the clearance kept to the copper
+    beside it. Copper already further away than that stays where it is."""
+    #: Clearance (mm), rising from the nearest the copper comes now.
+    clearance_mm: tuple[float, ...]
+    z0: tuple[float, ...]
+    drawn: TraceImpedance
+    alone: TraceImpedance
+    length_mm: float
+    beside_mm: float
+    #: The simulations look for such copper this far from the trace (mm).
+    reach_mm: float
+
+    def z0_at(self, clearance_mm: float) -> float:
+        """Read between the points solved."""
+        return float(np.interp(math.log(clearance_mm), np.log(self.clearance_mm), self.z0))
+
+    def effect_pct(self, z0: float) -> float:
+        return 100 * (z0 / self.alone.z0 - 1)
+
+    def clearance_for(self, pct: float) -> float | None:
+        """The least clearance with no more than *pct* off the impedance;
+        None: more than was tried."""
+        want = self.alone.z0 * (1 - pct / 100)
+        if self.z0[0] >= want:
+            return self.clearance_mm[0]
+        k = next((i for i, z in enumerate(self.z0) if z >= want), None)
+        if k is None:
+            return None
+        x = np.log(self.clearance_mm[k - 1:k + 1])
+        return float(math.exp(np.interp(want, self.z0[k - 1:k + 1], x)))
+
+
+def clearance_curve(board: Board, net: str, layer_id: int, width_mm: float,
+                    segments: Container[tuple[int, int, int]] | None = None, *,
+                    count: Callable[[int, int], None] | None = None,
+                    stopped: Callable[[], bool] = lambda: False) -> ClearanceCurve | None:
+    """:class:`ClearanceCurve` of *net* at one layer and width, or of its
+    *segments* ``(layer_id, run, index)`` there. None: no copper beside it, or
+    *stopped*. It doesn't ask whether the project counts such copper."""
+    from fysa.sim.netgraph import SIDE_STEP, side_reach_mm
+    from fysa.solver2d.batch import run_all
+    from fysa.solver2d.board_xsec import trace_impedance
+    lengths = lengths_by_sides(
+        p for p in side_pieces(board, net)
+        if segments is None or (p.layer_id, p.run, p.index) in segments
+    ).get((layer_id, width_mm), {})
+    beside = {q: ln for q, ln in lengths.items() if q is not None}
+    if not beside:
+        return None
+    reach = side_reach_mm(board, layer_id)
+    # On the steps that the distances are on: fewer sections to solve.
+    first = round(math.log(min(q[0] for q in beside) / reach) / math.log(SIDE_STEP))
+    last = math.ceil(math.log(CURVE_REACH * min(
+        q.thickness_mm for c in [board.stackup.layer(layer_id)] for q in (c.above, c.below)
+        if q is not None) / reach) / math.log(SIDE_STEP))
+    tried = [round(reach * SIDE_STEP ** k, 4) for k in range(first, max(last, first + 1) + 1)]
+
+    def moved(q: Sides | None, c: float) -> Sides | None:
+        return None if q is None else (max(q[0], c), max(q[1], c))
+    keys = list(dict.fromkeys([None, *lengths, *(moved(q, c) for c in tried for q in lengths)]))
+    z = run_all([lambda q=q: trace_impedance(board.stackup, layer_id, width_mm, q) for q in keys],
+                count, stopped)
+    if stopped():
+        return None
+    solved = dict(zip(keys, z, strict=True))
+
+    def mean(c: float) -> TraceImpedance:
+        return mean_impedance([(ln, solved[moved(q, c)]) for q, ln in lengths.items()])
+    return ClearanceCurve(tuple(tried), tuple(mean(c).z0 for c in tried), mean(0.0), solved[None],
+                          sum(lengths.values()), sum(beside.values()), reach)

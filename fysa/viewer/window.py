@@ -664,6 +664,7 @@ class FysaWindow(TitledWindow):
         self.trace_panel.probe.connect(self._on_trace_probe)
         self.trace_panel.pairShown.connect(self._on_pair_shown)
         self.trace_panel.openImpedance.connect(self._on_open_impedance)
+        self.trace_panel.sidesToggled.connect(self._on_side_copper)
         self.trace_panel.whatif_btn.clicked.connect(self.create_whatif_action.trigger)
         outer.addWidget(self.trace_panel)
 
@@ -1262,6 +1263,17 @@ class FysaWindow(TitledWindow):
         self.project.sim_settings = replace(s, **vars(choice)).changed()
         self.sim_setup.show_settings()
         self.mask_changed()
+
+    def _on_side_copper(self, on: bool) -> None:
+        """Same-layer copper counted or not, from the trace panel: the setting
+        on the Simulation tab, for the whole project."""
+        if self.project is None:
+            return
+        s = SimSettings.from_dict(self.project.sim_settings)
+        self.project.sim_settings = replace(s, side_copper=on).changed()
+        self.sim_setup.show_settings()
+        self._save_project()
+        self._mark_results_stale()
 
     def mask_changed(self) -> None:
         """Save the project's new eye mask and hold the eyes on show to it. No

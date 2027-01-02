@@ -148,7 +148,7 @@ PAD_PLANE_MIN = 0.5
 PAD_REST_MIN = 0.05
 
 #: Ground copper beside a trace is looked for this many heights over the plane
-#: away; there it changes a microstrip's impedance by about 1 %.
+#: away; there it changes a trace's impedance by 1 to 3 %.
 SIDE_REACH = 2.5
 #: The distances found are put on steps of this ratio (about 1 % of impedance
 #: at most), so that a board needs few field solves.

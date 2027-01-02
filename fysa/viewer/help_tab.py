@@ -238,11 +238,14 @@ the symbol beside a figure for the nets, and for where copper is missing: often 
 clearance holes around the trace's own vias.</li>
 <li><b>Same layer</b>, under the reference copper: how much of the trace has ground or supply
 copper poured close beside it on its own layer. It lowers the impedance, and the figures count it;
-<i>Without same layer</i> is the impedance with that copper left out. Where it comes and goes, a
+<i>Without same layer</i> is the impedance with that copper left out, and <i>Same-layer effect</i> the
+difference. Where it comes and goes, a
 section's figures are the mean over its length. It is looked for up to 2.5 times the height to the nearest plane
-away, and taken as tied to the planes by vias nearby: a pour that isn't has less effect. <b>Ground
-copper beside traces</b> on the Simulation tab turns it off here, on the Impedance tab and in the
-simulations. A differential pair's Z<sub>diff</sub> does not count it, and connected pins are left out
+away, and taken as tied to the planes by vias nearby: a pour that isn't has less effect.
+<b>Count same-layer copper</b> turns it off and on for the whole project: here, on the Impedance tab and in the
+simulations. It is <b>Ground copper beside traces</b> on the Simulation tab. <b>Clearance&hellip;</b>
+shows the section's impedance against the clearance to that copper, and from which clearance it hardly
+matters, to choose the clearance rule for the pour in your PCB tool. A differential pair's Z<sub>diff</sub> does not count it, and connected pins are left out
 of every figure.</li>
 <li><b>Signal</b>: the delay against the driver's edge time. Above a sixth of the edge the
 trace behaves as a transmission line.</li>
@@ -508,7 +511,8 @@ the pair's coupled stretches on that layer (twice Z0 where the legs run apart, m
 <li><b>Z0</b> counts ground or supply copper poured close beside the trace on its own layer, and
 <b>Reference planes</b> then ends in <i>same layer</i>. Where that copper comes and goes Z0 is the
 mean over the length, but the target is checked on each part. Rest the cursor on Z0 for the range
-and for the value without that copper. Differential targets and the calculator leave it out.</li>
+and for the value without that copper. <b>Same layer</b>, the last column, is how much that copper
+changes Z0: sort by it to find the traces it matters most for. Differential targets and the calculator leave it out.</li>
 <li><b>Deviation</b> and <b>Status</b>: against the target. The tiles count nets, and
 a net is off target when more than 5 % of its length is outside the tolerance, so a
 short neck at a pad does not fail it.</li>

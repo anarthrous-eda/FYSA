@@ -29,6 +29,18 @@ def line():
     return board, next(n for n, _layer in board.traces if "GND" not in n.upper())
 
 
+@pytest.fixture(scope="module")
+def qapp(tmp_path_factory):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+                      str(tmp_path_factory.mktemp("qsettings")))
+    yield QApplication.instance() or QApplication([])
+
+
 def test_the_panel_counts_it(line):
     board, net = line
     p = trace_props(board, ProjectFile(), net)
@@ -112,3 +124,89 @@ def test_mean_impedance(line):
     assert b.z0 < m.z0 < a.z0 and b.eps_eff < m.eps_eff < a.eps_eff
     assert mean_impedance([(1.0, b), (1.0, b)]).z0 == pytest.approx(b.z0, rel=1e-3)
     assert mean_impedance([(1.0, b), (1.0, b)]).eps_eff == pytest.approx(b.eps_eff, rel=1e-3)
+
+
+def test_a_wider_clearance_brings_the_impedance_back(line):
+    from fysa.side_copper import clearance_curve
+    board, net = line
+    s = trace_props(board, ProjectFile(), net).main
+    c = clearance_curve(board, net, s.layer_id, s.width_mm)
+    assert c.drawn.z0 == pytest.approx(s.z.z0) and c.alone.z0 == pytest.approx(s.z_alone.z0)
+    assert c.z0[0] == pytest.approx(c.drawn.z0)          # nearest it comes: nothing moves
+    assert list(c.z0) == pytest.approx(sorted(c.z0), rel=1e-4)
+    assert c.z0[-1] == pytest.approx(c.alone.z0, rel=0.005)
+    assert c.effect_pct(c.z0[-1]) > -1
+    at = c.clearance_for(2.0)
+    assert c.clearance_mm[0] < at < c.clearance_mm[-1]
+    assert c.effect_pct(c.z0_at(at)) == pytest.approx(-2.0, abs=0.01)
+    assert c.clearance_for(99) == c.clearance_mm[0] and c.clearance_for(-1) is None
+    # Read between two points, against a solve there.
+    mm = (c.clearance_mm[2] * c.clearance_mm[3]) ** 0.5
+    solved = trace_impedance(board.stackup, s.layer_id, s.width_mm, (mm, mm)).z0
+    assert c.z0_at(mm) == pytest.approx(solved, rel=0.01)
+    assert clearance_curve(board, net, s.layer_id, s.width_mm, set()) is None
+
+
+def test_the_clearance_view(line, qapp):
+    from fysa.viewer.clearance_dialog import ClearanceDialog
+    board, net = line
+    s = trace_props(board, ProjectFile(), net).main
+    d = ClearanceDialog(board, net, s.layer_id, s.width_mm, band=(45.0, 55.0, "Target"))
+    assert d.runner.wait(60)
+    c = d.curve
+    assert f"{c.drawn.z0:.1f} Ω" in d.said.text() and f"{c.alone.z0:.1f} Ω" in d.said.text()
+    assert c.effect_pct(c.z0_at(d.spin.value())) >= -1.0
+    d.spin.setValue(c.clearance_mm[0])
+    assert f"{c.z0[0]:.1f} Ω" in d.answer.text() and "−" in d.answer.text()
+    d.done(0)
+    # Closed while it is still solving.
+    d = ClearanceDialog(board, net, s.layer_id, s.width_mm, band=None)
+    d.done(0)
+    assert not d.runner.busy
+
+
+def test_the_panel_switch_and_the_table(tmp_path, qapp):
+    """The switch writes the project's setting, and everything follows it."""
+    import shutil
+
+    from PySide6.QtCore import Qt
+
+    from fysa.viewer.impedance_tab import COL_BESIDE
+    from fysa.viewer.window import FysaWindow
+    folder = tmp_path / "d"
+    shutil.copytree(GCPW.parent, folder)
+    win = FysaWindow()
+    win.show()
+    try:
+        win.open_design(folder / GCPW.name)
+        assert win.wait_loaded(120000)
+        board, panel, tab = win.board, win.trace_panel, win.imp_tab
+        net = next(n for n, _layer in board.traces if "GND" not in n.upper())
+        win.select(win.xnets.of(net).name, net)
+        assert panel.wait()
+        assert panel.sides_check.isChecked() and panel.clearance_btn.isEnabled()
+        assert "Same-layer&nbsp;effect" in panel.section_body.text()
+        tab.compute()
+        assert tab.wait()
+        tab.table.sortItems(COL_BESIDE)
+        cell = tab.table.item(0, COL_BESIDE)
+        assert cell.data(Qt.ItemDataRole.UserRole) < -10 and cell.text().startswith("−")
+        # Sorted by the number, not by its text.
+        from fysa.viewer.impedance_tab import _num
+        assert _num("−10.1", -10.1) < _num("−7.3", -7.3) < _num("−0.4", -0.4)
+
+        panel.sides_check.click()
+        assert win.project.sim_settings["side_copper"] is False
+        assert not win.sim_setup.settings().side_copper
+        qapp.processEvents()
+        assert panel.wait()
+        assert not panel.sides_check.isChecked() and panel.clearance_btn.isEnabled()
+        assert "Same-layer&nbsp;effect" not in panel.section_body.text()
+        assert panel.props.main.z.z0 == pytest.approx(67.0, abs=0.5)
+
+        panel.sides_check.click()
+        assert "side_copper" not in win.project.sim_settings
+        qapp.processEvents()
+        assert panel.wait()
+    finally:
+        win.close()

@@ -23,10 +23,21 @@ from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
-from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QBuffer,
+    QIODevice,
+    QPointF,
+    QRectF,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -43,6 +54,7 @@ from PySide6.QtWidgets import (
 from fysa.board import NET_SIGNAL
 from fysa.impedance import FAIL, PASS, WIDTH_ROUND
 from fysa.pair_props import PairStretch, PairView, pair_to_view, pair_view
+from fysa.side_copper import side_copper_on
 from fysa.sim.tdr import PAD, VIA, PathProfile, PathSection
 from fysa.solver2d.batch import SolveStep
 from fysa.trace_props import (
@@ -56,6 +68,7 @@ from fysa.trace_props import (
     net_segments,
     trace_props,
 )
+from fysa.viewer.clearance_dialog import ClearanceDialog, effect_text
 from fysa.viewer.fypa_copies.theme import _T
 from fysa.viewer.fypa_copies.widgets import HelpBadge, _ClickAbsorbingPanel
 from fysa.viewer.kpi import STATUS_GLYPH, WARN, status_colour
@@ -200,7 +213,8 @@ def section_group(p: TraceProps, s: Section) -> Group:
     if lo != hi:
         here = [("Z₀ here, mean", here[0][1], ""), ("Z₀ here, range", f"{lo} to {hi} Ω", "")]
     if s.parts:
-        here.append(("Without same layer", f"{s.z_alone.z0:.1f} Ω", ""))
+        here += [("Without same layer", f"{s.z_alone.z0:.1f} Ω", ""),
+                 ("Same-layer effect", effect_text(z.z0, s.z_alone.z0), "")]
     return Group("Per unit length", [
         *here,
         ("Length", f"{s.length_mm:.2f} mm" + (" inside the pad" if s.pad else ""), ""),
@@ -615,6 +629,8 @@ class TracePanel(_ClickAbsorbingPanel):
     backRequested = Signal()
     #: +1: the next signal of the list, -1: the one before.
     stepRequested = Signal(int)
+    #: Count the copper beside traces in the impedance, or don't.
+    sidesToggled = Signal(bool)
 
     def __init__(self, notify=None, parent=None) -> None:
         super().__init__(parent, absorb_wheel=False)
@@ -770,6 +786,21 @@ class TracePanel(_ClickAbsorbingPanel):
         self.section_title = self._text()
         for w in (self.section_title, self.section_box, self.section_body):
             per_unit.addWidget(w)
+        self.sides_row = QWidget()
+        row = QHBoxLayout(self.sides_row)
+        row.setContentsMargins(0, 2, 0, 0)
+        self.sides_check = QCheckBox("Count same-layer copper")
+        self.sides_check.setToolTip(plain(
+            "Count ground and supply copper poured close beside a trace on its own layer. It is "
+            "the project's setting Ground copper beside traces on the Simulation tab: it holds for "
+            "every trace, the Impedance tab and the simulations."))
+        self.sides_check.toggled.connect(self.sidesToggled)
+        self.clearance_btn = QPushButton("Clearance…")
+        self.clearance_btn.clicked.connect(self._on_clearance)
+        row.addWidget(self.sides_check)
+        row.addStretch(1)
+        row.addWidget(self.clearance_btn)
+        per_unit.addWidget(self.sides_row)
         col.addWidget(self.imp_body)
         col.addLayout(per_unit)
         col.addWidget(self.body)
@@ -1133,7 +1164,9 @@ class TracePanel(_ClickAbsorbingPanel):
         for w in (self.imp_body, self.section_title, self.section_body, self.body):
             w.setVisible(p is not None)
         self.section_box.setVisible(False)
+        self.sides_row.setVisible(p is not None)
         if p is not None:
+            self._show_sides(p, fresh)
             groups = property_groups(p)
             self.imp_body.setText(self._table(groups[:1], dim=not fresh))
             self.body.setText(self._table(groups[1:], not fresh, self._ref_marks(p.refs, p.beside))
@@ -1163,6 +1196,7 @@ class TracePanel(_ClickAbsorbingPanel):
         for x in (self.imp_body, self.section_title, self.section_body, self.body):
             x.setVisible(v is not None)
         self.section_box.setVisible(False)
+        self.sides_row.hide()                    # a pair is solved without such copper
         if v is not None:
             groups = pair_groups(v)
             self.imp_body.setText(self._table(groups[:1], False))
@@ -1194,6 +1228,33 @@ class TracePanel(_ClickAbsorbingPanel):
             "Which part of the trace these figures are of. The one most of it is routed at "
             "comes first, then its other widths and layers, then its pads. The graph marks it "
             "in yellow")
+
+    def _show_sides(self, p: TraceProps, fresh: bool) -> None:
+        """The switch for the copper beside the trace, and the way to its
+        clearance, for the section chosen."""
+        known = self.board is not None and bool(self.board.copper_shapes)
+        on, s = side_copper_on(self.project), self._chosen(p)
+        with QSignalBlocker(self.sides_check):
+            self.sides_check.setChecked(on)
+        self.sides_check.setEnabled(known and self.project is not None)
+        # With it off, whether there is any is only known once it is asked for.
+        why = ("The board's copper shapes are not loaded" if not known else
+               "Not for the stretch inside a pad" if s.pad else
+               "No ground or supply copper close beside this section on its own layer"
+               if on and not s.parts else "")
+        self.clearance_btn.setEnabled(fresh and not why)
+        self.clearance_btn.setToolTip(plain(
+            why or "Show this section's impedance against the clearance kept to the copper poured "
+                   "beside it, to choose the clearance rule in your PCB tool"))
+
+    def _on_clearance(self) -> None:
+        p = self.props
+        if p is None or self.board is None:
+            return
+        s, t = self._chosen(p), p.target
+        band = (*t.window, "Target") if t is not None and not t.diff else None
+        picked = {(r.layer_id, r.run, r.index) for r in p.segments} or None
+        ClearanceDialog(self.board, p.net, s.layer_id, s.width_mm, picked, band, self).exec()
 
     def _chosen(self, p: TraceProps) -> Section:
         """The section picked in the box: the first until one is."""

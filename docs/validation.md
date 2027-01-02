@@ -618,6 +618,11 @@ with it, taken to be at the plane's potential.
   tab's table and colours, Board check, scenarios, reports and `FYSA impedance`
   (`fysa/side_copper.py`). Where the copper beside a trace changes along it, Z0
   is the mean over the length and a target is checked on each part.
+- **Clearance view** (*Clearance…* in the trace panel): the same solve with
+  every distance raised to the clearance tried, up to 5 heights over the plane.
+  On the thin dielectrics tried (0.07 mm, a 0.12 mm trace) copper on both sides
+  at 2.5 heights still takes off 1.9 to 2.9 %, which the rest of the tool leaves
+  out; at 5 heights 0.25 to 0.4 %.
 - **Left out**: coupled traces and every differential impedance, the
   calculator, and copper that is not tied to the plane by vias nearby (it is
   taken as tied).
