@@ -168,6 +168,38 @@ def test_reference_copper_is_measured(demo):
     # The antipads of its two vias take some of this one's.
     cut = trace_props(board, project, "SPI_CS").refs
     assert all(0.8 < r.share < 0.99 for r in cut)
+    for r in (*full, *cut):
+        assert sum(r.net_mm) + r.bare_mm == pytest.approx(r.length_mm)
+        assert r.own_mm == pytest.approx(r.bare_mm)
+
+
+def test_reference_copper_tip():
+    from fysa.trace_props import RefCover
+    from fysa.viewer.trace_panel import reference_tip, reference_tips
+    r = RefCover("L5", "L6", ("+1V8", "A<b>", "+3V3"), 0.8, 10.0, (5.0, 2.0, 1.0), 2.0, 2.0)
+    tip = reference_tip(r)
+    # Every net, also those the row has no room for.
+    assert "+1V8: 5.00 mm" in tip and "A&lt;b&gt;: 2.00 mm" in tip and "+3V3: 1.00 mm" in tip
+    assert "There is no other gap" in tip
+    assert "0.50 mm is in the clearance" in reference_tip(replace(r, own_mm=0.5))
+    assert "other gaps" in reference_tip(replace(r, own_mm=0.0))
+    assert "No copper there" not in reference_tip(replace(r, bare_mm=0.0, own_mm=0.0))
+    assert reference_tips([replace(r, share=None)]) == {}
+
+
+def test_a_gap_that_is_not_the_nets_own_via(demo):
+    import shapely
+
+    from fysa.trace_props import _in_own_clearances
+    board, _project = demo
+    v = next(v for v in board.extract.vias if board.net_name(v.net_index) == "SPI_CS")
+    x, y = v.center.x, v.center.y
+    a, b = (c.layer_id for c in board.stackup.copper[:2])
+    far = shapely.LineString([(x + 5, y), (x + 6, y)])
+    near = shapely.LineString([(x, y), (x + 0.3, y)])
+    both = shapely.union_all([near, far])
+    assert _in_own_clearances(board, both, {"SPI_CS"}, a, b) == pytest.approx(0.3)
+    assert _in_own_clearances(board, both, {"OTHER"}, a, b) == 0.0
 
 
 def test_differential_pair(demo):
@@ -456,6 +488,12 @@ def test_click_opens_the_panel_and_keeps_the_board_still(window):
     assert not w.trace_panel.plot.isHidden() and "Largest" not in w.trace_panel.imp_body.text()
     assert "In&nbsp;its&nbsp;pads" in w.trace_panel.imp_body.text()
     assert "Pads, not in the total above" in text
+    # Each reference copper figure has a symbol with its tip.
+    from PySide6.QtWidgets import QToolTip
+    assert "href='tip:0'" in text and "! " not in text
+    w.trace_panel._on_mark("tip:0")
+    assert "GND: " in QToolTip.text()
+    w.trace_panel._on_mark("")
     w.trace_panel._on_copy()
     from PySide6.QtWidgets import QApplication
     assert "Capacitance\t3.549 pF" in QApplication.clipboard().text()

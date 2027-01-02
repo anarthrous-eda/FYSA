@@ -223,8 +223,12 @@ reduced model, good to about 25&nbsp;%.</li>
 shape is not included in any of the figures.</li>
 <li><b>Reference copper</b>: how much of the trace really has a ground or supply plane on
 each neighbouring layer. Every figure above is solved over <i>solid</i> planes there, for the
-trace on its own, so where this is below 100&nbsp;% the real impedance is higher.
-Copper beside the trace and connected pins are left out too.</li>
+trace on its own, so where this is below 100&nbsp;% the real impedance is higher. Rest the cursor on
+the symbol beside a figure for the nets, and for where copper is missing: often only in the
+clearance holes around the trace's own vias.</li>
+<li><b>Copper beside the trace</b> on its own layer is not in these figures, nor are connected
+pins. Ground poured close to the trace makes the real impedance lower. Simulations count it for
+single traces, unless <b>Ground copper beside traces</b> is off on the Simulation tab.</li>
 <li><b>Signal</b>: the delay against the driver's edge time. Above a sixth of the edge the
 trace behaves as a transmission line.</li>
 </ul>
