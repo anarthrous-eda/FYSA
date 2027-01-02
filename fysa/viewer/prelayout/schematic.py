@@ -9,8 +9,8 @@ the topology stays the one source of truth and undo is a snapshot of it.
   more pins on a node is a multi-drop junction, drawn with a dot.
 * Each conductor is a separate wire, even for a saved whole-pair connection.
   Drag one leg to wire it, or Shift-drag between matching pins to wire both.
-* A box dragged on bare canvas selects: dragged upward, the blocks and
-  wires wholly inside it; dragged downward, every one it touches.
+* A box dragged on bare canvas selects: dragged left to right, the
+  blocks and wires wholly inside it; right to left, every one it touches.
 * Delete removes the selection; the wheel zooms about the cursor, the middle
   button (or Space + drag) pans.
 
@@ -1737,8 +1737,8 @@ class _ModeControls(QFrame):
 class SchematicView(QGraphicsView):
     """Zoom with the wheel about the cursor; pan with the middle button or
     Space + drag; Home fits. A box dragged on bare canvas selects: dragged
-    upward, only what lies wholly inside it; dragged downward, everything
-    it touches."""
+    left to right, only what lies wholly inside it; right to left, everything
+    it touches, as in Altium."""
 
     def __init__(self, scene: SchematicScene, parent=None) -> None:
         super().__init__(scene, parent)
@@ -1895,9 +1895,9 @@ class SchematicView(QGraphicsView):
 
     def _band_mode(self, pos: QPointF) -> Qt.ItemSelectionMode:
         """The rubber band's selection test for a drag now at *pos*: every
-        item the box touches when dragged downward (the press above the
-        cursor), else only the items wholly inside."""
-        if self._band_from is not None and pos.y() > self._band_from.y():
+        item the box touches when dragged right to left, else only the items
+        wholly inside."""
+        if self._band_from is not None and pos.x() < self._band_from.x():
             return Qt.ItemSelectionMode.IntersectsItemShape
         return Qt.ItemSelectionMode.ContainsItemShape
 

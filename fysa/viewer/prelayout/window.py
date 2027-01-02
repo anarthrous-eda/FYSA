@@ -430,9 +430,9 @@ lengths or impedances, or one differential line to model the pair together.
 Hold Shift as you drop a transmission line or via on a straight-through pair to insert it
 in both wires. Coupled lines always take both. Both wires highlight first. Click a pin for its voltage
 or select the block for the differential voltage.</li>
-<li>Drag a box on bare canvas to select. Drag it <b>upward</b> (start below where
-you finish) and only blocks and wires wholly inside are taken; drag it <b>downward</b>
-(start above where you finish) and everything the box touches is taken.</li>
+<li>Drag a box on bare canvas to select. Drag it from <b>left to right</b> and only
+blocks and wires wholly inside are taken; drag it from <b>right to left</b> and
+everything the box touches is taken.</li>
 <li>Delete removes the selection; Ctrl+C / Ctrl+V / Ctrl+D copy, paste and
 duplicate; Ctrl+Z / Ctrl+Y undo and redo. Wheel zooms, middle button or
 Space + drag pans, Home fits.</li>

@@ -3,12 +3,14 @@ highlights and pin markers.
 
 Interactions follow FYPA's canvas (:mod:`fypa.gl_mesh_viewer`):
 
-* **2D:** left or right drag pans; a left click (no drag) picks; the wheel
-  zooms 1.2x per click about the cursor; middle drag zooms about the press
+* **2D:** right drag pans; a left click (no drag) picks; left drag sweeps a
+  selection box (:attr:`BoardCanvas.boxSelected`): dragged left to right it
+  takes what is wholly inside, right to left all it touches; the wheel zooms
+  1.2x per click about the cursor; middle drag zooms about the press
   point (drag up = in). The view is a fixed mm-per-pixel scale, Y up. Seen
   from below, the board is turned over left to right.
-* **3D** (:mod:`fysa.viewer.orbit_camera`): right drag (or left drag) pans,
-  Shift + drag rotates (pitch clamped to +-90 degrees), the wheel and middle
+* **3D** (:mod:`fysa.viewer.orbit_camera`): right drag pans, Shift +
+  right drag rotates (pitch clamped to +-90 degrees), the wheel and middle
   drag zoom; all of them hold the board point under the cursor. The default
   camera looks straight down. A click picks on the active layer's plane (the
   cursor ray is intersected with it).
@@ -179,6 +181,11 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
     click_ctrl = False
     #: The same for a Shift+click, which picks segments of a trace.
     click_shift = False
+    #: A left drag in 2D swept a box: its corners (x0, y0, x1, y1) in mm,
+    #: whether it takes all it touches (dragged right to left on screen) or
+    #: only what is wholly inside, and whether Shift (add to the selection)
+    #: and Ctrl (add, or take out) were held at the press.
+    boxSelected = Signal(float, float, float, float, bool, bool, bool)
     #: World position under the cursor.
     hovered = Signal(float, float)
     #: The view mode changed ("2d" / "3d").
@@ -296,6 +303,10 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         self._press: QPointF | None = None
         self._press_button = Qt.MouseButton.NoButton
         self._press_shift = False
+        self._press_ctrl = False
+        #: The far corner of the selection box being dragged (widget px); the
+        #: near one is the press.
+        self._box_to: QPointF | None = None
         self._press_view: tuple = ()
         self._dragging = False
         self._mid_press: QPointF | None = None
@@ -446,6 +457,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             self.cx, self.cy = float(self.cam_target[0]), float(self.cam_target[1])
             half_h = self.cam_dist * math.tan(math.radians(CAM_FOV_DEG) / 2)
             self.mpp = max(2 * half_h / max(self.height(), 1), 1e-9)
+        self._box_to = None                      # a box is of the 2D view only
         self.mode = mode
         self.modeChanged.emit(mode)
         self.view_changed()
@@ -608,6 +620,7 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             self._paint_scale_bar()
             self._paint_legend()
             self._paint_key()
+            self._paint_box()
             self._paint_message()
         except Exception as e:  # noqa: BLE001 - a draw error must not kill the app
             self.gl_error = f"Drawing failed ({e})"
@@ -1209,6 +1222,22 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         bk.paint_key(p, rows, self.hidden_keys, self.width(), self.key_top)
         p.end()
 
+    @property
+    def box_dragging(self) -> bool:
+        return self._box_to is not None
+
+    def _paint_box(self) -> None:
+        """The selection box being dragged, as FYPA's edit mode draws it."""
+        if self._press is None or self._box_to is None:
+            return
+        p = QPainter(self.paint_device())
+        p.setBrush(QColor(255, 255, 0, 28))
+        pen = QPen(QColor("#ffff00"), 1.0, Qt.PenStyle.DashLine)
+        pen.setCosmetic(True)
+        p.setPen(pen)
+        p.drawRect(QRectF(self._press, self._box_to).normalized())
+        p.end()
+
     def _paint_message(self) -> None:
         if not self.message:
             return
@@ -1269,9 +1298,11 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         if ev.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             self._press = QPointF(ev.position())
             self._press_button = ev.button()
-            if self.mode == "3d":
+            self._box_to = None
+            if self.mode == "3d" and ev.button() == Qt.MouseButton.RightButton:
                 self._pivot = self._grab_board(ev.position())
             self._press_shift = bool(ev.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            self._press_ctrl = bool(ev.modifiers() & Qt.KeyboardModifier.ControlModifier)
             self._press_view = (self.cx, self.cy, self.cam_target.copy(),
                                 self.cam_yaw, self.cam_pitch)
             self._dragging = False
@@ -1295,12 +1326,21 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
         if self._press is not None and not ev.buttons() & self._press_button:
             self._press = None
             self._dragging = False
+            if self._box_to is not None:
+                self._box_to = None
+                self.update()
         if self._mid_press is not None and not ev.buttons() & Qt.MouseButton.MiddleButton:
             self._mid_press = None
         if self._press is not None:
             dx, dy = pos.x() - self._press.x(), pos.y() - self._press.y()
             if self._dragging or math.hypot(dx, dy) > CLICK_SLOP_PX:
                 self._dragging = True
+                if self._press_button == Qt.MouseButton.LeftButton:
+                    # Never moves the view: a box in 2D, nothing in 3D (as FYPA).
+                    if self.mode == "2d":
+                        self._box_to = QPointF(pos)
+                        self.update()
+                    return
                 cx0, cy0, target0, yaw0, pitch0 = self._press_view
                 if self.mode == "2d":
                     self.cx = cx0 - dx * self.mpp * self._x_direction
@@ -1337,6 +1377,16 @@ class BoardCanvas(NavlibMixin, OrbitCamera, OffscreenGLWidget):
             self.click_shift = bool(ev.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             self.clicked.emit(*self.screen_to_world(pos.x(), pos.y()))
             self.click_ctrl = self.click_shift = False
+        if (self._press is not None and self._box_to is not None
+                and ev.button() == Qt.MouseButton.LeftButton):
+            a, b = self._press, self._box_to
+            self._box_to = None
+            self.update()
+            # The direction is the one on screen: from below, board x runs the
+            # other way.
+            self.boxSelected.emit(*self.screen_to_world(a.x(), a.y()),
+                                  *self.screen_to_world(b.x(), b.y()),
+                                  b.x() < a.x(), self._press_shift, self._press_ctrl)
         if ev.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             context = (ev.button() == Qt.MouseButton.RightButton
                        and self._press is not None and not self._dragging)

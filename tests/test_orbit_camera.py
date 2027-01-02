@@ -88,11 +88,47 @@ def test_moving_the_target_to_a_point_keeps_the_picture(side):
         assert _screen_of(side, p) == pytest.approx(px)
 
 
-@pytest.mark.parametrize("button", [LEFT, RIGHT], ids=["left", "right"])
-def test_pan_keeps_the_grabbed_point_under_the_cursor(side, button):
+def test_pan_keeps_the_grabbed_point_under_the_cursor(side):
     grabbed = side.pick_point_3d(190.0, 120.0)
-    _drag(side, button, (190.0, 120.0), (260.0, 200.0))
+    _drag(side, RIGHT, (190.0, 120.0), (260.0, 200.0))
     assert _screen_of(side, grabbed) == pytest.approx((260.0, 200.0))
+
+
+@pytest.mark.parametrize("mods", [NONE, SHIFT], ids=["plain", "shift"])
+def test_left_drag_never_moves_the_view(side, mods):
+    boxes, clicks = [], []
+    side.boxSelected.connect(lambda *a: boxes.append(a))
+    side.clicked.connect(lambda *a: clicks.append(a))
+    before = side.mvp().copy()
+    _drag(side, LEFT, (190.0, 120.0), (260.0, 200.0), mods)
+    assert side.mvp() == pytest.approx(before)
+    assert not boxes and not clicks                          # 3D has no box
+    side.set_view_mode("2d")
+    before = side.mvp().copy()
+    _drag(side, LEFT, (190.0, 120.0), (260.0, 200.0), mods)
+    _drag(side, LEFT, (260.0, 120.0), (190.0, 200.0), mods)
+    assert side.mvp() == pytest.approx(before) and not clicks
+    # Right to left on screen touches, also where board x runs the other way.
+    assert [b[4:] for b in boxes] == [(False, mods == SHIFT, False), (True, mods == SHIFT, False)]
+    assert boxes[0][:4] == pytest.approx((*side.screen_to_world(190, 120),
+                                          *side.screen_to_world(260, 200)))
+
+
+def test_a_box_goes_when_its_release_went_elsewhere(canvas):
+    canvas.set_view_mode("2d")
+    boxes = []
+    canvas.boxSelected.connect(lambda *a: boxes.append(a))
+
+    def send(kind, x, button, held):
+        p = QPointF(x, 150)
+        ev = QMouseEvent(kind, p, p, p, button, held, NONE)
+        (canvas.mousePressEvent if kind == QEvent.Type.MouseButtonPress
+         else canvas.mouseMoveEvent)(ev)
+    send(QEvent.Type.MouseButtonPress, 200, LEFT, LEFT)
+    send(QEvent.Type.MouseMove, 260, Qt.MouseButton.NoButton, LEFT)
+    assert canvas.box_dragging
+    send(QEvent.Type.MouseMove, 280, Qt.MouseButton.NoButton, Qt.MouseButton.NoButton)
+    assert not canvas.box_dragging and not boxes
 
 
 def test_orbit_turns_about_the_point_under_the_cursor(side):

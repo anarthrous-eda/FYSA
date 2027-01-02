@@ -580,6 +580,7 @@ class FysaWindow(TitledWindow):
         self.canvas.set_projection("orthographic" if self.ortho_act.isChecked()
                                    else "perspective")
         self.canvas.clicked.connect(self._on_canvas_click)
+        self.canvas.boxSelected.connect(self._on_canvas_box)
         self.canvas.contextRequested.connect(self._board_context)
         self.canvas.keyClicked.connect(self._refresh_canvas)
         self.canvas.hovered.connect(self._on_canvas_hover)
@@ -2128,8 +2129,7 @@ class FysaWindow(TitledWindow):
         self.selected_net = None
         self.selected_many = names
         self.selected_pin = None
-        self.trace_panel.show_net(None, note=f"{len(names)} signals are selected. Click one "
-                                             "trace to see its properties.")
+        self.trace_panel.show_signals(names)
         self._refresh_selection()
         self._refresh_canvas()
         if sync_lists:
@@ -2899,6 +2899,8 @@ class FysaWindow(TitledWindow):
                 return
             if self.canvas.click_ctrl and xn is not None:
                 self.toggle_in_selection(xn)
+                if self.selected_many:           # the panel lists them
+                    self._open_trace_panel(x)
                 return
             self.selected_pin = None             # a click beside a pad lets go of it
             self.select(xn, net, pin)
@@ -2909,6 +2911,34 @@ class FysaWindow(TitledWindow):
             return
         if not (self.canvas.click_ctrl or self.canvas.click_shift):
             self.clear_selection()
+
+    def _on_canvas_box(self, x0: float, y0: float, x1: float, y1: float,
+                       touching: bool, add: bool, toggle: bool) -> None:
+        """A box dragged on the 2D board selects the signals in it, in place of
+        the selection; Shift adds them to it, Ctrl adds or takes out each."""
+        if self.board is None or self.copper is None or self.xnets is None:
+            return
+        found = model.signals_in_box(self.board, self.xnets, self._pick_layers(),
+                                     (x0, y0, x1, y1), touching)
+        if not found:
+            self.statusBar().showMessage(
+                "The box touched no signal trace." if touching else
+                "No signal has its traces wholly inside the box. Drag from right to left to take "
+                "every one it touches.", 5000)
+            if not (add or toggle):
+                self.clear_selection()
+            return
+        self.canvas.link_points.clear()
+        self.canvas.link_tris.clear()
+        if add or toggle:
+            before = self.selection_names()
+            drop = set(found) & set(before) if toggle else set()
+            found = [n for n in dict.fromkeys([*before, *found]) if n not in drop]
+        else:
+            self.canvas.find_point = None
+        self.select_many(found)
+        if found:
+            self._open_trace_panel((x0 + x1) / 2)
 
     def _pick_segment(self, ref, xnet: str | None, x: float) -> None:
         """Shift+click: add the segment to the ones picked, or take it out;
@@ -2942,7 +2972,7 @@ class FysaWindow(TitledWindow):
         from PySide6.QtWidgets import QToolTip
         if self._hover_xy is None or not self.tooltip_act.isChecked():
             return
-        if not self.canvas.underMouse():
+        if not self.canvas.underMouse() or self.canvas.box_dragging:
             return
         text = self.hover_text(*self._hover_xy)
         if text:

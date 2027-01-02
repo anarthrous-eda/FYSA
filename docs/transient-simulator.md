@@ -122,8 +122,8 @@ planes beside the signal via, reducing the disturbance across the plane pair.
    of the electric field halfway between the reference planes. Arrows show the
    direction of sheet current on the chosen face where it exceeds the display
    threshold. Watch the disturbance spread away from the via and reflect
-   from the edges. The mouse moves the view as it does the 3D board: drag to
-   pan, Shift + drag to orbit and scroll to zoom. Pause to step a frame.
+   from the edges. Drag with either button to pan, Shift + drag to
+   orbit and scroll to zoom. Pause to step a frame.
 3. Check **Pin A**. On the **Via** tab set **Stitching** to **4 vias** and
    leave the radius at 1.2 mm. Run again. The two views share the time cursor,
    camera and colour scale. Keep the same solver and time settings. When both runs

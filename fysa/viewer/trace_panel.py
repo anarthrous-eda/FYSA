@@ -57,11 +57,15 @@ from fysa.viewer.plotting import PlotCanvas
 from fysa.viewer.sim_worker import BackgroundRun
 
 HINT = ("Click a trace on the board to see its impedance, capacitance, inductance and "
-        "delay.\n\nShift+click picks one segment of it.")
+        "delay.\n\nShift+click picks one segment of it. Drag a box "
+        "to select several traces.")
 HELP = (
     "<b>Click</b> a trace for the whole net. <b>Shift+click</b> a segment for that segment "
     "alone; Shift+click more to add them or take them out. <b>Ctrl+Shift+click</b> adds "
     "every segment from the last one picked to this one."
+    "<p><b>Drag a box</b> to select several signals: from left to right for those wholly inside "
+    "it, from right to left for every one it touches. Only traces count. They are listed here, to open in SI Lab "
+    "together.</p>"
     "<p>Impedance, capacitance and inductance come from the 2D field solver, for the trace on "
     "its own over <b>solid planes</b> on the neighbouring copper layers. <i>Reference copper</i> "
     "says how much of the trace really has a plane there. Copper beside the trace on its own "
@@ -462,6 +466,7 @@ class TracePanel(_ClickAbsorbingPanel):
         self._as_pair = False                # the user's choice, kept from pair to pair
         self._pair_section: tuple | None = None
         self._note = ""
+        self._signals: list[str] = []        # several selected: listed, with no figures
         self._base = None                    # what the net's last figures found
         self._wanted = False                 # figures are due for net and segments
         self._pair = False                   # the run due is the pair's
@@ -538,6 +543,8 @@ class TracePanel(_ClickAbsorbingPanel):
         self.plot.setFixedHeight(280)
         self.plot.probe.connect(self._on_probe)
         self.plot.probeLeft.connect(self._on_probe_left)
+        self.signals_body = self._text()
+        col.addWidget(self.signals_body)
         col.addWidget(self.plot)
         # The impedance, one section's figures per unit length, the rest.
         self.imp_body, self.section_body, self.body = (self._text() for _ in range(3))
@@ -586,7 +593,15 @@ class TracePanel(_ClickAbsorbingPanel):
         (its extended net's); *note* says why there is nothing to show."""
         self._offer(nets or [], net)
         self._note = note
+        self._signals = []
         self._ask(net, [])
+
+    def show_signals(self, names: list[str]) -> None:
+        """List several selected signals, to open in SI Lab together."""
+        self._offer([], None)
+        self._note = f"{len(names)} signals. Click one trace to see its properties."
+        self._signals = list(names)
+        self._ask(None, [])
 
     def _offer(self, nets: list[str], net: str | None) -> None:
         choice = nets if len(nets) > 1 else []
@@ -642,6 +657,7 @@ class TracePanel(_ClickAbsorbingPanel):
         self.net, self.segments = net, segs
         if net is not None:
             self._note = ""
+            self._signals = []
         self._base = old.base if old is not None and old.net == net else None
         self._wanted, self._pair = net is not None, False
         if self.showing_pair:
@@ -811,6 +827,8 @@ class TracePanel(_ClickAbsorbingPanel):
 
     def _render(self) -> None:
         paired = self.showing_pair
+        self.signals_body.setVisible(bool(self._signals))
+        self.signals_body.setText("<br>".join(html.escape(n) for n in self._signals))
         self.pair_btn.setVisible(self.pair_nets is not None)
         self.pair_btn.setText("View single" if paired else "View differential pair")
         both = " and ".join(self.pair_nets or ())
@@ -822,9 +840,11 @@ class TracePanel(_ClickAbsorbingPanel):
             return
         p, net = self.props, self.net
         fresh = p is not None and p.segments == tuple(self.segments)
-        self.title.setText(f"<b>{html.escape(net)}</b>" if net else "<b>Trace properties</b>")
+        self.title.setText(f"<b>{html.escape(net)}</b>" if net else
+                           "<b>Multiple traces selected</b>" if self._signals else
+                           "<b>Trace properties</b>")
         self.title.setToolTip(plain(net or ""))
-        self.whatif_btn.setVisible(bool(net))
+        self.whatif_btn.setVisible(bool(net or self._signals))
         for b in (self.imp_btn, self.copy_btn):
             b.setVisible(net is not None)
             b.setEnabled(p is not None)

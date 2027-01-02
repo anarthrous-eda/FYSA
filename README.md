@@ -388,7 +388,7 @@ More to try:
   (`CTLE.Mode=2`); the Inspector hides the AMI settings once it knows the
   model has no such part. The library runs inside FYSA: use models from vendors
   you trust.
-- **From a board.** Choose one or several signals, or Shift-click the tracks
+- **From a board.** Choose one or several signals (drag a box over them), or Shift-click the tracks
   you want to edit. Choose **Signals > Open in SI Lab** (Ctrl+Shift+W).
   The default keeps the whole circuit and gives picked segments their own
   marked blocks. Vias retain their holes, antipads and stubs, with their pads

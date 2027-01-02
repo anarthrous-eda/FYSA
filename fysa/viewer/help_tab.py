@@ -94,7 +94,12 @@ with that setup. If the design has moved, FYSA asks where it is.</p>
   one picked to this one</td></tr>
   <tr><td><kbd>Ctrl</kbd>+click</td><td>Add a signal to the selection, or take it out; the
   tag buttons then apply to every selected signal</td></tr>
-  <tr><td>Left or right drag</td><td>Pan; in 3D, <kbd>Shift</kbd>+drag orbits about the
+  <tr><td>Left drag (2D)</td><td>Select signals with a box. Drag from <b>left to right</b> to
+  take the ones wholly inside it, on the layers shown; from <b>right to left</b> to take every
+  one it touches. <kbd>Shift</kbd> adds them to the selection, <kbd>Ctrl</kbd> adds or takes
+  out each. Only traces count: vias, pads, planes, poured copper, and power and ground do not. The trace properties list what is selected, with
+  <b>Open in SI Lab</b></td></tr>
+  <tr><td>Right drag</td><td>Pan; in 3D, <kbd>Shift</kbd>+right drag orbits about the
   point under the cursor</td></tr>
   <tr><td>Wheel, or middle drag up / down</td><td>Zoom about the cursor</td></tr>
   <tr><td>Drag the left edge of the trace properties, or the strip beside it</td><td>Make
@@ -869,7 +874,7 @@ nonlinear IBIS. Run at one corner or all three, and sweep any number. Saved as a
 <kbd>.whatif</kbd> JSON file; <kbd>FYSA.py silab run file.whatif</kbd> runs it from
 the command line. F1 in its window has the details.</p>
 <p><b>Signals &gt; Open in SI Lab</b> (Ctrl+Shift+W) opens an editable copy
-of the selected signals. Ctrl+click to add a signal, or Shift+click the tracks to
+of the selected signals. Drag a box over several or Ctrl+click to add one, or Shift+click the tracks to
 experiment on. The default keeps the whole circuit with picked tracks marked and
 separately editable. You can also isolate a continuous section or a path between pins.
 Choose neighbours and differential pairs, then review the endpoints and assumptions.</p>

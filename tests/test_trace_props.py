@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import shapely
 
 from fysa.board import load_board
 from fysa.project_file import load_beside
@@ -19,6 +20,7 @@ from fysa.trace_props import (
     net_segments,
     segment,
     segment_at,
+    segment_shape,
     segments_between,
     trace_props,
 )
@@ -546,6 +548,81 @@ def test_ctrl_click_still_selects_several_signals(window):
     _click(w, net_segments(w.board, "SPI_MISO")[0], ctrl=True)
     assert set(w.selected_many) == {"SPI_MOSI", "SPI_MISO"}
     assert w.trace_panel.net is None and "2 signals" in w.trace_panel.sub.text()
+
+
+def _ends(board, net):
+    pts = [p for r in net_segments(board, net) for p in segment(board, r).points()]
+    return min(p.x for p in pts), min(p.y for p in pts), max(p.x for p in pts), max(p.y for p in pts)
+
+
+def test_a_dragged_box_selects_traces_and_lists_them(window, qapp):
+    """Through the mouse: what the box takes, each way, and the panel's list
+    with its SI Lab button."""
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+    w, c, panel = window, window.canvas, window.trace_panel
+    c.fit()
+    nets = ("SPI_MOSI", "SPI_MISO")
+    b = np.array([_ends(w.board, n) for n in nets])
+    x0, y0, x1, y1 = *b[:, :2].min(axis=0), *b[:, 2:].max(axis=0)
+
+    def drag(ax, ay, bx, by, mods=Qt.KeyboardModifier.NoModifier):
+        # Panel in or out moves the board, so find the points afresh.
+        a, z = (QPointF(*c.world_to_screen(x, y)).toPoint() for x, y in ((ax, ay), (bx, by)))
+        QTest.mousePress(c, Qt.MouseButton.LeftButton, mods, a)
+        for p in ((a + z) / 2, z):
+            QTest.mouseMove(c, p)
+        assert c.box_dragging
+        QTest.mouseRelease(c, Qt.MouseButton.LeftButton, mods, z)
+        qapp.processEvents()
+
+    mid = (x0 + x1) / 2
+    drag(mid + 3, y1 + 0.4, mid - 3, y0 - 0.4)                 # right to left: touched
+    assert set(nets) <= set(w.selection_names())
+    assert panel.isVisible() and "Multiple traces selected" in panel.title.text()
+    assert all(n in panel.signals_body.text() for n in w.selection_names())
+    assert not panel.whatif_btn.isHidden() and not panel.signals_body.isHidden()
+
+    drag(mid - 3, y1 + 0.4, mid + 3, y0 - 0.4)                 # left to right: none is inside
+    assert w.selection_names() == [] and panel.whatif_btn.isHidden()
+    drag(x0 - 1, y1 + 0.4, x1 + 1, y0 - 0.4)
+    assert set(nets) <= set(w.selection_names())
+
+    w.select("SPI_CS")                                         # Ctrl takes out what was in
+    drag(mid + 3, y1 + 0.4, mid - 3, y0 - 0.4, Qt.KeyboardModifier.ShiftModifier)
+    assert {"SPI_CS", *nets} <= set(w.selection_names())
+    drag(mid + 3, y1 + 0.4, mid - 3, y0 - 0.4, Qt.KeyboardModifier.ControlModifier)
+    assert not set(nets) & set(w.selection_names())
+    w.select("SPI_MOSI")
+    assert panel.signals_body.isHidden() and "SPI_MOSI" in panel.title.text()
+
+
+def test_a_box_takes_only_traces(demo):
+    """Not vias, pads, planes or pours, and not power or ground."""
+    from fysa.viewer.model import signals_in_box
+    from fysa.xnets import build_extended_nets
+    board, _project = demo
+    xnets = build_extended_nets(board)
+    layers = [c.layer_id for c in board.stackup.copper]
+    every = signals_in_box(board, xnets, layers, (-1e4, -1e4, 1e4, 1e4), True)
+    assert every == signals_in_box(board, xnets, layers, (-1e4, -1e4, 1e4, 1e4), False)
+    routed = {n for n, _lid in board.traces if board.net_role(n) == "signal"}
+    assert every and {n for x in xnets.xnets if x.name in every for n in x.nets} >= routed
+    assert all(any(n in routed for n in x.nets) for x in xnets.xnets if x.name in every)
+    # A tiny box on a signal's own pads or vias, beside its traces.
+    tried = 0
+    for (lid, net), copper in board.copper_shapes.items():
+        if net not in routed:
+            continue
+        rest = copper.difference(shapely.union_all([
+            segment_shape(segment(board, r)).buffer(0.05) for n in routed
+            for r in net_segments(board, n)]))
+        if rest.area > 0.01:
+            at = max(shapely.get_parts(rest), key=lambda g: g.area).representative_point()
+            box = (at.x - .001, at.y - .001, at.x + .001, at.y + .001)
+            assert signals_in_box(board, xnets, layers, box, True) == [], (lid, net)
+            tried += 1
+    assert tried
 
 
 def test_a_supply_is_shown_by_segment(window):

@@ -31,7 +31,7 @@ menu, the Signals list, the table on **Simulation > Signals** and Trace Properti
 ![SPI_CS and SPI_MISO on the demo board, with two coupled sections and two vias](whatif-workspace/spi-cs.png)
 
 To open a whole bus with a signal it disturbs, select them all in the table on
-**Simulation > Signals** or Ctrl-click them on the board. You can also start
+**Simulation > Signals** or Ctrl-click or drag a box over their traces on the board. You can also start
 from one signal, type part of the bus name under **Find other signals** and
 press **Tick all found**. On **Demo Board**, try **SPI_SCK**, **SPI_MOSI**,
 **SPI_MISO**, **SPI_CS** and **AIN**.

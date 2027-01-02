@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import numpy as np
 import shapely
 
 from fysa.board import NET_SIGNAL, Board
@@ -148,6 +149,37 @@ def xnet_bounds(copper: BoardCopper, x: ExtendedNet
     b = shapely.total_bounds(geoms)
     pad = max(b[2] - b[0], b[3] - b[1]) * 0.1 + 1.0
     return (float(b[0] - pad), float(b[1] - pad), float(b[2] + pad), float(b[3] + pad))
+
+
+def signals_in_box(board: Board, xnets: XnetResult, layers: list[int],
+                   box: tuple[float, float, float, float], touching: bool) -> list[str]:
+    """The signals a selection *box* (two corners, mm) takes by their traces
+    on *layers*: with *touching* each one with a trace it reaches, else only
+    those whose traces are wholly inside. Vias, pads, planes and poured copper
+    do not count, and power and ground are left out."""
+    lines, half, owner = [], [], []
+    for i, x in enumerate(xnets.xnets):
+        for net in x.nets:
+            if board.net_role(net) != NET_SIGNAL:
+                continue
+            for lid in layers:
+                for run in board.traces.get((net, lid), ()):
+                    for s in run.segments:
+                        lines.append(shapely.LineString([(p.x, p.y) for p in s.points()]))
+                        half.append(s.width_mm / 2)
+                        owner.append(i)
+    if not lines:
+        return []
+    x0, x1 = sorted((box[0], box[2]))
+    y0, y1 = sorted((box[1], box[3]))
+    w, who = np.array(half), np.array(owner)
+    if touching:
+        taken = np.unique(who[shapely.distance(lines, shapely.box(x0, y0, x1, y1)) <= w])
+    else:
+        b = shapely.bounds(lines)
+        out = ((b[:, 0] - w < x0) | (b[:, 1] - w < y0) | (b[:, 2] + w > x1) | (b[:, 3] + w > y1))
+        taken = np.setdiff1d(who, who[out])
+    return [xnets.xnets[i].name for i in taken]
 
 
 def describe_net(board: Board, net: str) -> str:
