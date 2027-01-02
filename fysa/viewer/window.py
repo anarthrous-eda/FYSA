@@ -1,7 +1,8 @@
 """The FYSA main window: sidebar, board canvas and tabbed pages.
 
-Laid out like FYPA's viewer (:mod:`fypa.viewer.window`): a sidebar with the
-physical layers, the current selection and the extended-net list; tabs for
+Laid out like FYPA's viewer (:mod:`fypa.viewer.window`): a sidebar with what
+the board shows (physical layers, board features); on its right the
+extended-net list, or what is selected (:mod:`fysa.viewer.trace_panel`); tabs for
 the board, the nets table, the stackup, messages and settings. Opening a
 design runs the import, extended nets and copper triangulation in a worker
 thread, with FYPA's loading dialog over the window until it is done.
@@ -303,6 +304,8 @@ class FysaWindow(TitledWindow):
         self.selected_many: list[str] = []
         self.selected_net: str | None = None          # the clicked net itself
         self.selected_pin: model.PinHit | None = None
+        #: Signals are being picked in the right panel's list, so it stays there.
+        self._listing = False
         self.coupling_pair: tuple[str, str] | None = None
         #: The project file in use when it is not the one beside the design
         #: (File > Save Project As…, or a .fysa opened); None: beside it.
@@ -496,10 +499,10 @@ class FysaWindow(TitledWindow):
         act.setShortcut("B")
         act.triggered.connect(self._toggle_sidebar)
         v.addAction(act)
-        act = QAction("Show / Hide Trace &Properties", self)
+        act = QAction("Show / Hide Signal &Panel", self)
         act.setShortcut("P")
-        act.setToolTip("The panel on the right of the board, with the properties of the trace "
-                       "clicked")
+        act.setToolTip("The panel on the right of the board: every signal, or what is selected "
+                       "and its properties")
         act.triggered.connect(self._toggle_trace_panel)
         v.addAction(act)
 
@@ -639,8 +642,7 @@ class FysaWindow(TitledWindow):
         outer.addWidget(plot, 1)
         self._trace_toggle_btn = SidebarToggleButton(mirrored=True)
         self._trace_toggle_btn.setToolTip(
-            "Drag to resize the trace properties · Click to collapse / expand (P)")
-        self._trace_toggle_btn.setCollapsed(True)
+            "Drag to resize the signal panel · Click to collapse / expand (P)")
         self._trace_toggle_btn.clicked.connect(self._toggle_trace_panel)
         self._trace_toggle_btn.pressed.connect(
             lambda: setattr(self, "_trace_drag_start_w", self.trace_panel.width()))
@@ -651,7 +653,13 @@ class FysaWindow(TitledWindow):
         self.trace_panel.set_panel_width(self._TRACE_DEFAULT_W, self._TRACE_MIN_W)
         self.trace_panel.leftEdgeResized.connect(self._on_trace_panel_resized)
         self.board_page.resized.connect(self._fit_trace_panel)
-        self.trace_panel.setVisible(False)       # until a trace is clicked
+        self.trace_panel.add_board_controls(self._build_signals_page(),
+                                            self._build_selection_body())
+        self.trace_panel.backRequested.connect(self._on_all_signals)
+        self.trace_panel.stepRequested.connect(self._step_signal)
+        shown = view_option("signal_panel", True)
+        self.trace_panel.setVisible(shown)
+        self._trace_toggle_btn.setCollapsed(not shown)
         self.trace_panel.picked.connect(self._on_segments_picked)
         self.trace_panel.probe.connect(self._on_trace_probe)
         self.trace_panel.pairShown.connect(self._on_pair_shown)
@@ -823,6 +831,10 @@ class FysaWindow(TitledWindow):
         self.canvas.show_via_spans = self.via_span_box.isChecked()
         self.canvas.realistic_styles = self.realistic_panel.styles
         lay.addWidget(self.via_span_box)
+        self.show_tags_box = QCheckBox("Show tags on board")
+        self.show_tags_box.setChecked(True)
+        self.show_tags_box.toggled.connect(self._refresh_canvas)
+        lay.addWidget(self.show_tags_box)
 
         self.features_section = add_section(
             side, "features", "Board Features", "pins",
@@ -872,15 +884,48 @@ class FysaWindow(TitledWindow):
             "the board names every colour. Copper: the plain board in its Physical layers "
             "colours, without tags or results. A dashed yellow outline marks selected copper.")
 
-        side.addSpacing(8)
+        # Takes the spare height, so each title stays with its section as the
+        # window is resized.
+        side.addStretch(1)
+        return w
+
+    def _build_signals_page(self) -> QWidget:
+        """Every signal: the right panel while nothing is selected."""
         body = QWidget()
         lay = QVBoxLayout(body)
         lay.setContentsMargins(0, 0, 0, 0)
-        self.sel_label = QLabel("Click copper on the board, or a signal in the list.")
+        self.net_filter = QLineEdit()
+        self.net_filter.setPlaceholderText("Filter by net name…")
+        self.net_filter.setClearButtonEnabled(True)
+        self.net_filter.textChanged.connect(self._fill_signal_list)
+        lay.addWidget(self.net_filter)
+        self.only_tagged = QCheckBox("Tagged only")
+        self.only_tagged.toggled.connect(self._fill_signal_list)
+        lay.addWidget(self.only_tagged)
+        self.signal_list = QListWidget()
+        style_list(self.signal_list)
+        self.signal_list.setMinimumHeight(120)
+        self.signal_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.signal_list.itemSelectionChanged.connect(self._on_signal_list_pick)
+        self.signal_list.itemClicked.connect(self._on_signal_list_click)
+        self.signal_list.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        self.signal_list.addAction(self.create_whatif_action)
+        self.signal_list.addAction(self.transient_act)
+        lay.addWidget(self.signal_list, 1)
+        return body
+
+    def _build_selection_body(self) -> QWidget:
+        """What is selected, its tag buttons, and driver / receiver for a pin."""
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.sel_label = QLabel()
         self.sel_label.setWordWrap(True)
         self.sel_label.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.sel_label)
-        row = QHBoxLayout()
+        self.tag_row = QWidget()
+        row = QHBoxLayout(self.tag_row)
+        row.setContentsMargins(0, 0, 0, 0)
         self.btn_aggr = QPushButton("Aggressor")
         self.btn_aggr.setToolTip("Tag the selected signal as an aggressor (A)")
         self.btn_aggr.clicked.connect(lambda: self.tag_selected(TAG_AGGRESSOR))
@@ -892,10 +937,13 @@ class FysaWindow(TitledWindow):
         self.btn_untag.clicked.connect(lambda: self.tag_selected(None))
         for b in (self.btn_aggr, self.btn_vict, self.btn_untag):
             row.addWidget(b)
-        lay.addLayout(row)
+        lay.addWidget(self.tag_row)
+        self.pin_box = QWidget()                 # with a pad selected only
+        col = QVBoxLayout(self.pin_box)
+        col.setContentsMargins(0, 0, 0, 0)
         self.pin_label = QLabel("")
         self.pin_label.setWordWrap(True)
-        lay.addWidget(self.pin_label)
+        col.addWidget(self.pin_label)
         row = QHBoxLayout()
         self.btn_drv = QPushButton("Driver")
         self.btn_drv.setToolTip("Mark the selected pin as driving the signal (purple "
@@ -912,58 +960,10 @@ class FysaWindow(TitledWindow):
         self.btn_pin_clear.clicked.connect(lambda: self.set_selected_pin_role(None))
         for b in (self.btn_drv, self.btn_rcv, self.btn_pin_clear):
             row.addWidget(b)
-        lay.addLayout(row)
-
-        self.selection_section = add_section(
-            side, "selection", "Selection", "pointer",
-            "Click copper on the board, or a signal in the list below. Tag the "
-            "signal as an aggressor (A) or a victim (V). Click a pad and press Driver "
-            "or Receiver to mark its pin: that opens Simulation > Drivers and "
-            "receivers, where the pin is set up. Show on board there comes back.",
-            body)
-
-        side.addSpacing(8)
-        body = QWidget()
-        lay = QVBoxLayout(body)
-        lay.setContentsMargins(0, 0, 0, 0)
-        self.net_filter = QLineEdit()
-        self.net_filter.setPlaceholderText("Filter by net name…")
-        self.net_filter.setClearButtonEnabled(True)
-        self.net_filter.textChanged.connect(self._fill_signal_list)
-        lay.addWidget(self.net_filter)
-        self.only_tagged = QCheckBox("Tagged only")
-        self.only_tagged.toggled.connect(self._fill_signal_list)
-        lay.addWidget(self.only_tagged)
-        self.signal_list = QListWidget()
-        style_list(self.signal_list)
-        self.signal_list.setMinimumHeight(220)
-        self.signal_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.signal_list.currentItemChanged.connect(self._on_signal_list_pick)
-        self.signal_list.itemSelectionChanged.connect(self._on_signal_list_multi)
-        self.signal_list.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
-        self.signal_list.addAction(self.create_whatif_action)
-        self.signal_list.addAction(self.transient_act)
-        lay.addWidget(self.signal_list, 1)
-        self.signal_whatif_btn = QPushButton("Open in SI Lab…")
-        self.signal_whatif_btn.clicked.connect(self.create_whatif_action.trigger)
-        lay.addWidget(self.signal_whatif_btn)
-        self.show_tags_box = QCheckBox("Show tags on board")
-        self.show_tags_box.setChecked(True)
-        self.show_tags_box.toggled.connect(self._refresh_canvas)
-        lay.addWidget(self.show_tags_box)
-        self.signals_section = add_section(
-            side, "signals", "Signals", "rails",
-            "Every signal, as extended nets (nets joined through series parts). "
-            "▲ marks an aggressor, ◆ a victim; (+n) the extra nets a signal spans.",
-            body, 1000)
-
-        # Takes the spare height once Signals is folded, so each title stays
-        # with its section as the window is resized. It needs a stretch of
-        # its own, or Qt shares that height among the lists above. The open
-        # Signals list outweighs it.
-        side.addStretch(1)
+        col.addLayout(row)
+        lay.addWidget(self.pin_box)
         self._set_selection_enabled(False)
-        return w
+        return body
 
     # --- side panel collapse / resize (FYPA's) ------------------------------------
 
@@ -987,7 +987,7 @@ class FysaWindow(TitledWindow):
         """The user's own choice, so it is kept: folded away, a click on a
         trace no longer opens it."""
         on = not self.trace_panel.isVisible()
-        save_view_option("trace_panel", on)
+        save_view_option("signal_panel", on)
         self._set_trace_panel(on)
 
     def _set_trace_panel(self, on: bool, at_x: float | None = None) -> None:
@@ -1050,14 +1050,12 @@ class FysaWindow(TitledWindow):
                     length[name] += sum(t.length_mm for t in runs)
             net = max(length, key=length.__getitem__, default=None)
         if net and board.net_role(net) != NET_SIGNAL:
-            self.trace_panel.show_net(None, note=(
-                f"{net} is a power or ground net, with no one path along it. Click or "
-                "Shift+click a trace segment of it for that segment's properties."))
+            self.trace_panel.show_supply(net)
         else:
             self.trace_panel.show_net(net or None, list(x.nets) if x is not None else None)
 
     def _open_trace_panel(self, at_x: float) -> None:
-        if view_option("trace_panel", True):
+        if view_option("signal_panel", True):
             self._set_trace_panel(True, at_x)
 
     def _on_segments_picked(self, segs: list) -> None:
@@ -2101,10 +2099,12 @@ class FysaWindow(TitledWindow):
         self.sim_setup.drivers.refresh()
 
     def select(self, xnet: str | None, net: str | None = None,
-               pin: model.PinHit | None = None) -> None:
+               pin: model.PinHit | None = None, *, listing: bool = False) -> None:
         """Select the signal *xnet*, shown by its *net*, or a net on no
         signal, and *pin*. Without one, the pin selected before stays only if
-        it is on what is selected now."""
+        it is on what is selected now. With *listing* the right panel stays on
+        the list of signals."""
+        self._listing = listing
         self.selected = xnet
         self.selected_net = net
         self.selected_many = []
@@ -2119,12 +2119,14 @@ class FysaWindow(TitledWindow):
         self._sync_lists_to_selection()
         self._show_trace(self._xnet(xnet), net)
 
-    def select_many(self, xnets: list[str], *, sync_lists: bool = True) -> None:
+    def select_many(self, xnets: list[str], *, sync_lists: bool = True,
+                    listing: bool = False) -> None:
         """Select several signals; one or none is a plain selection."""
         names = list(dict.fromkeys(x for x in xnets if x))
         if len(names) <= 1:
-            self.select(names[0] if names else None)
+            self.select(names[0] if names else None, listing=listing)
             return
+        self._listing = listing
         self.selected = names[-1]
         self.selected_net = None
         self.selected_many = names
@@ -2143,6 +2145,44 @@ class FysaWindow(TitledWindow):
         else:
             names.append(xnet)
         self.select_many(names)
+
+    def _on_all_signals(self) -> None:
+        """Back to the list. Several signals stay selected, to add to them
+        there; one is let go of."""
+        if self.selected_many:
+            self._show_listing(True)
+        else:
+            self.clear_selection()
+
+    def _step_signal(self, step: int) -> None:
+        """The next signal of the list as it is filtered, or the one before."""
+        row = self._listed_row()
+        it = self.signal_list.item(row + step) if row >= 0 else None
+        if it is not None:
+            self.select(it.data(Qt.ItemDataRole.UserRole))
+
+    def _listed_row(self) -> int:
+        """Where the one signal selected is in the list; -1: it isn't."""
+        if self.selected is None or self.selected_many:
+            return -1
+        return next((i for i in range(self.signal_list.count())
+                     if self.signal_list.item(i).data(Qt.ItemDataRole.UserRole) == self.selected),
+                    -1)
+
+    def _show_listing(self, on: bool) -> None:
+        self._listing = on
+        self._refresh_selection()
+
+    def _refresh_panel_page(self) -> None:
+        """The right panel's page: the signals while nothing is selected or
+        they are being picked in the list, else what is selected."""
+        some = bool(self.selected or self.selected_net or self.selected_pin)
+        signals = bool(self.selection_names())
+        listing = self._listing or not some
+        self.tag_row.setVisible(signals)
+        self.pin_box.setVisible(self.selected_pin is not None and not listing)
+        self.trace_panel.set_page(listing=listing, selection=some, signals=signals,
+                                  at=self._listed_row(), of=self.signal_list.count())
 
     def clear_selection(self) -> None:
         self.selected_pin = None
@@ -2447,18 +2487,12 @@ class FysaWindow(TitledWindow):
         board = self.board
         if board is None:
             return
+        self._refresh_panel_page()
         if len(self.selected_many) > 1:
-            names = self.selected_many
-            shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8
-                                            else "")
-            self.sel_label.setText(
-                f"<b>{len(names)} signals selected</b><br>{html.escape(shown)}<br>"
-                "<i>The tag buttons apply to all of them; Ctrl+click adds or removes "
-                "one.</i>")
+            self.sel_label.setText(f"<b>{len(self.selected_many)} signals selected</b>")
             self._set_selection_enabled(True)
         elif x is None:
-            text = (model.describe_net(board, self.selected_net) if self.selected_net
-                    else "Click copper on the board, or a signal in the list.")
+            text = model.describe_net(board, self.selected_net) if self.selected_net else ""
             self.sel_label.setText(html.escape(text).replace("\n", "<br>"))
             self._set_selection_enabled(False)
         else:
@@ -2467,8 +2501,10 @@ class FysaWindow(TitledWindow):
                        if self.tags and x.name in self.tags.from_rules else "")
             length, used = model.routed_length(board, x)
             names = {c.layer_id: c.name for c in board.stackup.copper}
-            parts = [f"<b>{html.escape(x.name)}</b>"
-                     + (f" &nbsp;<i>{TAG_LABEL[tag]}{by_rule}</i>" if tag else "")]
+            # The panel's title has the name, but not while it lists the signals.
+            parts = [f"<b>{html.escape(x.name)}</b>"] if self._listing else []
+            if tag:
+                parts.append(f"<i>{TAG_LABEL[tag]}{by_rule}</i>")
             if x.is_extended:
                 parts.append("Nets: " + html.escape(", ".join(x.nets)))
             for lk in x.links:
@@ -2489,7 +2525,7 @@ class FysaWindow(TitledWindow):
             self.pin_label.setText(plain(f"Pin {pin.designator}.{pin.pin} on {pin.net or '(no net)'}"
                                    + (f" - {role}" if role else "")))
         else:
-            self.pin_label.setText("Click a pad to set a driver or receiver.")
+            self.pin_label.setText("")
         for b in (self.btn_drv, self.btn_rcv, self.btn_pin_clear):
             b.setEnabled(pin is not None)
 
@@ -2554,6 +2590,7 @@ class FysaWindow(TitledWindow):
             return
         text = self.net_filter.text().strip().lower()
         tagged_only = self.only_tagged.isChecked()
+        at = self.signal_list.verticalScrollBar().value()
         self.signal_list.blockSignals(True)
         self.signal_list.clear()
         for x in self.xnets.xnets:
@@ -2567,19 +2604,23 @@ class FysaWindow(TitledWindow):
             if tag:
                 it.setForeground(QColor(self._tag_colour(tag)))
             self.signal_list.addItem(it)
-            if x.name == self.selected:
-                self.signal_list.setCurrentItem(it)
         self.signal_list.blockSignals(False)
+        self.signal_list.verticalScrollBar().setValue(at)
+        self._mark_listed()
+        self._refresh_panel_page()
 
-    def _on_signal_list_pick(self, cur: QListWidgetItem | None, _prev=None) -> None:
-        if cur is not None and len(self.signal_list.selectedItems()) <= 1:
-            self.select(cur.data(Qt.ItemDataRole.UserRole))
+    def _on_signal_list_click(self, _item: QListWidgetItem) -> None:
+        """A plain click, once let go of, turns the panel to the signal. With
+        Ctrl or Shift, or after a drag over several, the list stays to pick more."""
+        held = QApplication.keyboardModifiers() & (Qt.KeyboardModifier.ControlModifier
+                                                   | Qt.KeyboardModifier.ShiftModifier)
+        if not held and len(self.signal_list.selectedItems()) == 1:
+            self._show_listing(False)
 
-    def _on_signal_list_multi(self) -> None:
-        items = self.signal_list.selectedItems()
-        if len(items) > 1 or self.selected_many:
-            self.select_many([it.data(Qt.ItemDataRole.UserRole) for it in items],
-                             sync_lists=False)
+    def _on_signal_list_pick(self) -> None:
+        self.select_many([it.data(Qt.ItemDataRole.UserRole)
+                          for it in self.signal_list.selectedItems()],
+                         sync_lists=False, listing=True)
 
     def _fill_nets_table(self) -> None:
         if self.board is None or self.xnets is None or self.tags is None:
@@ -2749,7 +2790,8 @@ class FysaWindow(TitledWindow):
         except KeyError:
             self.select(None, net)
 
-    def _sync_lists_to_selection(self) -> None:
+    def _mark_listed(self) -> None:
+        """Mark what is selected in the list of signals."""
         names = set(self.selection_names())
         self.signal_list.blockSignals(True)
         self.signal_list.setCurrentItem(None)  # ty: ignore[invalid-argument-type]
@@ -2762,6 +2804,11 @@ class FysaWindow(TitledWindow):
                     self.signal_list.setCurrentItem(it, QItemSelectionModel.SelectionFlag.Select)
                     self.signal_list.scrollToItem(it)
         self.signal_list.blockSignals(False)
+
+    def _sync_lists_to_selection(self) -> None:
+        names = set(self.selection_names())
+        if not self._listing:                    # the list is where they are being picked
+            self._mark_listed()
         t = self.nets_table
         t.blockSignals(True)
         t.clearSelection()
@@ -2949,6 +2996,7 @@ class FysaWindow(TitledWindow):
         if ref.net != self.trace_panel.net:
             self.selected_pin = None
             self.select(xnet, ref.net)
+        self._show_listing(False)
         self.trace_panel.toggle_segment(ref, run=self.canvas.click_ctrl)
         self._open_trace_panel(x)
 

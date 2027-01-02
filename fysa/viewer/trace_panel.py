@@ -1,4 +1,8 @@
-"""The Board tab's right-hand panel: the properties of the trace clicked.
+"""The Board tab's right-hand panel: the signals, or the trace clicked.
+
+With nothing selected it lists every signal. The list and the selection's tag
+and pin buttons are the window's (:meth:`TracePanel.add_board_controls`), which
+also says which page to show (:meth:`TracePanel.set_page`).
 
 A click on a trace shows its net's figures; Shift+click picks single segments
 of it and the figures become theirs. :mod:`fysa.trace_props` works them out,
@@ -56,9 +60,13 @@ from fysa.viewer.plot_data import TOUCHING, Trace
 from fysa.viewer.plotting import PlotCanvas
 from fysa.viewer.sim_worker import BackgroundRun
 
-HINT = ("Click a trace on the board to see its impedance, capacitance, inductance and "
-        "delay.\n\nShift+click picks one segment of it. Drag a box "
-        "to select several traces.")
+LIST_HELP = (
+    "Every signal, as extended nets (nets joined through series parts). "
+    "▲ marks an aggressor, ◆ a victim; (+n) the extra nets a signal spans."
+    "<p><b>Click</b> a signal here, or its trace on the board, for its impedance, capacitance, "
+    "inductance and delay. <b>Ctrl+click</b> or <b>Shift+click</b> here selects several, and "
+    "the list stays. <b>Drag a box</b> on the board to select several traces.</p>"
+    "<p><b>Esc</b>, or a click beside the copper, comes back to this list.</p>")
 HELP = (
     "<b>Click</b> a trace for the whole net. <b>Shift+click</b> a segment for that segment "
     "alone; Shift+click more to add them or take them out. <b>Ctrl+Shift+click</b> adds "
@@ -66,6 +74,10 @@ HELP = (
     "<p><b>Drag a box</b> to select several signals: from left to right for those wholly inside "
     "it, from right to left for every one it touches. Only traces count. They are listed here, to open in SI Lab "
     "together.</p>"
+    "<p><b>Aggressor</b> (A) and <b>Victim</b> (V) tag what is selected. Click a pad for "
+    "<b>Driver</b> and <b>Receiver</b>, which mark its pin and open Simulation &gt; Drivers "
+    "and receivers, where it is set up. <b>All signals</b> goes back to the list, and the "
+    "arrows beside it step through the signals in it.</p>"
     "<p>Impedance, capacitance and inductance come from the 2D field solver, for the trace on "
     "its own over <b>solid planes</b> on the neighbouring copper layers. <i>Reference copper</i> "
     "says how much of the trace really has a plane there. Copper beside the trace on its own "
@@ -486,6 +498,10 @@ class TracePanel(_ClickAbsorbingPanel):
     pairShown = Signal(object)
     #: Open this net on the Impedance tab.
     openImpedance = Signal(str)
+    #: Back to the list of signals.
+    backRequested = Signal()
+    #: +1: the next signal of the list, -1: the one before.
+    stepRequested = Signal(int)
 
     def __init__(self, notify=None, parent=None) -> None:
         super().__init__(parent, absorb_wheel=False)
@@ -500,6 +516,10 @@ class TracePanel(_ClickAbsorbingPanel):
         self.pair_nets: tuple[str, str] | None = None    # the pair net is in
         self._as_pair = False                # the user's choice, kept from pair to pair
         self._pair_section: tuple | None = None
+        self._supply = ""                    # a power or ground net is selected
+        self._listing = True                 # the list of signals shows
+        self._selection = False              # something is selected
+        self._any_signal = False             # and it has signals to open in SI Lab
         self._note = ""
         self._signals: list[str] = []        # several selected: listed, with no figures
         self._base = None                    # what the net's last figures found
@@ -512,6 +532,8 @@ class TracePanel(_ClickAbsorbingPanel):
         self._late.setSingleShot(True)
         self._late.setInterval(PROGRESS_AFTER_MS)
         self._late.timeout.connect(self._show_busy)
+        self.signals_page: QWidget | None = None
+        self.selection_body: QWidget | None = None
         self._build()
         self._render()
 
@@ -519,13 +541,40 @@ class TracePanel(_ClickAbsorbingPanel):
         box = QVBoxLayout(self)
         box.setContentsMargins(self._GRIP_W + 2, 0, 0, 0)     # clear of the grip
         box.setSpacing(6)
+        self.nav = QWidget()
+        row = QHBoxLayout(self.nav)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.back_btn = QPushButton("‹  All signals")
+        self.back_btn.setToolTip("Back to the list of signals")
+        self.back_btn.clicked.connect(self.backRequested)
+        self.at_label = QLabel()
+        themed_style(self.at_label, lambda t: f"QLabel {{ color: {t['fg_dim']}; }}")
+        self.prev_btn, self.next_btn = QPushButton("▲"), QPushButton("▼")
+        row.addWidget(self.back_btn)
+        row.addStretch(1)
+        row.addWidget(self.at_label)
+        for b, step, what in ((self.prev_btn, -1, "previous"), (self.next_btn, 1, "next")):
+            b.setFixedWidth(30)
+            b.setToolTip(plain(f"The {what} signal in the list"))
+            b.setAccessibleName(f"{what.capitalize()} signal")
+            b.clicked.connect(lambda _=False, step=step: self.stepRequested.emit(step))
+            row.addWidget(b)
+        box.addWidget(self.nav)
         row = QHBoxLayout()
         self.title = QLabel()
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.title.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         row.addWidget(self.title, 1)
-        row.addWidget(HelpBadge(HELP), 0, Qt.AlignmentFlag.AlignVCenter)
+        self.help_badge, self.list_badge = HelpBadge(HELP), HelpBadge(LIST_HELP)
+        for badge in (self.help_badge, self.list_badge):
+            row.addWidget(badge, 0, Qt.AlignmentFlag.AlignVCenter)
         box.addLayout(row)
+        # What is selected: above the controls that both pages have, and below.
+        self.head, self.foot = QWidget(), QWidget()
+        box.addWidget(self.head)
+        outer, box = box, QVBoxLayout(self.head)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(6)
         self.net_box = QComboBox()
         self.net_box.setToolTip("The nets of this signal: a series part joins them")
         self.net_box.activated.connect(self._on_net_box)
@@ -549,11 +598,22 @@ class TracePanel(_ClickAbsorbingPanel):
         self.pair_btn = QPushButton()
         self.pair_btn.clicked.connect(self._on_pair_btn)
         box.addWidget(self.pair_btn)
+        self.signals_body = self._text()
+        self.names_area = QScrollArea()          # as high as the names, if there is room
+        self.names_area.setWidget(self.signals_body)
+        self.names_area.setWidgetResizable(True)
+        self.names_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.names_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(self.names_area, 1000)
         self.whatif_btn = QPushButton("Open in SI Lab…")
         self.whatif_btn.setToolTip(
             "Keep the whole signal with picked segments individually editable, "
             "or extract just a section (Ctrl+Shift+W)")
-        box.addWidget(self.whatif_btn)
+        outer.addWidget(self.whatif_btn)
+        outer.addWidget(self.foot, 1)
+        box = QVBoxLayout(self.foot)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(6)
         row = QHBoxLayout()
         self.whole_btn = QPushButton("Whole Trace")
         self.whole_btn.setToolTip("Drop the segments picked and show the whole trace")
@@ -578,8 +638,6 @@ class TracePanel(_ClickAbsorbingPanel):
         self.plot.setFixedHeight(280)
         self.plot.probe.connect(self._on_probe)
         self.plot.probeLeft.connect(self._on_probe_left)
-        self.signals_body = self._text()
-        col.addWidget(self.signals_body)
         col.addWidget(self.plot)
         # The impedance, one section's figures per unit length, the rest.
         self.imp_body, self.section_body, self.body = (self._text() for _ in range(3))
@@ -605,6 +663,47 @@ class TracePanel(_ClickAbsorbingPanel):
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         box.addWidget(self.scroll_area, 1)
 
+    def add_board_controls(self, signals: QWidget, selection: QWidget) -> None:
+        """The window's list of signals, above Open in SI Lab, and the
+        selection's tag and pin buttons, below it."""
+        box = self.layout()
+        assert isinstance(box, QVBoxLayout)
+        box.insertWidget(box.indexOf(self.names_area), signals, 1000)
+        box.insertWidget(box.indexOf(self.foot), selection)
+        self.signals_page, self.selection_body = signals, selection
+        self._render()
+
+    def set_page(self, *, listing: bool, selection: bool, signals: bool, at: int,
+                 of: int) -> None:
+        """Show the list of signals, or what is selected. *selection*:
+        something is; *signals*: with signals in it. *at* is the one's place
+        among the *of* listed (-1: not in the list)."""
+        turned = listing != self._listing
+        self._listing, self._selection, self._any_signal = listing, selection, signals
+        self.at_label.setText(f"{at + 1} of {of}" if at >= 0 else "")
+        self.prev_btn.setEnabled(at > 0)
+        self.next_btn.setEnabled(0 <= at < of - 1)
+        for w in (self.prev_btn, self.next_btn):
+            w.setVisible(at >= 0)
+        self._render()
+        if turned:
+            self._reset_busy()
+            self._start()
+
+    def _show_page(self) -> None:
+        listing = self._listing
+        for w in (self.nav, self.head, self.foot, self.help_badge):
+            w.setVisible(not listing)
+        self.list_badge.setVisible(listing)
+        self.names_area.setVisible(bool(self._signals) and not listing)
+        if self.signals_page is not None and self.selection_body is not None:
+            self.signals_page.setVisible(listing)
+            self.selection_body.setVisible(self._selection)
+        if listing:
+            self.title.setText("<b>Signals</b>")
+            self.title.setToolTip("")
+            self.whatif_btn.setVisible(self._any_signal)
+
     # --- its width ---------------------------------------------------------------------
 
     def set_panel_width(self, w: int, smallest: int) -> None:
@@ -627,15 +726,23 @@ class TracePanel(_ClickAbsorbingPanel):
         """Show *net* as a whole. *nets* are the ones the user can turn to
         (its extended net's); *note* says why there is nothing to show."""
         self._offer(nets or [], net)
-        self._note = note
+        self._note, self._supply = note, ""
         self._signals = []
         self._ask(net, [])
+
+    def show_supply(self, net: str) -> None:
+        """A power or ground net is selected: only its segments have figures."""
+        self.show_net(None, note=(
+            f"{net} is a power or ground net, with no one path along it. Click or "
+            "Shift+click a trace segment of it for that segment's properties."))
+        self._supply = net
+        self._render()
 
     def show_signals(self, names: list[str]) -> None:
         """List several selected signals, to open in SI Lab together."""
         self._offer([], None)
         self._note = f"{len(names)} signals. Click one trace to see its properties."
-        self._signals = list(names)
+        self._signals, self._supply = list(names), ""
         self._ask(None, [])
 
     def _offer(self, nets: list[str], net: str | None) -> None:
@@ -668,7 +775,7 @@ class TracePanel(_ClickAbsorbingPanel):
     def clear_segments(self) -> None:
         if self.net is not None and self.board is not None \
                 and self.board.net_role(self.net) != NET_SIGNAL:
-            self.show_net(None)              # a supply is only looked at by segment
+            self.show_supply(self.net)       # a supply is only looked at by segment
         else:
             self._ask(self.net, [])
 
@@ -742,7 +849,7 @@ class TracePanel(_ClickAbsorbingPanel):
     # --- the background run ---------------------------------------------------------------
 
     def _start(self) -> None:
-        if not self._wanted or self.runner.busy or not self.isVisible():
+        if not self._wanted or self._listing or self.runner.busy or not self.isVisible():
             return
         self._wanted = False
         ticket = self._running = self._ticket
@@ -844,7 +951,7 @@ class TracePanel(_ClickAbsorbingPanel):
 
     def wait(self, timeout_s: float = 120.0) -> bool:
         """Block (processing events) until nothing more is due. For tests."""
-        while self.runner.busy or (self._wanted and self.isVisible()):
+        while self.runner.busy or (self._wanted and self.isVisible() and not self._listing):
             if not self.runner.wait(timeout_s):
                 return False
         return True
@@ -861,9 +968,14 @@ class TracePanel(_ClickAbsorbingPanel):
         self._render()
 
     def _render(self) -> None:
+        self._render_selected()
+        self._show_page()
+
+    def _render_selected(self) -> None:
         paired = self.showing_pair
         self.signals_body.setVisible(bool(self._signals))
         self.signals_body.setText("<br>".join(html.escape(n) for n in self._signals))
+        self.names_area.setMaximumHeight(self.signals_body.sizeHint().height() + 2)
         self.pair_btn.setVisible(self.pair_nets is not None)
         self.pair_btn.setText("View single" if paired else "View differential pair")
         both = " and ".join(self.pair_nets or ())
@@ -875,17 +987,18 @@ class TracePanel(_ClickAbsorbingPanel):
             return
         p, net = self.props, self.net
         fresh = p is not None and p.segments == tuple(self.segments)
-        self.title.setText(f"<b>{html.escape(net)}</b>" if net else
+        named = net or self._supply
+        self.title.setText(f"<b>{html.escape(named)}</b>" if named else
                            "<b>Multiple traces selected</b>" if self._signals else
-                           "<b>Trace properties</b>")
-        self.title.setToolTip(plain(net or ""))
+                           "<b>No net</b>")
+        self.title.setToolTip(plain(named))
         self.whatif_btn.setVisible(bool(net or self._signals))
         for b in (self.imp_btn, self.copy_btn):
             b.setVisible(net is not None)
             b.setEnabled(p is not None)
         self.whole_btn.setVisible(bool(self.segments))
         if net is None:
-            self.sub.setText(plain(self._note or HINT))
+            self.sub.setText(plain(self._note))
         elif p is None and self._note:
             self.sub.setText(plain(self._note))
         elif not fresh:

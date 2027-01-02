@@ -75,12 +75,12 @@ with that setup. If the design has moved, FYSA asks where it is.</p>
   <tr><td><kbd>F</kbd></td><td>Zoom to the selected signal</td></tr>
   <tr><td><kbd>T</kbd></td><td>Cursor tooltip on or off</td></tr>
   <tr><td><kbd>B</kbd></td><td>Collapse / expand the side panel</td></tr>
-  <tr><td><kbd>P</kbd></td><td>Collapse / expand the trace properties</td></tr>
+  <tr><td><kbd>P</kbd></td><td>Collapse / expand the signal panel on the right</td></tr>
   <tr><td><kbd>A</kbd> / <kbd>V</kbd></td><td>Tag the selection as aggressor / victim</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Find a part by designator or part number (see below)</td></tr>
   <tr><td><kbd>F3</kbd> / <kbd>Shift</kbd>+<kbd>F3</kbd></td><td>Next / previous Find match</td></tr>
   <tr><td><kbd>Esc</kbd></td><td>Close Find, then drop the trace segments picked, then
-  clear the selection</td></tr>
+  clear the selection and go back to the list of signals</td></tr>
   <tr><td><kbd>F1</kbd></td><td>This Help tab</td></tr>
 </table>
 <h3>Mouse</h3>
@@ -97,12 +97,12 @@ with that setup. If the design has moved, FYSA asks where it is.</p>
   <tr><td>Left drag (2D)</td><td>Select signals with a box. Drag from <b>left to right</b> to
   take the ones wholly inside it, on the layers shown; from <b>right to left</b> to take every
   one it touches. <kbd>Shift</kbd> adds them to the selection, <kbd>Ctrl</kbd> adds or takes
-  out each. Only traces count: vias, pads, planes, poured copper, and power and ground do not. The trace properties list what is selected, with
+  out each. Only traces count: vias, pads, planes, poured copper, and power and ground do not. The signal panel lists what is selected, with
   <b>Open in SI Lab</b></td></tr>
   <tr><td>Right drag</td><td>Pan; in 3D, <kbd>Shift</kbd>+right drag orbits about the
   point under the cursor</td></tr>
   <tr><td>Wheel, or middle drag up / down</td><td>Zoom about the cursor</td></tr>
-  <tr><td>Drag the left edge of the trace properties, or the strip beside it</td><td>Make
+  <tr><td>Drag the left edge of the signal panel, or the strip beside it</td><td>Make
   the panel wider or narrower</td></tr>
 </table>
 <h3>Views</h3>
@@ -157,12 +157,22 @@ on the layer in view are written one above the other. Zoom in to read them.
 The realistic board has a <b>Copper</b> row. Click its swatch for <i>Bare copper</i> (as it is
 under the mask, where the finish never reaches), <i>Match pads</i> (a board made with no mask,
 so the finish covers all of it) or a colour of your own. Hide the solder mask to see it.</li>
-<li><b>Selection</b>: what is selected, the tag buttons, and driver / receiver for a
-pin.</li>
-<li><b>Signals</b>: every signal; <kbd>Ctrl</kbd> or <kbd>Shift</kbd>+click selects several.
-&#9650; marks an aggressor, &#9670; a victim, tagged by hand or chosen by a net class or
-name pattern.</li>
 </ul>
+<h3>Signal panel</h3>
+<p>The panel on the right of the board. <kbd>P</kbd> folds it away, and it then stays away
+until you open it again.</p>
+<ul>
+<li><b>Nothing selected</b>: every signal. Click one to select it. <kbd>Ctrl</kbd> or
+<kbd>Shift</kbd>+click selects several and keeps the list open, with the tag buttons and
+<b>Open in SI Lab</b> under it. &#9650; marks an aggressor, &#9670; a victim, tagged by hand
+or chosen by a net class or name pattern.</li>
+<li><b>A signal selected</b>: its nets and series parts, the <b>Aggressor</b> and <b>Victim</b>
+buttons, and its trace properties (below). <b>Driver</b> and <b>Receiver</b> are there once you
+click a pad. The arrows at the top step through the signals in the list, as it is filtered.</li>
+<li><b>Several selected</b>: their names, the tag buttons and <b>Open in SI Lab</b>.</li>
+</ul>
+<p><b>All signals</b>, <kbd>Esc</kbd> or a click beside the copper goes back to the list. With
+several selected, <b>All signals</b> keeps them selected so you can add to them.</p>
 <h3>Board colours</h3>
 <p>Pick them from the list at the top left of the board, or press <kbd>M</kbd> or
 <kbd>Shift</kbd>+<kbd>M</kbd>.</p>
@@ -184,8 +194,7 @@ Physical layers; the other choices also dim the copper, so tags and results stan
 </ul>
 <h3>Trace properties</h3>
 <p>Click a trace and the panel on the right of the board shows its figures; for picked
-segments (drawn pink) the figures are theirs alone. <kbd>P</kbd> folds the panel away, and
-it then stays away until you open it again.</p>
+segments (drawn pink) the figures are theirs alone.</p>
 <ul>
 <li><b>Impedance</b>: Z&#8320; with its typical accuracy, the target and how much of the
 length meets it, and the largest step on the way. A differential pair's coupled

@@ -53,12 +53,11 @@ def test_a_tab_that_has_not_run_has_a_dot_on_its_own_icon(window):
 
 
 def test_the_side_panel_stays_together_as_the_window_grows(window):
-    """With Signals folded, spare height goes below the sections."""
+    """Spare height goes below the sections."""
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance()
     sections = [(window.layers_section, window.layers_panel),
-                (window.features_section, window.features_panel),
-                (window.selection_section, window.btn_aggr)]
+                (window.features_section, window.features_panel)]
     side = window._sidebar_widget
 
     def places():
@@ -66,19 +65,17 @@ def test_the_side_panel_stays_together_as_the_window_grows(window):
         return [w.mapTo(side, w.rect().topLeft()).y() for pair in sections for w in pair]
 
     size = window.size()
-    window.signals_section.set_expanded(False)
     window.show()
     try:
         window.resize(1200, 900)
         before = places()
         window.resize(1200, 1700)
         assert places() == before
-        window.signals_section.set_expanded(True)
-        assert places() == before
-        assert window.signal_list.height() > 600        # the open list takes the height
+        window.clear_selection()
+        app.processEvents()
+        assert window.signal_list.height() > 600        # the list on the right takes it all
     finally:
         # While still shown: a hidden window does not lay its canvas out again.
-        window.signals_section.set_expanded(True)
         window.resize(size)
         app.processEvents()
         canvas_size = window.canvas.size()
