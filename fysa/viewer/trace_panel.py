@@ -33,9 +33,9 @@ from PySide6.QtWidgets import (
 )
 
 from fysa.board import NET_SIGNAL
-from fysa.impedance import FAIL, PASS
+from fysa.impedance import FAIL, PASS, WIDTH_ROUND
 from fysa.pair_props import PairStretch, PairView, pair_to_view, pair_view
-from fysa.sim.tdr import PathProfile, PathSection
+from fysa.sim.tdr import PAD, VIA, PathProfile, PathSection
 from fysa.solver2d.batch import SolveStep
 from fysa.trace_props import (
     LOSS_HZ,
@@ -71,7 +71,8 @@ HELP = (
     "says how much of the trace really has a plane there. Copper beside the trace on its own "
     "layer and connected pins are not included.</p>"
     "<p><b>Per unit length</b> figures are of one width on one layer, or of one pad: the box "
-    "says which. It starts at the one most of the trace is routed at.</p>"
+    "says which. It starts at the one most of the trace is routed at. The graph "
+    "marks where it is in yellow.</p>"
     "<p>The <b>total of the trace</b> adds up every width and layer, each over its own length. "
     "It takes the trace at its own width inside its <b>pads</b>; what the pads and vias add is "
     "listed below it, and then the total with them. A taper drawn as tracks is added up track "
@@ -130,6 +131,40 @@ def section_name(p: TraceProps, s: Section) -> str:
     of = "the picked" if p.segments else "the trace"
     return (f"{s.width_mm:.3g} mm on {s.layer}, "
             + (f"{share:.0f} %" if share >= 1 else "under 1 %") + f" of {of}")
+
+
+def _joined(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """*spans* with those that touch made one."""
+    out: list[tuple[float, float]] = []
+    for a, b in sorted(spans):
+        if out and a - out[-1][1] <= TOUCHING:
+            out[-1] = (out[-1][0], max(b, out[-1][1]))
+        else:
+            out.append((a, b))
+    return out
+
+
+def section_spans(p: TraceProps, s: Section) -> list[tuple[float, float]]:
+    """Where section *s* is on the path the graph shows (mm from its start).
+    A width is marked outside the pads, where the graph is at its Z₀; inside
+    them only when it is nowhere else. Empty: it is on a branch."""
+    if p.base.path is None:
+        return []
+    clear, inside = [], []
+    for q in p.base.path.sections:
+        if q.kind == VIA or q.layer_id != s.layer_id:
+            continue
+        in_pad = q.kind == PAD
+        if s.pad and q.pad != s.pad:
+            continue
+        width = q.trace_width_mm if in_pad and not s.pad else q.width_mm
+        if round(width, WIDTH_ROUND) == s.width_mm and (in_pad or not s.pad):
+            (inside if in_pad else clear).append((q.start_mm, q.end_mm))
+    spans = clear or inside
+    if p.segments:
+        spans = [(max(a, c), min(b, d)) for a, b in spans for c, d in p.on_path
+                 if min(b, d) - max(a, c) > 1e-6]
+    return _joined(spans)
 
 
 def section_group(p: TraceProps, s: Section) -> Group:
@@ -901,13 +936,7 @@ class TracePanel(_ClickAbsorbingPanel):
             groups = pair_groups(v)
             self.imp_body.setText(self._table(groups[:1], False))
             self.body.setText(self._table(groups[1:], False) + self._pair_remarks(v))
-            at = next((i for i, s in enumerate(v.sections) if s.key == self._pair_section), 0)
-            s = v.sections[at]
-            self._show_one([pair_section_name(x) for x in v.sections], at, pair_section_group(s),
-                           f"{s.width_mm:.3g} mm on {s.layer}, {_gap(s)}")
-            self.section_box.setToolTip(
-                "Which part of the pair these figures are of, by width, layer and the gap "
-                "between the legs. The one most of it is routed at comes first")
+            self._show_pair_section(v)
         self._draw_pair_profile(v)
 
     @staticmethod
@@ -923,13 +952,44 @@ class TracePanel(_ClickAbsorbingPanel):
         """One section's figures per unit length, and the box to pick it in
         when there are several."""
         offered = choices(p)
-        at = next((i for i, s in enumerate(offered) if s.key == self._section), 0)
-        s = offered[at]
-        self._show_one([section_name(p, x) for x in offered], at, section_group(p, s),
+        s = self._chosen(p)
+        group = section_group(p, s)
+        if p.base.path is not None and not section_spans(p, s):
+            group.rows.append(("In the graph", "no, it is on a branch", ""))
+        self._show_one([section_name(p, x) for x in offered], offered.index(s), group,
                        f"{s.width_mm:.3g} mm on {s.layer}", dim)
         self.section_box.setToolTip(
             "Which part of the trace these figures are of. The one most of it is routed at "
-            "comes first, then its other widths and layers, then its pads")
+            "comes first, then its other widths and layers, then its pads. The graph marks it "
+            "in yellow")
+
+    def _chosen(self, p: TraceProps) -> Section:
+        """The section picked in the box: the first until one is."""
+        offered = choices(p)
+        return next((s for s in offered if s.key == self._section), offered[0])
+
+    def _marks(self, p: TraceProps) -> list[tuple[float, float]]:
+        """What the graph marks: nothing when there is only one section."""
+        return section_spans(p, self._chosen(p)) if len(choices(p)) > 1 else []
+
+    def _show_pair_section(self, v: PairView) -> None:
+        """:meth:`_show_section`, of a pair."""
+        s = self._chosen_of_pair(v)
+        group = pair_section_group(s)
+        if v.legs[0].path is not None and not s.on_path:
+            group.rows.append(("In the graph", f"no, not on {v.nets[0]}'s path", ""))
+        self._show_one([pair_section_name(x) for x in v.sections], v.sections.index(s), group,
+                       f"{s.width_mm:.3g} mm on {s.layer}, {_gap(s)}")
+        self.section_box.setToolTip(
+            "Which part of the pair these figures are of, by width, layer and the gap "
+            "between the legs. The one most of it is routed at comes first. The graph marks it "
+            "in yellow")
+
+    def _chosen_of_pair(self, v: PairView) -> PairStretch:
+        return next((s for s in v.sections if s.key == self._pair_section), v.sections[0])
+
+    def _pair_marks(self, v: PairView) -> list[tuple[float, float]]:
+        return _joined(list(self._chosen_of_pair(v).on_path)) if len(v.sections) > 1 else []
 
     def _show_one(self, names: list[str], at: int, group: Group, only: str,
                   dim: bool = False) -> None:
@@ -1007,7 +1067,7 @@ class TracePanel(_ClickAbsorbingPanel):
             route=_pair_route(path, parts, t.window if t is not None else None),
             band=(*t.window, f"{t.z_ohm:g} Ω ± {t.tol_pct:g}%") if t is not None else None,
             vertical=[((s.start_mm + s.end_mm) / 2, f"Via {i}") for i, s in enumerate(vias, 1)],
-            xlim=(0.0, max(path.length_mm, 1e-3)))
+            xlim=(0.0, max(path.length_mm, 1e-3)), highlight=self._pair_marks(v))
 
     def _draw_profile(self, p: TraceProps | None) -> None:
         """Z₀ from one end to the other, also where it is the same all the
@@ -1034,7 +1094,7 @@ class TracePanel(_ClickAbsorbingPanel):
             f"{path.tx} → {path.rx}", traces, x_label=f"Distance from {path.tx}", x_unit="mm",
             y_label="Z₀", unit="Ω", route=path.sections, band=band,
             vertical=[((s.start_mm + s.end_mm) / 2, f"Via {i}") for i, s in enumerate(vias, 1)],
-            xlim=(0.0, max(path.length_mm, 1e-3)))
+            xlim=(0.0, max(path.length_mm, 1e-3)), highlight=self._marks(p))
 
     # --- the user --------------------------------------------------------------------------
 
@@ -1057,10 +1117,12 @@ class TracePanel(_ClickAbsorbingPanel):
         if self.showing_pair:
             if self.pair is not None:
                 self._pair_section = self.pair.sections[index].key
-                self._render_pair()
+                self._show_pair_section(self.pair)
+                self.plot.set_highlight(self._pair_marks(self.pair))
         elif self.props is not None:
             self._section = choices(self.props)[index].key
             self._show_section(self.props)
+            self.plot.set_highlight(self._marks(self.props))
 
     def _on_open_impedance(self) -> None:
         if self.net is not None:

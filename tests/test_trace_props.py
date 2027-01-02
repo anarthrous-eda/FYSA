@@ -745,6 +745,76 @@ def test_the_per_unit_length_figures_say_what_they_are_of(window):
     assert panel.wait() and box.currentIndex() == 0
 
 
+def _pick(panel, index):
+    panel.section_box.setCurrentIndex(index)
+    panel.section_box.activated.emit(index)
+
+
+def test_the_graph_marks_the_section_picked(window):
+    w, panel = window, window.trace_panel
+    plot = panel.plot
+    _click(w, net_segments(w.board, "STEPPED")[0])
+    assert panel.wait()
+    path = panel.props.base.path.sections
+    at = [(s.start_mm, s.end_mm) for s in path]
+    # The widest trace is at both ends of the path, clear of the pads.
+    assert np.array(plot.highlight) == pytest.approx(np.array([at[1], at[4]]))
+    plot.axes().set_xlim(5.0, 20.0)
+    for index, want in ((1, at[2]), (2, at[3]), (3, at[0]), (4, at[5])):
+        _pick(panel, index)
+        assert plot.highlight == [pytest.approx(want)]
+        assert len(plot._highlight_patches) == 1 and plot._highlight_patches[0] in plot.axes().patches
+    assert plot.axes().get_xlim() == (5.0, 20.0)        # the zoom stays
+    panel.refresh()
+    assert panel.wait() and plot.highlight == [pytest.approx(at[5])]
+    # One section, so nothing to tell apart.
+    _click(w, net_segments(w.board, "STEPPED")[0], shift=True)
+    assert panel.wait() and plot.highlight == [] and not plot._highlight_patches
+
+
+def test_a_section_of_the_picked_segments_is_marked_where_they_are(demo):
+    from fysa.viewer.trace_panel import section_spans
+    board, project = demo
+    net = "STEPPED"
+    wide = max(net_segments(board, net), key=lambda r: segment(board, r).width_mm)
+    p = trace_props(board, project, net, [wide])
+    (a, b), = section_spans(p, p.sections[0])
+    (c, d), = p.on_path
+    assert c - 1e-6 <= a < b <= d + 1e-6
+
+
+def test_a_section_on_a_branch_is_not_marked(demo):
+    from fysa.viewer.trace_panel import section_spans
+    board, project = demo
+    p = trace_props(board, project, "SPI_MOSI")
+    s = p.sections[0]
+    assert section_spans(p, s)
+    assert section_spans(p, replace(s, width_mm=s.width_mm * 2)) == []
+
+
+def test_the_graph_marks_the_section_of_a_pair(window):
+    w, panel = window, window.trace_panel
+    _click(w, net_segments(w.board, "LINK_P")[1])
+    panel.pair_btn.click()
+    assert panel.wait() and panel.pair is not None
+    marked = []
+    for i, s in enumerate(panel.pair.sections):
+        _pick(panel, i)
+        marked += panel.plot.highlight
+        # As long as the legs' mean, and at the Zdiff its figures give.
+        assert sum(b - a for a, b in panel.plot.highlight) == pytest.approx(s.length_mm, abs=0.6)
+        line = panel.plot.traces[0]
+        if s.parallel:
+            for a, b in panel.plot.highlight:
+                assert line.sample((a + b) / 2) == pytest.approx(s.zdiff, abs=0.5)
+    # Together all of the trace outside the pads, none of it twice.
+    marked.sort()
+    assert all(b <= c + 1e-6 for (_a, b), (c, _d) in zip(marked, marked[1:], strict=False))
+    outside = sum(s.length_mm for s in panel.pair.legs[0].path.sections if s.kind == "trace")
+    assert sum(b - a for a, b in marked) == pytest.approx(outside, abs=0.05)
+    panel.pair_btn.click()
+
+
 def test_a_pair_is_shown_together_and_back(window):
     from PySide6.QtWidgets import QApplication
     w, panel = window, window.trace_panel

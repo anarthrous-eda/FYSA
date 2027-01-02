@@ -91,6 +91,9 @@ class PairStretch:
     alone: TraceImpedance
     #: Differential, at each of :data:`fysa.trace_props.LOSS_HZ` (dB/mm).
     loss_db_per_mm: dict[float, float] = field(default_factory=dict, hash=False)
+    #: Where it is along the positive leg's path, pads left out (mm from its
+    #: start), in the pieces of :attr:`PairView.profile`.
+    on_path: tuple[tuple[float, float], ...] = ()
 
     @property
     def key(self) -> tuple:
@@ -258,9 +261,18 @@ def _profile(pieces: list[LegPiece], path: PathProfile | None
     """Zdiff along *path*, its pads as twice their Z0."""
     if path is None:
         return []
+    return sorted([(s.start_mm, s.end_mm, 2.0 * s.z, 2.0 * s.z)
+                   for s in path.sections if s.kind == PAD] + _placed(pieces, path))
+
+
+def _placed(pieces: list[LegPiece], path: PathProfile | None
+            ) -> list[tuple[float, float, float, float]]:
+    """Zdiff along *path* where *pieces* are on it, outside its pads."""
+    if path is None:
+        return []
     lines = _path_lines(path)
     pads = [s for s in path.sections if s.kind == PAD]
-    out = [(s.start_mm, s.end_mm, 2.0 * s.z, 2.0 * s.z) for s in pads]
+    out = []
 
     def place(lid: int, p: tuple[float, float]) -> list[float]:
         pt = shapely.Point(p)
@@ -344,6 +356,7 @@ def pair_view(board: Board, project, net: str, base: NetBase | None = None, *,
     pieces: list[list[LegPiece]] = []
     alone: list[dict[tuple[int, float], TraceImpedance]] = []
     groups: dict[tuple, list[tuple[float, LegPiece, _Odd]]] = defaultdict(list)
+    first: dict[tuple, list[LegPiece]] = defaultdict(list)      # the positive leg's in each
     sums = []                                           # C, L, delay, delay alone, R, loss
     paths = (base.path, base.partner_path)
     for i, n in enumerate(nets):
@@ -371,7 +384,10 @@ def pair_view(board: Board, project, net: str, base: NetBase | None = None, *,
             if out > _MIN_MM:
                 gap = q.gap_mm
                 where = (True, round(gap[0], 3)) if q.parallel and gap else (False, gap is None)
-                groups[(q.layer_id, q.width_mm, *where)].append((out, q, o))
+                key = (q.layer_id, q.width_mm, *where)
+                groups[key].append((out, q, o))
+                if i == 0:
+                    first[key].append(q)
         pieces.append(mine)
         alone.append(solved)
         sums.append((c, l_nh, delay, by_itself, r_ohm, loss))
@@ -381,7 +397,8 @@ def pair_view(board: Board, project, net: str, base: NetBase | None = None, *,
         return None
     solved = alone[0] | alone[1]
     sections = []
-    for (lid, w, parallel, _gap), items in groups.items():
+    for key, items in groups.items():
+        lid, w, parallel, _gap = key
         length = sum(ln for ln, _q, _o in items)
 
         def mean(value: Callable[[LegPiece, _Odd], float], items=items, length=length) -> float:
@@ -393,7 +410,8 @@ def pair_view(board: Board, project, net: str, base: NetBase | None = None, *,
             length / 2, length / total, mean(lambda q, _o: q.zdiff), (min(z), max(z)),
             mean(lambda _q, o: o.c_pf) / 2, mean(lambda _q, o: o.l_nh) * 2,
             mean(lambda _q, o: o.delay_ps), solved[(lid, w)],
-            {f: mean(lambda _q, o, i=i: float(o.loss_db[i])) for i, f in enumerate(LOSS_HZ)}))
+            {f: mean(lambda _q, o, i=i: float(o.loss_db[i])) for i, f in enumerate(LOSS_HZ)},
+            tuple((a, b) for a, b, _za, _zb in _placed(first[key], base.path))))
     sections.sort(key=lambda s: -s.length_mm)
 
     target, note = _pair_target(board, project, nets)
