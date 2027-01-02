@@ -79,7 +79,10 @@ HELP = (
     "by track. A teardrop drawn as a copper shape is not included.</p>"
     "<p><b>Capacitance</b> is summed over all the net's trace. <b>Inductance, delay, resistance "
     "and loss</b> are summed from one end to the other, so branches off that path are left out. "
-    "The inductance is that of the loop the trace makes with its planes.</p>"
+    "<b>Loop inductance</b> is that of the loop the trace makes with its planes. Mutual "
+    "inductance to neighbouring traces is not included. In the differential pair view the loop "
+    "runs out along one leg and back along the other, and the coupling between the legs is "
+    "included.</p>"
     "<p><b>View differential pair</b> is there when the net is one leg of a pair. The figures "
     "are then differential, for opposite signals on the two legs, unless they say <i>each leg</i>. "
     "The choice stays for the next pair you click. Z<sub>diff</sub> is taken stretch by stretch, "
@@ -174,7 +177,7 @@ def section_group(p: TraceProps, s: Section) -> Group:
         ("Z₀ here", f"{z.z0:.1f} Ω  (± {z.accuracy_pct:g} %)", ""),
         ("Length", f"{s.length_mm:.2f} mm" + (" inside the pad" if s.pad else ""), ""),
         ("Capacitance", f"{num(z.c_pf_per_mm)} pF/mm", ""),
-        ("Inductance", f"{num(z.l_nh_per_mm)} nH/mm", ""),
+        ("Loop inductance", f"{num(z.l_nh_per_mm)} nH/mm", ""),
         ("Delay", f"{num(z.delay_ps_per_mm)} ps/mm", ""),
         *_loss_rows(s.loss_db_per_mm, "dB/mm"),
         ("Effective Dk", f"{z.eps_eff:.2f}", ""),
@@ -232,7 +235,7 @@ def property_groups(p: TraceProps) -> list[Group]:
     if p.branched:
         rows.append(("End to end", f"{p.series_mm:.2f} mm", ""))
     rows += [("Capacitance", f"{num(p.c_pf)} pF", ""),
-             ("Inductance", f"{num(p.l_nh)} nH", ""),
+             ("Loop inductance", f"{num(p.l_nh)} nH", ""),
              ("Delay", f"{num(p.delay_ps)} ps", ""),
              ("DC resistance", f"{num(p.r_ohm * 1e3, 3)} mΩ at 20 °C", "")]
     rows += _loss_rows(p.loss_db, "dB")
@@ -308,7 +311,7 @@ def pair_section_group(s: PairStretch) -> Group:
         *rows,
         ("Length", f"{s.length_mm:.2f} mm of each leg", ""),
         ("Capacitance", f"{num(s.c_pf_per_mm)} pF/mm", ""),
-        ("Inductance", f"{num(s.l_nh_per_mm)} nH/mm", ""),
+        ("Loop inductance", f"{num(s.l_nh_per_mm)} nH/mm", ""),
         ("Delay", f"{num(s.delay_ps_per_mm)} ps/mm", ""),
         *_loss_rows(s.loss_db_per_mm, "dB/mm"),
         ("Effective Dk", f"{s.eps_eff:.2f}", ""),
@@ -341,7 +344,7 @@ def pair_groups(v: PairView) -> list[Group]:
     out.append(Group("Impedance, differential", rows, "Between the two legs"
                      + (f", not in their {apart}." if apart else ".")))
 
-    rows = [("Capacitance", f"{num(v.c_pf)} pF", ""), ("Inductance", f"{num(v.l_nh)} nH", ""),
+    rows = [("Capacitance", f"{num(v.c_pf)} pF", ""), ("Loop inductance", f"{num(v.l_nh)} nH", ""),
             ("Delay", f"{num(v.delay_ps)} ps", ""),
             ("DC resistance", f"{num(v.r_ohm * 1e3, 3)} mΩ at 20 °C, out and back", "")]
     rows += _loss_rows(v.loss_db, "dB")

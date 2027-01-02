@@ -98,9 +98,12 @@ def test_loss_per_mm_adds_up_to_the_total(demo, step, pair):
     pad = p.base.pads.sections[0]
     want = loss_db_per_mm(demo[0], pad.z, SimSettings.from_dict(demo[1].sim_settings))
     assert list(pad.loss_db_per_mm.values()) == pytest.approx(want.tolist()) and want[0] > 0
-    for q, group, text in ((p.main, section_group(p, p.main), as_text(p)),
-                           (pair.main, pair_section_group(pair.main), pair_as_text(pair))):
+    for q, l_nh, group, text in (
+            (p.main, p.main.z.l_nh_per_mm, section_group(p, p.main), as_text(p)),
+            (pair.main, pair.main.l_nh_per_mm, pair_section_group(pair.main), pair_as_text(pair))):
         rows = {a: b for a, b, _v in group.rows}
+        value, unit = rows["Loop inductance"].split()
+        assert unit == "nH/mm" and float(value) == pytest.approx(l_nh, rel=0.01)
         for ghz in (1, 5):
             value, unit = rows[f"Loss at {ghz} GHz"].split()
             assert unit == "dB/mm"
@@ -452,6 +455,7 @@ def test_click_opens_the_panel_and_keeps_the_board_still(window):
     assert w.selected == "SPI_MOSI" and w.trace_panel.net == "SPI_MOSI"
     text = w.trace_panel.body.text()
     assert "3.549 pF" in text and "8.907 nH" in text
+    assert "Loop&nbsp;inductance" in text
     # One width, and a pad at each end.
     assert not w.trace_panel.plot.isHidden() and "Largest" not in w.trace_panel.imp_body.text()
     assert "In&nbsp;its&nbsp;pads" in w.trace_panel.imp_body.text()
