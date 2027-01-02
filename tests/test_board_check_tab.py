@@ -138,3 +138,134 @@ def test_the_report_takes_the_tabs_result(tab, demo):  # noqa: F811
     assert len(sec["board_check"].rows) == len(tab.result.findings)
     assert len(sec["board_check_list"].rows) == 48
     assert any("Board check X2" in f.title and f.severity == "FAIL" for f in r.findings)
+
+
+# --- limit profiles ----------------------------------------------------------------
+
+@pytest.fixture
+def profiles(tab, monkeypatch, tmp_path):
+    """The tab with none of the user's profiles, and its questions answered:
+    ``say`` maps the kind of question to its answer."""
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from fysa.boardcheck import profiles as pf
+    monkeypatch.setattr(pf, "store_path", lambda: tmp_path / "mine.json")
+    say = {"name": "", "question": QMessageBox.StandardButton.Yes, "asked": [], "warned": []}
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_a, **_k: (say["name"], True))
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda *a, **_k: say["asked"].append(a[2]) or say["question"])
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **_k: say["warned"].append(a[2]))
+    for which in ("getSaveFileName", "getOpenFileName"):
+        monkeypatch.setattr(QFileDialog, which,
+                            lambda *_a, **_k: (str(tmp_path / "file.json"), ""))
+    tab._fill_profiles()
+    return say
+
+
+def choose(tab, name):
+    i = tab.profile.findData(name)
+    tab.profile.setCurrentIndex(i)
+    tab.profile.activated.emit(i)
+    settle(tab)
+
+
+def test_profiles_are_saved_and_picked(tab, demo, profiles):  # noqa: F811
+    from PySide6.QtWidgets import QMessageBox
+
+    from fysa.boardcheck import profiles as pf
+    assert tab.profile.currentText() == pf.OWN and not tab.export_btn.isEnabled()
+    row_of(tab, "X2", "height").setText(3, "0.5")
+    settle(tab)
+    assert tab.profile.currentText() == "Not saved as a profile"
+    profiles["name"] = "Lenient"
+    tab.save_as_btn.click()
+    assert pf.load() == {"Lenient": {"X2.height": 0.5}}
+    assert tab.profile.currentText() == "Lenient" and not tab.save_btn.isEnabled()
+    choose(tab, "")
+    assert not demo.project.board_check and tab._check("X2").status == "FAIL"
+    others = {c.rule.id: c for c in tab.result.checks}
+    row_of(tab, "X1").setCheckState(0, Qt.CheckState.Unchecked)
+    settle(tab)
+    choose(tab, "Lenient")
+    now = {c.rule.id: c for c in tab.result.checks}
+    assert now["X2"].status == "PASS" and CheckSetup.of(demo.project).off == {"X1"}
+    assert all(now[k] is others[k] for k in now if k != "X2")       # only X2 was run again
+    assert not profiles["asked"]
+
+    row_of(tab, "X2", "height").setText(3, "0.6")
+    settle(tab)
+    assert tab.profile.currentText() == "Lenient (changed)"
+    profiles["question"] = QMessageBox.StandardButton.Cancel
+    choose(tab, "")
+    assert tab.profile.currentText() == "Lenient (changed)" and len(profiles["asked"]) == 1
+    profiles["question"] = QMessageBox.StandardButton.Discard
+    choose(tab, "Lenient")
+    assert CheckSetup.of(demo.project).limits == {"X2.height": 0.5}
+    row_of(tab, "X2", "height").setText(3, "0.7")
+    settle(tab)
+    profiles["question"] = QMessageBox.StandardButton.Save
+    choose(tab, "")
+    assert pf.load() == {"Lenient": {"X2.height": 0.7}} and tab.profile.currentText() == pf.OWN
+
+
+def test_a_profile_is_renamed_and_deleted(tab, demo, profiles):  # noqa: F811
+    from fysa.boardcheck import profiles as pf
+    pf.save({"A": {"X2.height": 0.5}, "B": {}})
+    tab._fill_profiles()
+    choose(tab, "A")
+    profiles["name"] = "b"
+    tab.rename_btn.click()
+    assert set(pf.load()) == {"A", "B"} and "named B" in profiles["warned"][0]
+    profiles["name"] = "a"
+    tab.rename_btn.click()
+    assert set(pf.load()) == {"a", "B"} and tab.profile.currentText() == "a"
+    tab.delete_btn.click()
+    assert set(pf.load()) == {"B"}
+    assert CheckSetup.of(demo.project).to_dict() == {"limits": {"X2.height": 0.5}}
+    demo.project.board_check["profile"] = "Theirs"
+    tab._fill_profiles()
+    assert tab.profile.currentText() == "Theirs (not in your profiles)"
+    demo.project.board_check = {}
+
+
+def test_profiles_are_exported_and_imported(tab, demo, profiles, monkeypatch,  # noqa: F811
+                                            tmp_path):
+    from PySide6.QtWidgets import QDialog
+
+    from fysa.boardcheck import profiles as pf
+    from fysa.viewer.check_profiles_dialog import ExportProfilesDialog, ImportProfilesDialog
+    shown = []
+
+    def accept(dlg):
+        shown.append(dlg)
+        if isinstance(dlg, ImportProfilesDialog):
+            for row in range(dlg.incoming.rowCount()):
+                dlg.incoming.item(row, 0).setCheckState(Qt.CheckState.Checked)
+        return QDialog.DialogCode.Accepted
+    for cls in (ExportProfilesDialog, ImportProfilesDialog):
+        monkeypatch.setattr(cls, "exec", accept)
+    pf.save({"A": {"X2.height": 0.5}})
+    tab._fill_profiles()
+    tab.export_btn.click()                          # only one: nothing to choose
+    assert not shown and set(pf.read(tmp_path / "file.json").profiles) == {"A"}
+    pf.save({"A": {"X2.height": 0.5}, "B": {}})
+    tab.export_btn.click()
+    assert len(shown) == 1 and set(pf.read(tmp_path / "file.json").profiles) == {"A", "B"}
+
+    pf.save({"A": {"X2.height": 3.5}, "C": {}})
+    tab._fill_profiles()
+    choose(tab, "A")
+    assert tab._check("X2").status == "FAIL"
+    tab.import_btn.click()                          # the board goes along with its profile
+    settle(tab)
+    assert pf.load() == {"A": {"X2.height": 0.5}, "B": {}, "C": {}}
+    assert tab.profile.currentText() == "A" and tab._check("X2").status == "PASS"
+
+    row_of(tab, "X2", "height").setText(3, "0.6")
+    settle(tab)
+    tab.import_btn.click()                          # but keeps limits changed on it
+    settle(tab)
+    assert CheckSetup.of(demo.project).limits == {"X2.height": 0.6}
+    (tmp_path / "file.json").write_text("{}", encoding="utf-8")
+    tab.import_btn.click()
+    assert "not a board check profile file" in profiles["warned"][0]

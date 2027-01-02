@@ -552,10 +552,18 @@ Double-click a limit to type your own; empty it for FYSA's. Each limit names its
 marked <i>no published source</i> is only a place to start, so it warns and never fails until
 you set your own. <i>Not checked</i> means there was nothing to look at or something is
 missing, and the row says what.</p>
+<p>A <b>limit profile</b> is a set of limits saved under a name, such as a tight one and a
+lenient one. <i>Save as&hellip;</i> makes one from this board's limits, and the list picks one
+for any board. <i>(changed)</i> after the name means this board's limits are no longer those of
+the profile: <i>Save</i> puts them in it, and picking the name again goes back. A profile holds
+limits only, not which checks are on. <b>Export&hellip;</b> writes the profiles you tick to a
+file. <b>Import&hellip;</b> shows a file's profiles beside yours to tick, and warns when one
+would overwrite yours.</p>
 <p><b>Net groups</b> and <b>Part types</b> show what each net and part was taken for. The
 group decides which checks a net gets. Select rows, choose, and press <i>Set for the
 selected rows</i>, then run the check again.</p>
-<p>Your limits, groups and accepted findings are saved in the project.</p>
+<p>Your limits, groups and accepted findings are saved in the project. Your profiles are saved
+on this computer.</p>
 """),
     ("Coupling", """
 <p>The geometric scan: a ranked table of aggressor &rarr; victim pairs (coupled length,
