@@ -30,6 +30,10 @@ from fysa.viewer.plot_controls import (
 from fysa.viewer.plot_data import Grid, Point, Trace, quantity
 
 
+#: Behind the stretches of a graph that are marked: on light, and on dark.
+HIGHLIGHT = ("#f2b600", "#ffd83d")
+
+
 class LaneLayout(ConstrainedLayoutEngine):
     """Constrained layout that is only worked out again when it can change.
 
@@ -394,6 +398,8 @@ class PlotCanvas(QWidget):
         self.route: list = []
         self.first_layer = ""
         self.band = None
+        self.highlight: list[tuple[float, float]] = []
+        self._highlight_patches: list = []
         self.levels: list = []
         self.vertical: list = []
         self.layers: dict[str, list] = {}
@@ -454,7 +460,8 @@ class PlotCanvas(QWidget):
 
     def set_traces(self, title, traces, *, y_label, unit, x_label="Time", x_unit="ns",
                    metrics=(), landmarks=(), route=(), band=None, levels=(), vertical=(),
-                   xlim=None, split=False, separate_scales=False, spectrum=False) -> None:
+                   xlim=None, split=False, separate_scales=False, spectrum=False,
+                   highlight=()) -> None:
         traces = [t for t in traces if len(t.x)]
         if not traces:
             self.clear("No samples for this selection.")
@@ -465,6 +472,7 @@ class PlotCanvas(QWidget):
         self.first_layer = next((s.layer for s in self.route if s.kind != "via"), "")
         self.strip.setVisible(bool(self.route))
         self.band = band
+        self.highlight = list(highlight)
         self.levels = list(levels)
         self.vertical = list(vertical)
         self._custom_xlim = xlim
@@ -473,6 +481,22 @@ class PlotCanvas(QWidget):
         self.split.setVisible(len(traces) > 1)
         self.split.setChecked(split if self._split_choice is None else self._split_choice)
         self._lines()
+
+    def set_highlight(self, spans) -> None:
+        """Mark the stretches *spans* of the x axis, ``(from, to)`` each, in
+        place of those marked now. The zoom and the cursors stay."""
+        self.highlight = list(spans)
+        for patch in self._highlight_patches:
+            patch.remove()
+        self._draw_highlight()
+        self.canvas.draw_idle()
+
+    def _draw_highlight(self) -> None:
+        colour = HIGHLIGHT[self._mode == "dark"]
+        # The outline keeps a stretch narrower than a pixel in sight.
+        self._highlight_patches = [
+            ax.axvspan(a, b, facecolor=(colour, 0.24), edgecolor=(colour, 0.6), lw=1.0, zorder=0.6)
+            for ax in self._axes for a, b in self.highlight]
 
     def follow_title(self, button: QWidget) -> None:
         """Put *button* straight after the title instead of leaving a gap between them."""
@@ -508,6 +532,7 @@ class PlotCanvas(QWidget):
         indices = {tr: i for i, tr in enumerate(self.traces)} if self._whatif else {}
         self._new_axes(len(groups), lanes=not self._spectrum)
         palette = self.colours
+        self._draw_highlight()
         for ax, traces in zip(self._axes, groups, strict=True):
             if self.band and self._options.get("target", True):
                 lo, hi, _label = self.band

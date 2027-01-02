@@ -205,7 +205,8 @@ there, with its TDR, and picks the net in the table. On the demo board, <b>STEPP
 changes width three times.</li>
 <li><b>Per unit length</b>: Z&#8320;, capacitance, inductance, delay, loss and effective Dk of one
 section. The box above them says which, starting with the width and layer most of the trace is
-routed at; pick another width, layer or pad there. <b>Copy</b> copies them all.</li>
+routed at; pick another width, layer or pad there. The graph
+marks where it is in yellow. <b>Copy</b> copies them all.</li>
 <li><b>Total of the trace</b>: every width and layer, each over its own length, with the trace
 at its own width inside its pads. Capacitance is of all the net's trace; inductance, delay, DC resistance and
 loss from one end to the other, leaving out branches. The inductance is that of the loop the
