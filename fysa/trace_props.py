@@ -66,6 +66,8 @@ WITHIN_OK = 0.95
 #: A line whose one-way delay is above this share of the edge is long.
 LONG_SHARE = 1.0 / 6.0
 _MIN_MM = 1e-3
+#: The clearance round a via or pad is looked for this far out from its edge (mm).
+_CLEARANCE_MM = 0.5
 _ON_PATH_MM = 0.02
 #: What a pair's figures take, in the order it is worked out.
 PAIR_STEPS = ("each leg on its own", "how the legs couple", "the pair at each gap")
@@ -190,6 +192,13 @@ class RefCover:
     ref: str
     nets: tuple[str, ...]
     share: float | None
+    #: The trace's length on *layer*, and the part over each of *nets*.
+    length_mm: float = 0.0
+    net_mm: tuple[float, ...] = ()
+    #: What has no such copper, and the part of that in the clearances round
+    #: the net's own vias and through-hole pads.
+    bare_mm: float = 0.0
+    own_mm: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -482,7 +491,7 @@ def reference_cover(board: Board, segs: Iterable[SegRef]) -> list[RefCover]:
             if shapes is None:
                 out.append(RefCover(st.layer(lid).name, nb.name, (), None))
                 continue
-            covered, nets = 0.0, []
+            covered, nets, bare = 0.0, [], lines
             for (layer, net), geom in shapes.items():
                 if not isinstance(geom, shapely.Geometry) \
                         or layer != nb.layer_id or not net or net in own \
@@ -493,10 +502,38 @@ def reference_cover(board: Board, segs: Iterable[SegRef]) -> list[RefCover]:
                 if part > _MIN_MM:
                     covered += part
                     nets.append((part, net))
-            out.append(RefCover(st.layer(lid).name, nb.name,
-                                tuple(n for _part, n in sorted(nets, reverse=True)),
-                                min(covered / lines.length, 1.0)))
+                    bare = bare.difference(geom)
+            nets.sort(reverse=True)
+            out.append(RefCover(
+                st.layer(lid).name, nb.name, tuple(n for _part, n in nets),
+                min(covered / lines.length, 1.0), lines.length, tuple(part for part, _n in nets),
+                bare.length, _in_own_clearances(board, bare, own, lid, nb.layer_id)))
     return out
+
+
+def _in_own_clearances(board: Board, bare, own: set[str], lid: int, ref_id: int) -> float:
+    """How much of *bare*, trace with no reference copper on *ref_id*, lies in
+    the clearances there round the vias and through-hole pads of nets *own*."""
+    if bare.length <= _MIN_MM:
+        return 0.0
+    st = board.stackup
+    low, high = sorted((st.layer(lid).index, st.layer(ref_id).index))
+
+    def passes(v) -> bool:
+        if not (st.has_layer(v.layer_start) and st.has_layer(v.layer_end)):
+            return True
+        a, b = sorted((st.layer(v.layer_start).index, st.layer(v.layer_end).index))
+        return a <= low and high <= b
+
+    ex = board.extract
+    at = [(v.center, v.diameter_mm / 2) for v in ex.vias
+          if board.net_name(v.net_index) in own and passes(v)]
+    at += [(p.center, max(p.width_mm, p.height_mm) / 2) for p in ex.pads
+           if p.is_through_hole and board.net_name(p.net_index) in own]
+    if not at:
+        return 0.0
+    zone = shapely.union_all([shapely.Point(c.x, c.y).buffer(r + _CLEARANCE_MM) for c, r in at])
+    return min(bare.intersection(zone).length, bare.length)
 
 
 def _on_path(board: Board, path: PathProfile, segs: Iterable[SegRef]

@@ -18,10 +18,12 @@ from __future__ import annotations
 import html
 import math
 from dataclasses import replace
+from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -32,6 +34,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -79,9 +82,12 @@ HELP = (
     "and receivers, where it is set up. <b>All signals</b> goes back to the list, and the "
     "arrows beside it step through the signals in it.</p>"
     "<p>Impedance, capacitance and inductance come from the 2D field solver, for the trace on "
-    "its own over <b>solid planes</b> on the neighbouring copper layers. <i>Reference copper</i> "
-    "says how much of the trace really has a plane there. Copper beside the trace on its own "
-    "layer and connected pins are not included.</p>"
+    "its own over <b>solid planes</b> on the neighbouring copper layers, whichever nets those "
+    "are. <i>Reference copper</i> says how much of the trace really has ground or supply copper "
+    "there; rest the cursor on the symbol beside a figure for the details.</p>"
+    "<p>Ground or supply copper <b>beside the trace on its own layer</b> is not included, nor are "
+    "connected pins. Poured close to the trace it lowers the real impedance. Simulations do count "
+    "it for single traces (<i>Ground copper beside traces</i> on the Simulation tab).</p>"
     "<p><b>Per unit length</b> figures are of one width on one layer, or of one pad: the box "
     "says which. It starts at the one most of the trace is routed at. The graph "
     "marks where it is in yellow.</p>"
@@ -207,6 +213,72 @@ def _reference_rows(refs: list[RefCover]) -> list[Row]:
             rows.append((where, f"{r.share * 100:.0f} %" + (f"  {nets}" if nets else ""),
                          "" if r.share >= REF_OK else WARN))
     return rows
+
+
+def reference_tip(r: RefCover) -> str:
+    """What a reference copper figure means and is made of, as HTML."""
+    if r.share is None:
+        return ""
+    esc = html.escape
+    said = [f"<b>{r.share * 100:.0f} % of the {r.length_mm:.2f} mm on {esc(r.layer)} has ground or "
+            f"supply copper facing it on {esc(r.ref)}.</b>"]
+    if r.nets:
+        said.append("<br>".join(["Copper there, by length of trace:",
+                                 *(f"&nbsp;&nbsp;{esc(n)}: {mm:.2f} mm"
+                                   for n, mm in zip(r.nets, r.net_mm, strict=True))]))
+    if r.bare_mm >= 0.005:
+        other = r.bare_mm - r.own_mm
+        own = "the clearance holes around the trace's own vias and through-hole pads"
+        rest = "other gaps: cut-outs, splits, or copper and vias of other signals"
+        if other < 0.005:
+            why = f"All of it is in {own}. There is no other gap."
+        elif r.own_mm < 0.005:
+            why = f"It is in {rest}."
+        else:
+            why = f"{r.own_mm:.2f} mm is in {own}, and {other:.2f} mm in {rest}."
+        said.append(f"No copper there: {r.bare_mm:.2f} mm. {why}")
+        said.append("Z₀ is solved as if this layer were solid. Where the copper is missing, the "
+                    "real impedance is higher.")
+    return "".join(f"<p>{x}</p>" for x in said)
+
+
+def reference_tips(refs: list[RefCover]) -> dict[Row, str]:
+    """:func:`reference_tip` of each row of the group."""
+    return {row: tip for row, r in zip(_reference_rows(refs), refs, strict=True)
+            if (tip := reference_tip(r))}
+
+
+#: Side of the symbol after a figure that has a tip (px).
+MARK_PX = 13
+
+
+@lru_cache(maxsize=16)
+def _mark(warn: bool, colour: str, dpr: float) -> str:
+    """The symbol after a figure, as an ``<img>``: a warning triangle or an
+    "i" in a ring. Drawn, as the font's own are blurred at this size."""
+    pm = QPixmap(round(MARK_PX * dpr), round(MARK_PX * dpr))
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(pm.width() / MARK_PX, pm.height() / MARK_PX)
+    p.setPen(QPen(QColor(colour), 1.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                  Qt.PenJoinStyle.RoundJoin))
+    stem, dot = (4.8, 9.9) if warn else (5.8, 3.9)
+    if warn:
+        p.drawPolygon(QPolygonF([QPointF(6.5, 1.2), QPointF(12.2, 11.8), QPointF(0.8, 11.8)]))
+    else:
+        p.drawEllipse(QPointF(6.5, 6.5), 5.4, 5.4)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(colour))
+    p.drawRoundedRect(QRectF(5.85, stem, 1.3, 3.6), 0.4, 0.4)
+    p.drawEllipse(QPointF(6.5, dot), 0.85, 0.85)
+    p.end()
+    buf = QBuffer()
+    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+    pm.save(buf, "PNG")
+    data = bytes(buf.data().toBase64().data()).decode("ascii")
+    return (f"<img src='data:image/png;base64,{data}' width='{MARK_PX}' height='{MARK_PX}' "
+            "style='vertical-align: middle;'>")
 
 
 def property_groups(p: TraceProps) -> list[Group]:
@@ -441,6 +513,11 @@ def _paragraphs(said: list[str]) -> str:
     return "".join(f"<p style='color:{_T()['fg_dim']};'>{html.escape(x)}</p>" for x in said)
 
 
+#: What the figures take as the reference, under all of them.
+SOLVED = ("Reference used: the copper layers next to the trace's own, as solid planes, whether they "
+          "are ground or supply. Ground beside the trace on its own layer is not counted; close "
+          "to the trace it makes the real impedance lower than shown.")
+
 #: An answer that comes sooner than this shows no progress (ms).
 PROGRESS_AFTER_MS = 150
 
@@ -644,6 +721,11 @@ class TracePanel(_ClickAbsorbingPanel):
         col.addWidget(self.plot)
         # The impedance, one section's figures per unit length, the rest.
         self.imp_body, self.section_body, self.body = (self._text() for _ in range(3))
+        self._tips: list[str] = []           # of the symbols in the body, by their links
+        self.body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                          | Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.body.linkHovered.connect(self._on_mark)
+        self.body.linkActivated.connect(self._on_mark)
         self.section_box = QComboBox()
         # As narrow as the panel, however long the names are.
         self.section_box.setSizeAdjustPolicy(
@@ -1021,7 +1103,7 @@ class TracePanel(_ClickAbsorbingPanel):
         if p is not None:
             groups = property_groups(p)
             self.imp_body.setText(self._table(groups[:1], dim=not fresh))
-            self.body.setText(self._table(groups[1:], dim=not fresh)
+            self.body.setText(self._table(groups[1:], not fresh, self._ref_marks(p.refs))
                               + self._remarks(p))
             self._show_section(p, dim=not fresh)
         self._draw_profile(p)
@@ -1051,7 +1133,8 @@ class TracePanel(_ClickAbsorbingPanel):
         if v is not None:
             groups = pair_groups(v)
             self.imp_body.setText(self._table(groups[:1], False))
-            self.body.setText(self._table(groups[1:], False) + self._pair_remarks(v))
+            self.body.setText(self._table(groups[1:], False, self._ref_marks(v.refs))
+                              + self._pair_remarks(v))
             self._show_pair_section(v)
         self._draw_pair_profile(v)
 
@@ -1120,8 +1203,26 @@ class TracePanel(_ClickAbsorbingPanel):
             group.title + (" of this section" if several else f", {only}")) + "</b>")
         self.section_body.setText(self._table([Group("", group.rows)], dim))
 
+    def _ref_marks(self, refs: list[RefCover]) -> dict[Row, str]:
+        """The symbol for each reference copper row, a link to its tip."""
+        tips = reference_tips(refs)
+        self._tips = list(tips.values())
+        t, dpr = _T(), self.devicePixelRatioF()
+        return {row: f"<a href='tip:{i}'>"
+                     + _mark(bool(row[2]), status_colour(WARN) if row[2] else t["fg_dim"], dpr)
+                     + "</a>" for i, row in enumerate(tips)}
+
+    def _on_mark(self, link: str) -> None:
+        """The cursor came onto a symbol, or left it (no link)."""
+        i = link.removeprefix("tip:")
+        if not i.isdecimal() or int(i) >= len(self._tips):
+            QToolTip.hideText()
+            return
+        # Up for as long as the cursor is there.
+        QToolTip.showText(QCursor.pos(), self._tips[int(i)], self.body, self.body.rect(), 600_000)
+
     @staticmethod
-    def _table(groups: list[Group], dim: bool) -> str:
+    def _table(groups: list[Group], dim: bool, marks: dict[Row, str] | None = None) -> str:
         t = _T()
         esc = html.escape
         fg, soft = (t["fg_dim"], t["fg_dim"]) if dim else (t["fg_strong"], t["fg_dim"])
@@ -1132,12 +1233,15 @@ class TracePanel(_ClickAbsorbingPanel):
                            f"<b>{esc(title)}</b>"
                            + (f"<br><span style='color:{soft};'>{esc(note)}</span>" if note else "")
                            + "</td></tr>")
-            for label, value, verdict in rows:
+            for row in rows:
+                label, value, verdict = row
                 colour = status_colour(verdict) if verdict and not dim else fg
-                mark = STATUS_GLYPH[verdict] + " " if verdict else ""
+                after = (marks or {}).get(row, "")
+                mark = STATUS_GLYPH[verdict] + " " if verdict and not after else ""
                 name = esc(label).replace(" ", "&nbsp;")
                 out.append(f"<tr><td width='42%' style='color:{soft};'>{name}</td>"
-                           f"<td style='color:{colour};'>{esc(mark + value)}</td></tr>")
+                           f"<td style='color:{colour};'>{esc(mark + value)}"
+                           + (f"&nbsp;&nbsp;{after}" if after else "") + "</td></tr>")
         return "".join([*out, "</table>"])
 
     @staticmethod
@@ -1147,7 +1251,7 @@ class TracePanel(_ClickAbsorbingPanel):
         if any(r.share is not None and r.share < REF_OK for r in p.refs):
             said.append("Where the trace has no plane under it its real impedance is higher "
                         "than shown.")
-        said += [*p.notes, "Solved over solid planes on the neighbouring layers."]
+        said += [*p.notes, SOLVED]
         return _paragraphs(said)
 
     @staticmethod
@@ -1162,8 +1266,7 @@ class TracePanel(_ClickAbsorbingPanel):
                  "Zdiff is taken stretch by stretch, as the board's impedance colours are. The "
                  "Impedance tab judges the pair on its average, and its path plot takes the legs "
                  "as fully apart where they aren't parallel.",
-                 "Vias and pads are taken as uncoupled. Solved over solid planes on the "
-                 "neighbouring layers."]
+                 "Vias and pads are taken as uncoupled.", SOLVED]
         return _paragraphs(said)
 
     def _draw_pair_profile(self, v: PairView | None) -> None:
